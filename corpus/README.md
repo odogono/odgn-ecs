@@ -8,6 +8,7 @@ Language-neutral cases that every implementation runs. A case states its input a
 | [`changes/`](changes) | transactions and change sets | the same | the same |
 | [`systems/`](systems) | System schedules and runs | the same | the same |
 | [`steps/`](steps) | the engine's Steps | `impl/ts/ecs-engine/src/__test__/steps.test.ts` | `impl/elixir/odgn_ecs_engine/test/steps_test.exs` |
+| [`interchange/`](interchange) | World files passed between languages | [`tools/interchange`](../tools/interchange), across both | the same |
 
 Every runner reads its suites from this directory by relative path. A suite with no files, or a file with no cases, fails the run, so a moved or emptied directory can't pass by testing nothing.
 

@@ -4,7 +4,8 @@
   "type": "module",
   "workspaces": [
     "impl/ts/*",
-    "examples/*"
+    "examples/*",
+    "tools/interchange"
   ],
   "scripts": {
     "prepare": "git config core.hooksPath .githooks",
@@ -19,7 +20,8 @@
     "format:check": "bun run --filter odgn-ecs --filter odgn-ecs-talk --filter odgn-ecs-engine --filter arcade format:check && prettier --check tools",
     "typecheck": "bun tools/typecheck/check.ts",
     "test": "bun test tools && bun run --filter odgn-ecs --filter odgn-ecs-talk --filter odgn-ecs-engine --filter arcade test",
-    "changelog": "bun tools/commits/changelog.ts"
+    "changelog": "bun tools/commits/changelog.ts",
+    "check:interchange": "bun run --cwd tools/interchange check"
   },
   "dependencies": {
     "@sqlite.org/sqlite-wasm": "^3.54.1-build1"
