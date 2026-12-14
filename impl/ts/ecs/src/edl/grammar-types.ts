@@ -30,3 +30,34 @@ export type EDLComponentDef = {
   tableName?: string;
   type: 'component';
 };
+
+const REFERENCE = Symbol('EDLReference');
+
+/**
+ * A Reference as written: the bare `$name`, or `$name.component.property`
+ * with integer steps into lists. A quoted string is never one, even when it
+ * starts with `$`: `"$name"` is the text `$name`.
+ */
+export class EDLReference {
+  readonly [REFERENCE] = true;
+
+  constructor(
+    /** As written, with its `$` */
+    readonly path: string
+  ) {}
+
+  /** As JSON, the text it was written as, as parse output held before */
+  toJSON() {
+    return this.path;
+  }
+
+  toString() {
+    return this.path;
+  }
+}
+
+/** Whether `value` is a Reference the grammar read, not a quoted string */
+export const isReference = (value: unknown): value is EDLReference =>
+  typeof value === 'object' &&
+  value !== null &&
+  (value as Partial<Record<typeof REFERENCE, boolean>>)[REFERENCE] === true;

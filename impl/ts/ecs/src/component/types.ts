@@ -24,6 +24,12 @@ export type ColumnBuilder<
     action: 'restrict' | 'nullify' | 'cascade'
   ) => ColumnBuilder<TType, TOptional, TValue, TDefault>;
   optional: () => ColumnBuilder<TType, true, TValue, TDefault>;
+  /**
+   * Requires a value, undoing `optional`. A Reference, `s.entityId()`,
+   * starts optional, so `s.entityId().required()` is the required one that
+   * `odgn_ecs` declares with `optional: false`.
+   */
+  required: () => ColumnBuilder<TType, false, TValue, TDefault>;
   unique: () => ColumnBuilder<TType, TOptional, TValue, TDefault>;
 };
 

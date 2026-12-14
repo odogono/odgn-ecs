@@ -7,15 +7,20 @@ import {
   edlValues,
   isPlayState,
   normalise,
-  readComponents
+  readComponents,
+  sameValue
 } from './edl-values';
-import { EDLExecutionError } from './errors';
+import { EDLError, EDLErrorCodes, EDLExecutionError } from './errors';
 import { cdefFromEDL } from './helpers';
 import { readEDL, type ReadOptions } from './includes';
-import { edlRecord } from './record';
+import { edlRecord, forgetEDLRecord } from './record';
 
 export type MigrateOptions = ReadOptions & {
-  /** Report what would change without changing anything */
+  /**
+   * Make the Migration, report it, then roll it all back, as `odgn_edl`
+   * does: the plan, and any error, are the real Migration's. `prune` is
+   * called too, inside the rolled-back savepoint.
+   */
   dryRun?: boolean;
   /**
    * Takes an entity gone from the EDL out of play, e.g. by moving it to
@@ -94,16 +99,49 @@ export const migrateEDL = <T extends Components>(
   options: MigrateOptions = {}
 ): MigrationPlan => migrate(world, edl, options);
 
+type Options = MigrateOptions & { build?: boolean };
+
 /**
  * A Migration, or with `build` a Build: the Migration of an empty world,
- * which also makes the EDL's entities that have no Definition name
+ * which also makes the EDL's entities that have no Definition name.
+ *
+ * It is all or nothing, as `odgn_edl`'s is. It runs in one savepoint, so if
+ * it fails, or is a dry run, the World is left exactly as it was: its file,
+ * its definitions and its EDL record. Writes the World holds pending are
+ * flushed first, so they are kept either way.
  */
 export const migrate = <T extends Components>(
   world: World<T>,
   edl: string,
-  options: MigrateOptions & { build?: boolean } = {}
+  options: Options = {}
 ): MigrationPlan => {
-  const { build = false, dryRun = false, path, prune } = options;
+  world.flush();
+  // the record's tables exist before the savepoint, as odgn_edl's do
+  edlRecord(world);
+  const keep = !options.dryRun;
+  try {
+    const plan = world.inSavepoint(
+      'edl_migration',
+      () => applyEDL(world, edl, options),
+      { keep }
+    );
+    if (!keep) {
+      forgetEDLRecord(world);
+    }
+    return plan;
+  } catch (error) {
+    // the record's memory follows its tables back
+    forgetEDLRecord(world);
+    throw error;
+  }
+};
+
+const applyEDL = <T extends Components>(
+  world: World<T>,
+  edl: string,
+  options: Options
+): MigrationPlan => {
+  const { build = false, path, prune } = options;
   const record = edlRecord(world);
   const { nodes, source } = readEDL(edl, options);
 
@@ -153,8 +191,10 @@ export const migrate = <T extends Components>(
     let eid = stored.get(name!);
     if (eid === undefined && was !== undefined) {
       if (edlNames.has(was)) {
-        throw new Error(
-          `'${name}' was '${was}', but the EDL still defines '${was}'`
+        throw new EDLError(
+          `'${name}' was '${was}', but the EDL still defines '${was}'`,
+          { name, was },
+          EDLErrorCodes.EDL_INVALID_RENAME
         );
       }
       eid = stored.get(was);
@@ -178,23 +218,21 @@ export const migrate = <T extends Components>(
     }
   }
 
-  // Entities are made in EDL order, so a Build numbers them in that order;
-  // on a dry run they get placeholder ids instead
+  // Entities are made in EDL order, so a Build numbers them in that order.
+  // Unnamed ones are made only by a Build, and get no id otherwise
   const missingNames = new Set(plan.missing.map(({ name }) => name));
   const toCreate = new Set(plan.created);
   const created = new Map<number, number>();
-  if (!dryRun) {
-    for (const [i, { name }] of compiled.entities.entries()) {
-      if (name ? toCreate.has(name) : build) {
-        created.set(i, world.create().id);
-      }
+  for (const [i, { name }] of compiled.entities.entries()) {
+    if (name ? toCreate.has(name) : build) {
+      created.set(i, world.create().id);
     }
   }
-  let placeholder = -1;
+  let unmade = -1;
   const ids = compiled.entities.map(({ name }, i) =>
     name && existing.has(name)
       ? existing.get(name)!
-      : (created.get(i) ?? placeholder--)
+      : (created.get(i) ?? unmade--)
   );
   const resolved = resolveEDL(compiled, ids);
   if (resolved.errors.length > 0) {
@@ -249,7 +287,7 @@ export const migrate = <T extends Components>(
         const untouched =
           saved === undefined
             ? !isPlayState(world, component)
-            : saved === stored;
+            : sameValue(saved, stored);
         (untouched ? change.changed : kept).push(component);
       }
     }
@@ -278,29 +316,23 @@ export const migrate = <T extends Components>(
     }
     plan.updated.push(change);
 
-    if (!dryRun) {
-      const entity = world.query({
-        entity: { id: eid, world } as GenericEntity<T>,
-        maybe: [...world.defs.keys()] as (keyof T)[]
-      })! as GenericEntity<T>;
-      // Adding a component the entity has replaces it whole
-      addComponents(
-        entity as Parameters<typeof addComponents>[0],
-        Object.fromEntries(
-          [...change.added, ...change.changed].map(c => [c, desired[c]])
-        )
-      );
-      for (const component of change.removed) {
-        removeComponent(entity, component as keyof T);
-      }
-      if (change.lineage) {
-        record.setEntityLineage(eid, def.extends);
-      }
+    const entity = world.query({
+      entity: { id: eid, world } as GenericEntity<T>,
+      maybe: [...world.defs.keys()] as (keyof T)[]
+    })! as GenericEntity<T>;
+    // Adding a component the entity has replaces it whole
+    addComponents(
+      entity as Parameters<typeof addComponents>[0],
+      Object.fromEntries(
+        [...change.added, ...change.changed].map(c => [c, desired[c]])
+      )
+    );
+    for (const component of change.removed) {
+      removeComponent(entity, component as keyof T);
     }
-  }
-
-  if (dryRun) {
-    return plan;
+    if (change.lineage) {
+      record.setEntityLineage(eid, def.extends);
+    }
   }
 
   // What the EDL now sets is what later migrations compare play against

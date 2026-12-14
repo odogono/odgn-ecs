@@ -60,6 +60,18 @@
         "odgn-ecs": "workspace:*",
       },
     },
+    "tools/interchange": {
+      "name": "odgn-ecs-interchange",
+      "dependencies": {
+        "@sqlite.org/sqlite-wasm": "^3.54.1-build1",
+        "odgn-ecs": "workspace:*",
+        "odgn-ecs-engine": "workspace:*",
+        "odgn-ecs-talk": "workspace:*",
+      },
+      "devDependencies": {
+        "playwright": "^1.64.1",
+      },
+    },
   },
   "packages": {
     "@babel/code-frame": ["@babel/code-frame@7.29.7", "", { "dependencies": { "@babel/helper-validator-identifier": "^7.29.7", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw=="],
@@ -577,6 +589,8 @@
     "odgn-ecs": ["odgn-ecs@workspace:impl/ts/ecs"],
 
     "odgn-ecs-engine": ["odgn-ecs-engine@workspace:impl/ts/ecs-engine"],
+
+    "odgn-ecs-interchange": ["odgn-ecs-interchange@workspace:tools/interchange"],
 
     "odgn-ecs-talk": ["odgn-ecs-talk@workspace:impl/ts/ecs-talk"],
 

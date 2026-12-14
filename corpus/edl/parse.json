@@ -1,0 +1,129 @@
+{
+  "components": [],
+  "cases": [
+    {
+      "name": "only a bare $name is a Reference; a quoted one is text",
+      "steps": [
+        {
+          "parse": "entity a : base {\n  c { x: $b y: \"$b\" z: [$b.c.tags.1, '$b.c'] w: { k: $b q: \"$\" } }\n}\n",
+          "expect": {
+            "definitions": [
+              {
+                "entity": "a",
+                "extends": ["base"],
+                "components": {
+                  "c": {
+                    "x": {
+                      "reference": "$b"
+                    },
+                    "y": "$b",
+                    "z": [
+                      {
+                        "reference": "$b.c.tags.1"
+                      },
+                      "$b.c"
+                    ],
+                    "w": {
+                      "k": {
+                        "reference": "$b"
+                      },
+                      "q": "$"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "atoms, entities, renames and component definitions are read in order",
+      "steps": [
+        {
+          "parse": "def mark {\n  x: int\n  y: string\n}\natom room {\n  described { name: \"Room\" }\n}\natom heavy : room {}\nentity hall : room heavy {}\nentity seat was bench {\n  mark { x: -3 y: 'a\\'b' }\n}\nentity {\n  mark { x: 0 }\n}\n",
+          "expect": {
+            "definitions": [
+              {
+                "def": "mark",
+                "columns": [
+                  {
+                    "name": "x",
+                    "type": "int"
+                  },
+                  {
+                    "name": "y",
+                    "type": "string"
+                  }
+                ]
+              },
+              {
+                "atom": "room",
+                "extends": [],
+                "components": {
+                  "described": {
+                    "name": "Room"
+                  }
+                }
+              },
+              {
+                "atom": "heavy",
+                "extends": ["room"],
+                "components": {}
+              },
+              {
+                "entity": "hall",
+                "extends": ["room", "heavy"],
+                "components": {}
+              },
+              {
+                "entity": "seat",
+                "was": "bench",
+                "extends": [],
+                "components": {
+                  "mark": {
+                    "x": -3,
+                    "y": "a'b"
+                  }
+                }
+              },
+              {
+                "entity": null,
+                "extends": [],
+                "components": {
+                  "mark": {
+                    "x": 0
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "malformed EDL is a syntax error",
+      "steps": [
+        {
+          "parse": "entity a {\n  c { x: }\n}\n",
+          "expect": {
+            "error": "syntax"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a Build of malformed EDL fails, and leaves nothing",
+      "steps": [
+        {
+          "build": "entity ok {}\nentity a {\n  c { x: }\n}\n",
+          "expect": {
+            "error": "syntax",
+            "world": {},
+            "names": {}
+          }
+        }
+      ]
+    }
+  ]
+}

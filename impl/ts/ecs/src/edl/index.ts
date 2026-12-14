@@ -1,4 +1,5 @@
 export { parse as parseEDL } from './parser';
+export { EDLReference } from './grammar-types';
 export { executeEDL, isEDLBuilt, type ExecuteOptions } from './execute';
 export { hashEDL } from './compile';
 export { readEDL, type ReadEDL, type ReadOptions } from './includes';

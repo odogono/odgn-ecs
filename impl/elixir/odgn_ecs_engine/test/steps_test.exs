@@ -1,18 +1,15 @@
-# Runs the shared Step cases in spec/ecs/steps (ADR 0021), which the
-# TypeScript engine runs too. The format is in spec/ecs/README.md.
+# Runs the shared Step cases in corpus/steps (ADR 0021), which the
+# TypeScript engine runs too. The format is in corpus/README.md.
 defmodule OdgnEcsEngine.StepsTest do
   use ExUnit.Case, async: true
 
   alias OdgnEcs.{Column, Component, SQL}
   alias OdgnEcsEngine.{Delivery, Timers}
 
-  @spec_dir Path.expand("../../../../spec/ecs/steps", __DIR__)
-
-  for file <- Path.wildcard(Path.join(@spec_dir, "*.json")) do
+  for {file, label, spec} <- OdgnEcsEngine.Corpus.suite!("steps") do
     @external_resource file
-    spec = file |> File.read!() |> JSON.decode!()
 
-    describe "steps/" <> Path.basename(file) do
+    describe label do
       for c <- spec["cases"] do
         test c["name"] do
           run_case(unquote(Macro.escape(spec)), unquote(Macro.escape(c)))

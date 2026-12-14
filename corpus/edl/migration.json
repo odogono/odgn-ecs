@@ -1,0 +1,206 @@
+{
+  "components": [
+    {
+      "name": "described",
+      "columns": [
+        { "name": "name", "type": "string" },
+        { "name": "note", "type": "string" }
+      ]
+    },
+    {
+      "name": "stats",
+      "columns": [
+        { "name": "hp", "type": "int", "optional": false, "default": 10 },
+        { "name": "tags", "type": "array" }
+      ]
+    },
+    {
+      "name": "door",
+      "play_state": true,
+      "columns": [
+        {
+          "name": "is_open",
+          "type": "boolean",
+          "optional": false,
+          "default": false
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "name": "a Migration keeps what play changed, follows the EDL elsewhere, and leaves play's entities alone",
+      "steps": [
+        {
+          "build": "entity hall {\n  described { name: \"Hall\" }\n}\nentity lamp {\n  described { name: \"Lamp\" }\n  stats { hp: 3 }\n}\nentity gate {\n  described { name: \"Gate\" }\n  door { is_open: false }\n}\nentity bench {\n  described { name: \"Bench\" }\n}\nentity cup {\n  described { name: \"Cup\" }\n}\nentity sign {\n  described { name: \"Sign\" }\n}\n"
+        },
+        {
+          "play": [
+            ["put", "lamp", "described", { "name": "Broken lamp" }],
+            ["put", "gate", "door", { "is_open": true }],
+            ["create", "pat"],
+            ["put", "pat", "described", { "name": "Pat" }],
+            ["delete", "sign"]
+          ]
+        },
+        {
+          "migrate": "entity hall {\n  described { name: \"Great hall\" }\n}\nentity lamp {\n  described { name: \"Lamp v2\" }\n  stats { hp: 4 }\n}\nentity gate {\n  described { name: \"Gate\" }\n  door { is_open: false }\n}\nentity seat was bench {\n  described { name: \"Seat\" }\n}\nentity sign {\n  described { name: \"Sign\" }\n}\nentity garden {\n  described { name: \"Garden\" }\n}\n",
+          "expect": {
+            "plan": {
+              "created": ["garden"],
+              "updated": [
+                {
+                  "name": "hall",
+                  "added": [],
+                  "changed": ["described"],
+                  "removed": []
+                },
+                {
+                  "name": "lamp",
+                  "added": [],
+                  "changed": ["stats"],
+                  "removed": []
+                },
+                {
+                  "name": "seat",
+                  "added": [],
+                  "changed": ["described"],
+                  "removed": []
+                }
+              ],
+              "kept": [
+                { "name": "gate", "components": ["door"] },
+                { "name": "lamp", "components": ["described"] }
+              ],
+              "renamed": [{ "from": "bench", "to": "seat" }],
+              "gone": ["cup"],
+              "missing": ["sign"]
+            },
+            "world": {
+              "hall": { "described": { "name": "Great hall", "note": null } },
+              "lamp": {
+                "described": { "name": "Broken lamp", "note": null },
+                "stats": { "hp": 4, "tags": null }
+              },
+              "gate": {
+                "described": { "name": "Gate", "note": null },
+                "door": { "is_open": true }
+              },
+              "seat": { "described": { "name": "Seat", "note": null } },
+              "cup": { "described": { "name": "Cup", "note": null } },
+              "pat": { "described": { "name": "Pat", "note": null } },
+              "garden": { "described": { "name": "Garden", "note": null } }
+            },
+            "names": {
+              "hall": 1,
+              "lamp": 2,
+              "gate": 3,
+              "seat": 4,
+              "cup": 5,
+              "sign": 6,
+              "garden": 8
+            }
+          }
+        },
+        {
+          "migrate": "entity hall {\n  described { name: \"Great hall\" }\n}\nentity lamp {\n  described { name: \"Broken lamp\" }\n}\nentity gate {\n  described { name: \"Gate\" }\n}\nentity seat {\n  described { name: \"Seat\" }\n}\nentity sign {\n  described { name: \"Sign\" }\n}\nentity garden {\n  described { name: \"Garden\" }\n}\n",
+          "expect": {
+            "plan": {
+              "updated": [
+                {
+                  "name": "lamp",
+                  "added": [],
+                  "changed": [],
+                  "removed": ["stats"]
+                }
+              ],
+              "gone": ["cup"],
+              "missing": ["sign"]
+            },
+            "world": {
+              "hall": { "described": { "name": "Great hall", "note": null } },
+              "lamp": { "described": { "name": "Broken lamp", "note": null } },
+              "gate": {
+                "described": { "name": "Gate", "note": null },
+                "door": { "is_open": true }
+              },
+              "seat": { "described": { "name": "Seat", "note": null } },
+              "cup": { "described": { "name": "Cup", "note": null } },
+              "pat": { "described": { "name": "Pat", "note": null } },
+              "garden": { "described": { "name": "Garden", "note": null } }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "with prune, an entity gone from the EDL loses its Definition name",
+      "steps": [
+        {
+          "build": "entity a {}\nentity b {\n  described { name: \"B\" }\n}\n"
+        },
+        {
+          "migrate": "entity a {}\n",
+          "prune": true,
+          "expect": {
+            "plan": { "gone": ["b"], "pruned": true },
+            "world": {
+              "a": {},
+              "#2": { "described": { "name": "B", "note": null } }
+            },
+            "names": { "a": 1 }
+          }
+        }
+      ]
+    },
+    {
+      "name": "only a Build makes entities that have no Definition name",
+      "steps": [
+        {
+          "build": "entity {\n  described { name: \"Anon\" }\n}\nentity a {}\n",
+          "expect": {
+            "world": {
+              "#1": { "described": { "name": "Anon", "note": null } },
+              "a": {}
+            }
+          }
+        },
+        {
+          "migrate": "entity {\n  described { name: \"Anon\" }\n}\nentity a {}\nentity b {}\n",
+          "expect": {
+            "plan": { "created": ["b"] },
+            "world": {
+              "#1": { "described": { "name": "Anon", "note": null } },
+              "a": {},
+              "b": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a World is built only once",
+      "steps": [
+        { "build": "entity a {}\n" },
+        {
+          "build": "entity a {}\n",
+          "expect": { "error": "already_built", "world": { "a": {} } }
+        }
+      ]
+    },
+    {
+      "name": "an entity can't be renamed from a name the EDL still defines",
+      "steps": [
+        { "build": "entity a {}\n" },
+        {
+          "migrate": "entity a {}\nentity b was a {}\n",
+          "expect": {
+            "error": "invalid_rename",
+            "world": { "a": {} },
+            "names": { "a": 1 }
+          }
+        }
+      ]
+    }
+  ]
+}

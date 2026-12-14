@@ -1,16 +1,14 @@
-# Runs the shared, language-neutral cases in spec/ecs (ADR 0019).
+# Runs the shared, language-neutral cases in corpus/ (corpus/README.md), as
+# impl/ts/ecs/src/store/__test__/conformance.test.ts does.
 defmodule OdgnEcs.ConformanceTest do
   use ExUnit.Case, async: true
 
   alias OdgnEcs.{Column, Component, System}
 
-  @spec_dir Path.expand("../../../../spec/ecs", __DIR__)
-
-  for file <- Path.wildcard(Path.join(@spec_dir, "query/*.json")) do
+  for {file, label, spec} <- OdgnEcs.Corpus.suite!("query") do
     @external_resource file
-    spec = file |> File.read!() |> JSON.decode!()
 
-    describe Path.relative_to(file, @spec_dir) do
+    describe label do
       for c <- spec["cases"] do
         test c["name"] do
           run_case(unquote(Macro.escape(spec)), unquote(Macro.escape(c)))
@@ -19,11 +17,10 @@ defmodule OdgnEcs.ConformanceTest do
     end
   end
 
-  for file <- Path.wildcard(Path.join(@spec_dir, "changes/*.json")) do
+  for {file, label, spec} <- OdgnEcs.Corpus.suite!("changes") do
     @external_resource file
-    spec = file |> File.read!() |> JSON.decode!()
 
-    describe Path.relative_to(file, @spec_dir) do
+    describe label do
       for c <- spec["cases"] do
         test c["name"] do
           run_changes(unquote(Macro.escape(spec)), unquote(Macro.escape(c)))
@@ -32,11 +29,10 @@ defmodule OdgnEcs.ConformanceTest do
     end
   end
 
-  for file <- Path.wildcard(Path.join(@spec_dir, "systems/*.json")) do
+  for {file, label, spec} <- OdgnEcs.Corpus.suite!("systems") do
     @external_resource file
-    spec = file |> File.read!() |> JSON.decode!()
 
-    describe Path.relative_to(file, @spec_dir) do
+    describe label do
       for c <- spec["cases"] do
         test c["name"] do
           run_systems(unquote(Macro.escape(spec)), unquote(Macro.escape(c)))

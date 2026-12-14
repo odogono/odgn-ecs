@@ -192,13 +192,10 @@ Value
 Int = $('-'? [0-9]+)
 Float = $('-'? [0-9]+ '.' [0-9]+)
 
+// A bare `$name` path; a quoted "$name" is a String, never a Reference
 Reference
   = '$' head:Identifier tail:('.' (Identifier / Int))* {
-      return (
-        '$' +
-        head +
-        (tail.length ? tail.map(t => '.' + (typeof t[1] === 'string' ? t[1] : t[1])).join('') : '')
-      );
+      return new EDLReference('$' + head + tail.map(t => '.' + t[1]).join(''));
     }
 
 // Commas between elements are optional, as between component properties

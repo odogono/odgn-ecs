@@ -413,6 +413,28 @@ defmodule OdgnEdl.MigrateTest do
       assert get(world, "hall", "described")["name"] == "Front hall"
     end
 
+    test "compares a saved value as JSON, as either language wrote it" do
+      world = open(":memory:")
+
+      {:ok, world} =
+        OdgnEcs.define(world, %Component{
+          name: "weight",
+          columns: [%Column{name: "kg", type: :float}]
+        })
+
+      {:ok, world} = OdgnEdl.build(world, "entity yard { weight { kg: 2 } }")
+      yard = id(world, "yard")
+      # TypeScript saves a whole-number float as an integer
+      OdgnEcs.SQL.run!(world.conn, "UPDATE edl_value SET value = ?1 WHERE eid = ?2", [
+        ~s({"kg":2}),
+        yard
+      ])
+
+      {world, plan} = migrate!(world, "entity yard { weight { kg: 3 } }")
+      assert plan.kept == []
+      assert get(world, "yard", "weight") == %{"kg" => 3.0}
+    end
+
     test "removes a static component the EDL stops setting, but not Play state" do
       world = built(@original)
 

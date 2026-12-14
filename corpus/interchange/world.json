@@ -1,0 +1,642 @@
+{
+ "objects": [
+  "index ecs_engine_timers_at",
+  "index i_c_holder_item",
+  "index i_c_location_in",
+  "index i_c_stats_hp",
+  "index i_c_tether_to",
+  "table c_described",
+  "table c_door",
+  "table c_edl_definition",
+  "table c_exits",
+  "table c_holder",
+  "table c_location",
+  "table c_meta",
+  "table c_stats",
+  "table c_tether",
+  "table ecs_components",
+  "table ecs_engine_meta",
+  "table ecs_engine_timers",
+  "table ecs_engine_waiting",
+  "table ecs_systems",
+  "table edl_deleted_name",
+  "table edl_lineage",
+  "table edl_meta",
+  "table edl_script_owner",
+  "table edl_value",
+  "table entities",
+  "table host_outbox",
+  "trigger edl_definition_deleted",
+  "trigger t_c_tether_to"
+ ],
+ "tables": {
+  "c_described": {
+   "columns": [
+    "eid",
+    "name",
+    "note"
+   ],
+   "rows": [
+    [
+     1,
+     "Hall",
+     null
+    ],
+    [
+     2,
+     "Yard",
+     null
+    ],
+    [
+     3,
+     "Great bell",
+     "Rings on the hour"
+    ],
+    [
+     4,
+     "Gate",
+     null
+    ],
+    [
+     5,
+     "Key",
+     null
+    ],
+    [
+     9,
+     "Bench",
+     null
+    ],
+    [
+     10,
+     "Pat",
+     null
+    ],
+    [
+     11,
+     "Garden",
+     null
+    ],
+    [
+     12,
+     "Quinn",
+     null
+    ]
+   ]
+  },
+  "c_door": {
+   "columns": [
+    "eid",
+    "is_open"
+   ],
+   "rows": [
+    [
+     4,
+     1
+    ]
+   ]
+  },
+  "c_edl_definition": {
+   "columns": [
+    "eid",
+    "name"
+   ],
+   "rows": [
+    [
+     1,
+     "hall"
+    ],
+    [
+     2,
+     "yard"
+    ],
+    [
+     3,
+     "tower"
+    ],
+    [
+     4,
+     "gate"
+    ],
+    [
+     5,
+     "key"
+    ],
+    [
+     9,
+     "old_bench"
+    ],
+    [
+     11,
+     "garden"
+    ]
+   ]
+  },
+  "c_exits": {
+   "columns": [
+    "eid",
+    "to"
+   ],
+   "rows": [
+    [
+     1,
+     "{\"north\":2}"
+    ],
+    [
+     2,
+     "{\"south\":1}"
+    ],
+    [
+     11,
+     "{\"east\":2}"
+    ]
+   ]
+  },
+  "c_holder": {
+   "columns": [
+    "eid",
+    "item"
+   ],
+   "rows": [
+    [
+     10,
+     null
+    ],
+    [
+     11,
+     5
+    ]
+   ]
+  },
+  "c_location": {
+   "columns": [
+    "eid",
+    "in"
+   ],
+   "rows": [
+    [
+     3,
+     1
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     5,
+     1
+    ],
+    [
+     10,
+     1
+    ],
+    [
+     12,
+     11
+    ]
+   ]
+  },
+  "c_meta": {
+   "columns": [
+    "eid",
+    "props"
+   ],
+   "rows": [
+    [
+     1,
+     "{\"id\":\"hall\"}"
+    ],
+    [
+     2,
+     "{\"id\":\"yard\"}"
+    ],
+    [
+     3,
+     "{\"id\":\"tower\"}"
+    ]
+   ]
+  },
+  "c_stats": {
+   "columns": [
+    "eid",
+    "hp",
+    "speed",
+    "tags"
+   ],
+   "rows": [
+    [
+     5,
+     2,
+     1.5,
+     null
+    ]
+   ]
+  },
+  "c_tether": {
+   "columns": [
+    "eid",
+    "to"
+   ],
+   "rows": []
+  },
+  "ecs_components": {
+   "columns": [
+    "name",
+    "columns"
+   ],
+   "rows": [
+    [
+     "described",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"name\",\"on_delete\":\"restrict\",\"optional\":false,\"type\":\"string\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"note\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "door",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":false,\"index\":false,\"name\":\"is_open\",\"on_delete\":\"restrict\",\"optional\":false,\"type\":\"boolean\",\"unique\":false}],\"play_state\":true}"
+    ],
+    [
+     "edl_definition",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"name\",\"on_delete\":\"restrict\",\"optional\":false,\"type\":\"string\",\"unique\":true}],\"play_state\":false}"
+    ],
+    [
+     "exits",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"to\",\"on_delete\":\"restrict\",\"optional\":false,\"type\":\"json\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "holder",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"item\",\"on_delete\":\"nullify\",\"optional\":true,\"type\":\"eid\",\"unique\":false}],\"play_state\":true}"
+    ],
+    [
+     "location",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"in\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"eid\",\"unique\":false}],\"play_state\":true}"
+    ],
+    [
+     "meta",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"props\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "stats",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":10,\"index\":true,\"name\":\"hp\",\"on_delete\":\"restrict\",\"optional\":false,\"type\":\"int\",\"unique\":false},{\"case_insensitive\":false,\"default\":1.5,\"index\":false,\"name\":\"speed\",\"on_delete\":\"restrict\",\"optional\":false,\"type\":\"float\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"tags\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"array\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "tether",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"to\",\"on_delete\":\"cascade\",\"optional\":false,\"type\":\"eid\",\"unique\":false}],\"play_state\":false}"
+    ]
+   ]
+  },
+  "ecs_engine_meta": {
+   "columns": [
+    "key",
+    "value"
+   ],
+   "rows": [
+    [
+     "world_time",
+     "7500"
+    ]
+   ]
+  },
+  "ecs_engine_timers": {
+   "columns": [
+    "id",
+    "owner",
+    "script",
+    "name",
+    "at",
+    "message",
+    "args"
+   ],
+   "rows": []
+  },
+  "ecs_engine_waiting": {
+   "columns": [
+    "id",
+    "actor",
+    "input"
+   ],
+   "rows": []
+  },
+  "ecs_systems": {
+   "columns": [
+    "name",
+    "last_run"
+   ],
+   "rows": [
+    [
+     "decay",
+     7500
+    ]
+   ]
+  },
+  "edl_deleted_name": {
+   "columns": [
+    "name",
+    "eid"
+   ],
+   "rows": [
+    [
+     "guard",
+     6
+    ],
+    [
+     "shadow",
+     7
+    ],
+    [
+     "sign",
+     8
+    ]
+   ]
+  },
+  "edl_lineage": {
+   "columns": [
+    "kind",
+    "name",
+    "bases"
+   ],
+   "rows": [
+    [
+     "atom",
+     "bell",
+     "[]"
+    ],
+    [
+     "atom",
+     "heavy",
+     "[]"
+    ],
+    [
+     "atom",
+     "portal",
+     "[]"
+    ],
+    [
+     "atom",
+     "room",
+     "[]"
+    ],
+    [
+     "entity",
+     "1",
+     "[\"room\"]"
+    ],
+    [
+     "entity",
+     "11",
+     "[\"room\"]"
+    ],
+    [
+     "entity",
+     "2",
+     "[\"room\"]"
+    ],
+    [
+     "entity",
+     "3",
+     "[\"bell\"]"
+    ],
+    [
+     "entity",
+     "4",
+     "[\"portal\",\"heavy\"]"
+    ],
+    [
+     "entity",
+     "5",
+     "[]"
+    ],
+    [
+     "entity",
+     "6",
+     "[]"
+    ],
+    [
+     "entity",
+     "7",
+     "[]"
+    ],
+    [
+     "entity",
+     "8",
+     "[]"
+    ],
+    [
+     "entity",
+     "9",
+     "[]"
+    ]
+   ]
+  },
+  "edl_meta": {
+   "columns": [
+    "key",
+    "value"
+   ],
+   "rows": [
+    [
+     "hash",
+     "e158fcf2fee3e90483071fb21d7454a10b4b1d577c9ed16454aa06fc9e839e23"
+    ]
+   ]
+  },
+  "edl_script_owner": {
+   "columns": [
+    "kind",
+    "name",
+    "src"
+   ],
+   "rows": []
+  },
+  "edl_value": {
+   "columns": [
+    "eid",
+    "component",
+    "value"
+   ],
+   "rows": [
+    [
+     1,
+     "described",
+     "{\"name\":\"Hall\",\"note\":null}"
+    ],
+    [
+     1,
+     "exits",
+     "{\"to\":{\"north\":2}}"
+    ],
+    [
+     1,
+     "meta",
+     "{\"props\":{\"id\":\"hall\"}}"
+    ],
+    [
+     2,
+     "described",
+     "{\"name\":\"Yard\",\"note\":null}"
+    ],
+    [
+     2,
+     "exits",
+     "{\"to\":{\"south\":1}}"
+    ],
+    [
+     2,
+     "meta",
+     "{\"props\":{\"id\":\"yard\"}}"
+    ],
+    [
+     3,
+     "described",
+     "{\"name\":\"Great bell\",\"note\":\"Rings on the hour\"}"
+    ],
+    [
+     3,
+     "location",
+     "{\"in\":1}"
+    ],
+    [
+     3,
+     "meta",
+     "{\"props\":{\"id\":\"tower\"}}"
+    ],
+    [
+     4,
+     "described",
+     "{\"name\":\"Gate\",\"note\":null}"
+    ],
+    [
+     4,
+     "door",
+     "{\"is_open\":false}"
+    ],
+    [
+     4,
+     "location",
+     "{\"in\":2}"
+    ],
+    [
+     5,
+     "described",
+     "{\"name\":\"Key\",\"note\":null}"
+    ],
+    [
+     5,
+     "location",
+     "{\"in\":1}"
+    ],
+    [
+     5,
+     "stats",
+     "{\"hp\":3,\"speed\":1.5,\"tags\":[\"brass\",\"small\"]}"
+    ],
+    [
+     6,
+     "described",
+     "{\"name\":\"Guard\",\"note\":null}"
+    ],
+    [
+     6,
+     "holder",
+     "{\"item\":5}"
+    ],
+    [
+     6,
+     "location",
+     "{\"in\":2}"
+    ],
+    [
+     6,
+     "stats",
+     "{\"hp\":25,\"speed\":2.25,\"tags\":null}"
+    ],
+    [
+     7,
+     "described",
+     "{\"name\":\"Shadow\",\"note\":\"Follows the guard\"}"
+    ],
+    [
+     7,
+     "tether",
+     "{\"to\":6}"
+    ],
+    [
+     8,
+     "described",
+     "{\"name\":\"Sign\",\"note\":\"Keep out\"}"
+    ],
+    [
+     8,
+     "location",
+     "{\"in\":2}"
+    ],
+    [
+     9,
+     "described",
+     "{\"name\":\"Bench\",\"note\":null}"
+    ],
+    [
+     11,
+     "described",
+     "{\"name\":\"Garden\",\"note\":null}"
+    ],
+    [
+     11,
+     "exits",
+     "{\"to\":{\"east\":2}}"
+    ]
+   ]
+  },
+  "entities": {
+   "columns": [
+    "eid"
+   ],
+   "rows": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ],
+    [
+     5
+    ],
+    [
+     9
+    ],
+    [
+     10
+    ],
+    [
+     11
+    ],
+    [
+     12
+    ]
+   ]
+  },
+  "host_outbox": {
+   "columns": [
+    "id",
+    "actor",
+    "text"
+   ],
+   "rows": [
+    [
+     1,
+     null,
+     "written by the Host before the Migration"
+    ],
+    [
+     2,
+     3,
+     "loud"
+    ]
+   ]
+  }
+ }
+}

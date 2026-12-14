@@ -316,7 +316,11 @@ defmodule OdgnEdl.Migrate do
   end
 
   defp untouched?(world, component, nil, _stored), do: not play_state?(world, component)
-  defp untouched?(_world, _component, saved, stored), do: saved == stored
+  # Compared as values, not text: another implementation may have saved the
+  # value, writing a whole-number float as `1` or ordering keys its own way,
+  # and == takes 1 and 1.0 as equal
+  defp untouched?(_world, _component, saved, stored),
+    do: JSON.decode!(saved) == JSON.decode!(stored)
 
   defp play_state?(world, component) do
     case OdgnEcs.component(world, component) do

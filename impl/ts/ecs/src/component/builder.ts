@@ -46,6 +46,10 @@ const columnBuilder = <
       column.optional = true;
       return builder as unknown as ColumnBuilder<TType, true, TValue>;
     },
+    required: () => {
+      column.optional = false;
+      return builder as unknown as ColumnBuilder<TType, false, TValue>;
+    },
     unique: () => {
       column.isUnique = true;
       return builder;
@@ -62,7 +66,10 @@ const boolean = () => columnBuilder('boolean');
 const date = () => columnBuilder('date');
 const datetime = () => columnBuilder('datetime');
 const email = () => columnBuilder('email');
-/** A Reference to another entity, which must exist */
+/**
+ * A Reference to another entity, which must exist. It is optional unless
+ * `.required()`.
+ */
 const entityId = () => columnBuilder('eid').optional();
 /** A string limited to `values`, typed as their union */
 const enumBuilder = <const TValues extends readonly string[]>(

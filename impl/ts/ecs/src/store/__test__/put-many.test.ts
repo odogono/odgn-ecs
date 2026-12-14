@@ -1,4 +1,4 @@
-// What spec/ecs/changes can't say: putMany across several statements.
+// What corpus/changes can't say: putMany across several statements.
 import { expect, test } from 'bun:test';
 
 import { DatabaseType, createDatabase } from '../../db';

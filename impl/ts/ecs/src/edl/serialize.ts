@@ -1,4 +1,5 @@
 import type { CDef, CDefColumnInfo, EntityWithComponents } from '../types';
+import { isReference } from './grammar-types';
 
 const isDate = (value: unknown): value is Date =>
   Object.prototype.toString.call(value) === '[object Date]';
@@ -71,10 +72,11 @@ const formatValue = (value: unknown): string => {
   if (value === undefined) {
     throw new TypeError('Cannot serialize undefined value to EDL');
   }
+  if (isReference(value)) {
+    return value.path;
+  }
+  // a string is always quoted, so one that starts with `$` stays text
   if (typeof value === 'string') {
-    if (value.startsWith('$')) {
-      return value;
-    }
     return formatQuotedString(value);
   }
   if (typeof value === 'boolean') {

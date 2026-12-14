@@ -1,0 +1,349 @@
+/* eslint-disable no-console */
+// Exchanges World files between the TypeScript libraries (on Bun, and in a
+// Chromium Worker on sqlite-wasm) and the Elixir ones, and checks every
+// file against the pre-extraction baseline and the expectations in
+// corpus/interchange. README.md describes the stages and the paths.
+//
+//   bun run check:interchange             from the repository root
+//   bun tools/interchange/run.ts --update rewrites corpus/interchange from
+//                                         the first round trip; review the diff
+//
+// It needs Mix (with `mix deps.get` run in impl/elixir/odgn_ecs_engine) and
+// Playwright's Chromium (`bunx playwright install chromium` here).
+import { spawnSync } from 'node:child_process';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+import { Database } from 'bun:sqlite';
+
+import { dumpWorld, type Dump } from '../../spec/ecs-baseline/tools/dump';
+import { openBrowser, type BrowserRunner } from './browser';
+import { HOST_TABLE, type Stage } from './stages';
+
+const ROOT = resolve(import.meta.dir, '../..');
+const BASELINE = join(ROOT, 'spec/ecs-baseline/worlds');
+const EXPECTED = join(ROOT, 'corpus/interchange');
+const ENGINE = join(ROOT, 'impl/elixir/odgn_ecs_engine');
+const update = process.argv.includes('--update');
+
+type Runtime = 'browser' | 'bun' | 'elixir';
+const TYPESCRIPT: Runtime[] = ['bun', 'browser'];
+const isTs = (rt: Runtime) => TYPESCRIPT.includes(rt);
+
+type Options = { optionalReferences?: boolean };
+
+// -- Running a stage ------------------------------------------------------------
+
+const work = mkdtempSync(join(tmpdir(), 'odgn-ecs-interchange-'));
+let browser: BrowserRunner | undefined;
+
+const sh = (cmd: string[], cwd: string, env: Record<string, string> = {}) => {
+  const r = spawnSync(cmd[0]!, cmd.slice(1), {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, ...env }
+  });
+  if (r.status !== 0) {
+    throw new Error(`${cmd.join(' ')} failed:\n${r.stdout}${r.stderr}`);
+  }
+  return r.stdout;
+};
+
+const envOf = (options: Options): Record<string, string> =>
+  options.optionalReferences
+    ? { ODGN_INTERCHANGE_OPTIONAL_REFERENCES: '1' }
+    : {};
+
+/** Runs `stage` on the World file at `file`, in place, and returns its report */
+const run = async (
+  rt: Runtime,
+  stage: Stage,
+  file: string,
+  options: Options = {}
+): Promise<unknown> => {
+  switch (rt) {
+    case 'bun':
+      return JSON.parse(
+        sh(['bun', 'bun.ts', stage, file], import.meta.dir, envOf(options))
+      );
+    case 'elixir': {
+      const out = `${file}.${stage}.json`;
+      sh(
+        [
+          'mix',
+          'run',
+          '../../../tools/interchange/elixir.exs',
+          stage,
+          file,
+          out
+        ],
+        ENGINE,
+        envOf(options)
+      );
+      return JSON.parse(readFileSync(out, 'utf8'));
+    }
+    case 'browser': {
+      browser ??= await openBrowser();
+      const bytes = stage === 'write' ? undefined : readFileSync(file);
+      const result = await browser.run(stage, bytes, options);
+      writeFileSync(file, result.bytes);
+      return result.report;
+    }
+  }
+};
+
+// -- Comparing ----------------------------------------------------------------------
+
+/** JSON with every object's keys sorted, so key order never matters */
+const canonical = (v: unknown): string =>
+  JSON.stringify(v, (_, x: unknown) =>
+    x && typeof x === 'object' && !Array.isArray(x)
+      ? Object.fromEntries(
+          Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        )
+      : x
+  );
+
+let failures = 0;
+let checks = 0;
+
+const check = (label: string, actual: unknown, expected: unknown) => {
+  checks += 1;
+  if (canonical(actual) === canonical(expected)) {
+    console.log(`  ok   ${label}`);
+    return;
+  }
+  failures += 1;
+  const slug = label.replace(/[^a-z0-9]+/gi, '-');
+  const dir = join(work, 'failed');
+  mkdirSync(dir, { recursive: true });
+  const pretty = (v: unknown) =>
+    JSON.stringify(JSON.parse(canonical(v)), null, 1);
+  writeFileSync(join(dir, `${slug}.actual.json`), pretty(actual));
+  writeFileSync(join(dir, `${slug}.expected.json`), pretty(expected));
+  console.log(`  FAIL ${label}: see ${join(dir, slug)}.{actual,expected}.json`);
+};
+
+const readJson = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
+
+/** The Host's own table, which the baseline Worlds don't have */
+const HOST = 'host_outbox';
+const HOST_ROW = [1, null, 'written by the Host before the Migration'];
+
+/** Writes the Host's row into a closed World file, as the Host would */
+const seedHost = (file: string) => {
+  const db = new Database(file);
+  try {
+    db.exec(HOST_TABLE);
+    db.query(
+      'INSERT INTO host_outbox (id, actor, text) VALUES (?1, ?2, ?3)'
+    ).run(...(HOST_ROW as [number, null, string]));
+  } finally {
+    db.close();
+  }
+};
+
+/**
+ * A dump as `compare` sees it. TypeScript adds an `ecs_meta` table that
+ * Elixir doesn't use, so an empty one is left out (spec/discrepancies.md).
+ */
+const comparable = (dump: Dump, { host = true } = {}) => {
+  const tables = { ...dump.tables };
+  if (tables.ecs_meta?.rows.length === 0) {
+    delete tables.ecs_meta;
+  }
+  if (!host) {
+    delete tables[HOST];
+  }
+  return { objects: dump.objects.filter(o => o.tbl in tables), tables };
+};
+
+/**
+ * A pre-extraction TypeScript World stores `tether.to` optional, as its
+ * builder couldn't declare a required Reference. A candidate declares it as
+ * components.json does, required, unless opening such a World.
+ */
+const withTether = (dump: Dump, optional: boolean): Dump => {
+  const row = dump.tables.ecs_components?.rows.find(r => r[0] === 'tether');
+  if (row) {
+    row[1] = String(row[1]).replace(
+      /"optional":(true|false)/,
+      `"optional":${optional}`
+    );
+  }
+  return dump;
+};
+
+/** Schema object names, and every row: what a World file must hold */
+const contents = (dump: Dump) => {
+  const c = comparable(dump);
+  return {
+    objects: c.objects.map(o => `${o.type} ${o.name}`).sort(),
+    tables: c.tables
+  };
+};
+
+const baselineDump = (name: string) =>
+  readJson(join(BASELINE, `${name}.json`)) as Dump;
+const baselineLog = (rt: Runtime) => readJson(join(BASELINE, `${rt}-log.json`));
+
+// -- The checks -----------------------------------------------------------------------
+
+const fresh = (name: string) => join(work, `${name}.db`);
+
+/** Each runtime's new World, as the baseline scenario leaves it */
+const written: Partial<Record<Runtime, string>> = {};
+
+const write = async (rt: Runtime) => {
+  console.log(`${rt}: write a new World`);
+  const file = fresh(`${rt}-written`);
+  const report = await run(rt, 'write', file);
+  check(
+    `${rt} write matches the pre-extraction ${rt}-played.db`,
+    comparable(dumpWorld(file), { host: false }),
+    comparable(withTether(baselineDump(`${rt}-played`), false))
+  );
+  const { migration: _, ...log } = baselineLog(rt);
+  check(`${rt} write reports what the pre-extraction run did`, report, log);
+  written[rt] = file;
+};
+
+type Expected = { play: unknown; read: unknown; world: unknown };
+let expected: Expected | undefined = update
+  ? undefined
+  : {
+      play: readJson(join(EXPECTED, 'play.json')),
+      read: readJson(join(EXPECTED, 'read.json')),
+      world: readJson(join(EXPECTED, 'world.json'))
+    };
+
+/**
+ * `first` writes or brought the World; `second`, in the other language,
+ * migrates and plays it; `first` reads it back
+ */
+const roundTrip = async (
+  label: string,
+  first: Runtime,
+  second: Runtime,
+  source: { file: string; legacy: boolean }
+) => {
+  console.log(label);
+  const file = fresh(label.replace(/[^a-z0-9]+/gi, '-'));
+  copyFileSync(source.file, file);
+  // a World the pre-extraction TypeScript wrote keeps its optional Reference
+  const { legacy } = source;
+  const options: Options = { optionalReferences: legacy };
+
+  // a row of the Host's own, which nothing but the Host may touch
+  seedHost(file);
+  const plan = await run(second, 'migrate', file, options);
+  check(
+    `${second}'s Migration leaves the Host's table as it was`,
+    dumpWorld(file).tables[HOST]?.rows,
+    [HOST_ROW]
+  );
+  check(
+    `${second} migrates it as the pre-extraction ${first}-migrated.db was`,
+    comparable(dumpWorld(file), { host: false }),
+    comparable(withTether(baselineDump(`${first}-migrated`), legacy))
+  );
+  check(
+    `${second}'s Migration plan is the pre-extraction ${second}'s`,
+    plan,
+    baselineLog(second).migration
+  );
+
+  const played = await run(second, 'play', file, options);
+  const read = await run(first, 'read', file, options);
+  const world = contents(dumpWorld(file));
+  if (!expected) {
+    expected = {
+      play: played,
+      read,
+      world: contents(withTether(dumpWorld(file), false))
+    };
+    for (const [name, value] of Object.entries(expected)) {
+      writeFileSync(
+        join(EXPECTED, `${name}.json`),
+        `${JSON.stringify(JSON.parse(canonical(value)), null, 1)}\n`
+      );
+    }
+    console.log(`  wrote corpus/interchange from ${label}`);
+  }
+  check(
+    `${second} plays it as corpus/interchange/play.json says`,
+    played,
+    expected.play
+  );
+  check(
+    `${first} reads it back as corpus/interchange/read.json says`,
+    read,
+    expected.read
+  );
+  check(
+    `the World file holds what corpus/interchange/world.json says`,
+    world,
+    legacy
+      ? withTether(structuredClone(expected.world) as Dump, true)
+      : expected.world
+  );
+};
+
+try {
+  console.log(`interchange: working in ${work}`);
+  sh(['mix', 'compile'], ENGINE);
+
+  for (const rt of ['bun', 'elixir', 'browser'] as Runtime[]) {
+    await write(rt);
+  }
+
+  // the candidates, each way
+  const pairs: [Runtime, Runtime][] = [
+    ['bun', 'elixir'],
+    ['elixir', 'bun'],
+    ['browser', 'elixir'],
+    ['elixir', 'browser']
+  ];
+  for (const [first, second] of pairs) {
+    await roundTrip(`${first} → ${second} → ${first}`, first, second, {
+      file: written[first]!,
+      legacy: false
+    });
+  }
+
+  // the pre-extraction Worlds, each opened by the other language
+  const fixtures: [Runtime, Runtime][] = [
+    ['bun', 'elixir'],
+    ['browser', 'elixir'],
+    ['elixir', 'bun'],
+    ['elixir', 'browser']
+  ];
+  for (const [first, second] of fixtures) {
+    await roundTrip(
+      `pre-extraction ${first}-played.db → ${second} → ${first}`,
+      first,
+      second,
+      { file: join(BASELINE, `${first}-played.db`), legacy: isTs(first) }
+    );
+  }
+} finally {
+  await browser?.close();
+}
+
+console.log(
+  failures === 0
+    ? `interchange: all ${checks} checks passed`
+    : `interchange: ${failures} of ${checks} checks FAILED`
+);
+if (failures === 0) {
+  rmSync(work, { force: true, recursive: true });
+}
+process.exit(failures === 0 ? 0 : 1);

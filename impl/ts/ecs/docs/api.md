@@ -80,7 +80,7 @@ A System is a `name`, an interval (`every`), a store `query`, an optional `selec
 - `runSystem(store, system, now, context)`: runs it over its entities inside the caller's transaction, records `now` as its last run in `ecs_systems`, and returns what `run` returns.
 - `armSystems(store, systems, now)` arms Systems when a World starts. `nextDue(store, systems)` gives when the first armed one is next due.
 
-`spec/ecs/systems/` holds the cases both languages run.
+`corpus/systems/` holds the cases both languages run.
 
 ## Events: `src/events/index.ts`
 

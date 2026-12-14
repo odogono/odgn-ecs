@@ -1,0 +1,315 @@
+{
+  "components": [
+    {
+      "name": "described",
+      "columns": [
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "note",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "link",
+      "columns": [
+        {
+          "name": "to",
+          "type": "eid"
+        }
+      ]
+    },
+    {
+      "name": "stats",
+      "columns": [
+        {
+          "name": "hp",
+          "type": "int",
+          "optional": false,
+          "default": 10
+        },
+        {
+          "name": "tags",
+          "type": "array"
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "name": "a Build that fails to resolve leaves no entity, and can run again",
+      "steps": [
+        {
+          "build": "entity ok {\n  described { name: \"Ok\" }\n}\nentity bad {\n  link { to: $nope }\n}\n",
+          "expect": {
+            "error": "unknown_reference",
+            "world": {},
+            "names": {}
+          }
+        },
+        {
+          "build": "entity ok {\n  described { name: \"Ok\" }\n}\n",
+          "expect": {
+            "world": {
+              "ok": {
+                "described": {
+                  "name": "Ok",
+                  "note": null
+                }
+              }
+            },
+            "names": {
+              "ok": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a Build with a value the store refuses leaves nothing, and can run again",
+      "steps": [
+        {
+          "build": "entity ok {\n  described { name: \"Ok\" }\n}\nentity bad {\n  stats { hp: \"lots\" }\n}\n",
+          "expect": {
+            "error": "store",
+            "world": {},
+            "names": {}
+          }
+        },
+        {
+          "build": "entity ok {\n  described { name: \"Ok\" }\n}\n",
+          "expect": {
+            "names": {
+              "ok": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a Migration that fails changes nothing, and a corrected one then runs",
+      "steps": [
+        {
+          "build": "entity hall {\n  described { name: \"Hall\" }\n}\n"
+        },
+        {
+          "migrate": "entity hall {\n  described { name: \"Great hall\" }\n}\nentity extra {\n  stats { hp: \"lots\" }\n}\n",
+          "expect": {
+            "error": "store",
+            "world": {
+              "hall": {
+                "described": {
+                  "name": "Hall",
+                  "note": null
+                }
+              }
+            },
+            "names": {
+              "hall": 1
+            }
+          }
+        },
+        {
+          "migrate": "entity hall {\n  described { name: \"Great hall\" }\n}\nentity extra {\n  stats { hp: 2 }\n}\n",
+          "expect": {
+            "plan": {
+              "created": ["extra"],
+              "updated": [
+                {
+                  "name": "hall",
+                  "added": [],
+                  "changed": ["described"],
+                  "removed": []
+                }
+              ]
+            },
+            "world": {
+              "hall": {
+                "described": {
+                  "name": "Great hall",
+                  "note": null
+                }
+              },
+              "extra": {
+                "stats": {
+                  "hp": 2,
+                  "tags": null
+                }
+              }
+            },
+            "names": {
+              "hall": 1,
+              "extra": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a Migration that fails to resolve leaves no entity behind",
+      "steps": [
+        {
+          "build": "entity hall {}\n"
+        },
+        {
+          "migrate": "entity hall {}\nentity extra {\n  link { to: $nope }\n}\n",
+          "expect": {
+            "error": "unknown_reference",
+            "world": {
+              "hall": {}
+            },
+            "names": {
+              "hall": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a dry run plans a Migration without making it",
+      "steps": [
+        {
+          "build": "entity hall {\n  described { name: \"Hall\" }\n}\n"
+        },
+        {
+          "migrate": "entity hall {\n  described { name: \"Great hall\" }\n}\nentity garden {}\n",
+          "dry_run": true,
+          "expect": {
+            "plan": {
+              "created": ["garden"],
+              "updated": [
+                {
+                  "name": "hall",
+                  "added": [],
+                  "changed": ["described"],
+                  "removed": []
+                }
+              ]
+            },
+            "world": {
+              "hall": {
+                "described": {
+                  "name": "Hall",
+                  "note": null
+                }
+              }
+            },
+            "names": {
+              "hall": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a dry run fails as the Migration would, and changes nothing",
+      "steps": [
+        {
+          "build": "entity hall {\n  described { name: \"Hall\" }\n}\n"
+        },
+        {
+          "migrate": "entity hall {\n  described { name: \"Hall\" }\n}\nentity extra {\n  stats { hp: \"lots\" }\n}\n",
+          "dry_run": true,
+          "expect": {
+            "error": "store",
+            "world": {
+              "hall": {
+                "described": {
+                  "name": "Hall",
+                  "note": null
+                }
+              }
+            },
+            "names": {
+              "hall": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a dry run with prune reports the pruning, and keeps the name",
+      "steps": [
+        {
+          "build": "entity a {}\nentity b {}\n"
+        },
+        {
+          "migrate": "entity a {}\n",
+          "prune": true,
+          "dry_run": true,
+          "expect": {
+            "plan": {
+              "gone": ["b"],
+              "pruned": true
+            },
+            "world": {
+              "a": {},
+              "b": {}
+            },
+            "names": {
+              "a": 1,
+              "b": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "the components a failed Migration's def blocks defined are gone with it",
+      "steps": [
+        {
+          "build": "entity hall {}\n",
+          "expect": {
+            "components": ["described", "link", "stats"]
+          }
+        },
+        {
+          "migrate": "def mark {\n  x: int\n}\nentity hall {\n  mark { x: \"lots\" }\n}\n",
+          "expect": {
+            "error": "store",
+            "components": ["described", "link", "stats"],
+            "world": {
+              "hall": {}
+            }
+          }
+        },
+        {
+          "migrate": "def mark {\n  x: int\n}\nentity hall {\n  mark { x: 2 }\n}\n",
+          "dry_run": true,
+          "expect": {
+            "plan": {
+              "updated": [
+                {
+                  "name": "hall",
+                  "added": ["mark"],
+                  "changed": [],
+                  "removed": []
+                }
+              ]
+            },
+            "components": ["described", "link", "stats"],
+            "world": {
+              "hall": {}
+            }
+          }
+        },
+        {
+          "migrate": "def mark {\n  x: int\n}\nentity hall {\n  mark { x: 2 }\n}\n",
+          "expect": {
+            "components": ["described", "link", "mark", "stats"],
+            "world": {
+              "hall": {
+                "mark": {
+                  "x": 2
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

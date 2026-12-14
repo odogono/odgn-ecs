@@ -1,4 +1,4 @@
-// What spec/ecs/systems can't say: the context a System runs with, and
+// What corpus/systems can't say: the context a System runs with, and
 // what its run returns.
 import { expect, test } from 'bun:test';
 

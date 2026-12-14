@@ -1,0 +1,380 @@
+// The interchange stages on the TypeScript libraries. elixir.exs runs the
+// same stages on the Elixir ones, step for step, and README.md lists them.
+// Each stage opens a World file, does its part, closes it and returns a
+// report as JSON, which run.ts compares across languages.
+//
+// The inputs are the extraction baseline's (spec/ecs-baseline/inputs): the
+// first two stages are the baseline scenario, so a candidate's files can be
+// checked against the pre-extraction ones.
+import {
+  createEngine,
+  ensureTables,
+  storedWorldTime,
+  takeWaiting,
+  timerCapability,
+  timersOf,
+  type Step,
+  type StepResult
+} from 'odgn-ecs-engine';
+import { createEcsTalk, location, toValue } from 'odgn-ecs-talk';
+import { defineComponent, s } from 'odgn-ecs/component';
+import type { DatabaseType } from 'odgn-ecs/db';
+import { migrateEDL } from 'odgn-ecs/edl';
+import {
+  armSystems,
+  components as componentsOf,
+  createEntity,
+  deleteEntity,
+  exists,
+  get,
+  put,
+  takeChanges,
+  type Eid,
+  type Store,
+  type System
+} from 'odgn-ecs/store';
+import { createWorld } from 'odgn-ecs/world';
+
+import BELL from '../../spec/ecs-baseline/inputs/bell.talk' with { type: 'text' };
+import COMPONENTS from '../../spec/ecs-baseline/inputs/components.json';
+import MAIN_V2 from '../../spec/ecs-baseline/inputs/main-v2.edl' with { type: 'text' };
+import MAIN from '../../spec/ecs-baseline/inputs/main.edl' with { type: 'text' };
+import ROOMS from '../../spec/ecs-baseline/inputs/rooms.edl' with { type: 'text' };
+
+export const STAGES = ['write', 'migrate', 'play', 'read'] as const;
+export type Stage = (typeof STAGES)[number];
+
+export type Target = {
+  opfs?: boolean;
+  /**
+   * Declares every Reference optional, as the pre-extraction TypeScript
+   * did, to open a World it wrote: both libraries refuse to make a stored
+   * column required (ODGN_INTERCHANGE_OPTIONAL_REFERENCES=1 elsewhere)
+   */
+  optionalReferences?: boolean;
+  path: string;
+  type: DatabaseType;
+};
+
+/** Where the EDL says it is, so includes resolve without a file system */
+const EDL_PATH = '/baseline/main.edl';
+const FILES: Record<string, string> = { '/baseline/rooms.edl': ROOMS };
+const readFile = (file: string) => {
+  const text = FILES[file];
+  if (text === undefined) {
+    throw new Error(`No baseline input ${file}`);
+  }
+  return text;
+};
+
+type ColumnSpec = {
+  default?: unknown;
+  index?: boolean;
+  name: string;
+  on_delete?: 'cascade' | 'nullify' | 'restrict';
+  optional?: boolean;
+  type: string;
+};
+type ComponentSpec = {
+  columns: ColumnSpec[];
+  name: string;
+  play_state?: boolean;
+};
+
+// components.json in the corpus's column format; a column is optional
+// unless it says otherwise, as in odgn_ecs
+const column = (c: ColumnSpec, optionalReferences: boolean) => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let b: any;
+  switch (c.type) {
+    case 'string':
+      b = s.string();
+      break;
+    case 'int':
+      b = s.int();
+      break;
+    case 'float':
+      b = s.float();
+      break;
+    case 'boolean':
+      b = s.boolean();
+      break;
+    case 'json':
+      b = s.json();
+      break;
+    case 'array':
+      b = s.array('string');
+      break;
+    case 'eid':
+      b = s.entityId();
+      break;
+    default:
+      throw new Error(`No mapping for column type ${c.type}`);
+  }
+  // s.entityId() starts optional, so a required Reference says so
+  const optional =
+    c.optional !== false || (c.type === 'eid' && optionalReferences);
+  b = optional ? b.optional() : b.required();
+  if (c.default !== undefined) {
+    b = b.default(c.default);
+  }
+  if (c.index) {
+    b = b.indexed();
+  }
+  if (c.on_delete) {
+    b = b.onDelete(c.on_delete);
+  }
+  return b;
+};
+
+const components = (optionalReferences: boolean) =>
+  (COMPONENTS as ComponentSpec[]).map(c =>
+    defineComponent({
+      id: c.name,
+      ...(c.play_state ? { playState: true } : {}),
+      schema: Object.fromEntries(
+        c.columns.map(col => [col.name, column(col, optionalReferences)])
+      )
+    })
+  );
+
+const open = (target: Target) =>
+  createWorld([location, ...components(target.optionalReferences === true)], {
+    path: target.path,
+    type: target.type,
+    ...(target.opfs ? { opfs: true } : {})
+  });
+
+type World = Awaited<ReturnType<typeof open>>;
+
+/** Takes 1 hp from each entity with stats */
+const decay: System<Step> = {
+  every: 1000,
+  name: 'decay',
+  query: { with: ['stats'] },
+  run: (eids, step) => {
+    for (const eid of eids as number[]) {
+      const stats = get(step.store, eid, 'stats')!;
+      put(step.store, eid, 'stats', { ...stats, hp: Number(stats.hp) - 1 });
+    }
+  }
+};
+
+/**
+ * A table of the Host's own, beside the libraries' tables: what Scripts
+ * `show`, written in the World's transaction as an outbox would be. Neither
+ * library may change or drop it.
+ */
+export const HOST_TABLE =
+  'CREATE TABLE IF NOT EXISTS host_outbox (id INTEGER PRIMARY KEY, actor INTEGER, text TEXT NOT NULL)';
+
+const named = (world: World, name: string): Eid => {
+  const eid = world.getDefinitionNames().get(name);
+  if (eid === undefined) {
+    throw new Error(`No entity named ${name}`);
+  }
+  return eid;
+};
+
+const sortedNames = (world: World) =>
+  Object.fromEntries(
+    [...world.getDefinitionNames()].sort(([a], [b]) => (a < b ? -1 : 1))
+  );
+
+const stepSummary = (r: StepResult) =>
+  r.ok
+    ? { changes: r.output.changes, ok: true, world_time: r.output.world_time }
+    : { error: String(r.error), ok: false };
+
+/** The adapter and engine as the Host starts them, from the stored World time */
+const start = (world: World, worldTime?: number) => {
+  const store: Store = world.store;
+  ensureTables(store);
+  store.db.exec(HOST_TABLE);
+  const talk = createEcsTalk(world, {
+    capabilities: [timerCapability(store)],
+    onShow: (eid, text) =>
+      store.db.exec('INSERT INTO host_outbox (actor, text) VALUES (?1, ?2)', [
+        eid,
+        text
+      ])
+  });
+  talk.loadAtomScript('bell', BELL);
+  const steps: StepResult[] = [];
+  const engine = createEngine(store, talk, {
+    onStep: r => steps.push(r),
+    systems: [decay],
+    ...(worldTime === undefined ? {} : { worldTime })
+  });
+  return { engine, steps, store, talk };
+};
+
+/** What a reopened World shows before anything is done to it */
+const onOpen = (store: Store) => ({
+  // change tracking starts fresh: nothing from before the file was closed
+  changes: takeChanges(store),
+  // inputs left waiting when it closed, which the Host reports abandoned
+  waiting: takeWaiting(store).map(w => ({
+    actor: w.actor ?? null,
+    input: w.input
+  })),
+  world_time: storedWorldTime(store)
+});
+
+const timers = (store: Store) =>
+  timersOf(store, 'bell').map(t => ({
+    // encoded Values, as both libraries store them
+    args: t.args,
+    at: t.at,
+    message: t.message,
+    name: t.name,
+    owner: t.owner
+  }));
+
+/**
+ * write: builds main.edl, plays it, runs a System, sets a timer with
+ * arguments and leaves a Request waiting, then closes. The baseline's
+ * scenario, with the Host's table added.
+ */
+const write = async (target: Target) => {
+  const world = await open(target);
+  world.executeEDL(MAIN, { path: EDL_PATH, readFile });
+  world.flush();
+  const store: Store = world.store;
+  const id = (name: string) => named(world, name);
+  // the Definition names as built, before play deletes the sign
+  const names = sortedNames(world);
+
+  // Edits made during play, outside any Step: the gate is opened, Pat
+  // arrives holding the sign, the guard is hurt, and the sign is destroyed,
+  // which empties Pat's hands (`nullify`)
+  put(store, id('gate'), 'door', { is_open: true });
+  const pat = createEntity(store);
+  put(store, pat, 'described', { name: 'Pat' });
+  put(store, pat, 'location', { in: id('hall') });
+  put(store, pat, 'holder', { item: id('sign') });
+  put(store, id('guard'), 'stats', { hp: 17, speed: 2.25 });
+  deleteEntity(store, id('sign'));
+
+  armSystems(store, [decay], 0);
+  const { engine, steps } = start(world, 0);
+
+  // a durable timer with arguments, due at 6500 ms
+  await engine.step(
+    [{ args: [toValue(5), toValue('loud')], message: 'arm', to: id('tower') }],
+    { at: 1500 }
+  );
+  // the System falls due at 1000 and runs once, at 2500
+  await engine.advance(2500);
+  // a Request whose Run waits 2 s, left waiting when the World closes
+  await engine.step(
+    step =>
+      step.ask(
+        { asks: 'request', message: 'slow', to: id('tower') },
+        { actor: id('tower'), input: 'slow' },
+        () => undefined
+      ),
+    { at: 3000 }
+  );
+
+  await world.close();
+  return { names, pat, steps: steps.map(stepSummary) };
+};
+
+/** migrate: reopens the World and migrates it to main-v2.edl */
+const migrate = async (target: Target) => {
+  const world = await open(target);
+  const plan = migrateEDL(world, MAIN_V2, { path: EDL_PATH, readFile });
+  world.flush();
+  await world.close();
+  return plan;
+};
+
+/**
+ * play: reopens the migrated World in the other language, edits it, and
+ * runs the engine on from its stored World time until the timer fires
+ */
+const play = async (target: Target) => {
+  const world = await open(target);
+  const store: Store = world.store;
+  const opened = onOpen(store);
+  const id = (name: string) => named(world, name);
+
+  // a default fills the property a write leaves out
+  put(store, id('key'), 'stats', { hp: 4 });
+  const keyStats = get(store, id('key'), 'stats');
+  // a Reference to an entity the new text added
+  put(store, id('garden'), 'holder', { item: id('key') });
+  // an entity made in this language, after the ones the other made
+  const quinn = createEntity(store);
+  put(store, quinn, 'described', { name: 'Quinn' });
+  put(store, quinn, 'location', { in: id('garden') });
+  // deleting the guard takes the shadow tethered to it (`cascade`)
+  const guard = id('guard');
+  const shadow = id('shadow');
+  deleteEntity(store, guard);
+
+  // at 6500 the timer fires with its arguments, and the System catches up
+  const { engine, steps } = start(world);
+  await engine.advance(6500);
+
+  const report = {
+    after: {
+      guard: exists(store, guard),
+      key_stats: keyStats,
+      quinn,
+      shadow: exists(store, shadow),
+      timers: timers(store)
+    },
+    opened,
+    steps: steps.map(stepSummary)
+  };
+  await world.close();
+  return report;
+};
+
+/**
+ * read: the first language reopens the World the other one played, reads
+ * it back through its own API, and runs one more Step
+ */
+const read = async (target: Target) => {
+  const world = await open(target);
+  const store: Store = world.store;
+  const opened = onOpen(store);
+  const entities = Object.fromEntries(
+    (store.db.query('SELECT eid FROM entities ORDER BY eid') as { eid: Eid }[])
+      .map(({ eid }) => eid)
+      .map(eid => [eid, sortKeys(componentsOf(store, eid))])
+  );
+  const names = sortedNames(world);
+  const { engine, steps } = start(world);
+  // the System was last run at 6500, so it is next due at 7500
+  await engine.advance(7500);
+  const report = {
+    entities,
+    names,
+    opened,
+    steps: steps.map(stepSummary),
+    timers: timers(store)
+  };
+  await world.close();
+  return report;
+};
+
+const sortKeys = (o: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  );
+
+export const runStage = (stage: Stage, target: Target): Promise<unknown> => {
+  switch (stage) {
+    case 'write':
+      return write(target);
+    case 'migrate':
+      return migrate(target);
+    case 'play':
+      return play(target);
+    case 'read':
+      return read(target);
+  }
+};
