@@ -32,7 +32,7 @@ import {
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { PACKAGES } from '../pack/pack';
+import { PACKAGES, tarballName } from '../pack/pack';
 import { MANIFESTS, versionOf } from './versions';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -180,7 +180,7 @@ for (const file of readdirSync(npm)
   .sort()) {
   const path = join(npm, file);
   const name =
-    PACKAGES.find(p => file.startsWith(`${p.name}-${version}`))?.name ?? file;
+    PACKAGES.find(p => file === tarballName(p.name, version))?.name ?? file;
   artifacts.push({
     file: `npm/${file}`,
     name,

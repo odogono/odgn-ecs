@@ -1,6 +1,6 @@
-# odgn-ecs-talk
+# @odgn/ecs-talk
 
-A [NorthTalk](https://github.com/odogono/odgn-talk) Host Adapter for an [`odgn-ecs`](https://github.com/odogono/odgn-ecs/tree/main/impl/ts/ecs) World: the TypeScript twin of [`odgn_ecs_talk`](https://github.com/odogono/odgn-ecs/tree/main/impl/elixir/odgn_ecs_talk) ([ADR 0021](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0021-the-engine-is-its-own-package-in-both-languages.md)). Its tests follow `odgn_ecs_talk`'s, case for case.
+A [NorthTalk](https://github.com/odogono/odgn-talk) Host Adapter for an [`@odgn/ecs`](https://github.com/odogono/odgn-ecs/tree/main/impl/ts/ecs) World: the TypeScript twin of [`odgn_ecs_talk`](https://github.com/odogono/odgn-ecs/tree/main/impl/elixir/odgn_ecs_talk) ([ADR 0021](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0021-the-engine-is-its-own-package-in-both-languages.md)). Its tests follow `odgn_ecs_talk`'s, case for case.
 
 ```ts
 const talk = createEcsTalk(world, { onShow: (eid, text) => ... });

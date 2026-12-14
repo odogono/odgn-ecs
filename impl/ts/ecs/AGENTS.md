@@ -1,4 +1,4 @@
-# odgn-ecs
+# @odgn/ecs
 
 SQLite-backed ECS. Components are defined with `defineComponent` and stored in per-component tables; `world.flush()` writes pending changes.
 

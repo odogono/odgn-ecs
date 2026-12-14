@@ -49,7 +49,7 @@ export default [
           patterns: [
             {
               message:
-                'Use a relative import: other packages typecheck odgn-ecs source without its tsconfig aliases.',
+                'Use a relative import: other packages typecheck @odgn/ecs source without its tsconfig aliases.',
               regex:
                 '^@(/|types|component|db|edl|entity|events|helpers|schema|system|world)(/|$)'
             }

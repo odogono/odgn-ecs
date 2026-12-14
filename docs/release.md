@@ -4,7 +4,7 @@ All seven libraries are released together, under one version, one tag and one ch
 
 | Library | Released to | As |
 | --- | --- | --- |
-| `odgn-ecs`, `odgn-ecs-talk`, `odgn-ecs-engine` | npm | packages built by [`tools/pack`](../tools/pack/pack.ts) |
+| `@odgn/ecs`, `@odgn/ecs-talk`, `@odgn/ecs-engine` | npm | packages built by [`tools/pack`](../tools/pack/pack.ts) |
 | `odgn_ecs`, `odgn_edl` | Hex | packages built in release mode ([`impl/elixir/README.md`](../impl/elixir/README.md)) |
 | `odgn_ecs_talk`, `odgn_ecs_engine` | Git | the tag `v<version>`, a subdirectory each, until [NorthTalk is on Hex](https://github.com/odogono/odgn-talk/issues/1983) |
 
@@ -37,7 +37,7 @@ npm tarballs are reproducible: the same commit packs the same bytes on macOS and
 
 These need someone with the accounts. Confirm each before tagging:
 
-- [ ] **The names are free, or ours.** On 2026-12-14 no one held `odgn-ecs`, `odgn-ecs-talk` or `odgn-ecs-engine` on npm, or `odgn_ecs`, `odgn_edl`, `odgn_ecs_talk` or `odgn_ecs_engine` on Hex. Every rehearsal looks each name up again and reports who holds it, if anyone. It fails only if the release's version is already published, so read its report to check a held name is ours.
+- [ ] **The names are free, or ours.** On 2026-12-14 no one held `@odgn/ecs`, `@odgn/ecs-talk` or `@odgn/ecs-engine` on npm, or `odgn_ecs`, `odgn_edl`, `odgn_ecs_talk` or `odgn_ecs_engine` on Hex. Every rehearsal looks each name up again and reports who holds it, if anyone. It fails only if the release's version is already published, so read its report to check a held name is ours.
 - [ ] **npm:** an account that may publish unscoped packages, with 2FA. Store an npm granular access token, able to publish new packages, as the `NPM_TOKEN` secret of the GitHub environment `release`. Trusted publishing can't create a package. After the first release, set each package's trusted publisher to this repository's `publish.yml`, then delete the token.
 - [ ] **Hex:** an account that will own `odgn_ecs` and `odgn_edl`. Store a key with the `api:write` permission (`mix hex.user key generate --key-name odgn-ecs-release --permission api:write`) as the `HEX_API_KEY` secret of `release`.
 - [ ] **GitHub:** create the environment `release`, with its two secrets. Make a maintainer a required reviewer, and allow only `v*` tags to deploy to it.
@@ -54,7 +54,7 @@ These need someone with the accounts. Confirm each before tagging:
 2. **The tag:** on the merge commit, `git tag -a v<version> -m v<version>`, then push it. The Release check runs on the tag. Wait for it to pass, and read its `rehearsal.md`.
 3. **Publish:** run **Publish**, choosing the tag `v<version>` under "Use workflow from". The `release` environment accepts only `v*` tags, so a run from `main` is refused. Give the tag twice, as `tag` and `confirm`, and approve the environment. Its jobs:
    - **`verify`:** rehearses the tag again, and uploads the artifacts;
-   - **`npm`:** publishes `odgn-ecs`, then `odgn-ecs-talk`, then `odgn-ecs-engine`, with provenance;
+   - **`npm`:** publishes `@odgn/ecs`, then `@odgn/ecs-talk`, then `@odgn/ecs-engine`, with provenance;
    - **`hex`:** publishes `odgn_ecs`, then `odgn_edl`;
    - **`published`:** packs the three packages from npm and compares their SHA-256 with the checked tarballs. It installs and uses them outside the workspace, then installs the Elixir release from hex.pm and the tag (`PUBLIC=1 sh tools/elixir/rehearse.sh`).
 4. **Release notes:** a GitHub release for the tag, with its `CHANGELOG.md` section, the commit, the NorthTalk pairing (`@northtalk/ts` and the `north_talk` commit) and the storage format (format 1, [ADR 0002](adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md)).

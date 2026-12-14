@@ -1,5 +1,3 @@
-import type { Component } from 'odgn-ecs/store';
-
 import {
   Decimal,
   Value,
@@ -13,6 +11,7 @@ import {
   text,
   type HostObject
 } from '@northtalk/ts';
+import type { Component } from '@odgn/ecs/store';
 
 /**
  * Between component data and NorthTalk Values, as `OdgnEcsTalk.Values`.

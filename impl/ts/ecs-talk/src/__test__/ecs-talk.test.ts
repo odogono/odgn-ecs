@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, test } from 'bun:test';
-import { exists, query } from 'odgn-ecs/store';
 
 import {
   LoadError,
@@ -16,6 +15,7 @@ import {
   text,
   type Value
 } from '@northtalk/ts';
+import { exists, query } from '@odgn/ecs/store';
 
 import {
   ScriptLoadError,

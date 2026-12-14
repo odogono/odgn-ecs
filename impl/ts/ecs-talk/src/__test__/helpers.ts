@@ -1,9 +1,8 @@
-import { defineComponent, s } from 'odgn-ecs/component';
-import { DatabaseType } from 'odgn-ecs/db';
-import { get } from 'odgn-ecs/store';
-import { createWorld } from 'odgn-ecs/world';
-
 import { fromValue, type Value } from '@northtalk/ts';
+import { defineComponent, s } from '@odgn/ecs/component';
+import { DatabaseType } from '@odgn/ecs/db';
+import { get } from '@odgn/ecs/store';
+import { createWorld } from '@odgn/ecs/world';
 
 import {
   createEcsTalk,

@@ -4,7 +4,7 @@
 //
 // ODGN_INTERCHANGE_OPTIONAL_REFERENCES=1 opens a World the pre-extraction
 // TypeScript wrote (stages.ts's `optionalReferences`).
-import { DatabaseType } from 'odgn-ecs/db';
+import { DatabaseType } from '@odgn/ecs/db';
 
 import { STAGES, runStage, type Stage } from './stages';
 

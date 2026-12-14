@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import type { FrameTiming } from 'odgn-ecs/loop';
+import type { FrameTiming } from '@odgn/ecs/loop';
 
 import { scriptedInput } from './bench-input';
 import { createSim } from './sim/sim';

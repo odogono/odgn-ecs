@@ -15,11 +15,11 @@ import {
   timersOf,
   type Step,
   type StepResult
-} from 'odgn-ecs-engine';
-import { createEcsTalk, location, toValue } from 'odgn-ecs-talk';
-import { defineComponent, s } from 'odgn-ecs/component';
-import type { DatabaseType } from 'odgn-ecs/db';
-import { migrateEDL } from 'odgn-ecs/edl';
+} from '@odgn/ecs-engine';
+import { createEcsTalk, location, toValue } from '@odgn/ecs-talk';
+import { defineComponent, s } from '@odgn/ecs/component';
+import type { DatabaseType } from '@odgn/ecs/db';
+import { migrateEDL } from '@odgn/ecs/edl';
 import {
   armSystems,
   components as componentsOf,
@@ -32,8 +32,8 @@ import {
   type Eid,
   type Store,
   type System
-} from 'odgn-ecs/store';
-import { createWorld } from 'odgn-ecs/world';
+} from '@odgn/ecs/store';
+import { createWorld } from '@odgn/ecs/world';
 
 import BELL from '../../spec/ecs-baseline/inputs/bell.talk' with { type: 'text' };
 import COMPONENTS from '../../spec/ecs-baseline/inputs/components.json';

@@ -1,6 +1,6 @@
 {
-  "name": "odgn-ecs-talk",
-  "description": "A NorthTalk Host Adapter for an odgn-ecs World",
+  "name": "@odgn/ecs-talk",
+  "description": "A NorthTalk Host Adapter for an @odgn/ecs World",
   "version": "0.1.0",
   "license": "MIT",
   "type": "module",
@@ -21,6 +21,6 @@
   },
   "dependencies": {
     "@northtalk/ts": "0.7.0",
-    "odgn-ecs": "workspace:*"
+    "@odgn/ecs": "workspace:*"
   }
 }

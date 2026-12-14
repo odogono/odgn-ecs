@@ -14,9 +14,9 @@ const ROOT = resolve(import.meta.dir, '../..');
 
 /** The packages, in dependency order */
 export const PACKAGES = [
-  { dir: 'impl/ts/ecs', name: 'odgn-ecs' },
-  { dir: 'impl/ts/ecs-talk', name: 'odgn-ecs-talk' },
-  { dir: 'impl/ts/ecs-engine', name: 'odgn-ecs-engine' }
+  { dir: 'impl/ts/ecs', name: '@odgn/ecs' },
+  { dir: 'impl/ts/ecs-talk', name: '@odgn/ecs-talk' },
+  { dir: 'impl/ts/ecs-engine', name: '@odgn/ecs-engine' }
 ] as const;
 
 type Manifest = {
@@ -57,6 +57,8 @@ export const publishManifest = (
     })
   );
   return {
+    // a scoped package is private on npm unless it says otherwise
+    publishConfig: { access: 'public' },
     description: manifest.description,
     homepage: manifest.homepage,
     license: manifest.license,
@@ -81,6 +83,13 @@ export const stripSourcePaths = (js: string) =>
   js.replaceAll(/^\/\/ (?:impl|examples)\/\S+\.ts\n/gm, '');
 
 /** The name a consumer imports a package's export by */
+/**
+ * The tarball npm and Bun pack a package into: `@odgn/ecs` 0.1.0 is
+ * odgn-ecs-0.1.0.tgz
+ */
+export const tarballName = (name: string, version: string) =>
+  `${name.replace(/^@/, '').replace('/', '-')}-${version}.tgz`;
+
 export const specifier = (name: string, subpath: string) =>
   subpath === '.' ? name : `${name}/${subpath.slice(2)}`;
 

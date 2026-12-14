@@ -1,11 +1,12 @@
 // What corpus/steps can't say, adapted from odgn_ecs_engine's
 // odgn_ecs_engine_test.exs and timers_test.exs.
 import { describe, expect, test } from 'bun:test';
-import { createEcsTalk, location, toValue } from 'odgn-ecs-talk';
-import { defineComponent, s } from 'odgn-ecs/component';
-import { DatabaseType } from 'odgn-ecs/db';
-import { armSystems, deleteEntity } from 'odgn-ecs/store';
-import { createWorld } from 'odgn-ecs/world';
+
+import { createEcsTalk, location, toValue } from '@odgn/ecs-talk';
+import { defineComponent, s } from '@odgn/ecs/component';
+import { DatabaseType } from '@odgn/ecs/db';
+import { armSystems, deleteEntity } from '@odgn/ecs/store';
+import { createWorld } from '@odgn/ecs/world';
 
 import { createEngine, instantUs, type Step } from '../engine';
 import { ensureTables, storedWorldTime, takeWaiting } from '../tables';

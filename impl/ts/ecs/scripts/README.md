@@ -25,7 +25,7 @@ bun run generate:from-edl --input world.edl \
   [--include-entity] [--down] [--zod-no-imports]
 ```
 
-With no `--*-out` option, each prints to stdout. They use the library's own `cdefToSql`, `cdefToZod` and `cdefToTypes` (`odgn-ecs`'s `schema` exports). The Zod text imports `zod`, which your project provides; `odgn-ecs` itself doesn't depend on it.
+With no `--*-out` option, each prints to stdout. They use the library's own `cdefToSql`, `cdefToZod` and `cdefToTypes` (`@odgn/ecs`'s `schema` exports). The Zod text imports `zod`, which your project provides; `@odgn/ecs` itself doesn't depend on it.
 
 - **`--include-entity`** adds `tbl_entity`.
 - **`--down`** appends `DROP` statements.

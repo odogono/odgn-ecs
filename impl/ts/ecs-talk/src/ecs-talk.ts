@@ -1,21 +1,3 @@
-import { defineComponent, s } from 'odgn-ecs/component';
-import {
-  StoreError,
-  deleteEntity,
-  exists,
-  get,
-  ident,
-  put,
-  query,
-  remove as removeComponent,
-  elements as storeElements,
-  type Data,
-  type Eid,
-  type Store
-} from 'odgn-ecs/store';
-import type { Components } from 'odgn-ecs/types';
-import type { World } from 'odgn-ecs/world';
-
 import {
   ScriptError,
   clockCapability,
@@ -43,6 +25,23 @@ import {
   type SegmentLifecycle,
   type Value
 } from '@northtalk/ts';
+import { defineComponent, s } from '@odgn/ecs/component';
+import {
+  StoreError,
+  deleteEntity,
+  exists,
+  get,
+  ident,
+  put,
+  query,
+  remove as removeComponent,
+  elements as storeElements,
+  type Data,
+  type Eid,
+  type Store
+} from '@odgn/ecs/store';
+import type { Components } from '@odgn/ecs/types';
+import type { World } from '@odgn/ecs/world';
 
 import { linearize } from './message-path';
 import { componentValue, fromScript, type EntityNative } from './values';
@@ -191,7 +190,7 @@ const track = (delivery: string, settled: Promise<Outcome>): Pending => {
 };
 
 /**
- * A NorthTalk Host Adapter for an `odgn-ecs` World: one Script Group per
+ * A NorthTalk Host Adapter for an `@odgn/ecs` World: one Script Group per
  * World, entities as Host Objects of the `entity` Object Kind, atoms with
  * Scripts on their Message Path, and the `world` and `clock` Capabilities.
  * The TypeScript twin of `odgn_ecs_talk` (ADR 0021): see its README.

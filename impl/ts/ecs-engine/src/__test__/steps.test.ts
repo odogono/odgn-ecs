@@ -5,6 +5,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { describe, expect, test } from 'bun:test';
+
+import { fromValue, type Value } from '@northtalk/ts';
 import {
   createEcsTalk,
   location,
@@ -12,13 +14,11 @@ import {
   toValue,
   type Outcome,
   type Pending
-} from 'odgn-ecs-talk';
-import { defineComponent, s } from 'odgn-ecs/component';
-import { DatabaseType } from 'odgn-ecs/db';
-import { armSystems, get, query, type Eid, type Store } from 'odgn-ecs/store';
-import { createWorld } from 'odgn-ecs/world';
-
-import { fromValue, type Value } from '@northtalk/ts';
+} from '@odgn/ecs-talk';
+import { defineComponent, s } from '@odgn/ecs/component';
+import { DatabaseType } from '@odgn/ecs/db';
+import { armSystems, get, query, type Eid, type Store } from '@odgn/ecs/store';
+import { createWorld } from '@odgn/ecs/world';
 
 import {
   createEngine,

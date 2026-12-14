@@ -8,9 +8,9 @@
   },
   "dependencies": {
     "@sqlite.org/sqlite-wasm": "^3.54.1-build1",
-    "odgn-ecs": "workspace:*",
-    "odgn-ecs-engine": "workspace:*",
-    "odgn-ecs-talk": "workspace:*"
+    "@odgn/ecs": "workspace:*",
+    "@odgn/ecs-engine": "workspace:*",
+    "@odgn/ecs-talk": "workspace:*"
   },
   "devDependencies": {
     "playwright": "^1.64.1"
