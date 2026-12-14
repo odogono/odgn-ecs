@@ -12,7 +12,8 @@ import { parseArgs } from 'node:util';
 
 import type { FrameTiming } from 'odgn-ecs/loop';
 
-import { createSim, type InputState } from './sim/sim';
+import { scriptedInput } from './bench-input';
+import { createSim } from './sim/sim';
 
 const BUDGET_MS = 8;
 const WARMUP_FRAMES = 60;
@@ -38,13 +39,6 @@ const variants = values.variant
   ? (values.variant.split(',') as Variant[])
   : VARIANTS;
 const frames = values.frames ? Number(values.frames) : MEASURED_FRAMES;
-
-/** The same input every run: fire constantly, turn, thrust in bursts */
-const scriptedInput = (i: number): InputState => ({
-  fire: true,
-  thrust: i % 120 < 20,
-  turn: Math.sin(i / 50)
-});
 
 const percentile = (sorted: number[], p: number) =>
   sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]!;

@@ -4,12 +4,20 @@ An asteroids-style game run on the ECS at 60 Frames a second. It measures how th
 
 The simulation (`src/sim/`) is 2D, seeded and deterministic. A Frame (`odgn-ecs/loop`) advances World time, runs every due System through the World, and commits once. Events on World time start waves and end the ship's invulnerability.
 
+It uses only `odgn-ecs`'s public exports: `odgn-ecs/component`, `odgn-ecs/db`, `odgn-ecs/world`, `odgn-ecs/events` and `odgn-ecs/loop`.
+
 ```sh
-bun run bench     # headless: Frame times on Bun's SQLite for K = 100 … 5000 asteroids
 bun run play      # the browser game at http://localhost:5180
 bun run test      # the simulation
 bun run e2e       # the page in Chromium
+bun run bench     # the benchmark: see below
 ```
+
+`bun run e2e` needs Playwright's Chromium: run `bunx playwright install chromium` here first.
+
+## The benchmark
+
+`bun run bench`, here or at the repository root, runs [`bench/arcade.ts`](../../bench/arcade.ts). It first checks that the game still plays exactly the game the pre-extraction baseline recorded, then times it on Bun's SQLite for K = 100 … 5000 asteroids. [`bench/README.md`](../../bench/README.md) has the parameters and the recorded results.
 
 ## How the game uses the ECS
 
@@ -54,6 +62,6 @@ The headless benchmark and the browser game run this same code. The benchmark ad
 
 ## In the browser
 
-In the browser the World runs in a Web Worker on in-memory sqlite-wasm, as a Local World does ([ADR 0023](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0023-a-local-world-runs-in-a-worker.md)). Each frame, the page sends the keyboard state, which the game writes into `input` before the next Frame. After each batch of Frames, the Worker posts a snapshot of every `transform` and `collider`, and the page draws it with Three.js, blending between the last two snapshots. `scripts/bundle.ts` builds the page, the Worker and the sqlite-wasm files into one folder, which must be served cross-origin isolated (COOP and COEP).
+In the browser the World runs in a Web Worker on in-memory sqlite-wasm. Each frame, the page sends the keyboard state, which the game writes into `input` before the next Frame. After each batch of Frames, the Worker posts a snapshot of every `transform` and `collider`, and the page draws it with Three.js, blending between the last two snapshots. `scripts/bundle.ts` builds the page, the Worker and the sqlite-wasm files into one folder, which must be served cross-origin isolated (COOP and COEP).
 
 Controls: ←/→ or A/D turn, ↑ or W thrust, space fire, R restart.

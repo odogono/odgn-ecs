@@ -12,7 +12,8 @@ const PROJECTS = [
   'impl/ts/ecs-talk',
   'impl/ts/ecs-engine',
   'examples/arcade',
-  'tools'
+  'tools',
+  'bench'
 ];
 
 let failed = false;

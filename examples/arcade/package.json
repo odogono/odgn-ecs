@@ -3,7 +3,7 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "bench": "bun run src/bench.ts",
+    "bench": "bun ../../bench/arcade.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint --cache .",
