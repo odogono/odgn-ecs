@@ -1,4 +1,4 @@
-# Adapted from packages/ecs-talk/src/__test__: ecs-talk.test.ts,
+# Adapted from impl/ts/ecs-talk/src/__test__: ecs-talk.test.ts,
 # segment.test.ts and timer.test.ts.
 defmodule OdgnEcsTalkTest do
   use ExUnit.Case, async: true

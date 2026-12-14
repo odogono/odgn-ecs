@@ -1,4 +1,4 @@
-# Adapted from packages/ecs/src/edl/__test__/migrate.test.ts, including the
+# Adapted from impl/ts/ecs/src/edl/__test__/migrate.test.ts, including the
 # live-edit cases of #90.
 defmodule OdgnEdl.MigrateTest do
   use ExUnit.Case, async: true

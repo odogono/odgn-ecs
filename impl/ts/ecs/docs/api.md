@@ -94,4 +94,4 @@ A free-running game loop, TypeScript-only like Events (ADR 0019). `createFrameLo
 - A FrameSystem is `{ name, every?, run(world, frameMs) }`. It works through the World's proxies, so it sees what earlier FrameSystems in the Frame changed. This is unlike a store System, which reads committed rows and records each run in `ecs_systems`. One with `every` first runs one interval later, then once per interval. When each one last ran is kept in memory, not in the World.
 - Run Events inside a Frame with `runEvents(…, { flush: false })`, so they commit with it.
 - A loop takes no change sets, so by default it clears the recorded changes every `discardEvery` Frames (60), or they would pile up. With `changes: 'keep'` it leaves them for a caller that calls `takeChanges` itself.
-- `packages/arcade` runs a game on it, and `bun run bench` there measures Frame times.
+- `examples/arcade` runs a game on it, and `bun run bench` there measures Frame times.

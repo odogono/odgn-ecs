@@ -1,6 +1,6 @@
 defmodule OdgnEdl.Parser do
   @moduledoc false
-  # The EDL grammar, ported rule by rule from packages/ecs/src/edl/edl.peggy.
+  # The EDL grammar, ported rule by rule from impl/ts/ecs/src/edl/edl.peggy.
 
   import NimbleParsec
 

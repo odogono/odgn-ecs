@@ -1,0 +1,12 @@
+#!/bin/sh
+# Reinstalls workspace dependencies when bun.lock changed between two commits,
+# so lint and tests do not run against a stale node_modules after a pull,
+# rebase or branch switch, and installs them in a fresh worktree that has none.
+old=$1 new=$2
+if [ -d node_modules ]; then
+  git diff --quiet "$old" "$new" -- bun.lock 2>/dev/null && exit 0
+  echo 'bun.lock changed: running bun install --frozen-lockfile' >&2
+else
+  echo 'no node_modules: running bun install --frozen-lockfile' >&2
+fi
+bun install --frozen-lockfile >/dev/null 2>&1 || echo 'bun install failed; run it by hand' >&2

@@ -1,4 +1,4 @@
-# Adapted from packages/ecs/src/edl/__test__: the execution cases of
+# Adapted from impl/ts/ecs/src/edl/__test__: the execution cases of
 # edl.test.ts, and world-edl, edl-script and lineage-persist.
 defmodule OdgnEdl.BuildTest do
   use ExUnit.Case, async: true

@@ -2,7 +2,7 @@ defmodule OdgnEdl.Migrate do
   @moduledoc false
   # A Migration: bringing a World up to date with a changed EDL while keeping
   # its players, Play state and time (ADR 0005, 0006, 0008), ported from
-  # packages/ecs/src/edl/migrate.ts. A Build is the Migration of an empty
+  # impl/ts/ecs/src/edl/migrate.ts. A Build is the Migration of an empty
   # World (ADR 0007), which also makes the EDL's anonymous entities.
   #
   # It runs in one savepoint: an error, a failed `:finish`, or a dry run

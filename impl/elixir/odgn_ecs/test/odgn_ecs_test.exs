@@ -1,5 +1,5 @@
 # Storage and queries, and the change cases adapted from
-# packages/ecs/src/world/__test__/changes.test.ts.
+# impl/ts/ecs/src/world/__test__/changes.test.ts.
 defmodule OdgnEcsTest do
   use ExUnit.Case, async: true
 
