@@ -628,6 +628,11 @@
    "rows": [
     [
      1,
+     null,
+     "written by the Host before the Migration"
+    ],
+    [
+     2,
      3,
      "loud"
     ]

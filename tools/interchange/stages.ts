@@ -165,7 +165,7 @@ const decay: System<Step> = {
  * `show`, written in the World's transaction as an outbox would be. Neither
  * library may change or drop it.
  */
-const HOST_TABLE =
+export const HOST_TABLE =
   'CREATE TABLE IF NOT EXISTS host_outbox (id INTEGER PRIMARY KEY, actor INTEGER, text TEXT NOT NULL)';
 
 const named = (world: World, name: string): Eid => {

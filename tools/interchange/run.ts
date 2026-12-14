@@ -22,9 +22,11 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import { Database } from 'bun:sqlite';
+
 import { dumpWorld, type Dump } from '../../spec/ecs-baseline/tools/dump';
 import { openBrowser, type BrowserRunner } from './browser';
-import type { Stage } from './stages';
+import { HOST_TABLE, type Stage } from './stages';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const BASELINE = join(ROOT, 'spec/ecs-baseline/worlds');
@@ -134,6 +136,20 @@ const readJson = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
 
 /** The Host's own table, which the baseline Worlds don't have */
 const HOST = 'host_outbox';
+const HOST_ROW = [1, null, 'written by the Host before the Migration'];
+
+/** Writes the Host's row into a closed World file, as the Host would */
+const seedHost = (file: string) => {
+  const db = new Database(file);
+  try {
+    db.exec(HOST_TABLE);
+    db.query(
+      'INSERT INTO host_outbox (id, actor, text) VALUES (?1, ?2, ?3)'
+    ).run(...(HOST_ROW as [number, null, string]));
+  } finally {
+    db.close();
+  }
+};
 
 /**
  * A dump as `compare` sees it. TypeScript adds an `ecs_meta` table that
@@ -226,7 +242,14 @@ const roundTrip = async (
   const { legacy } = source;
   const options: Options = { optionalReferences: legacy };
 
+  // a row of the Host's own, which nothing but the Host may touch
+  seedHost(file);
   const plan = await run(second, 'migrate', file, options);
+  check(
+    `${second}'s Migration leaves the Host's table as it was`,
+    dumpWorld(file).tables[HOST]?.rows,
+    [HOST_ROW]
+  );
   check(
     `${second} migrates it as the pre-extraction ${first}-migrated.db was`,
     comparable(dumpWorld(file), { host: false }),

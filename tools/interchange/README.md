@@ -45,6 +45,7 @@ The browser takes a file in as bytes, as loading a save does (`replaceDatabase`)
 
 On every path:
 
+- **The Host's row:** before `migrate`, the check writes a row of the Host's own into `host_outbox`, creating the table in a pre-extraction World. It must be there, unchanged, straight after `migrate`.
 - **`migrate`** must leave the file as the pre-extraction `migrate` of the same World did, row for row, whichever language migrates it. Its plan must be the plan the migrating language made before the extraction.
 - **`play`** must report what [`play.json`](../../corpus/interchange/play.json) says.
 - **`read`** must report what [`read.json`](../../corpus/interchange/read.json) says.
