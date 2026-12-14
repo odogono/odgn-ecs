@@ -1,0 +1,46 @@
+# Each Mix project builds and tests with Mix alone, without Bun: deps, format,
+# a warnings-as-errors compile and the tests, the corpus runners among them
+# (impl/elixir/README.md). The steps run in parallel, each the `mix` step
+# below in its own project; Hex's download cache is kept on the agent's cache
+# volume.
+when:
+  - event: pull_request
+  - event: push
+    branch: main
+  - event: manual
+
+labels:
+  backend: docker
+
+clone:
+  - name: git
+    image: woodpeckerci/plugin-git:2.10.1
+
+variables:
+  - &mix
+    image: odgn-ecs-ci:2026-12-14
+    environment:
+      HEX_HOME: /woodpecker-go-cache/${CI_REPO}/hex
+    commands:
+      # The north_talk git dependency's first fetch can fail; a second works.
+      - mix deps.get || mix deps.get
+      - mix format --check-formatted
+      - mix compile --warnings-as-errors
+      - mix test
+
+steps:
+  - name: odgn-ecs
+    <<: *mix
+    directory: impl/elixir/odgn_ecs
+
+  - name: odgn-edl
+    <<: *mix
+    directory: impl/elixir/odgn_edl
+
+  - name: odgn-ecs-talk
+    <<: *mix
+    directory: impl/elixir/odgn_ecs_talk
+
+  - name: odgn-ecs-engine
+    <<: *mix
+    directory: impl/elixir/odgn_ecs_engine

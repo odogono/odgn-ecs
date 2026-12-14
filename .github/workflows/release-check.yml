@@ -1,0 +1,37 @@
+name: Release check
+
+# Rehearses the release of all seven libraries, publishing nothing
+# (docs/release.md): on a release tag as it is pushed, and by hand on any
+# branch or tag. Ordinary CI runs on Woodpecker (.woodpecker/).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      # On a tag, it must be the libraries' version, with its changelog
+      - if: github.ref_type == 'tag'
+        run: bun tools/release/versions.ts --tag "$GITHUB_REF_NAME" --released
+      - run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            bun tools/release/rehearse.ts --tag "$GITHUB_REF_NAME"
+          else
+            bun tools/release/rehearse.ts
+          fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-rehearsal
+          path: dist/release
+          if-no-files-found: error

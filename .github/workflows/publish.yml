@@ -1,0 +1,165 @@
+name: Publish
+
+# Publishes a release tag's libraries: odgn-ecs, odgn-ecs-talk and
+# odgn-ecs-engine to npm, then odgn_ecs and odgn_edl to Hex. odgn_ecs_talk
+# and odgn_ecs_engine are released by the tag itself, as Git dependencies.
+# Run it by hand, only after the release check passed on the tag
+# (docs/release.md). The `release` environment holds the credentials and
+# asks for approval.
+#
+# A rerun after a partial publication skips what is already published.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release tag, such as v0.1.0"
+        required: true
+      confirm:
+        description: "The tag again, to confirm"
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: The tag, confirmed
+        run: |
+          [ "$TAG" = "$CONFIRM" ] || { echo "::error::confirm must repeat the tag"; exit 1; }
+          [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" = "$TAG" ] ||
+            { echo "::error::run Publish from the tag $TAG, chosen under 'Use workflow from'"; exit 1; }
+          case "$TAG" in v[0-9]*) ;; *) echo "::error::$TAG isn't a release tag"; exit 1 ;; esac
+        env:
+          TAG: ${{ inputs.tag }}
+          CONFIRM: ${{ inputs.confirm }}
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - run: bun tools/release/versions.ts --tag "$TAG" --released
+        env:
+          TAG: ${{ inputs.tag }}
+      # The very artifacts the next jobs publish, built and checked here.
+      # It fails if any of them is already published, so a rerun after a
+      # partial publication sets the variable SKIP_PUBLISHED_CHECK=1.
+      - run: |
+          if [ "$SKIP_PUBLISHED_CHECK" = 1 ]; then
+            bun tools/release/rehearse.ts --tag "$TAG" --allow-published
+          else
+            bun tools/release/rehearse.ts --tag "$TAG"
+          fi
+        env:
+          TAG: ${{ inputs.tag }}
+          SKIP_PUBLISHED_CHECK: ${{ vars.SKIP_PUBLISHED_CHECK }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: dist/release
+          if-no-files-found: error
+
+  npm:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@latest
+      # In dependency order. Trusted publishing (OIDC) once each package is
+      # configured for it on npm; NPM_TOKEN publishes a name the first time.
+      - name: Publish
+        run: |
+          version="${TAG#v}"
+          for name in odgn-ecs odgn-ecs-talk odgn-ecs-engine; do
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "$name@$version is already published; skipping it"
+              continue
+            fi
+            npm publish "release/npm/$name-$version.tgz" --access public --provenance
+          done
+        env:
+          TAG: ${{ inputs.tag }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  hex:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "28"
+          elixir-version: "1.20"
+      # The store first: EDL requires it from Hex, so EDL waits until Hex
+      # serves it
+      - name: Publish
+        run: |
+          version="${TAG#v}"
+          published() { curl -sf "https://hex.pm/api/packages/$1/releases/$version" >/dev/null; }
+          for app in odgn_ecs odgn_edl; do
+            if published "$app"; then
+              echo "$app $version is already published; skipping it"
+              continue
+            fi
+            if [ "$app" = odgn_edl ]; then
+              for _ in $(seq 1 30); do published odgn_ecs && break; sleep 10; done
+              published odgn_ecs || { echo "::error::Hex doesn't serve odgn_ecs $version"; exit 1; }
+            fi
+            (cd "impl/elixir/$app" && (mix deps.get || (sleep 30 && mix deps.get)) && mix hex.publish package --yes)
+          done
+        env:
+          TAG: ${{ inputs.tag }}
+          ODGN_ECS_DEPS: release
+          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
+
+  # Installs what was published, from the public registries and the tag, as
+  # a stranger would
+  published:
+    needs: [npm, hex]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+      - name: npm serves the bytes that were checked
+        run: |
+          version="${TAG#v}"
+          mkdir -p published
+          for name in odgn-ecs odgn-ecs-talk odgn-ecs-engine; do
+            for _ in $(seq 1 30); do
+              npm pack "$name@$version" --pack-destination published >/dev/null 2>&1 && break
+              sleep 10
+            done
+            a=$(sha256sum "published/$name-$version.tgz" | cut -d' ' -f1)
+            b=$(sha256sum "release/npm/$name-$version.tgz" | cut -d' ' -f1)
+            [ "$a" = "$b" ] || { echo "::error::$name@$version on npm differs from the checked tarball"; exit 1; }
+          done
+          bun tools/pack/verify.ts published
+        env:
+          TAG: ${{ inputs.tag }}
+      - run: PUBLIC=1 sh tools/elixir/rehearse.sh

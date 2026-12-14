@@ -1,0 +1,20 @@
+name: Setup
+description: Bun, Node, Elixir/OTP and Playwright's Chromium, with every dependency installed, as the Woodpecker image has them
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: 1.4.5
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+    - uses: erlef/setup-beam@v1
+      with:
+        otp-version: "28"
+        elixir-version: "1.20"
+    - shell: bash
+      run: bun run setup
+    - shell: bash
+      run: bunx playwright install --with-deps chromium
+      working-directory: examples/arcade

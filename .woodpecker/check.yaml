@@ -1,0 +1,27 @@
+# The TypeScript side of `bun run check` (docs/agents/checks.md): lint,
+# format, types and the Bun tests, the corpus runners among them. The Mix
+# projects run in elixir.yaml, so `check:elixir` is skipped here on purpose.
+# Then the NorthTalk pins, which ask the npm registry: every expected
+# manifest must pin the one pairing.
+when:
+  - event: pull_request
+  - event: push
+    branch: main
+  - event: manual
+
+labels:
+  backend: docker
+
+clone:
+  - name: git
+    image: woodpeckerci/plugin-git:2.10.1
+
+steps:
+  - name: check
+    image: odgn-ecs-ci:2026-12-14
+    environment:
+      CHECK_ELIXIR_SKIP: '1'
+    commands:
+      - bun install --frozen-lockfile
+      - bun run check
+      - bun run check:northtalk

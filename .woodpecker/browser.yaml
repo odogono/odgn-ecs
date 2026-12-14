@@ -1,0 +1,46 @@
+# What needs Chromium, Mix and the npm registry together:
+#   - Arcade's page in Chromium, its World in a Worker on sqlite-wasm;
+#   - World files passed between TypeScript, on Bun and in a Chromium
+#     Worker, and Elixir (tools/interchange);
+#   - the packed npm packages, installed and used outside the workspace,
+#     a Chromium Worker among them (tools/pack).
+when:
+  - event: pull_request
+  - event: push
+    branch: main
+  - event: manual
+
+labels:
+  backend: docker
+
+clone:
+  - name: git
+    image: woodpeckerci/plugin-git:2.10.1
+
+steps:
+  - name: install
+    image: odgn-ecs-ci:2026-12-14
+    commands:
+      - bun install --frozen-lockfile
+
+  - name: arcade
+    image: odgn-ecs-ci:2026-12-14
+    depends_on: [install]
+    directory: examples/arcade
+    commands:
+      - bun run e2e
+
+  - name: interchange
+    image: odgn-ecs-ci:2026-12-14
+    depends_on: [install]
+    environment:
+      HEX_HOME: /woodpecker-go-cache/${CI_REPO}/hex
+    commands:
+      - (cd impl/elixir/odgn_ecs_engine && (mix deps.get || mix deps.get))
+      - bun run check:interchange
+
+  - name: packages
+    image: odgn-ecs-ci:2026-12-14
+    depends_on: [install]
+    commands:
+      - bun run check:packages
