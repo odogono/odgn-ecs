@@ -1,8 +1,7 @@
 #!/usr/bin/env bun
 // Builds the arcade page into `outdir`: index.html, main.js (Three.js),
 // worker.js (the World), and the sqlite3.wasm the Worker loads from beside
-// it. As mua-local's bundle does, it leaves out Bun's database, which a
-// Worker never asks for.
+// it. It leaves out Bun's database, which a Worker never asks for.
 //
 //   bun scripts/bundle.ts <outdir> [--dev]
 import { copyFileSync, mkdirSync } from 'node:fs';

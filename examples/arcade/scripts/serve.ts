@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Builds the arcade page and serves it at http://localhost:5180 (or $PORT).
-// The page is cross-origin isolated, as mua-local's is, so sqlite-wasm has
-// SharedArrayBuffer when it wants it.
+// The page is cross-origin isolated, so sqlite-wasm has SharedArrayBuffer
+// when it wants it.
 //
 //   bun run play
 import { join, resolve } from 'node:path';
