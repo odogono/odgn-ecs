@@ -10,7 +10,7 @@ import {
   readComponents,
   sameValue
 } from './edl-values';
-import { EDLExecutionError } from './errors';
+import { EDLError, EDLErrorCodes, EDLExecutionError } from './errors';
 import { cdefFromEDL } from './helpers';
 import { readEDL, type ReadOptions } from './includes';
 import { edlRecord, forgetEDLRecord } from './record';
@@ -210,8 +210,10 @@ const applyEDL = <T extends Components>(
     let eid = stored.get(name!);
     if (eid === undefined && was !== undefined) {
       if (edlNames.has(was)) {
-        throw new Error(
-          `'${name}' was '${was}', but the EDL still defines '${was}'`
+        throw new EDLError(
+          `'${name}' was '${was}', but the EDL still defines '${was}'`,
+          { name, was },
+          EDLErrorCodes.EDL_INVALID_RENAME
         );
       }
       eid = stored.get(was);
