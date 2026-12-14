@@ -1,0 +1,44 @@
+[
+ {
+  "event": "joined"
+ },
+ {
+  "event": "output",
+  "lines": [
+   "Welcome, Ada! Type 'look' to begin, or 'help' for the commands."
+  ]
+ },
+ {
+  "event": "output",
+  "lines": [
+   "Opening the crate reveals: the tide card."
+  ]
+ },
+ {
+  "event": "reply",
+  "ok": true,
+  "ref": 1
+ },
+ {
+  "event": "output",
+  "lines": [
+   "The Square\nA cobbled square around a granite cross. The Ship stands on the west side and a chandler's shop on the east; a lane climbs north out of town, and the harbour lies south.\n\nYou see: the cross\nExits: north, east, west, south"
+  ]
+ },
+ {
+  "event": "reply",
+  "ok": true,
+  "ref": 2
+ },
+ {
+  "event": "output",
+  "lines": [
+   "You make the satchel."
+  ]
+ },
+ {
+  "event": "reply",
+  "ok": true,
+  "ref": 3
+ }
+]
