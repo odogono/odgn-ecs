@@ -1,6 +1,6 @@
 {
-  "name": "odgn-ecs-engine",
-  "description": "Steps, Deliveries, World time and durable timers for an odgn-ecs World whose Scripts run through odgn-ecs-talk",
+  "name": "@odgn/ecs-engine",
+  "description": "Steps, Deliveries, World time and durable timers for an @odgn/ecs World whose Scripts run through @odgn/ecs-talk",
   "version": "0.1.0",
   "license": "MIT",
   "type": "module",
@@ -21,7 +21,7 @@
   },
   "dependencies": {
     "@northtalk/ts": "0.7.0",
-    "odgn-ecs": "workspace:*",
-    "odgn-ecs-talk": "workspace:*"
+    "@odgn/ecs": "workspace:*",
+    "@odgn/ecs-talk": "workspace:*"
   }
 }

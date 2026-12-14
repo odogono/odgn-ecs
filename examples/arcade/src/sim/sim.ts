@@ -1,7 +1,7 @@
-import type { DatabaseType } from 'odgn-ecs/db';
-import { runEvents, scheduleEvent } from 'odgn-ecs/events';
-import { createFrameLoop, type FrameSystem } from 'odgn-ecs/loop';
-import { createWorld } from 'odgn-ecs/world';
+import type { DatabaseType } from '@odgn/ecs/db';
+import { runEvents, scheduleEvent } from '@odgn/ecs/events';
+import { createFrameLoop, type FrameSystem } from '@odgn/ecs/loop';
+import { createWorld } from '@odgn/ecs/world';
 
 import { arcadeComponents } from './components';
 import { createRng } from './rng';

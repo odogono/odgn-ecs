@@ -1,4 +1,4 @@
-import type { Eid, Store } from 'odgn-ecs/store';
+import type { Eid, Store } from '@odgn/ecs/store';
 
 /**
  * The engine's tables, beside the store's, in the World's database (ADR

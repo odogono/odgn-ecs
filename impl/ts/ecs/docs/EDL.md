@@ -104,7 +104,7 @@ entity vault_door: door {
 `executeEDL` builds a world: it is the Migration of an empty world (ADR 0007), so it throws on a world already built and records what a Migration later compares against. It saves each entity's Definition name (`entity hall` → `hall`) with its id, and a hash of the EDL source. A world built once can later be brought up to date with a changed EDL (ADR 0005):
 
 ```ts
-import { isEDLChanged, migrateEDL } from 'odgn-ecs/edl';
+import { isEDLChanged, migrateEDL } from '@odgn/ecs/edl';
 
 if (isEDLChanged(world, edl)) {
   const plan = migrateEDL(world, edl, { dryRun: true, path });

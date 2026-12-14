@@ -1,5 +1,5 @@
-import { defineComponent, s } from 'odgn-ecs/component';
-import { eventComponent } from 'odgn-ecs/events';
+import { defineComponent, s } from '@odgn/ecs/component';
+import { eventComponent } from '@odgn/ecs/events';
 
 export const transformComponent = defineComponent({
   id: 'transform' as const,

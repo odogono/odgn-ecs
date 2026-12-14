@@ -1,17 +1,22 @@
 import { expect, test } from 'bun:test';
 
-import { publishManifest, stripSourcePaths } from './pack';
+import {
+  publishManifest,
+  stripSourcePaths,
+  tarballName,
+  tarballPrefix
+} from './pack';
 
 const versions = new Map([
-  ['odgn-ecs', '0.1.0'],
-  ['odgn-ecs-talk', '0.1.0']
+  ['@odgn/ecs', '0.1.0'],
+  ['@odgn/ecs-talk', '0.1.0']
 ]);
 
 test('points exports at dist, with their declarations', () => {
   const manifest = publishManifest(
     {
       exports: { '.': './src/index.ts', './world': './src/world/index.ts' },
-      name: 'odgn-ecs',
+      name: '@odgn/ecs',
       version: '0.1.0'
     },
     versions
@@ -25,6 +30,14 @@ test('points exports at dist, with their declarations', () => {
   });
   expect(manifest.files).toEqual(['dist']);
   expect('dependencies' in manifest).toBe(false);
+  // a scoped package is private on npm unless it says so
+  expect(manifest.publishConfig).toEqual({ access: 'public' });
+});
+
+test("names a scoped package's tarball as npm and Bun pack it", () => {
+  expect(tarballPrefix('@odgn/ecs-talk')).toBe('odgn-ecs-talk');
+  expect(tarballName('@odgn/ecs', '0.1.0')).toBe('odgn-ecs-0.1.0.tgz');
+  expect(tarballName('plain', '1.2.3')).toBe('plain-1.2.3.tgz');
 });
 
 test('names exact versions for workspace dependencies, and keeps the rest', () => {
@@ -32,17 +45,17 @@ test('names exact versions for workspace dependencies, and keeps the rest', () =
     {
       dependencies: {
         '@northtalk/ts': '0.7.0',
-        'odgn-ecs': 'workspace:*'
+        '@odgn/ecs': 'workspace:*'
       },
       exports: { '.': './src/index.ts' },
-      name: 'odgn-ecs-talk',
+      name: '@odgn/ecs-talk',
       version: '0.1.0'
     },
     versions
   );
   expect(manifest.dependencies).toEqual({
     '@northtalk/ts': '0.7.0',
-    'odgn-ecs': '0.1.0'
+    '@odgn/ecs': '0.1.0'
   });
 });
 
@@ -52,12 +65,12 @@ test('fails on a workspace dependency it has no version for', () => {
       {
         dependencies: { 'odgn-other': 'workspace:*' },
         exports: {},
-        name: 'odgn-ecs-talk',
+        name: '@odgn/ecs-talk',
         version: '0.1.0'
       },
       versions
     )
-  ).toThrow('odgn-ecs-talk depends on unknown odgn-other');
+  ).toThrow('@odgn/ecs-talk depends on unknown odgn-other');
 });
 
 test('drops the source path comments Bun writes, and nothing else', () => {

@@ -1,4 +1,4 @@
-# odgn-ecs: `just` shortcuts for the package scripts in package.json
+# @odgn/ecs: `just` shortcuts for the package scripts in package.json
 
 default:
     @just --list

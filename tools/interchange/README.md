@@ -15,7 +15,7 @@ It needs:
 
 | Runtime   | Libraries                                                  | SQLite                                    | Stage runner                                                   |
 | --------- | ---------------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------- |
-| `bun`     | `odgn-ecs`, `odgn-ecs-talk`, `odgn-ecs-engine`             | `bun:sqlite`, a file on disk              | [`bun.ts`](bun.ts)                                             |
+| `bun`     | `@odgn/ecs`, `@odgn/ecs-talk`, `@odgn/ecs-engine`          | `bun:sqlite`, a file on disk              | [`bun.ts`](bun.ts)                                             |
 | `browser` | the same, bundled                                          | sqlite-wasm in a Chromium Worker, in OPFS | [`worker.ts`](worker.ts), driven by [`browser.ts`](browser.ts) |
 | `elixir`  | `odgn_ecs`, `odgn_edl`, `odgn_ecs_talk`, `odgn_ecs_engine` | exqlite, a file on disk                   | [`elixir.exs`](elixir.exs)                                     |
 

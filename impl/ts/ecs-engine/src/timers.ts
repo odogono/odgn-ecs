@@ -1,6 +1,3 @@
-import type { EcsTalk } from 'odgn-ecs-talk';
-import type { Eid, Store } from 'odgn-ecs/store';
-
 import {
   ScriptError,
   decodeValue,
@@ -12,6 +9,8 @@ import {
   type Call,
   type Value
 } from '@northtalk/ts';
+import type { EcsTalk } from '@odgn/ecs-talk';
+import type { Eid, Store } from '@odgn/ecs/store';
 
 /**
  * Durable timers on World time, kept in `ecs_engine_timers` (ADR 0022),

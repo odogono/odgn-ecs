@@ -1,5 +1,5 @@
 {
-  "name": "odgn-ecs",
+  "name": "@odgn/ecs",
   "description": "An entity-component store on SQLite for Bun and the browser, with EDL to describe and migrate a World",
   "version": "0.1.0",
   "license": "MIT",

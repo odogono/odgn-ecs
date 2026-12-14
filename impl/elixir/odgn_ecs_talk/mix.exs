@@ -20,7 +20,7 @@ defmodule OdgnEcsTalk.MixProject do
 
   # NorthTalk's Elixir Host isn't on Hex yet (odogono/odgn-talk#1983), so it
   # is pinned to the commit @northtalk/ts 0.7.0 was released from, which
-  # odgn-ecs-talk uses too (ADR 0021). It has reactor-v0.24.0, Host Commands and
+  # @odgn/ecs-talk uses too (ADR 0021). It has reactor-v0.24.0, Host Commands and
   # Library declarations (odogono/odgn-talk#1993) and `send_request/4` (#2052).
   defp deps do
     [

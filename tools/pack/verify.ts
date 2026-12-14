@@ -8,7 +8,7 @@
 //   2. Bun: every public export imports, and the store, adapter and engine
 //      run a Step that sets a timer
 //   3. the declarations: a consumer typechecks with skipLibCheck off
-//   4. one store: a single odgn-ecs is installed
+//   4. one store: a single @odgn/ecs is installed
 //   5. a browser: a bundle runs the store in a Chromium Worker on sqlite-wasm,
 //      in memory and in OPFS, with its WASM files beside it
 //   6. the store alone installs and runs without NorthTalk or the engine
@@ -18,7 +18,7 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
-import { PACKAGES, specifier } from './pack';
+import { PACKAGES, specifier, tarballPrefix } from './pack';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const TARBALLS = resolve(process.argv[2] ?? join(ROOT, 'dist/packages'));
@@ -48,7 +48,7 @@ const sh = (cmd: string[], cwd: string) => {
 
 const tarball = (name: string) => {
   const file = readdirSync(TARBALLS).find(f =>
-    new RegExp(`^${name}-\\d+\\.\\d+\\.\\d+\\.tgz$`).test(f)
+    new RegExp(`^${tarballPrefix(name)}-\\d+\\.\\d+\\.\\d+\\.tgz$`).test(f)
   );
   if (!file) {
     throw new Error(
@@ -115,8 +115,8 @@ for (const [name, manifest] of manifests) {
   }
   check(
     manifest.dependencies?.['@northtalk/ts'] ===
-      (name === 'odgn-ecs' ? undefined : NORTHTALK),
-    `${name}: ${name === 'odgn-ecs' ? 'no NorthTalk' : `@northtalk/ts ${NORTHTALK}`}`
+      (name === '@odgn/ecs' ? undefined : NORTHTALK),
+    `${name}: ${name === '@odgn/ecs' ? 'no NorthTalk' : `@northtalk/ts ${NORTHTALK}`}`
   );
 }
 
@@ -154,12 +154,12 @@ const install = (dir: string) => {
 };
 
 const SCENARIO = `
-import * as ecs from 'odgn-ecs';
-import { defineComponent, s } from 'odgn-ecs/component';
-import { DatabaseType } from 'odgn-ecs/db';
-import { createWorld } from 'odgn-ecs/world';
-import { createEcsTalk, location, toValue } from 'odgn-ecs-talk';
-import { createEngine, ensureTables, timerCapability, timersOf } from 'odgn-ecs-engine';
+import * as ecs from '@odgn/ecs';
+import { defineComponent, s } from '@odgn/ecs/component';
+import { DatabaseType } from '@odgn/ecs/db';
+import { createWorld } from '@odgn/ecs/world';
+import { createEcsTalk, location, toValue } from '@odgn/ecs-talk';
+import { createEngine, ensureTables, timerCapability, timersOf } from '@odgn/ecs-engine';
 
 const meta = defineComponent({ id: 'meta', schema: { props: s.json().optional() } });
 const world = await createWorld([location, meta], { path: ':memory:', type: DatabaseType.BUN });
@@ -197,8 +197,8 @@ const exportsScript = `
 ${subpaths.map((s, i) => `import type * as types${i} from '${s}';`).join('\n')}
 export type All = [${subpaths.map((_, i) => `typeof types${i}`).join(', ')}];
 
-// odgn-ecs/types holds only types, so it is empty at runtime
-const typesOnly = new Set(['odgn-ecs/types']);
+// @odgn/ecs/types holds only types, so it is empty at runtime
+const typesOnly = new Set(['@odgn/ecs/types']);
 const subpaths = ${JSON.stringify(subpaths)};
 for (const s of subpaths) {
   const m = await import(s);
@@ -245,13 +245,13 @@ const stores = sh(
     '-name',
     'package.json',
     '-path',
-    '*/odgn-ecs/package.json'
+    '*/@odgn/ecs/package.json'
   ],
   full
 )
   .out.split('\n')
   .filter(Boolean);
-check(stores.length === 1, `one odgn-ecs is installed (${stores.join(', ')})`);
+check(stores.length === 1, `one @odgn/ecs is installed (${stores.join(', ')})`);
 
 // -- 5. A browser ---------------------------------------------------------------
 
@@ -259,9 +259,9 @@ const site = join(full, 'site');
 await Bun.write(
   join(full, 'worker.ts'),
   `
-import { defineComponent, s } from 'odgn-ecs/component';
-import { DatabaseType } from 'odgn-ecs/db';
-import { createWorld } from 'odgn-ecs/world';
+import { defineComponent, s } from '@odgn/ecs/component';
+import { DatabaseType } from '@odgn/ecs/db';
+import { createWorld } from '@odgn/ecs/world';
 
 const position = defineComponent({ id: 'position', schema: { x: s.int() } });
 const run = async (opfs: boolean) => {
@@ -352,14 +352,14 @@ try {
 
 // -- 6. The store alone ----------------------------------------------------------
 
-const alone = consumer(['odgn-ecs']);
+const alone = consumer(['@odgn/ecs']);
 install(alone);
 await Bun.write(
   join(alone, 'quick-start.ts'),
   `
-import { defineComponent, s } from 'odgn-ecs/component';
-import { createWorld } from 'odgn-ecs/world';
-import * as all from 'odgn-ecs';
+import { defineComponent, s } from '@odgn/ecs/component';
+import { createWorld } from '@odgn/ecs/world';
+import * as all from '@odgn/ecs';
 const position = defineComponent({ id: 'position', schema: { x: s.int(), y: s.int() } });
 const world = await createWorld([position], { path: ':memory:' });
 world.create({ position: { x: 1, y: 2 } });
@@ -371,8 +371,8 @@ console.log('quick start ok');
 );
 check(
   !existsSync(join(alone, 'node_modules/@northtalk')) &&
-    !existsSync(join(alone, 'node_modules/odgn-ecs-talk')) &&
-    !existsSync(join(alone, 'node_modules/odgn-ecs-engine')),
+    !existsSync(join(alone, 'node_modules/@odgn/ecs-talk')) &&
+    !existsSync(join(alone, 'node_modules/@odgn/ecs-engine')),
   'the store alone installs neither NorthTalk nor the engine'
 );
 const quick = sh(['bun', 'quick-start.ts'], alone);

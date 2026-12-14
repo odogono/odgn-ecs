@@ -2,9 +2,9 @@
 
 An asteroids-style game run on the ECS at 60 Frames a second. It measures how the store holds up under fast-paced load, and you can play it.
 
-The simulation (`src/sim/`) is 2D, seeded and deterministic. A Frame (`odgn-ecs/loop`) advances World time, runs every due System through the World, and commits once. Events on World time start waves and end the ship's invulnerability.
+The simulation (`src/sim/`) is 2D, seeded and deterministic. A Frame (`@odgn/ecs/loop`) advances World time, runs every due System through the World, and commits once. Events on World time start waves and end the ship's invulnerability.
 
-It uses only `odgn-ecs`'s public exports: `odgn-ecs/component`, `odgn-ecs/db`, `odgn-ecs/world`, `odgn-ecs/events` and `odgn-ecs/loop`.
+It uses only `@odgn/ecs`'s public exports: `@odgn/ecs/component`, `@odgn/ecs/db`, `@odgn/ecs/world`, `@odgn/ecs/events` and `@odgn/ecs/loop`.
 
 ```sh
 bun run play      # the browser game at http://localhost:5180

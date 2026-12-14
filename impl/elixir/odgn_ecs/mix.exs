@@ -11,7 +11,7 @@ defmodule OdgnEcs.MixProject do
       elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       description:
-        "An entity-component store on SQLite. A World written here opens in the TypeScript odgn-ecs too.",
+        "An entity-component store on SQLite. A World written here opens in the TypeScript @odgn/ecs too.",
       package: package(),
       source_url: @source,
       deps: deps()

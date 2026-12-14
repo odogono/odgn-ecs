@@ -1,11 +1,11 @@
-# odgn-ecs API map
+# @odgn/ecs API map
 
 Where things are, and the behaviour the signatures don't show. Read the source for full types.
 
 ## Components: `src/component/`
 
 ```ts
-import { defineComponent, s } from 'odgn-ecs/component';
+import { defineComponent, s } from '@odgn/ecs/component';
 
 const stats = defineComponent({
   id: 'stats',
@@ -65,7 +65,7 @@ All of these were checked against the code:
 
 ## Change Scopes: `src/world/changes.ts`
 
-A Change Scope groups pending changes so they can be kept or undone together. `odgn-ecs-talk` opens one per NorthTalk Segment.
+A Change Scope groups pending changes so they can be kept or undone together. `@odgn/ecs-talk` opens one per NorthTalk Segment.
 
 - `const scope = world.openChanges()`, then `scope.run(() => …)`: writes inside `run` (component sets, adds and removes, `world.create`, `world.delete`) join the scope. The first time it touches an entity, it records the entity's pending state.
 - `scope.commit()` keeps the changes as ordinary pending changes for the next flush. `scope.discard()` puts every entity it touched back as it was, and removes the entities it created.

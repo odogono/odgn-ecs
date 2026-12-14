@@ -15,10 +15,10 @@ Use as much of it as you need:
 
 | Part | TypeScript | Elixir |
 | --- | --- | --- |
-| Store | [`odgn-ecs`](impl/ts/ecs), with EDL as `odgn-ecs/edl` | [`odgn_ecs`](impl/elixir/odgn_ecs) |
-| EDL | (in `odgn-ecs`) | [`odgn_edl`](impl/elixir/odgn_edl) |
-| NorthTalk adapter | [`odgn-ecs-talk`](impl/ts/ecs-talk) | [`odgn_ecs_talk`](impl/elixir/odgn_ecs_talk) |
-| Engine | [`odgn-ecs-engine`](impl/ts/ecs-engine) | [`odgn_ecs_engine`](impl/elixir/odgn_ecs_engine) |
+| Store | [`@odgn/ecs`](impl/ts/ecs), with EDL as `@odgn/ecs/edl` | [`odgn_ecs`](impl/elixir/odgn_ecs) |
+| EDL | (in `@odgn/ecs`) | [`odgn_edl`](impl/elixir/odgn_edl) |
+| NorthTalk adapter | [`@odgn/ecs-talk`](impl/ts/ecs-talk) | [`odgn_ecs_talk`](impl/elixir/odgn_ecs_talk) |
+| Engine | [`@odgn/ecs-engine`](impl/ts/ecs-engine) | [`odgn_ecs_engine`](impl/elixir/odgn_ecs_engine) |
 
 The store needs neither NorthTalk nor the engine.
 
@@ -27,8 +27,8 @@ The store needs neither NorthTalk nor the engine.
 ### TypeScript, with Bun
 
 ```ts
-import { defineComponent, s } from 'odgn-ecs/component';
-import { createWorld } from 'odgn-ecs/world';
+import { defineComponent, s } from '@odgn/ecs/component';
+import { createWorld } from '@odgn/ecs/world';
 
 const position = defineComponent({
   id: 'position',
@@ -68,7 +68,7 @@ OdgnEcs.select(world, ["position"], where: [{"position", "x", :<, 3}])
 
 Until the release, install from a checkout:
 
-- **TypeScript:** `bun run pack` writes the three packages, as npm will publish them, to `dist/packages/`. `bun add <path>/dist/packages/odgn-ecs-0.1.0.tgz` installs one.
+- **TypeScript:** `bun run pack` writes the three packages, as npm will publish them, to `dist/packages/`. `bun add <path>/dist/packages/odgn-ecs-0.1.0.tgz` (the tarball of `@odgn/ecs`) installs one.
 - **Elixir:** depend by path: `{:odgn_ecs, path: ".../impl/elixir/odgn_ecs"}`. [`impl/elixir`](impl/elixir/README.md) shows how the release will install, the store and EDL from Hex, the adapter and engine by Git, and `sh tools/elixir/rehearse.sh` rehearses it.
 
 Each TypeScript package is ESM with declarations, for Bun and for browser bundlers. A browser bundle needs sqlite-wasm's two files beside it ([`impl/ts/ecs`](impl/ts/ecs/README.md#databases)).

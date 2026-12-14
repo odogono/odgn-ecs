@@ -1,9 +1,10 @@
 // Adapted from impl/elixir/odgn_ecs_talk/test/elements_test.exs
 import { describe, expect, test } from 'bun:test';
-import { defineComponent, s } from 'odgn-ecs/component';
-import { DatabaseType } from 'odgn-ecs/db';
-import { createEntity, put } from 'odgn-ecs/store';
-import { createWorld } from 'odgn-ecs/world';
+
+import { defineComponent, s } from '@odgn/ecs/component';
+import { DatabaseType } from '@odgn/ecs/db';
+import { createEntity, put } from '@odgn/ecs/store';
+import { createWorld } from '@odgn/ecs/world';
 
 import { elements, location } from '../ecs-talk';
 

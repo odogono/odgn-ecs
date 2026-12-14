@@ -1,10 +1,11 @@
+import type { Value } from '@northtalk/ts';
 import {
   abandon,
   outcome,
   type EcsTalk,
   type Outcome,
   type Pending
-} from 'odgn-ecs-talk';
+} from '@odgn/ecs-talk';
 import {
   dueSystems,
   nextDue,
@@ -14,9 +15,7 @@ import {
   type Eid,
   type Store,
   type System
-} from 'odgn-ecs/store';
-
-import type { Value } from '@northtalk/ts';
+} from '@odgn/ecs/store';
 
 import {
   deleteWaiting,
@@ -130,7 +129,7 @@ const runInput = async <R>(step: Step, input: Input<R>) => {
 /**
  * The engine above the store (ADRs 0018 and 0021), the TypeScript twin of
  * `odgn_ecs_engine`: Steps, Deliveries, Waiting inputs, World time, timers
- * and runs of Systems, for a World whose Scripts run through `odgn-ecs-talk`. It
+ * and runs of Systems, for a World whose Scripts run through `@odgn/ecs-talk`. It
  * keeps no clock: the Host gives it World time, and calls it from the one
  * place that writes the World (ADR 0011).
  *
@@ -145,7 +144,7 @@ const runInput = async <R>(step: Step, input: Input<R>) => {
  * - The `onStep` hook gets each Step's result.
  *
  * Unlike Elixir's, a Step returns a promise, since NorthTalk's TypeScript
- * Core settles Requests as promises (see `odgn-ecs-talk`'s README).
+ * Core settles Requests as promises (see `@odgn/ecs-talk`'s README).
  */
 export const createEngine = (
   store: Store,

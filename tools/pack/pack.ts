@@ -14,9 +14,9 @@ const ROOT = resolve(import.meta.dir, '../..');
 
 /** The packages, in dependency order */
 export const PACKAGES = [
-  { dir: 'impl/ts/ecs', name: 'odgn-ecs' },
-  { dir: 'impl/ts/ecs-talk', name: 'odgn-ecs-talk' },
-  { dir: 'impl/ts/ecs-engine', name: 'odgn-ecs-engine' }
+  { dir: 'impl/ts/ecs', name: '@odgn/ecs' },
+  { dir: 'impl/ts/ecs-talk', name: '@odgn/ecs-talk' },
+  { dir: 'impl/ts/ecs-engine', name: '@odgn/ecs-engine' }
 ] as const;
 
 type Manifest = {
@@ -57,6 +57,8 @@ export const publishManifest = (
     })
   );
   return {
+    // a scoped package is private on npm unless it says otherwise
+    publishConfig: { access: 'public' },
     description: manifest.description,
     homepage: manifest.homepage,
     license: manifest.license,
@@ -79,6 +81,17 @@ export const publishManifest = (
 /** Drops the `// impl/ts/…` comments Bun writes before each module */
 export const stripSourcePaths = (js: string) =>
   js.replaceAll(/^\/\/ (?:impl|examples)\/\S+\.ts\n/gm, '');
+
+/**
+ * How npm and Bun name a package's tarball, before its version: `@odgn/ecs`
+ * is packed as odgn-ecs-<version>.tgz
+ */
+export const tarballPrefix = (name: string) =>
+  name.replace(/^@/, '').replace('/', '-');
+
+/** The tarball a package's `version` is packed in */
+export const tarballName = (name: string, version: string) =>
+  `${tarballPrefix(name)}-${version}.tgz`;
 
 /** The name a consumer imports a package's export by */
 export const specifier = (name: string, subpath: string) =>
