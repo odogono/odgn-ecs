@@ -1,0 +1,39 @@
+[
+  {
+    "name": "meta",
+    "columns": [{ "name": "props", "type": "json" }]
+  },
+  {
+    "name": "described",
+    "columns": [
+      { "name": "name", "type": "string", "optional": false },
+      { "name": "note", "type": "string" }
+    ]
+  },
+  {
+    "name": "stats",
+    "columns": [
+      { "name": "hp", "type": "int", "optional": false, "default": 10, "index": true },
+      { "name": "speed", "type": "float", "optional": false, "default": 1.5 },
+      { "name": "tags", "type": "array" }
+    ]
+  },
+  {
+    "name": "exits",
+    "columns": [{ "name": "to", "type": "json", "optional": false }]
+  },
+  {
+    "name": "door",
+    "play_state": true,
+    "columns": [{ "name": "is_open", "type": "boolean", "optional": false, "default": false }]
+  },
+  {
+    "name": "holder",
+    "play_state": true,
+    "columns": [{ "name": "item", "type": "eid", "on_delete": "nullify" }]
+  },
+  {
+    "name": "tether",
+    "columns": [{ "name": "to", "type": "eid", "optional": false, "on_delete": "cascade" }]
+  }
+]

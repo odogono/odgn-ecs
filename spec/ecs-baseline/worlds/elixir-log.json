@@ -1,0 +1,144 @@
+{
+  "migration": {
+    "atoms": {
+      "added": [
+        "heavy"
+      ],
+      "changed": [],
+      "removed": []
+    },
+    "created": [
+      "garden"
+    ],
+    "gone": [
+      {
+        "eid": 9,
+        "name": "old_bench"
+      }
+    ],
+    "kept": [
+      {
+        "components": [
+          "door"
+        ],
+        "eid": 4,
+        "name": "gate"
+      },
+      {
+        "components": [
+          "stats"
+        ],
+        "eid": 5,
+        "name": "key"
+      },
+      {
+        "components": [
+          "stats"
+        ],
+        "eid": 6,
+        "name": "guard"
+      }
+    ],
+    "missing": [
+      {
+        "eid": 8,
+        "name": "sign"
+      }
+    ],
+    "pruned": false,
+    "renamed": [],
+    "updated": [
+      {
+        "added": [],
+        "changed": [
+          "described"
+        ],
+        "eid": 3,
+        "lineage": null,
+        "name": "tower",
+        "removed": []
+      },
+      {
+        "added": [],
+        "changed": [
+          "location"
+        ],
+        "eid": 4,
+        "lineage": {
+          "from": [
+            "portal"
+          ],
+          "to": [
+            "portal",
+            "heavy"
+          ]
+        },
+        "name": "gate",
+        "removed": []
+      },
+      {
+        "added": [],
+        "changed": [
+          "described"
+        ],
+        "eid": 7,
+        "lineage": null,
+        "name": "shadow",
+        "removed": []
+      }
+    ]
+  },
+  "names": {
+    "gate": 4,
+    "guard": 6,
+    "hall": 1,
+    "key": 5,
+    "old_bench": 9,
+    "shadow": 7,
+    "sign": 8,
+    "tower": 3,
+    "yard": 2
+  },
+  "pat": 10,
+  "steps": [
+    {
+      "changes": [],
+      "ok": true,
+      "world_time": 1500
+    },
+    {
+      "changes": [
+        [
+          5,
+          "stats",
+          "changed",
+          {
+            "hp": 2,
+            "speed": 1.5,
+            "tags": [
+              "brass",
+              "small"
+            ]
+          }
+        ],
+        [
+          6,
+          "stats",
+          "changed",
+          {
+            "hp": 16,
+            "speed": 2.25,
+            "tags": null
+          }
+        ]
+      ],
+      "ok": true,
+      "world_time": 2500
+    },
+    {
+      "changes": [],
+      "ok": true,
+      "world_time": 3000
+    }
+  ]
+}

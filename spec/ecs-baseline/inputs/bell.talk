@@ -1,0 +1,13 @@
+on arm secs, tone
+  ask clock to now
+  tell timer to schedule "bell", it + secs * 1 s, "ring", [secs, tone]
+end arm
+
+on ring secs, tone
+  show the target, tone
+end ring
+
+on slow
+  wait 2 s
+  return "done"
+end slow

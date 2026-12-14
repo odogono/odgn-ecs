@@ -1,0 +1,38 @@
+include "rooms.edl"
+
+atom bell {
+  described { name: "Bell" }
+}
+
+entity tower : bell {
+  meta { props: { id: "tower" } }
+  described { name: "Tower bell" note: "Rings on the hour" }
+  location { in: $hall }
+}
+entity gate : portal {
+  described { name: "Gate" }
+  door { is_open: false }
+  location { in: $hall }
+}
+entity key {
+  described { name: "Key" }
+  stats { hp: 3 tags: ["brass" "small"] }
+  location { in: $hall }
+}
+entity guard {
+  described { name: "Guard" }
+  stats { hp: 20 speed: 2.25 }
+  holder { item: $key }
+  location { in: $yard }
+}
+entity shadow {
+  described { name: "Shadow" }
+  tether { to: $guard }
+}
+entity sign {
+  described { name: "Sign" note: "Keep out" }
+  location { in: $yard }
+}
+entity old_bench {
+  described { name: "Bench" }
+}

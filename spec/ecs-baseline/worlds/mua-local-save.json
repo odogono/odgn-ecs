@@ -1,0 +1,5101 @@
+{
+ "objects": [
+  {
+   "type": "index",
+   "name": "ecs_engine_timers_at",
+   "tbl": "ecs_engine_timers",
+   "sql": "CREATE INDEX ecs_engine_timers_at ON ecs_engine_timers (at)"
+  },
+  {
+   "type": "index",
+   "name": "i_c_editing_thing",
+   "tbl": "c_editing",
+   "sql": "CREATE INDEX \"i_c_editing_thing\" ON \"c_editing\" (\"thing\")"
+  },
+  {
+   "type": "index",
+   "name": "i_c_home_in",
+   "tbl": "c_home",
+   "sql": "CREATE INDEX \"i_c_home_in\" ON \"c_home\" (\"in\")"
+  },
+  {
+   "type": "index",
+   "name": "i_c_location_in",
+   "tbl": "c_location",
+   "sql": "CREATE INDEX \"i_c_location_in\" ON \"c_location\" (\"in\")"
+  },
+  {
+   "type": "index",
+   "name": "i_c_made_by_account",
+   "tbl": "c_made_by",
+   "sql": "CREATE INDEX \"i_c_made_by_account\" ON \"c_made_by\" (\"account\")"
+  },
+  {
+   "type": "index",
+   "name": "i_c_player_account",
+   "tbl": "c_player",
+   "sql": "CREATE INDEX \"i_c_player_account\" ON \"c_player\" (\"account\")"
+  },
+  {
+   "type": "index",
+   "name": "i_c_player_last_target_id",
+   "tbl": "c_player",
+   "sql": "CREATE INDEX \"i_c_player_last_target_id\" ON \"c_player\" (\"last_target_id\")"
+  },
+  {
+   "type": "index",
+   "name": "i_c_player_return_to",
+   "tbl": "c_player",
+   "sql": "CREATE INDEX \"i_c_player_return_to\" ON \"c_player\" (\"return_to\")"
+  },
+  {
+   "type": "index",
+   "name": "i_c_portal_door",
+   "tbl": "c_portal",
+   "sql": "CREATE INDEX \"i_c_portal_door\" ON \"c_portal\" (\"door\")"
+  },
+  {
+   "type": "index",
+   "name": "i_c_portal_to",
+   "tbl": "c_portal",
+   "sql": "CREATE INDEX \"i_c_portal_to\" ON \"c_portal\" (\"to\")"
+  },
+  {
+   "type": "table",
+   "name": "c_account",
+   "tbl": "c_account",
+   "sql": "CREATE TABLE \"c_account\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"admin\" INTEGER)"
+  },
+  {
+   "type": "table",
+   "name": "c_actions",
+   "tbl": "c_actions",
+   "sql": "CREATE TABLE \"c_actions\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"defs\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_beacon",
+   "tbl": "c_beacon",
+   "sql": "CREATE TABLE \"c_beacon\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"is_lit\" INTEGER)"
+  },
+  {
+   "type": "table",
+   "name": "c_builder",
+   "tbl": "c_builder",
+   "sql": "CREATE TABLE \"c_builder\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"destroy\" TEXT, \"edit\" TEXT, \"max_capacity\" INTEGER, \"max_placed\" INTEGER, \"place\" INTEGER, \"store\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_container",
+   "tbl": "c_container",
+   "sql": "CREATE TABLE \"c_container\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"capacity\" REAL, \"is_closed\" INTEGER)"
+  },
+  {
+   "type": "table",
+   "name": "c_described",
+   "tbl": "c_described",
+   "sql": "CREATE TABLE \"c_described\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"description\" TEXT, \"name\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_door",
+   "tbl": "c_door",
+   "sql": "CREATE TABLE \"c_door\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"is_closed\" INTEGER)"
+  },
+  {
+   "type": "table",
+   "name": "c_editing",
+   "tbl": "c_editing",
+   "sql": "CREATE TABLE \"c_editing\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"thing\" INTEGER REFERENCES entities(eid) ON DELETE SET NULL)"
+  },
+  {
+   "type": "table",
+   "name": "c_edl_definition",
+   "tbl": "c_edl_definition",
+   "sql": "CREATE TABLE \"c_edl_definition\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"name\" TEXT UNIQUE)"
+  },
+  {
+   "type": "table",
+   "name": "c_errand",
+   "tbl": "c_errand",
+   "sql": "CREATE TABLE \"c_errand\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"heading\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_exits",
+   "tbl": "c_exits",
+   "sql": "CREATE TABLE \"c_exits\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"north\" TEXT, \"northeast\" TEXT, \"east\" TEXT, \"southeast\" TEXT, \"south\" TEXT, \"southwest\" TEXT, \"west\" TEXT, \"northwest\" TEXT, \"up\" TEXT, \"down\" TEXT, \"in\" TEXT, \"out\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_home",
+   "tbl": "c_home",
+   "sql": "CREATE TABLE \"c_home\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"in\" INTEGER REFERENCES entities(eid) ON DELETE RESTRICT)"
+  },
+  {
+   "type": "table",
+   "name": "c_item",
+   "tbl": "c_item",
+   "sql": "CREATE TABLE \"c_item\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"is_takeable\" INTEGER, \"weight\" REAL)"
+  },
+  {
+   "type": "table",
+   "name": "c_key",
+   "tbl": "c_key",
+   "sql": "CREATE TABLE \"c_key\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"opens\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_libraries",
+   "tbl": "c_libraries",
+   "sql": "CREATE TABLE \"c_libraries\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"defs\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_location",
+   "tbl": "c_location",
+   "sql": "CREATE TABLE \"c_location\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"in\" INTEGER REFERENCES entities(eid) ON DELETE RESTRICT)"
+  },
+  {
+   "type": "table",
+   "name": "c_lockable",
+   "tbl": "c_lockable",
+   "sql": "CREATE TABLE \"c_lockable\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"is_locked\" INTEGER, \"lock\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_made_by",
+   "tbl": "c_made_by",
+   "sql": "CREATE TABLE \"c_made_by\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"account\" INTEGER REFERENCES entities(eid) ON DELETE RESTRICT)"
+  },
+  {
+   "type": "table",
+   "name": "c_messages",
+   "tbl": "c_messages",
+   "sql": "CREATE TABLE \"c_messages\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"imsg\" TEXT, \"msg\" TEXT, \"omsg\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_meta",
+   "tbl": "c_meta",
+   "sql": "CREATE TABLE \"c_meta\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"props\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_noun",
+   "tbl": "c_noun",
+   "sql": "CREATE TABLE \"c_noun\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"words\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_npc",
+   "tbl": "c_npc",
+   "sql": "CREATE TABLE \"c_npc\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"active\" INTEGER)"
+  },
+  {
+   "type": "table",
+   "name": "c_picture",
+   "tbl": "c_picture",
+   "sql": "CREATE TABLE \"c_picture\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"src\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_player",
+   "tbl": "c_player",
+   "sql": "CREATE TABLE \"c_player\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"account\" INTEGER REFERENCES entities(eid) ON DELETE RESTRICT, \"last_input\" TEXT, \"last_target_id\" INTEGER REFERENCES entities(eid) ON DELETE SET NULL, \"name\" TEXT COLLATE NOCASE UNIQUE, \"pending\" TEXT, \"return_to\" INTEGER REFERENCES entities(eid) ON DELETE SET NULL)"
+  },
+  {
+   "type": "table",
+   "name": "c_portal",
+   "tbl": "c_portal",
+   "sql": "CREATE TABLE \"c_portal\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"dir\" TEXT, \"door\" INTEGER REFERENCES entities(eid) ON DELETE RESTRICT, \"msg\" TEXT, \"to\" INTEGER REFERENCES entities(eid) ON DELETE RESTRICT)"
+  },
+  {
+   "type": "table",
+   "name": "c_readable",
+   "tbl": "c_readable",
+   "sql": "CREATE TABLE \"c_readable\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"text\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_responses",
+   "tbl": "c_responses",
+   "sql": "CREATE TABLE \"c_responses\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"indirect\" TEXT, \"room\" TEXT, \"target\" TEXT, \"veto\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_scent",
+   "tbl": "c_scent",
+   "sql": "CREATE TABLE \"c_scent\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"air\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_script",
+   "tbl": "c_script",
+   "sql": "CREATE TABLE \"c_script\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"src\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_services",
+   "tbl": "c_services",
+   "sql": "CREATE TABLE \"c_services\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"defs\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_shore",
+   "tbl": "c_shore",
+   "sql": "CREATE TABLE \"c_shore\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"high\" TEXT, \"low\" TEXT, \"lit\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_tide",
+   "tbl": "c_tide",
+   "sql": "CREATE TABLE \"c_tide\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"high\" INTEGER)"
+  },
+  {
+   "type": "table",
+   "name": "c_timers",
+   "tbl": "c_timers",
+   "sql": "CREATE TABLE \"c_timers\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"every\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_verbs",
+   "tbl": "c_verbs",
+   "sql": "CREATE TABLE \"c_verbs\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"defs\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "c_words",
+   "tbl": "c_words",
+   "sql": "CREATE TABLE \"c_words\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"aliases\" TEXT, \"articles\" TEXT, \"directions\" TEXT)"
+  },
+  {
+   "type": "table",
+   "name": "ecs_components",
+   "tbl": "ecs_components",
+   "sql": "CREATE TABLE ecs_components (name TEXT PRIMARY KEY, columns TEXT NOT NULL)"
+  },
+  {
+   "type": "table",
+   "name": "ecs_engine_meta",
+   "tbl": "ecs_engine_meta",
+   "sql": "CREATE TABLE ecs_engine_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+  },
+  {
+   "type": "table",
+   "name": "ecs_engine_timers",
+   "tbl": "ecs_engine_timers",
+   "sql": "CREATE TABLE ecs_engine_timers ( id INTEGER PRIMARY KEY, owner INTEGER NOT NULL REFERENCES entities (eid) ON DELETE CASCADE, script TEXT NOT NULL, name TEXT NOT NULL, at INTEGER NOT NULL, message TEXT NOT NULL, args TEXT NOT NULL, UNIQUE (owner, script, name) )"
+  },
+  {
+   "type": "table",
+   "name": "ecs_engine_waiting",
+   "tbl": "ecs_engine_waiting",
+   "sql": "CREATE TABLE ecs_engine_waiting (id INTEGER PRIMARY KEY, actor INTEGER, input TEXT NOT NULL)"
+  },
+  {
+   "type": "table",
+   "name": "ecs_meta",
+   "tbl": "ecs_meta",
+   "sql": "CREATE TABLE ecs_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+  },
+  {
+   "type": "table",
+   "name": "ecs_systems",
+   "tbl": "ecs_systems",
+   "sql": "CREATE TABLE ecs_systems (name TEXT PRIMARY KEY, last_run INTEGER NOT NULL)"
+  },
+  {
+   "type": "table",
+   "name": "edl_deleted_name",
+   "tbl": "edl_deleted_name",
+   "sql": "CREATE TABLE edl_deleted_name (name TEXT PRIMARY KEY, eid INTEGER NOT NULL)"
+  },
+  {
+   "type": "table",
+   "name": "edl_lineage",
+   "tbl": "edl_lineage",
+   "sql": "CREATE TABLE edl_lineage (kind TEXT NOT NULL, name TEXT NOT NULL, bases TEXT NOT NULL, PRIMARY KEY (kind, name))"
+  },
+  {
+   "type": "table",
+   "name": "edl_meta",
+   "tbl": "edl_meta",
+   "sql": "CREATE TABLE edl_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+  },
+  {
+   "type": "table",
+   "name": "edl_script_owner",
+   "tbl": "edl_script_owner",
+   "sql": "CREATE TABLE edl_script_owner (kind TEXT NOT NULL, name TEXT NOT NULL, src TEXT NOT NULL, PRIMARY KEY (kind, name))"
+  },
+  {
+   "type": "table",
+   "name": "edl_value",
+   "tbl": "edl_value",
+   "sql": "CREATE TABLE edl_value (eid INTEGER NOT NULL, component TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (eid, component))"
+  },
+  {
+   "type": "table",
+   "name": "entities",
+   "tbl": "entities",
+   "sql": "CREATE TABLE entities (eid INTEGER PRIMARY KEY)"
+  },
+  {
+   "type": "table",
+   "name": "mua_identities",
+   "tbl": "mua_identities",
+   "sql": "CREATE TABLE mua_identities (sub TEXT PRIMARY KEY, email TEXT, account INTEGER NOT NULL)"
+  },
+  {
+   "type": "table",
+   "name": "mua_local",
+   "tbl": "mua_local",
+   "sql": "CREATE TABLE mua_local (key TEXT PRIMARY KEY, value INTEGER NOT NULL)"
+  },
+  {
+   "type": "table",
+   "name": "mua_notices",
+   "tbl": "mua_notices",
+   "sql": "CREATE TABLE mua_notices (id INTEGER PRIMARY KEY, character INTEGER NOT NULL, text TEXT NOT NULL)"
+  },
+  {
+   "type": "table",
+   "name": "mua_npc_queue",
+   "tbl": "mua_npc_queue",
+   "sql": "CREATE TABLE mua_npc_queue (id INTEGER PRIMARY KEY, actor INTEGER NOT NULL, text TEXT NOT NULL)"
+  },
+  {
+   "type": "table",
+   "name": "mua_outbox",
+   "tbl": "mua_outbox",
+   "sql": "CREATE TABLE mua_outbox (id INTEGER PRIMARY KEY, character INTEGER NOT NULL, text TEXT NOT NULL, suggestions TEXT, picture TEXT)"
+  },
+  {
+   "type": "trigger",
+   "name": "edl_definition_deleted",
+   "tbl": "entities",
+   "sql": "CREATE TRIGGER edl_definition_deleted BEFORE DELETE ON entities BEGIN INSERT OR REPLACE INTO edl_deleted_name (name, eid) SELECT name, eid FROM c_edl_definition WHERE eid = OLD.eid; END"
+  }
+ ],
+ "tables": {
+  "c_account": {
+   "columns": [
+    "eid",
+    "admin"
+   ],
+   "rows": [
+    [
+     84,
+     0
+    ]
+   ]
+  },
+  "c_actions": {
+   "columns": [
+    "eid",
+    "defs"
+   ],
+   "rows": [
+    [
+     1,
+     "{\"close\":{\"service\":\"open\"},\"destroy\":{\"service\":\"build\"},\"drop\":{\"service\":\"thing\"},\"edit\":{\"service\":\"build\"},\"examine\":{\"service\":\"thing\"},\"give\":{\"service\":\"thing\",\"args\":[\"target\",\"actor\",\"indirect\"]},\"help\":{\"service\":\"help\"},\"inventory\":{\"service\":\"thing\"},\"lock\":{\"service\":\"lock\"},\"look\":{\"service\":\"room\",\"args\":[\"room\",\"actor\"]},\"move\":{\"service\":\"exit\",\"args\":[\"exit\",\"actor\",\"from\",\"to\"]},\"open\":{\"service\":\"open\"},\"read\":{\"service\":\"thing\"},\"say\":{\"service\":\"speech\"},\"sayTo\":{\"service\":\"speech\"},\"store\":{\"service\":\"build\"},\"stored\":{\"service\":\"build\"},\"take\":{\"service\":\"thing\"},\"unlock\":{\"service\":\"lock\"},\"unstore\":{\"service\":\"build\"}}"
+    ],
+    [
+     3,
+     "{\"light\":{},\"smell\":{},\"water\":{}}"
+    ]
+   ]
+  },
+  "c_beacon": {
+   "columns": [
+    "eid",
+    "is_lit"
+   ],
+   "rows": [
+    [
+     36,
+     0
+    ]
+   ]
+  },
+  "c_builder": {
+   "columns": [
+    "eid",
+    "destroy",
+    "edit",
+    "max_capacity",
+    "max_placed",
+    "place",
+    "store"
+   ],
+   "rows": [
+    [
+     84,
+     "own",
+     "own",
+     20,
+     50,
+     1,
+     "own"
+    ]
+   ]
+  },
+  "c_container": {
+   "columns": [
+    "eid",
+    "capacity",
+    "is_closed"
+   ],
+   "rows": [
+    [
+     4,
+     10,
+     0
+    ],
+    [
+     5,
+     10,
+     0
+    ],
+    [
+     6,
+     10,
+     0
+    ],
+    [
+     7,
+     10,
+     0
+    ],
+    [
+     10,
+     5,
+     0
+    ],
+    [
+     17,
+     10,
+     0
+    ],
+    [
+     18,
+     10,
+     0
+    ],
+    [
+     19,
+     10,
+     0
+    ],
+    [
+     21,
+     20,
+     0
+    ],
+    [
+     24,
+     10,
+     0
+    ],
+    [
+     25,
+     10,
+     0
+    ],
+    [
+     26,
+     5,
+     0
+    ],
+    [
+     28,
+     10,
+     1
+    ],
+    [
+     32,
+     10,
+     0
+    ],
+    [
+     33,
+     10,
+     0
+    ],
+    [
+     34,
+     10,
+     0
+    ],
+    [
+     38,
+     10,
+     0
+    ],
+    [
+     39,
+     10,
+     0
+    ],
+    [
+     40,
+     10,
+     0
+    ],
+    [
+     41,
+     10,
+     0
+    ],
+    [
+     44,
+     3,
+     0
+    ],
+    [
+     82,
+     10000,
+     0
+    ],
+    [
+     86,
+     5,
+     1
+    ]
+   ]
+  },
+  "c_described": {
+   "columns": [
+    "eid",
+    "description",
+    "name"
+   ],
+   "rows": [
+    [
+     4,
+     "Worn granite steps climb from the ferry landing to the quay. Gulls squabble on the bollards, and the town rises behind you in terraces of slate and whitewash.",
+     "Harbour Steps"
+    ],
+    [
+     5,
+     "Slate counters under a tin roof, hosed clean after the morning's sale. A few boxes of mackerel sit on melting ice.",
+     "Fish Market"
+    ],
+    [
+     6,
+     "A concrete slipway runs down into the harbour, green with weed below the tideline. Lobster pots are stacked against the wall, and a yard opens to the west.",
+     "Slipway"
+    ],
+    [
+     7,
+     "A yard of cradles and empty berths, smelling of tar and fresh-cut oak. Half-built hulls stand on trestles, and there's room for plenty more.",
+     "Boatyard"
+    ],
+    [
+     8,
+     "The harbour opens onto a grey-green sea.",
+     "Sea"
+    ],
+    [
+     9,
+     "A weathered noticeboard screwed to the harbour wall, its notices pinned under glass.",
+     "Noticeboard"
+    ],
+    [
+     10,
+     "A fish crate with a hinged lid, stencilled PORTHLEVEN HARBOUR.",
+     "Crate"
+    ],
+    [
+     11,
+     "A printed card of tide times, dog-eared and salt-stained.",
+     "Tide card"
+    ],
+    [
+     12,
+     "A slate board chalked with the day's prices.",
+     "Price board"
+    ],
+    [
+     13,
+     "A withy lobster pot, a little crushed on one side.",
+     "Lobster pot"
+    ],
+    [
+     14,
+     "A painted sign nailed to a cradle: BERTHS FREE. BUILD WHAT YOU LIKE.",
+     "Sign"
+    ],
+    [
+     15,
+     "Morwenna Pascoe, the harbourmaster, in a navy jersey and sea boots, a tide almanac under one arm.",
+     "Morwenna"
+    ],
+    [
+     16,
+     "A net-mender with a wooden needle tucked behind one ear and twine wound round her wrist.",
+     "Tamsin"
+    ],
+    [
+     17,
+     "A cobbled square around a granite cross. The Ship stands on the west side and a chandler's shop on the east; a lane climbs north out of town, and the harbour lies south.",
+     "The Square"
+    ],
+    [
+     18,
+     "Rope, tar, brass fittings and oilskins crowd every shelf. Nobody minds the shop, but there's an honesty box on the counter.",
+     "Chandler's Shop"
+    ],
+    [
+     19,
+     "A steep lane between granite walls. North, a gate opens into a walled garden behind a cottage; east, the lane runs out onto the headland.",
+     "Hill Lane"
+    ],
+    [
+     20,
+     "A granite cross, worn smooth by weather and leaning children.",
+     "Cross"
+    ],
+    [
+     21,
+     "A tin box with a slot in the lid, chained to the counter.",
+     "Honesty box"
+    ],
+    [
+     22,
+     "A box of storm matches, the kind that stay lit in a gale.",
+     "Matches"
+    ],
+    [
+     23,
+     "A coil of tarred hemp rope.",
+     "Rope"
+    ],
+    [
+     24,
+     "A low-beamed bar, its ceiling hung with glass floats and an old ship's wheel. A fire smokes in the grate, and a door at the back leads north.",
+     "The Ship"
+    ],
+    [
+     25,
+     "A cramped room stacked with barrels. Coats nobody came back for hang on a row of pegs.",
+     "Back Room"
+    ],
+    [
+     26,
+     "A long oak counter, polished by a century of elbows.",
+     "Counter"
+    ],
+    [
+     27,
+     "A pewter tankard of something dark, with a good head on it.",
+     "Tankard"
+    ],
+    [
+     28,
+     "A tea chest labelled LOST PROPERTY in Jory's capitals.",
+     "Lost property box"
+    ],
+    [
+     29,
+     "A yellow oilskin coat, cracked at the elbows.",
+     "Oilskin"
+    ],
+    [
+     30,
+     "A page torn from a lighthouse logbook, in a careful, upright hand.",
+     "Torn page"
+    ],
+    [
+     31,
+     "The landlord of The Ship, broad as a door, polishing a glass that is already clean.",
+     "Jory"
+    ],
+    [
+     32,
+     "Short turf and sea pinks run out to a rocky point. East, a causeway of weed-slick stones crosses to the lighthouse on its island.",
+     "Headland"
+    ],
+    [
+     33,
+     "The whitewashed foot of the lighthouse tower. Coils of rope and a can of paraffin stand by an iron stair that winds up into the dark.",
+     "Lighthouse"
+    ],
+    [
+     34,
+     "A round room of glass at the top of the tower, the great lamp at its centre. Through the salt-crusted panes you can see the whole harbour.",
+     "Lamp Room"
+    ],
+    [
+     35,
+     "An iron door at the top of the stair, with a brass lock.",
+     "Iron door"
+    ],
+    [
+     36,
+     "A great paraffin lamp inside a lens as tall as a man.",
+     "Lamp"
+    ],
+    [
+     37,
+     "The lighthouse logbook, its last page torn out and its cover warped by damp.",
+     "Logbook"
+    ],
+    [
+     38,
+     "A gravel path runs between high brick walls behind the keeper's cottage. Rose bushes crowd the borders, and a wooden shed stands at the far end.",
+     "Garden Path"
+    ],
+    [
+     39,
+     "Old apple trees lean together over long grass. Windfalls lie where they dropped.",
+     "Orchard"
+    ],
+    [
+     40,
+     "A mossy stone well sits in a clearing, a rope and bucket hanging from its winch.",
+     "Old Well"
+    ],
+    [
+     41,
+     "Shelves of pots and tools line the walls. It smells of earth and creosote.",
+     "Garden Shed"
+    ],
+    [
+     42,
+     "A green wooden door with a heavy padlock.",
+     "Shed door"
+    ],
+    [
+     43,
+     "Tangled bushes heavy with red and white blooms, a little wilted in the heat.",
+     "Roses"
+    ],
+    [
+     44,
+     "A dented tin bucket on the end of the well rope.",
+     "Bucket"
+    ],
+    [
+     45,
+     "A small iron key, rusty from the damp.",
+     "Shed key"
+    ],
+    [
+     46,
+     "A dog-eared catalogue of seeds, its pages soft with handling.",
+     "Seed catalogue"
+    ],
+    [
+     47,
+     "A battered galvanised watering can, half full.",
+     "Watering can"
+    ],
+    [
+     48,
+     "A trowel with a worn ash handle.",
+     "Trowel"
+    ],
+    [
+     49,
+     "A heavy brass key on a loop of tarred twine, with a paper tag: LAMP ROOM.",
+     "Brass key"
+    ],
+    [
+     50,
+     "An elderly gardener in a battered straw hat, secateurs in hand.",
+     "Hollis"
+    ],
+    [
+     82,
+     "Nowhere at all.",
+     "Limbo"
+    ],
+    [
+     83,
+     "The world itself.",
+     "The world"
+    ],
+    [
+     86,
+     "A leather satchel.",
+     "Satchel"
+    ]
+   ]
+  },
+  "c_door": {
+   "columns": [
+    "eid",
+    "is_closed"
+   ],
+   "rows": [
+    [
+     35,
+     1
+    ],
+    [
+     42,
+     1
+    ]
+   ]
+  },
+  "c_editing": {
+   "columns": [
+    "eid",
+    "thing"
+   ],
+   "rows": []
+  },
+  "c_edl_definition": {
+   "columns": [
+    "eid",
+    "name"
+   ],
+   "rows": [
+    [
+     1,
+     "base_verbs"
+    ],
+    [
+     2,
+     "base_messages"
+    ],
+    [
+     3,
+     "town_verbs"
+    ],
+    [
+     4,
+     "harbour_steps"
+    ],
+    [
+     5,
+     "fish_market"
+    ],
+    [
+     6,
+     "slipway"
+    ],
+    [
+     7,
+     "boatyard"
+    ],
+    [
+     8,
+     "sea"
+    ],
+    [
+     9,
+     "noticeboard"
+    ],
+    [
+     10,
+     "crate"
+    ],
+    [
+     11,
+     "tide_card"
+    ],
+    [
+     12,
+     "price_board"
+    ],
+    [
+     13,
+     "lobster_pot"
+    ],
+    [
+     14,
+     "yard_sign"
+    ],
+    [
+     15,
+     "morwenna"
+    ],
+    [
+     16,
+     "tamsin"
+    ],
+    [
+     17,
+     "square"
+    ],
+    [
+     18,
+     "chandlers"
+    ],
+    [
+     19,
+     "hill_lane"
+    ],
+    [
+     20,
+     "cross"
+    ],
+    [
+     21,
+     "honesty_box"
+    ],
+    [
+     22,
+     "matches"
+    ],
+    [
+     23,
+     "rope"
+    ],
+    [
+     24,
+     "ship_bar"
+    ],
+    [
+     25,
+     "back_room"
+    ],
+    [
+     26,
+     "counter"
+    ],
+    [
+     27,
+     "tankard"
+    ],
+    [
+     28,
+     "lost_property"
+    ],
+    [
+     29,
+     "oilskin"
+    ],
+    [
+     30,
+     "logbook_page"
+    ],
+    [
+     31,
+     "jory"
+    ],
+    [
+     32,
+     "headland"
+    ],
+    [
+     33,
+     "lighthouse"
+    ],
+    [
+     34,
+     "lamp_room"
+    ],
+    [
+     35,
+     "lamp_door"
+    ],
+    [
+     36,
+     "lamp"
+    ],
+    [
+     37,
+     "logbook"
+    ],
+    [
+     38,
+     "garden_path"
+    ],
+    [
+     39,
+     "orchard"
+    ],
+    [
+     40,
+     "well"
+    ],
+    [
+     41,
+     "shed"
+    ],
+    [
+     42,
+     "shed_door"
+    ],
+    [
+     43,
+     "rose_bushes"
+    ],
+    [
+     44,
+     "bucket"
+    ],
+    [
+     45,
+     "shed_key"
+    ],
+    [
+     46,
+     "catalogue"
+    ],
+    [
+     47,
+     "watering_can"
+    ],
+    [
+     48,
+     "trowel"
+    ],
+    [
+     49,
+     "lamp_key"
+    ],
+    [
+     50,
+     "hollis"
+    ]
+   ]
+  },
+  "c_errand": {
+   "columns": [
+    "eid",
+    "heading"
+   ],
+   "rows": [
+    [
+     16,
+     "inn"
+    ]
+   ]
+  },
+  "c_exits": {
+   "columns": [
+    "eid",
+    "north",
+    "northeast",
+    "east",
+    "southeast",
+    "south",
+    "southwest",
+    "west",
+    "northwest",
+    "up",
+    "down",
+    "in",
+    "out"
+   ],
+   "rows": [
+    [
+     4,
+     "17",
+     null,
+     "5",
+     null,
+     "{\"msg\":\"The ferry has gone, and the next isn't due for days.\"}",
+     null,
+     "6",
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    [
+     6,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     "7",
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    [
+     17,
+     "19",
+     null,
+     "18",
+     null,
+     null,
+     null,
+     "24",
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    [
+     19,
+     "38",
+     null,
+     "32",
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    [
+     24,
+     "25",
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    [
+     32,
+     null,
+     null,
+     "33",
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    [
+     33,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     "{\"to\":34,\"door\":35}",
+     null,
+     null,
+     null
+    ],
+    [
+     38,
+     "39",
+     null,
+     "{\"to\":41,\"door\":42}",
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    [
+     39,
+     "40",
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
+    ]
+   ]
+  },
+  "c_home": {
+   "columns": [
+    "eid",
+    "in"
+   ],
+   "rows": [
+    [
+     8,
+     4
+    ],
+    [
+     9,
+     4
+    ],
+    [
+     10,
+     4
+    ],
+    [
+     11,
+     10
+    ],
+    [
+     12,
+     5
+    ],
+    [
+     13,
+     6
+    ],
+    [
+     14,
+     7
+    ],
+    [
+     15,
+     4
+    ],
+    [
+     16,
+     5
+    ],
+    [
+     20,
+     17
+    ],
+    [
+     21,
+     18
+    ],
+    [
+     22,
+     18
+    ],
+    [
+     23,
+     18
+    ],
+    [
+     26,
+     24
+    ],
+    [
+     27,
+     26
+    ],
+    [
+     28,
+     25
+    ],
+    [
+     29,
+     28
+    ],
+    [
+     30,
+     28
+    ],
+    [
+     31,
+     24
+    ],
+    [
+     36,
+     34
+    ],
+    [
+     37,
+     34
+    ],
+    [
+     43,
+     38
+    ],
+    [
+     44,
+     40
+    ],
+    [
+     45,
+     44
+    ],
+    [
+     46,
+     41
+    ],
+    [
+     47,
+     41
+    ],
+    [
+     48,
+     41
+    ],
+    [
+     49,
+     41
+    ],
+    [
+     50,
+     39
+    ],
+    [
+     83,
+     82
+    ]
+   ]
+  },
+  "c_item": {
+   "columns": [
+    "eid",
+    "is_takeable",
+    "weight"
+   ],
+   "rows": [
+    [
+     8,
+     0,
+     1
+    ],
+    [
+     9,
+     0,
+     1
+    ],
+    [
+     11,
+     1,
+     1
+    ],
+    [
+     12,
+     0,
+     1
+    ],
+    [
+     13,
+     1,
+     1
+    ],
+    [
+     14,
+     0,
+     1
+    ],
+    [
+     20,
+     0,
+     1
+    ],
+    [
+     22,
+     1,
+     1
+    ],
+    [
+     23,
+     1,
+     1
+    ],
+    [
+     27,
+     1,
+     1
+    ],
+    [
+     29,
+     1,
+     1
+    ],
+    [
+     30,
+     1,
+     1
+    ],
+    [
+     36,
+     0,
+     1
+    ],
+    [
+     37,
+     1,
+     1
+    ],
+    [
+     43,
+     0,
+     1
+    ],
+    [
+     45,
+     1,
+     1
+    ],
+    [
+     46,
+     1,
+     1
+    ],
+    [
+     47,
+     1,
+     1
+    ],
+    [
+     48,
+     1,
+     1
+    ],
+    [
+     49,
+     1,
+     1
+    ],
+    [
+     86,
+     1,
+     1
+    ]
+   ]
+  },
+  "c_key": {
+   "columns": [
+    "eid",
+    "opens"
+   ],
+   "rows": [
+    [
+     45,
+     "[\"shed\"]"
+    ],
+    [
+     49,
+     "[\"lamp room\"]"
+    ]
+   ]
+  },
+  "c_libraries": {
+   "columns": [
+    "eid",
+    "defs"
+   ],
+   "rows": [
+    [
+     1,
+     "{\"messages\":{\"src\":\"mua-scripts:scripts/lib/messages.talk\"},\"rooms\":{\"src\":\"mua-scripts:scripts/lib/rooms.talk\"},\"things\":{\"src\":\"mua-scripts:scripts/lib/things.talk\"}}"
+    ]
+   ]
+  },
+  "c_location": {
+   "columns": [
+    "eid",
+    "in"
+   ],
+   "rows": [
+    [
+     8,
+     4
+    ],
+    [
+     9,
+     4
+    ],
+    [
+     10,
+     4
+    ],
+    [
+     11,
+     10
+    ],
+    [
+     12,
+     5
+    ],
+    [
+     13,
+     6
+    ],
+    [
+     14,
+     7
+    ],
+    [
+     15,
+     4
+    ],
+    [
+     16,
+     5
+    ],
+    [
+     20,
+     17
+    ],
+    [
+     21,
+     18
+    ],
+    [
+     22,
+     18
+    ],
+    [
+     23,
+     18
+    ],
+    [
+     26,
+     24
+    ],
+    [
+     27,
+     26
+    ],
+    [
+     28,
+     25
+    ],
+    [
+     29,
+     28
+    ],
+    [
+     30,
+     28
+    ],
+    [
+     31,
+     24
+    ],
+    [
+     36,
+     34
+    ],
+    [
+     37,
+     34
+    ],
+    [
+     43,
+     38
+    ],
+    [
+     44,
+     40
+    ],
+    [
+     45,
+     44
+    ],
+    [
+     46,
+     41
+    ],
+    [
+     47,
+     41
+    ],
+    [
+     48,
+     41
+    ],
+    [
+     49,
+     41
+    ],
+    [
+     50,
+     39
+    ],
+    [
+     51,
+     4
+    ],
+    [
+     52,
+     4
+    ],
+    [
+     53,
+     4
+    ],
+    [
+     54,
+     4
+    ],
+    [
+     55,
+     6
+    ],
+    [
+     56,
+     17
+    ],
+    [
+     57,
+     17
+    ],
+    [
+     58,
+     17
+    ],
+    [
+     59,
+     19
+    ],
+    [
+     60,
+     19
+    ],
+    [
+     61,
+     24
+    ],
+    [
+     62,
+     32
+    ],
+    [
+     63,
+     33
+    ],
+    [
+     64,
+     38
+    ],
+    [
+     65,
+     38
+    ],
+    [
+     66,
+     39
+    ],
+    [
+     67,
+     17
+    ],
+    [
+     68,
+     5
+    ],
+    [
+     69,
+     6
+    ],
+    [
+     70,
+     7
+    ],
+    [
+     71,
+     19
+    ],
+    [
+     72,
+     18
+    ],
+    [
+     73,
+     24
+    ],
+    [
+     74,
+     38
+    ],
+    [
+     75,
+     32
+    ],
+    [
+     76,
+     25
+    ],
+    [
+     77,
+     33
+    ],
+    [
+     78,
+     34
+    ],
+    [
+     79,
+     39
+    ],
+    [
+     80,
+     41
+    ],
+    [
+     81,
+     40
+    ],
+    [
+     83,
+     82
+    ],
+    [
+     85,
+     17
+    ],
+    [
+     86,
+     17
+    ]
+   ]
+  },
+  "c_lockable": {
+   "columns": [
+    "eid",
+    "is_locked",
+    "lock"
+   ],
+   "rows": [
+    [
+     35,
+     1,
+     "lamp room"
+    ],
+    [
+     42,
+     1,
+     "shed"
+    ]
+   ]
+  },
+  "c_made_by": {
+   "columns": [
+    "eid",
+    "account"
+   ],
+   "rows": [
+    [
+     86,
+     84
+    ]
+   ]
+  },
+  "c_messages": {
+   "columns": [
+    "eid",
+    "imsg",
+    "msg",
+    "omsg"
+   ],
+   "rows": [
+    [
+     2,
+     "{\"give\":\"{actor} gives you {the target}.\"}",
+     "{\"close\":\"Closed.\",\"drop\":\"Dropped.\",\"give\":\"Given.\",\"lock\":\"You lock {the target} with {the indirect}.\",\"open\":\"Opened.\",\"take\":\"Taken.\",\"unlock\":\"You unlock {the target} with {the indirect}.\"}",
+     "{\"arrive\":\"{actor} arrives.\",\"close\":\"{actor} closes {the target}.\",\"drop\":\"{actor} drops {the target}.\",\"give\":\"{actor} gives {the target} to {the indirect}.\",\"lock\":\"{actor} locks {the target}.\",\"move\":\"{actor} goes {dir}.\",\"open\":\"{actor} opens {the target}.\",\"take\":\"{actor} takes {the target}.\",\"unlock\":\"{actor} unlocks {the target}.\"}"
+    ]
+   ]
+  },
+  "c_meta": {
+   "columns": [
+    "eid",
+    "props"
+   ],
+   "rows": [
+    [
+     82,
+     "{\"id\":\"limbo\"}"
+    ],
+    [
+     83,
+     "{\"id\":\"system\"}"
+    ],
+    [
+     85,
+     "{\"id\":\"ada\"}"
+    ]
+   ]
+  },
+  "c_noun": {
+   "columns": [
+    "eid",
+    "words"
+   ],
+   "rows": [
+    [
+     8,
+     "[\"sea\",\"harbour\",\"harbor\",\"tide\",\"water\"]"
+    ],
+    [
+     9,
+     "[\"noticeboard\",\"board\",\"notices\",\"notice\"]"
+    ],
+    [
+     11,
+     "[\"card\",\"tides\"]"
+    ],
+    [
+     12,
+     "[\"board\",\"prices\",\"slate\"]"
+    ],
+    [
+     13,
+     "[\"pot\",\"lobster\"]"
+    ],
+    [
+     14,
+     "[\"sign\"]"
+    ],
+    [
+     15,
+     "[\"morwenna\",\"harbourmaster\",\"pascoe\"]"
+    ],
+    [
+     16,
+     "[\"tamsin\",\"mender\"]"
+    ],
+    [
+     20,
+     "[\"cross\",\"granite\"]"
+    ],
+    [
+     21,
+     "[\"box\",\"honesty\"]"
+    ],
+    [
+     22,
+     "[\"matches\",\"match\"]"
+    ],
+    [
+     23,
+     "[\"rope\",\"coil\"]"
+    ],
+    [
+     26,
+     "[\"counter\",\"bar\"]"
+    ],
+    [
+     27,
+     "[\"tankard\",\"ale\",\"beer\"]"
+    ],
+    [
+     28,
+     "[\"box\",\"chest\",\"property\"]"
+    ],
+    [
+     29,
+     "[\"oilskin\",\"coat\"]"
+    ],
+    [
+     30,
+     "[\"page\",\"torn\"]"
+    ],
+    [
+     31,
+     "[\"jory\",\"landlord\",\"innkeeper\"]"
+    ],
+    [
+     35,
+     "[\"door\",\"lock\"]"
+    ],
+    [
+     36,
+     "[\"lamp\",\"lens\",\"light\"]"
+    ],
+    [
+     37,
+     "[\"logbook\",\"log\",\"book\"]"
+    ],
+    [
+     42,
+     "[\"door\",\"padlock\"]"
+    ],
+    [
+     43,
+     "[\"rose\",\"bushes\",\"bush\",\"flowers\"]"
+    ],
+    [
+     45,
+     "[\"key\"]"
+    ],
+    [
+     46,
+     "[\"catalogue\",\"catalog\",\"book\"]"
+    ],
+    [
+     47,
+     "[\"can\"]"
+    ],
+    [
+     49,
+     "[\"key\",\"brass\",\"tag\"]"
+    ],
+    [
+     50,
+     "[\"gardener\",\"hollis\"]"
+    ]
+   ]
+  },
+  "c_npc": {
+   "columns": [
+    "eid",
+    "active"
+   ],
+   "rows": [
+    [
+     15,
+     1
+    ],
+    [
+     16,
+     1
+    ],
+    [
+     31,
+     1
+    ],
+    [
+     50,
+     1
+    ]
+   ]
+  },
+  "c_picture": {
+   "columns": [
+    "eid",
+    "src"
+   ],
+   "rows": [
+    [
+     4,
+     "pictures/harbour_steps.png"
+    ],
+    [
+     5,
+     "pictures/fish_market.png"
+    ],
+    [
+     6,
+     "pictures/slipway.png"
+    ],
+    [
+     7,
+     "pictures/boatyard.png"
+    ],
+    [
+     17,
+     "pictures/square.png"
+    ],
+    [
+     18,
+     "pictures/chandlers.png"
+    ],
+    [
+     19,
+     "pictures/hill_lane.png"
+    ],
+    [
+     24,
+     "pictures/ship_bar.png"
+    ],
+    [
+     25,
+     "pictures/back_room.png"
+    ],
+    [
+     32,
+     "pictures/headland.png"
+    ],
+    [
+     33,
+     "pictures/lighthouse.png"
+    ],
+    [
+     34,
+     "pictures/lamp_room.png"
+    ],
+    [
+     38,
+     "pictures/garden_path.png"
+    ],
+    [
+     39,
+     "pictures/orchard.png"
+    ],
+    [
+     40,
+     "pictures/well.png"
+    ],
+    [
+     41,
+     "pictures/shed.png"
+    ]
+   ]
+  },
+  "c_player": {
+   "columns": [
+    "eid",
+    "account",
+    "last_input",
+    "last_target_id",
+    "name",
+    "pending",
+    "return_to"
+   ],
+   "rows": [
+    [
+     85,
+     84,
+     "north",
+     10,
+     "Ada",
+     null,
+     null
+    ]
+   ]
+  },
+  "c_portal": {
+   "columns": [
+    "eid",
+    "dir",
+    "door",
+    "msg",
+    "to"
+   ],
+   "rows": [
+    [
+     51,
+     "north",
+     null,
+     null,
+     17
+    ],
+    [
+     52,
+     "south",
+     null,
+     "The ferry has gone, and the next isn't due for days.",
+     null
+    ],
+    [
+     53,
+     "east",
+     null,
+     null,
+     5
+    ],
+    [
+     54,
+     "west",
+     null,
+     null,
+     6
+    ],
+    [
+     55,
+     "west",
+     null,
+     null,
+     7
+    ],
+    [
+     56,
+     "north",
+     null,
+     null,
+     19
+    ],
+    [
+     57,
+     "east",
+     null,
+     null,
+     18
+    ],
+    [
+     58,
+     "west",
+     null,
+     null,
+     24
+    ],
+    [
+     59,
+     "north",
+     null,
+     null,
+     38
+    ],
+    [
+     60,
+     "east",
+     null,
+     null,
+     32
+    ],
+    [
+     61,
+     "north",
+     null,
+     null,
+     25
+    ],
+    [
+     62,
+     "east",
+     null,
+     null,
+     33
+    ],
+    [
+     63,
+     "up",
+     35,
+     null,
+     34
+    ],
+    [
+     64,
+     "north",
+     null,
+     null,
+     39
+    ],
+    [
+     65,
+     "east",
+     42,
+     null,
+     41
+    ],
+    [
+     66,
+     "north",
+     null,
+     null,
+     40
+    ],
+    [
+     67,
+     "south",
+     null,
+     null,
+     4
+    ],
+    [
+     68,
+     "west",
+     null,
+     null,
+     4
+    ],
+    [
+     69,
+     "east",
+     null,
+     null,
+     4
+    ],
+    [
+     70,
+     "east",
+     null,
+     null,
+     6
+    ],
+    [
+     71,
+     "south",
+     null,
+     null,
+     17
+    ],
+    [
+     72,
+     "west",
+     null,
+     null,
+     17
+    ],
+    [
+     73,
+     "east",
+     null,
+     null,
+     17
+    ],
+    [
+     74,
+     "south",
+     null,
+     null,
+     19
+    ],
+    [
+     75,
+     "west",
+     null,
+     null,
+     19
+    ],
+    [
+     76,
+     "south",
+     null,
+     null,
+     24
+    ],
+    [
+     77,
+     "west",
+     null,
+     null,
+     32
+    ],
+    [
+     78,
+     "down",
+     35,
+     null,
+     33
+    ],
+    [
+     79,
+     "south",
+     null,
+     null,
+     38
+    ],
+    [
+     80,
+     "west",
+     42,
+     null,
+     38
+    ],
+    [
+     81,
+     "south",
+     null,
+     null,
+     39
+    ]
+   ]
+  },
+  "c_readable": {
+   "columns": [
+    "eid",
+    "text"
+   ],
+   "rows": [
+    [
+     9,
+     "WELCOME TO PORTHLEVEN. Type help for the commands you can use, look to see where you are, and a direction such as north to walk. Tide times are in the crate. THE SHIP is open, Jory presiding. LAMP UNLIT: the lighthouse has been dark since the storm, and its keeper, Ezra Trethewey, has not been seen. Anyone with news, see the harbourmaster."
+    ],
+    [
+     11,
+     "PORTHLEVEN TIDES. The tide turns quickly here. At low water the causeway to the lighthouse is dry; at high water the sea covers it, and anyone on the far side waits for the next ebb. Ask the harbourmaster how the tide stands."
+    ],
+    [
+     12,
+     "MACKEREL 2/- A DOZEN. PILCHARDS SOLD OUT. NO CREDIT, NOT EVEN FOR YOU."
+    ],
+    [
+     14,
+     "BERTHS FREE. Builders may shape a new thing in the Composer and place it where they stand. Afterwards: edit a thing you made to change it, store it to put it away, stored to list what you have put away, unstore it to bring it back, and destroy it to be rid of it for good. Ask an Admin if you'd like to build."
+    ],
+    [
+     20,
+     "ERECTED BY THE PEOPLE OF PORTHLEVEN FOR THOSE WHO WENT TO SEA AND DID NOT COME HOME."
+    ],
+    [
+     30,
+     "14th. Wind backing south-west, glass falling fast. Lamp trimmed and lit at dusk. The spare key to the lamp room is in the shed at the cottage, as ever. If the weather holds I shall... The rest is torn away."
+    ],
+    [
+     37,
+     "The keeper's last entry, after the torn page: 15th. Storm through the night. A light seen out past the Bar, where no light should be. Took the punt out at first ebb to look. Mrs Pascoe will say I'm a fool. Nothing is written after it."
+    ],
+    [
+     46,
+     "Page after page of roses, each ringed in pencil. In the margin Ezra has written: 'Water them every evening. Never forget.'"
+    ]
+   ]
+  },
+  "c_responses": {
+   "columns": [
+    "eid",
+    "indirect",
+    "room",
+    "target",
+    "veto"
+   ],
+   "rows": [
+    [
+     9,
+     null,
+     null,
+     "{\"take\":\"It's screwed firmly to the wall.\"}",
+     null
+    ],
+    [
+     12,
+     null,
+     null,
+     "{\"take\":\"It won't budge.\"}",
+     null
+    ],
+    [
+     14,
+     null,
+     null,
+     "{\"take\":\"It won't budge.\"}",
+     null
+    ],
+    [
+     20,
+     null,
+     null,
+     "{\"take\":\"It won't budge.\"}",
+     null
+    ],
+    [
+     36,
+     null,
+     null,
+     "{\"take\":\"It won't budge.\"}",
+     null
+    ]
+   ]
+  },
+  "c_scent": {
+   "columns": [
+    "eid",
+    "air"
+   ],
+   "rows": [
+    [
+     5,
+     "Fish, salt and diesel: the smell of every harbour there is."
+    ],
+    [
+     38,
+     "The air is thick with the scent of roses."
+    ]
+   ]
+  },
+  "c_script": {
+   "columns": [
+    "eid",
+    "src"
+   ],
+   "rows": [
+    [
+     4,
+     "/world/scripts/town/tidal.talk"
+    ],
+    [
+     5,
+     "/world/scripts/town/fragrant.talk"
+    ],
+    [
+     6,
+     "/world/scripts/town/tidal.talk"
+    ],
+    [
+     7,
+     "/world/scripts/town/room.talk"
+    ],
+    [
+     8,
+     "/world/scripts/quay/sea.talk"
+    ],
+    [
+     9,
+     "/mua-scripts/scripts/base/responsive.talk"
+    ],
+    [
+     12,
+     "/mua-scripts/scripts/base/responsive.talk"
+    ],
+    [
+     14,
+     "/mua-scripts/scripts/base/responsive.talk"
+    ],
+    [
+     15,
+     "/world/scripts/quay/morwenna.talk"
+    ],
+    [
+     16,
+     "/world/scripts/quay/tamsin.talk"
+    ],
+    [
+     17,
+     "/world/scripts/town/room.talk"
+    ],
+    [
+     18,
+     "/world/scripts/town/room.talk"
+    ],
+    [
+     19,
+     "/world/scripts/town/room.talk"
+    ],
+    [
+     20,
+     "/mua-scripts/scripts/base/responsive.talk"
+    ],
+    [
+     24,
+     "/world/scripts/town/room.talk"
+    ],
+    [
+     25,
+     "/world/scripts/town/room.talk"
+    ],
+    [
+     26,
+     "/world/scripts/ship/counter.talk"
+    ],
+    [
+     31,
+     "/world/scripts/ship/jory.talk"
+    ],
+    [
+     32,
+     "/world/scripts/town/tidal.talk"
+    ],
+    [
+     33,
+     "/world/scripts/town/tidal.talk"
+    ],
+    [
+     34,
+     "/world/scripts/headland/lamp-room.talk"
+    ],
+    [
+     36,
+     "/world/scripts/headland/lamp.talk"
+    ],
+    [
+     38,
+     "/world/scripts/town/fragrant.talk"
+    ],
+    [
+     39,
+     "/world/scripts/town/room.talk"
+    ],
+    [
+     40,
+     "/world/scripts/town/room.talk"
+    ],
+    [
+     41,
+     "/world/scripts/town/room.talk"
+    ],
+    [
+     43,
+     "/world/scripts/garden/roses.talk"
+    ],
+    [
+     50,
+     "/world/scripts/garden/gardener.talk"
+    ]
+   ]
+  },
+  "c_services": {
+   "columns": [
+    "eid",
+    "defs"
+   ],
+   "rows": [
+    [
+     1,
+     "{\"build\":{\"src\":\"mua-scripts:scripts/services/build.talk\"},\"exit\":{\"src\":\"mua-scripts:scripts/services/exit.talk\"},\"help\":{\"src\":\"mua-scripts:scripts/services/help.talk\"},\"lifecycle\":{\"src\":\"mua-scripts:scripts/services/lifecycle.talk\"},\"lock\":{\"src\":\"mua-scripts:scripts/services/lock.talk\"},\"open\":{\"src\":\"mua-scripts:scripts/services/open.talk\"},\"room\":{\"src\":\"mua-scripts:scripts/services/room.talk\"},\"speech\":{\"src\":\"mua-scripts:scripts/services/speech.talk\"},\"thing\":{\"src\":\"mua-scripts:scripts/services/thing.talk\"}}"
+    ]
+   ]
+  },
+  "c_shore": {
+   "columns": [
+    "eid",
+    "high",
+    "low",
+    "lit"
+   ],
+   "rows": [
+    [
+     4,
+     "The tide is in, slapping at the harbour wall.",
+     "The tide is out. Boats lean on their keels in the harbour mud, and past the headland the causeway to the lighthouse stands clear of the water.",
+     "The lighthouse beam sweeps across the harbour."
+    ],
+    [
+     6,
+     "The water laps halfway up the slipway.",
+     "The slipway runs on down into wet sand and mud.",
+     "Out past the harbour wall, the lighthouse beam turns."
+    ],
+    [
+     32,
+     "The tide is in, and the sea pours over the causeway.",
+     "The tide is out, and the causeway is clear to cross.",
+     ""
+    ],
+    [
+     33,
+     "Through the door, the sea covers the causeway back to the headland.",
+     "Through the door, the causeway back to the headland is clear.",
+     ""
+    ]
+   ]
+  },
+  "c_tide": {
+   "columns": [
+    "eid",
+    "high"
+   ],
+   "rows": [
+    [
+     8,
+     0
+    ]
+   ]
+  },
+  "c_timers": {
+   "columns": [
+    "eid",
+    "every"
+   ],
+   "rows": [
+    [
+     4,
+     "{\"reset\":1200}"
+    ],
+    [
+     5,
+     "{\"reset\":1200}"
+    ],
+    [
+     6,
+     "{\"reset\":1200}"
+    ],
+    [
+     7,
+     "{\"reset\":1200}"
+    ],
+    [
+     8,
+     "{\"turn\":300}"
+    ],
+    [
+     17,
+     "{\"reset\":1200}"
+    ],
+    [
+     18,
+     "{\"reset\":1200}"
+    ],
+    [
+     19,
+     "{\"reset\":1200}"
+    ],
+    [
+     24,
+     "{\"reset\":1200}"
+    ],
+    [
+     25,
+     "{\"reset\":1200}"
+    ],
+    [
+     32,
+     "{\"reset\":900}"
+    ],
+    [
+     33,
+     "{\"reset\":900}"
+    ],
+    [
+     34,
+     "{\"reset\":900}"
+    ],
+    [
+     38,
+     "{\"reset\":600}"
+    ],
+    [
+     39,
+     "{\"reset\":600}"
+    ],
+    [
+     40,
+     "{\"reset\":600}"
+    ],
+    [
+     41,
+     "{\"reset\":600}"
+    ]
+   ]
+  },
+  "c_verbs": {
+   "columns": [
+    "eid",
+    "defs"
+   ],
+   "rows": [
+    [
+     1,
+     "[{\"names\":[\"look\",\"l\",\"examine\",\"x\"],\"forms\":[{\"action\":\"look\",\"pattern\":\"\"},{\"action\":\"look\",\"pattern\":\"around\"},{\"action\":\"examine\",\"pattern\":\"at obj\"},{\"action\":\"examine\",\"pattern\":\"in obj\"},{\"action\":\"examine\",\"pattern\":\"obj\"}]},{\"names\":[\"move\",\"go\",\"walk\"],\"forms\":[{\"action\":\"move\",\"pattern\":\"dir\"},{\"action\":\"move\",\"pattern\":\"to dir\"}],\"incomplete\":\"Where do you want to go?\",\"vetoes\":[{\"event\":\"beforeTraverse\",\"asks\":\"service:exit\",\"about\":\"exit\"},{\"event\":\"beforeExit\",\"asks\":\"from\",\"about\":\"to\"},{\"event\":\"beforeEnter\",\"asks\":\"to\",\"about\":\"from\"}]},{\"names\":[\"take\",\"get\",\"pick\"],\"forms\":[{\"action\":\"take\",\"pattern\":\"up obj\"},{\"action\":\"take\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to take?\",\"vetoes\":[{\"event\":\"beforeTake\",\"asks\":\"service:thing\",\"about\":\"target\"},{\"event\":\"beforeRemove\",\"asks\":\"holder\",\"about\":\"target\"},{\"event\":\"beforeAdd\",\"asks\":\"actor\",\"about\":\"target\"}]},{\"names\":[\"drop\"],\"forms\":[{\"action\":\"drop\",\"pattern\":\"obj\",\"reach\":\"carried\"}],\"incomplete\":\"What do you want to drop?\",\"vetoes\":[{\"event\":\"beforeRemove\",\"asks\":\"holder\",\"about\":\"target\"},{\"event\":\"beforeAdd\",\"asks\":\"room\",\"about\":\"target\"}]},{\"names\":[\"give\",\"hand\"],\"forms\":[{\"action\":\"give\",\"pattern\":\"obj to obj2\",\"reach\":\"carried\",\"indirect_reach\":\"room\"}],\"incomplete\":\"What do you want to give?\",\"vetoes\":[{\"event\":\"beforeGive\",\"asks\":\"service:thing\",\"about\":\"target\"},{\"event\":\"beforeRemove\",\"asks\":\"holder\",\"about\":\"target\"},{\"event\":\"beforeAdd\",\"asks\":\"indirect\",\"about\":\"target\"}]},{\"names\":[\"read\"],\"forms\":[{\"action\":\"read\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to read?\"},{\"names\":[\"help\",\"commands\"],\"forms\":[{\"action\":\"help\",\"pattern\":\"\"}]},{\"names\":[\"inventory\",\"inv\",\"i\"],\"forms\":[{\"action\":\"inventory\",\"pattern\":\"\"}]},{\"names\":[\"open\"],\"forms\":[{\"action\":\"open\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to open?\"},{\"names\":[\"close\",\"shut\"],\"forms\":[{\"action\":\"close\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to close?\"},{\"names\":[\"lock\"],\"forms\":[{\"action\":\"lock\",\"pattern\":\"obj with obj2\",\"indirect_reach\":\"carried\"},{\"action\":\"lock\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to lock?\"},{\"names\":[\"unlock\"],\"forms\":[{\"action\":\"unlock\",\"pattern\":\"obj with obj2\",\"indirect_reach\":\"carried\"},{\"action\":\"unlock\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to unlock?\"},{\"names\":[\"say\"],\"forms\":[{\"action\":\"sayTo\",\"pattern\":\"to obj text\",\"reach\":\"room\"},{\"action\":\"say\",\"pattern\":\"text\"}],\"incomplete\":\"What do you want to say?\"},{\"names\":[\"edit\"],\"forms\":[{\"action\":\"edit\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to edit?\"},{\"names\":[\"destroy\"],\"forms\":[{\"action\":\"destroy\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to destroy?\"},{\"names\":[\"store\"],\"forms\":[{\"action\":\"store\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to store?\"},{\"names\":[\"stored\"],\"forms\":[{\"action\":\"stored\",\"pattern\":\"\"}]},{\"names\":[\"unstore\"],\"forms\":[{\"action\":\"unstore\",\"pattern\":\"text\"}],\"incomplete\":\"What do you want to bring back?\"}]"
+    ],
+    [
+     3,
+     "[{\"names\":[\"smell\",\"sniff\"],\"forms\":[{\"action\":\"smell\",\"pattern\":\"obj\"},{\"action\":\"smell\",\"pattern\":\"\"}]},{\"names\":[\"water\"],\"forms\":[{\"action\":\"water\",\"pattern\":\"obj with obj2\",\"indirect_reach\":\"carried\"}],\"incomplete\":\"Water what, with what?\"},{\"names\":[\"light\"],\"forms\":[{\"action\":\"light\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to light?\"}]"
+    ]
+   ]
+  },
+  "c_words": {
+   "columns": [
+    "eid",
+    "aliases",
+    "articles",
+    "directions"
+   ],
+   "rows": [
+    [
+     1,
+     "{\"n\":\"north\",\"s\":\"south\",\"e\":\"east\",\"w\":\"west\",\"ne\":\"northeast\",\"nw\":\"northwest\",\"se\":\"southeast\",\"sw\":\"southwest\",\"u\":\"up\",\"d\":\"down\"}",
+     "[\"a\",\"an\",\"the\"]",
+     "[{\"name\":\"north\",\"opposite\":\"south\"},{\"name\":\"south\",\"opposite\":\"north\"},{\"name\":\"east\",\"opposite\":\"west\"},{\"name\":\"west\",\"opposite\":\"east\"},{\"name\":\"northeast\",\"opposite\":\"southwest\"},{\"name\":\"northwest\",\"opposite\":\"southeast\"},{\"name\":\"southeast\",\"opposite\":\"northwest\"},{\"name\":\"southwest\",\"opposite\":\"northeast\"},{\"name\":\"up\",\"opposite\":\"down\"},{\"name\":\"down\",\"opposite\":\"up\"},{\"name\":\"in\",\"opposite\":\"out\"},{\"name\":\"out\",\"opposite\":\"in\"}]"
+    ]
+   ]
+  },
+  "ecs_components": {
+   "columns": [
+    "name",
+    "columns"
+   ],
+   "rows": [
+    [
+     "account",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":false,\"index\":false,\"name\":\"admin\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"boolean\",\"unique\":false}],\"play_state\":true}"
+    ],
+    [
+     "actions",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"defs\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "beacon",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":false,\"index\":false,\"name\":\"is_lit\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"boolean\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "builder",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":\"own\",\"index\":false,\"name\":\"destroy\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false},{\"case_insensitive\":false,\"default\":\"own\",\"index\":false,\"name\":\"edit\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false},{\"case_insensitive\":false,\"default\":20,\"index\":false,\"name\":\"max_capacity\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"int\",\"unique\":false},{\"case_insensitive\":false,\"default\":50,\"index\":false,\"name\":\"max_placed\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"int\",\"unique\":false},{\"case_insensitive\":false,\"default\":true,\"index\":false,\"name\":\"place\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"boolean\",\"unique\":false},{\"case_insensitive\":false,\"default\":\"own\",\"index\":false,\"name\":\"store\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false}],\"play_state\":true}"
+    ],
+    [
+     "container",
+     "{\"buildable\":true,\"columns\":[{\"case_insensitive\":false,\"default\":10,\"index\":false,\"name\":\"capacity\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"float\",\"unique\":false},{\"case_insensitive\":false,\"default\":false,\"index\":false,\"name\":\"is_closed\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"boolean\",\"unique\":false}],\"play_state\":true}"
+    ],
+    [
+     "described",
+     "{\"buildable\":true,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"description\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"name\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "door",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":true,\"index\":false,\"name\":\"is_closed\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"boolean\",\"unique\":false}],\"play_state\":true}"
+    ],
+    [
+     "editing",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"thing\",\"on_delete\":\"nullify\",\"optional\":true,\"type\":\"eid\",\"unique\":false}],\"play_state\":true}"
+    ],
+    [
+     "edl_definition",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"name\",\"on_delete\":\"restrict\",\"optional\":false,\"type\":\"string\",\"unique\":true}],\"play_state\":false}"
+    ],
+    [
+     "errand",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":\"inn\",\"index\":false,\"name\":\"heading\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "exits",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"north\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"northeast\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"east\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"southeast\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"south\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"southwest\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"west\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"northwest\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"up\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"down\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"in\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"out\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "home",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"in\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"eid\",\"unique\":false}],\"play_state\":true}"
+    ],
+    [
+     "item",
+     "{\"buildable\":true,\"columns\":[{\"case_insensitive\":false,\"default\":true,\"index\":false,\"name\":\"is_takeable\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"boolean\",\"unique\":false},{\"case_insensitive\":false,\"default\":1,\"index\":false,\"name\":\"weight\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"float\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "key",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"opens\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"array\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "libraries",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"defs\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "location",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"in\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"eid\",\"unique\":false}],\"play_state\":true}"
+    ],
+    [
+     "lockable",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":false,\"index\":false,\"name\":\"is_locked\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"boolean\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"lock\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false}],\"play_state\":true}"
+    ],
+    [
+     "made_by",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"account\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"eid\",\"unique\":false}],\"play_state\":true}"
+    ],
+    [
+     "messages",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"imsg\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"msg\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"omsg\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "meta",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":{},\"index\":false,\"name\":\"props\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "noun",
+     "{\"buildable\":true,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"words\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"array\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "npc",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":true,\"index\":false,\"name\":\"active\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"boolean\",\"unique\":false}],\"play_state\":true}"
+    ],
+    [
+     "picture",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"src\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "player",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"account\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"eid\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"last_input\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"last_target_id\",\"on_delete\":\"nullify\",\"optional\":true,\"type\":\"eid\",\"unique\":false},{\"case_insensitive\":true,\"default\":null,\"index\":false,\"name\":\"name\",\"on_delete\":\"restrict\",\"optional\":false,\"type\":\"string\",\"unique\":true},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"pending\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"return_to\",\"on_delete\":\"nullify\",\"optional\":true,\"type\":\"eid\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "portal",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"dir\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"door\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"eid\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"msg\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"to\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"eid\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "readable",
+     "{\"buildable\":true,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"text\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "responses",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"indirect\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"room\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"target\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"veto\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "scent",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"air\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "script",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"src\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "services",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"defs\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "shore",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"high\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"low\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"lit\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "tide",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":false,\"index\":false,\"name\":\"high\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"boolean\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "timers",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"every\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "verbs",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"defs\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false}],\"play_state\":false}"
+    ],
+    [
+     "words",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"aliases\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"articles\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"array\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"directions\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"json\",\"unique\":false}],\"play_state\":false}"
+    ]
+   ]
+  },
+  "ecs_engine_meta": {
+   "columns": [
+    "key",
+    "value"
+   ],
+   "rows": [
+    [
+     "world_time",
+     "<masked>"
+    ]
+   ]
+  },
+  "ecs_engine_timers": {
+   "columns": [
+    "id",
+    "owner",
+    "script",
+    "name",
+    "at",
+    "message",
+    "args"
+   ],
+   "rows": [
+    [
+     1,
+     4,
+     "mua:timers",
+     "reset",
+     946686000000000,
+     "reset",
+     "[]"
+    ],
+    [
+     2,
+     5,
+     "mua:timers",
+     "reset",
+     946686000000000,
+     "reset",
+     "[]"
+    ],
+    [
+     3,
+     6,
+     "mua:timers",
+     "reset",
+     946686000000000,
+     "reset",
+     "[]"
+    ],
+    [
+     4,
+     7,
+     "mua:timers",
+     "reset",
+     946686000000000,
+     "reset",
+     "[]"
+    ],
+    [
+     5,
+     8,
+     "mua:timers",
+     "turn",
+     946685100000000,
+     "turn",
+     "[]"
+    ],
+    [
+     6,
+     17,
+     "mua:timers",
+     "reset",
+     946686000000000,
+     "reset",
+     "[]"
+    ],
+    [
+     7,
+     18,
+     "mua:timers",
+     "reset",
+     946686000000000,
+     "reset",
+     "[]"
+    ],
+    [
+     8,
+     19,
+     "mua:timers",
+     "reset",
+     946686000000000,
+     "reset",
+     "[]"
+    ],
+    [
+     9,
+     24,
+     "mua:timers",
+     "reset",
+     946686000000000,
+     "reset",
+     "[]"
+    ],
+    [
+     10,
+     25,
+     "mua:timers",
+     "reset",
+     946686000000000,
+     "reset",
+     "[]"
+    ],
+    [
+     11,
+     32,
+     "mua:timers",
+     "reset",
+     946685700000000,
+     "reset",
+     "[]"
+    ],
+    [
+     12,
+     33,
+     "mua:timers",
+     "reset",
+     946685700000000,
+     "reset",
+     "[]"
+    ],
+    [
+     13,
+     34,
+     "mua:timers",
+     "reset",
+     946685700000000,
+     "reset",
+     "[]"
+    ],
+    [
+     14,
+     38,
+     "mua:timers",
+     "reset",
+     946685400000000,
+     "reset",
+     "[]"
+    ],
+    [
+     15,
+     39,
+     "mua:timers",
+     "reset",
+     946685400000000,
+     "reset",
+     "[]"
+    ],
+    [
+     16,
+     40,
+     "mua:timers",
+     "reset",
+     946685400000000,
+     "reset",
+     "[]"
+    ],
+    [
+     17,
+     41,
+     "mua:timers",
+     "reset",
+     946685400000000,
+     "reset",
+     "[]"
+    ]
+   ]
+  },
+  "ecs_engine_waiting": {
+   "columns": [
+    "id",
+    "actor",
+    "input"
+   ],
+   "rows": []
+  },
+  "ecs_meta": {
+   "columns": [
+    "key",
+    "value"
+   ],
+   "rows": []
+  },
+  "ecs_systems": {
+   "columns": [
+    "name",
+    "last_run"
+   ],
+   "rows": [
+    [
+     "npc_heartbeat",
+     0
+    ]
+   ]
+  },
+  "edl_deleted_name": {
+   "columns": [
+    "name",
+    "eid"
+   ],
+   "rows": []
+  },
+  "edl_lineage": {
+   "columns": [
+    "kind",
+    "name",
+    "bases"
+   ],
+   "rows": [
+    [
+     "atom",
+     "causeway_end",
+     "[]"
+    ],
+    [
+     "atom",
+     "container",
+     "[]"
+    ],
+    [
+     "atom",
+     "fixture",
+     "[\"responsive\"]"
+    ],
+    [
+     "atom",
+     "fragrant",
+     "[]"
+    ],
+    [
+     "atom",
+     "garden_room",
+     "[\"room\"]"
+    ],
+    [
+     "atom",
+     "gardener",
+     "[]"
+    ],
+    [
+     "atom",
+     "great_lamp",
+     "[]"
+    ],
+    [
+     "atom",
+     "guarded_counter",
+     "[]"
+    ],
+    [
+     "atom",
+     "harbourmaster",
+     "[]"
+    ],
+    [
+     "atom",
+     "headland_room",
+     "[\"room\"]"
+    ],
+    [
+     "atom",
+     "innkeeper",
+     "[]"
+    ],
+    [
+     "atom",
+     "item",
+     "[]"
+    ],
+    [
+     "atom",
+     "lamp_room_script",
+     "[]"
+    ],
+    [
+     "atom",
+     "net_mender",
+     "[]"
+    ],
+    [
+     "atom",
+     "npc",
+     "[]"
+    ],
+    [
+     "atom",
+     "quay_room",
+     "[\"room\"]"
+    ],
+    [
+     "atom",
+     "responsive",
+     "[]"
+    ],
+    [
+     "atom",
+     "room",
+     "[\"container\"]"
+    ],
+    [
+     "atom",
+     "roses",
+     "[]"
+    ],
+    [
+     "atom",
+     "sea_script",
+     "[]"
+    ],
+    [
+     "atom",
+     "ship_room",
+     "[\"room\"]"
+    ],
+    [
+     "atom",
+     "street_room",
+     "[\"room\"]"
+    ],
+    [
+     "atom",
+     "tidal",
+     "[]"
+    ],
+    [
+     "entity",
+     "1",
+     "[]"
+    ],
+    [
+     "entity",
+     "10",
+     "[\"container\"]"
+    ],
+    [
+     "entity",
+     "11",
+     "[\"item\"]"
+    ],
+    [
+     "entity",
+     "12",
+     "[\"fixture\"]"
+    ],
+    [
+     "entity",
+     "13",
+     "[\"item\"]"
+    ],
+    [
+     "entity",
+     "14",
+     "[\"fixture\"]"
+    ],
+    [
+     "entity",
+     "15",
+     "[\"npc\",\"harbourmaster\"]"
+    ],
+    [
+     "entity",
+     "16",
+     "[\"npc\",\"net_mender\"]"
+    ],
+    [
+     "entity",
+     "17",
+     "[\"street_room\"]"
+    ],
+    [
+     "entity",
+     "18",
+     "[\"street_room\"]"
+    ],
+    [
+     "entity",
+     "19",
+     "[\"street_room\"]"
+    ],
+    [
+     "entity",
+     "2",
+     "[]"
+    ],
+    [
+     "entity",
+     "20",
+     "[\"fixture\"]"
+    ],
+    [
+     "entity",
+     "21",
+     "[\"container\"]"
+    ],
+    [
+     "entity",
+     "22",
+     "[\"item\"]"
+    ],
+    [
+     "entity",
+     "23",
+     "[\"item\"]"
+    ],
+    [
+     "entity",
+     "24",
+     "[\"ship_room\"]"
+    ],
+    [
+     "entity",
+     "25",
+     "[\"ship_room\"]"
+    ],
+    [
+     "entity",
+     "26",
+     "[\"container\",\"guarded_counter\"]"
+    ],
+    [
+     "entity",
+     "27",
+     "[\"item\"]"
+    ],
+    [
+     "entity",
+     "28",
+     "[\"container\"]"
+    ],
+    [
+     "entity",
+     "29",
+     "[\"item\"]"
+    ],
+    [
+     "entity",
+     "3",
+     "[]"
+    ],
+    [
+     "entity",
+     "30",
+     "[\"item\"]"
+    ],
+    [
+     "entity",
+     "31",
+     "[\"npc\",\"innkeeper\"]"
+    ],
+    [
+     "entity",
+     "32",
+     "[\"headland_room\",\"causeway_end\",\"tidal\"]"
+    ],
+    [
+     "entity",
+     "33",
+     "[\"headland_room\",\"causeway_end\",\"tidal\"]"
+    ],
+    [
+     "entity",
+     "34",
+     "[\"headland_room\",\"lamp_room_script\"]"
+    ],
+    [
+     "entity",
+     "35",
+     "[]"
+    ],
+    [
+     "entity",
+     "36",
+     "[\"fixture\",\"great_lamp\"]"
+    ],
+    [
+     "entity",
+     "37",
+     "[\"item\"]"
+    ],
+    [
+     "entity",
+     "38",
+     "[\"garden_room\",\"fragrant\"]"
+    ],
+    [
+     "entity",
+     "39",
+     "[\"garden_room\"]"
+    ],
+    [
+     "entity",
+     "4",
+     "[\"quay_room\",\"tidal\"]"
+    ],
+    [
+     "entity",
+     "40",
+     "[\"garden_room\"]"
+    ],
+    [
+     "entity",
+     "41",
+     "[\"garden_room\"]"
+    ],
+    [
+     "entity",
+     "42",
+     "[]"
+    ],
+    [
+     "entity",
+     "43",
+     "[\"roses\"]"
+    ],
+    [
+     "entity",
+     "44",
+     "[\"container\"]"
+    ],
+    [
+     "entity",
+     "45",
+     "[\"item\"]"
+    ],
+    [
+     "entity",
+     "46",
+     "[\"item\"]"
+    ],
+    [
+     "entity",
+     "47",
+     "[\"item\"]"
+    ],
+    [
+     "entity",
+     "48",
+     "[\"item\"]"
+    ],
+    [
+     "entity",
+     "49",
+     "[\"item\"]"
+    ],
+    [
+     "entity",
+     "5",
+     "[\"quay_room\",\"fragrant\"]"
+    ],
+    [
+     "entity",
+     "50",
+     "[\"npc\",\"gardener\"]"
+    ],
+    [
+     "entity",
+     "6",
+     "[\"quay_room\",\"tidal\"]"
+    ],
+    [
+     "entity",
+     "7",
+     "[\"quay_room\"]"
+    ],
+    [
+     "entity",
+     "8",
+     "[\"sea_script\"]"
+    ],
+    [
+     "entity",
+     "9",
+     "[\"fixture\"]"
+    ]
+   ]
+  },
+  "edl_meta": {
+   "columns": [
+    "key",
+    "value"
+   ],
+   "rows": [
+    [
+     "hash",
+     "c08e61004e4b968363e4c0745ee455058c944be6a8cda6f13440aea3d8d08b2f"
+    ]
+   ]
+  },
+  "edl_script_owner": {
+   "columns": [
+    "kind",
+    "name",
+    "src"
+   ],
+   "rows": [
+    [
+     "atom",
+     "causeway_end",
+     "/world/scripts/headland/causeway.talk"
+    ],
+    [
+     "atom",
+     "fragrant",
+     "/world/scripts/town/fragrant.talk"
+    ],
+    [
+     "atom",
+     "gardener",
+     "/world/scripts/garden/gardener.talk"
+    ],
+    [
+     "atom",
+     "great_lamp",
+     "/world/scripts/headland/lamp.talk"
+    ],
+    [
+     "atom",
+     "guarded_counter",
+     "/world/scripts/ship/counter.talk"
+    ],
+    [
+     "atom",
+     "harbourmaster",
+     "/world/scripts/quay/morwenna.talk"
+    ],
+    [
+     "atom",
+     "innkeeper",
+     "/world/scripts/ship/jory.talk"
+    ],
+    [
+     "atom",
+     "lamp_room_script",
+     "/world/scripts/headland/lamp-room.talk"
+    ],
+    [
+     "atom",
+     "net_mender",
+     "/world/scripts/quay/tamsin.talk"
+    ],
+    [
+     "atom",
+     "responsive",
+     "/mua-scripts/scripts/base/responsive.talk"
+    ],
+    [
+     "atom",
+     "room",
+     "/world/scripts/town/room.talk"
+    ],
+    [
+     "atom",
+     "roses",
+     "/world/scripts/garden/roses.talk"
+    ],
+    [
+     "atom",
+     "sea_script",
+     "/world/scripts/quay/sea.talk"
+    ],
+    [
+     "atom",
+     "tidal",
+     "/world/scripts/town/tidal.talk"
+    ]
+   ]
+  },
+  "edl_value": {
+   "columns": [
+    "eid",
+    "component",
+    "value"
+   ],
+   "rows": [
+    [
+     1,
+     "actions",
+     "{\"defs\":{\"close\":{\"service\":\"open\"},\"destroy\":{\"service\":\"build\"},\"drop\":{\"service\":\"thing\"},\"edit\":{\"service\":\"build\"},\"examine\":{\"service\":\"thing\"},\"give\":{\"args\":[\"target\",\"actor\",\"indirect\"],\"service\":\"thing\"},\"help\":{\"service\":\"help\"},\"inventory\":{\"service\":\"thing\"},\"lock\":{\"service\":\"lock\"},\"look\":{\"args\":[\"room\",\"actor\"],\"service\":\"room\"},\"move\":{\"args\":[\"exit\",\"actor\",\"from\",\"to\"],\"service\":\"exit\"},\"open\":{\"service\":\"open\"},\"read\":{\"service\":\"thing\"},\"say\":{\"service\":\"speech\"},\"sayTo\":{\"service\":\"speech\"},\"store\":{\"service\":\"build\"},\"stored\":{\"service\":\"build\"},\"take\":{\"service\":\"thing\"},\"unlock\":{\"service\":\"lock\"},\"unstore\":{\"service\":\"build\"}}}"
+    ],
+    [
+     1,
+     "libraries",
+     "{\"defs\":{\"messages\":{\"src\":\"mua-scripts:scripts/lib/messages.talk\"},\"rooms\":{\"src\":\"mua-scripts:scripts/lib/rooms.talk\"},\"things\":{\"src\":\"mua-scripts:scripts/lib/things.talk\"}}}"
+    ],
+    [
+     1,
+     "services",
+     "{\"defs\":{\"build\":{\"src\":\"mua-scripts:scripts/services/build.talk\"},\"exit\":{\"src\":\"mua-scripts:scripts/services/exit.talk\"},\"help\":{\"src\":\"mua-scripts:scripts/services/help.talk\"},\"lifecycle\":{\"src\":\"mua-scripts:scripts/services/lifecycle.talk\"},\"lock\":{\"src\":\"mua-scripts:scripts/services/lock.talk\"},\"open\":{\"src\":\"mua-scripts:scripts/services/open.talk\"},\"room\":{\"src\":\"mua-scripts:scripts/services/room.talk\"},\"speech\":{\"src\":\"mua-scripts:scripts/services/speech.talk\"},\"thing\":{\"src\":\"mua-scripts:scripts/services/thing.talk\"}}}"
+    ],
+    [
+     1,
+     "verbs",
+     "{\"defs\":[{\"forms\":[{\"action\":\"look\",\"pattern\":\"\"},{\"action\":\"look\",\"pattern\":\"around\"},{\"action\":\"examine\",\"pattern\":\"at obj\"},{\"action\":\"examine\",\"pattern\":\"in obj\"},{\"action\":\"examine\",\"pattern\":\"obj\"}],\"names\":[\"look\",\"l\",\"examine\",\"x\"]},{\"forms\":[{\"action\":\"move\",\"pattern\":\"dir\"},{\"action\":\"move\",\"pattern\":\"to dir\"}],\"incomplete\":\"Where do you want to go?\",\"names\":[\"move\",\"go\",\"walk\"],\"vetoes\":[{\"about\":\"exit\",\"asks\":\"service:exit\",\"event\":\"beforeTraverse\"},{\"about\":\"to\",\"asks\":\"from\",\"event\":\"beforeExit\"},{\"about\":\"from\",\"asks\":\"to\",\"event\":\"beforeEnter\"}]},{\"forms\":[{\"action\":\"take\",\"pattern\":\"up obj\"},{\"action\":\"take\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to take?\",\"names\":[\"take\",\"get\",\"pick\"],\"vetoes\":[{\"about\":\"target\",\"asks\":\"service:thing\",\"event\":\"beforeTake\"},{\"about\":\"target\",\"asks\":\"holder\",\"event\":\"beforeRemove\"},{\"about\":\"target\",\"asks\":\"actor\",\"event\":\"beforeAdd\"}]},{\"forms\":[{\"action\":\"drop\",\"pattern\":\"obj\",\"reach\":\"carried\"}],\"incomplete\":\"What do you want to drop?\",\"names\":[\"drop\"],\"vetoes\":[{\"about\":\"target\",\"asks\":\"holder\",\"event\":\"beforeRemove\"},{\"about\":\"target\",\"asks\":\"room\",\"event\":\"beforeAdd\"}]},{\"forms\":[{\"action\":\"give\",\"indirect_reach\":\"room\",\"pattern\":\"obj to obj2\",\"reach\":\"carried\"}],\"incomplete\":\"What do you want to give?\",\"names\":[\"give\",\"hand\"],\"vetoes\":[{\"about\":\"target\",\"asks\":\"service:thing\",\"event\":\"beforeGive\"},{\"about\":\"target\",\"asks\":\"holder\",\"event\":\"beforeRemove\"},{\"about\":\"target\",\"asks\":\"indirect\",\"event\":\"beforeAdd\"}]},{\"forms\":[{\"action\":\"read\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to read?\",\"names\":[\"read\"]},{\"forms\":[{\"action\":\"help\",\"pattern\":\"\"}],\"names\":[\"help\",\"commands\"]},{\"forms\":[{\"action\":\"inventory\",\"pattern\":\"\"}],\"names\":[\"inventory\",\"inv\",\"i\"]},{\"forms\":[{\"action\":\"open\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to open?\",\"names\":[\"open\"]},{\"forms\":[{\"action\":\"close\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to close?\",\"names\":[\"close\",\"shut\"]},{\"forms\":[{\"action\":\"lock\",\"indirect_reach\":\"carried\",\"pattern\":\"obj with obj2\"},{\"action\":\"lock\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to lock?\",\"names\":[\"lock\"]},{\"forms\":[{\"action\":\"unlock\",\"indirect_reach\":\"carried\",\"pattern\":\"obj with obj2\"},{\"action\":\"unlock\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to unlock?\",\"names\":[\"unlock\"]},{\"forms\":[{\"action\":\"sayTo\",\"pattern\":\"to obj text\",\"reach\":\"room\"},{\"action\":\"say\",\"pattern\":\"text\"}],\"incomplete\":\"What do you want to say?\",\"names\":[\"say\"]},{\"forms\":[{\"action\":\"edit\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to edit?\",\"names\":[\"edit\"]},{\"forms\":[{\"action\":\"destroy\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to destroy?\",\"names\":[\"destroy\"]},{\"forms\":[{\"action\":\"store\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to store?\",\"names\":[\"store\"]},{\"forms\":[{\"action\":\"stored\",\"pattern\":\"\"}],\"names\":[\"stored\"]},{\"forms\":[{\"action\":\"unstore\",\"pattern\":\"text\"}],\"incomplete\":\"What do you want to bring back?\",\"names\":[\"unstore\"]}]}"
+    ],
+    [
+     1,
+     "words",
+     "{\"aliases\":{\"d\":\"down\",\"e\":\"east\",\"n\":\"north\",\"ne\":\"northeast\",\"nw\":\"northwest\",\"s\":\"south\",\"se\":\"southeast\",\"sw\":\"southwest\",\"u\":\"up\",\"w\":\"west\"},\"articles\":[\"a\",\"an\",\"the\"],\"directions\":[{\"name\":\"north\",\"opposite\":\"south\"},{\"name\":\"south\",\"opposite\":\"north\"},{\"name\":\"east\",\"opposite\":\"west\"},{\"name\":\"west\",\"opposite\":\"east\"},{\"name\":\"northeast\",\"opposite\":\"southwest\"},{\"name\":\"northwest\",\"opposite\":\"southeast\"},{\"name\":\"southeast\",\"opposite\":\"northwest\"},{\"name\":\"southwest\",\"opposite\":\"northeast\"},{\"name\":\"up\",\"opposite\":\"down\"},{\"name\":\"down\",\"opposite\":\"up\"},{\"name\":\"in\",\"opposite\":\"out\"},{\"name\":\"out\",\"opposite\":\"in\"}]}"
+    ],
+    [
+     2,
+     "messages",
+     "{\"imsg\":{\"give\":\"{actor} gives you {the target}.\"},\"msg\":{\"close\":\"Closed.\",\"drop\":\"Dropped.\",\"give\":\"Given.\",\"lock\":\"You lock {the target} with {the indirect}.\",\"open\":\"Opened.\",\"take\":\"Taken.\",\"unlock\":\"You unlock {the target} with {the indirect}.\"},\"omsg\":{\"arrive\":\"{actor} arrives.\",\"close\":\"{actor} closes {the target}.\",\"drop\":\"{actor} drops {the target}.\",\"give\":\"{actor} gives {the target} to {the indirect}.\",\"lock\":\"{actor} locks {the target}.\",\"move\":\"{actor} goes {dir}.\",\"open\":\"{actor} opens {the target}.\",\"take\":\"{actor} takes {the target}.\",\"unlock\":\"{actor} unlocks {the target}.\"}}"
+    ],
+    [
+     3,
+     "actions",
+     "{\"defs\":{\"light\":{},\"smell\":{},\"water\":{}}}"
+    ],
+    [
+     3,
+     "verbs",
+     "{\"defs\":[{\"forms\":[{\"action\":\"smell\",\"pattern\":\"obj\"},{\"action\":\"smell\",\"pattern\":\"\"}],\"names\":[\"smell\",\"sniff\"]},{\"forms\":[{\"action\":\"water\",\"indirect_reach\":\"carried\",\"pattern\":\"obj with obj2\"}],\"incomplete\":\"Water what, with what?\",\"names\":[\"water\"]},{\"forms\":[{\"action\":\"light\",\"pattern\":\"obj\"}],\"incomplete\":\"What do you want to light?\",\"names\":[\"light\"]}]}"
+    ],
+    [
+     4,
+     "container",
+     "{\"capacity\":10,\"is_closed\":false}"
+    ],
+    [
+     4,
+     "described",
+     "{\"description\":\"Worn granite steps climb from the ferry landing to the quay. Gulls squabble on the bollards, and the town rises behind you in terraces of slate and whitewash.\",\"name\":\"Harbour Steps\"}"
+    ],
+    [
+     4,
+     "exits",
+     "{\"down\":null,\"east\":5,\"in\":null,\"north\":17,\"northeast\":null,\"northwest\":null,\"out\":null,\"south\":{\"msg\":\"The ferry has gone, and the next isn't due for days.\"},\"southeast\":null,\"southwest\":null,\"up\":null,\"west\":6}"
+    ],
+    [
+     4,
+     "picture",
+     "{\"src\":\"pictures/harbour_steps.png\"}"
+    ],
+    [
+     4,
+     "script",
+     "{\"src\":\"/world/scripts/town/tidal.talk\"}"
+    ],
+    [
+     4,
+     "shore",
+     "{\"high\":\"The tide is in, slapping at the harbour wall.\",\"lit\":\"The lighthouse beam sweeps across the harbour.\",\"low\":\"The tide is out. Boats lean on their keels in the harbour mud, and past the headland the causeway to the lighthouse stands clear of the water.\"}"
+    ],
+    [
+     4,
+     "timers",
+     "{\"every\":{\"reset\":1200}}"
+    ],
+    [
+     5,
+     "container",
+     "{\"capacity\":10,\"is_closed\":false}"
+    ],
+    [
+     5,
+     "described",
+     "{\"description\":\"Slate counters under a tin roof, hosed clean after the morning's sale. A few boxes of mackerel sit on melting ice.\",\"name\":\"Fish Market\"}"
+    ],
+    [
+     5,
+     "picture",
+     "{\"src\":\"pictures/fish_market.png\"}"
+    ],
+    [
+     5,
+     "scent",
+     "{\"air\":\"Fish, salt and diesel: the smell of every harbour there is.\"}"
+    ],
+    [
+     5,
+     "script",
+     "{\"src\":\"/world/scripts/town/fragrant.talk\"}"
+    ],
+    [
+     5,
+     "timers",
+     "{\"every\":{\"reset\":1200}}"
+    ],
+    [
+     6,
+     "container",
+     "{\"capacity\":10,\"is_closed\":false}"
+    ],
+    [
+     6,
+     "described",
+     "{\"description\":\"A concrete slipway runs down into the harbour, green with weed below the tideline. Lobster pots are stacked against the wall, and a yard opens to the west.\",\"name\":\"Slipway\"}"
+    ],
+    [
+     6,
+     "exits",
+     "{\"down\":null,\"east\":null,\"in\":null,\"north\":null,\"northeast\":null,\"northwest\":null,\"out\":null,\"south\":null,\"southeast\":null,\"southwest\":null,\"up\":null,\"west\":7}"
+    ],
+    [
+     6,
+     "picture",
+     "{\"src\":\"pictures/slipway.png\"}"
+    ],
+    [
+     6,
+     "script",
+     "{\"src\":\"/world/scripts/town/tidal.talk\"}"
+    ],
+    [
+     6,
+     "shore",
+     "{\"high\":\"The water laps halfway up the slipway.\",\"lit\":\"Out past the harbour wall, the lighthouse beam turns.\",\"low\":\"The slipway runs on down into wet sand and mud.\"}"
+    ],
+    [
+     6,
+     "timers",
+     "{\"every\":{\"reset\":1200}}"
+    ],
+    [
+     7,
+     "container",
+     "{\"capacity\":10,\"is_closed\":false}"
+    ],
+    [
+     7,
+     "described",
+     "{\"description\":\"A yard of cradles and empty berths, smelling of tar and fresh-cut oak. Half-built hulls stand on trestles, and there's room for plenty more.\",\"name\":\"Boatyard\"}"
+    ],
+    [
+     7,
+     "picture",
+     "{\"src\":\"pictures/boatyard.png\"}"
+    ],
+    [
+     7,
+     "script",
+     "{\"src\":\"/world/scripts/town/room.talk\"}"
+    ],
+    [
+     7,
+     "timers",
+     "{\"every\":{\"reset\":1200}}"
+    ],
+    [
+     8,
+     "described",
+     "{\"description\":\"The harbour opens onto a grey-green sea.\",\"name\":\"Sea\"}"
+    ],
+    [
+     8,
+     "item",
+     "{\"is_takeable\":false,\"weight\":1}"
+    ],
+    [
+     8,
+     "location",
+     "{\"in\":4}"
+    ],
+    [
+     8,
+     "noun",
+     "{\"words\":[\"sea\",\"harbour\",\"harbor\",\"tide\",\"water\"]}"
+    ],
+    [
+     8,
+     "script",
+     "{\"src\":\"/world/scripts/quay/sea.talk\"}"
+    ],
+    [
+     8,
+     "tide",
+     "{\"high\":false}"
+    ],
+    [
+     8,
+     "timers",
+     "{\"every\":{\"turn\":300}}"
+    ],
+    [
+     9,
+     "described",
+     "{\"description\":\"A weathered noticeboard screwed to the harbour wall, its notices pinned under glass.\",\"name\":\"Noticeboard\"}"
+    ],
+    [
+     9,
+     "item",
+     "{\"is_takeable\":false,\"weight\":1}"
+    ],
+    [
+     9,
+     "location",
+     "{\"in\":4}"
+    ],
+    [
+     9,
+     "noun",
+     "{\"words\":[\"noticeboard\",\"board\",\"notices\",\"notice\"]}"
+    ],
+    [
+     9,
+     "readable",
+     "{\"text\":\"WELCOME TO PORTHLEVEN. Type help for the commands you can use, look to see where you are, and a direction such as north to walk. Tide times are in the crate. THE SHIP is open, Jory presiding. LAMP UNLIT: the lighthouse has been dark since the storm, and its keeper, Ezra Trethewey, has not been seen. Anyone with news, see the harbourmaster.\"}"
+    ],
+    [
+     9,
+     "responses",
+     "{\"indirect\":null,\"room\":null,\"target\":{\"take\":\"It's screwed firmly to the wall.\"},\"veto\":null}"
+    ],
+    [
+     9,
+     "script",
+     "{\"src\":\"/mua-scripts/scripts/base/responsive.talk\"}"
+    ],
+    [
+     10,
+     "container",
+     "{\"capacity\":5,\"is_closed\":true}"
+    ],
+    [
+     10,
+     "described",
+     "{\"description\":\"A fish crate with a hinged lid, stencilled PORTHLEVEN HARBOUR.\",\"name\":\"Crate\"}"
+    ],
+    [
+     10,
+     "location",
+     "{\"in\":4}"
+    ],
+    [
+     11,
+     "described",
+     "{\"description\":\"A printed card of tide times, dog-eared and salt-stained.\",\"name\":\"Tide card\"}"
+    ],
+    [
+     11,
+     "item",
+     "{\"is_takeable\":true,\"weight\":1}"
+    ],
+    [
+     11,
+     "location",
+     "{\"in\":10}"
+    ],
+    [
+     11,
+     "noun",
+     "{\"words\":[\"card\",\"tides\"]}"
+    ],
+    [
+     11,
+     "readable",
+     "{\"text\":\"PORTHLEVEN TIDES. The tide turns quickly here. At low water the causeway to the lighthouse is dry; at high water the sea covers it, and anyone on the far side waits for the next ebb. Ask the harbourmaster how the tide stands.\"}"
+    ],
+    [
+     12,
+     "described",
+     "{\"description\":\"A slate board chalked with the day's prices.\",\"name\":\"Price board\"}"
+    ],
+    [
+     12,
+     "item",
+     "{\"is_takeable\":false,\"weight\":1}"
+    ],
+    [
+     12,
+     "location",
+     "{\"in\":5}"
+    ],
+    [
+     12,
+     "noun",
+     "{\"words\":[\"board\",\"prices\",\"slate\"]}"
+    ],
+    [
+     12,
+     "readable",
+     "{\"text\":\"MACKEREL 2/- A DOZEN. PILCHARDS SOLD OUT. NO CREDIT, NOT EVEN FOR YOU.\"}"
+    ],
+    [
+     12,
+     "responses",
+     "{\"indirect\":null,\"room\":null,\"target\":{\"take\":\"It won't budge.\"},\"veto\":null}"
+    ],
+    [
+     12,
+     "script",
+     "{\"src\":\"/mua-scripts/scripts/base/responsive.talk\"}"
+    ],
+    [
+     13,
+     "described",
+     "{\"description\":\"A withy lobster pot, a little crushed on one side.\",\"name\":\"Lobster pot\"}"
+    ],
+    [
+     13,
+     "item",
+     "{\"is_takeable\":true,\"weight\":1}"
+    ],
+    [
+     13,
+     "location",
+     "{\"in\":6}"
+    ],
+    [
+     13,
+     "noun",
+     "{\"words\":[\"pot\",\"lobster\"]}"
+    ],
+    [
+     14,
+     "described",
+     "{\"description\":\"A painted sign nailed to a cradle: BERTHS FREE. BUILD WHAT YOU LIKE.\",\"name\":\"Sign\"}"
+    ],
+    [
+     14,
+     "item",
+     "{\"is_takeable\":false,\"weight\":1}"
+    ],
+    [
+     14,
+     "location",
+     "{\"in\":7}"
+    ],
+    [
+     14,
+     "noun",
+     "{\"words\":[\"sign\"]}"
+    ],
+    [
+     14,
+     "readable",
+     "{\"text\":\"BERTHS FREE. Builders may shape a new thing in the Composer and place it where they stand. Afterwards: edit a thing you made to change it, store it to put it away, stored to list what you have put away, unstore it to bring it back, and destroy it to be rid of it for good. Ask an Admin if you'd like to build.\"}"
+    ],
+    [
+     14,
+     "responses",
+     "{\"indirect\":null,\"room\":null,\"target\":{\"take\":\"It won't budge.\"},\"veto\":null}"
+    ],
+    [
+     14,
+     "script",
+     "{\"src\":\"/mua-scripts/scripts/base/responsive.talk\"}"
+    ],
+    [
+     15,
+     "described",
+     "{\"description\":\"Morwenna Pascoe, the harbourmaster, in a navy jersey and sea boots, a tide almanac under one arm.\",\"name\":\"Morwenna\"}"
+    ],
+    [
+     15,
+     "location",
+     "{\"in\":4}"
+    ],
+    [
+     15,
+     "noun",
+     "{\"words\":[\"morwenna\",\"harbourmaster\",\"pascoe\"]}"
+    ],
+    [
+     15,
+     "npc",
+     "{\"active\":true}"
+    ],
+    [
+     15,
+     "script",
+     "{\"src\":\"/world/scripts/quay/morwenna.talk\"}"
+    ],
+    [
+     16,
+     "described",
+     "{\"description\":\"A net-mender with a wooden needle tucked behind one ear and twine wound round her wrist.\",\"name\":\"Tamsin\"}"
+    ],
+    [
+     16,
+     "errand",
+     "{\"heading\":\"inn\"}"
+    ],
+    [
+     16,
+     "location",
+     "{\"in\":5}"
+    ],
+    [
+     16,
+     "noun",
+     "{\"words\":[\"tamsin\",\"mender\"]}"
+    ],
+    [
+     16,
+     "npc",
+     "{\"active\":true}"
+    ],
+    [
+     16,
+     "script",
+     "{\"src\":\"/world/scripts/quay/tamsin.talk\"}"
+    ],
+    [
+     17,
+     "container",
+     "{\"capacity\":10,\"is_closed\":false}"
+    ],
+    [
+     17,
+     "described",
+     "{\"description\":\"A cobbled square around a granite cross. The Ship stands on the west side and a chandler's shop on the east; a lane climbs north out of town, and the harbour lies south.\",\"name\":\"The Square\"}"
+    ],
+    [
+     17,
+     "exits",
+     "{\"down\":null,\"east\":18,\"in\":null,\"north\":19,\"northeast\":null,\"northwest\":null,\"out\":null,\"south\":null,\"southeast\":null,\"southwest\":null,\"up\":null,\"west\":24}"
+    ],
+    [
+     17,
+     "picture",
+     "{\"src\":\"pictures/square.png\"}"
+    ],
+    [
+     17,
+     "script",
+     "{\"src\":\"/world/scripts/town/room.talk\"}"
+    ],
+    [
+     17,
+     "timers",
+     "{\"every\":{\"reset\":1200}}"
+    ],
+    [
+     18,
+     "container",
+     "{\"capacity\":10,\"is_closed\":false}"
+    ],
+    [
+     18,
+     "described",
+     "{\"description\":\"Rope, tar, brass fittings and oilskins crowd every shelf. Nobody minds the shop, but there's an honesty box on the counter.\",\"name\":\"Chandler's Shop\"}"
+    ],
+    [
+     18,
+     "picture",
+     "{\"src\":\"pictures/chandlers.png\"}"
+    ],
+    [
+     18,
+     "script",
+     "{\"src\":\"/world/scripts/town/room.talk\"}"
+    ],
+    [
+     18,
+     "timers",
+     "{\"every\":{\"reset\":1200}}"
+    ],
+    [
+     19,
+     "container",
+     "{\"capacity\":10,\"is_closed\":false}"
+    ],
+    [
+     19,
+     "described",
+     "{\"description\":\"A steep lane between granite walls. North, a gate opens into a walled garden behind a cottage; east, the lane runs out onto the headland.\",\"name\":\"Hill Lane\"}"
+    ],
+    [
+     19,
+     "exits",
+     "{\"down\":null,\"east\":32,\"in\":null,\"north\":38,\"northeast\":null,\"northwest\":null,\"out\":null,\"south\":null,\"southeast\":null,\"southwest\":null,\"up\":null,\"west\":null}"
+    ],
+    [
+     19,
+     "picture",
+     "{\"src\":\"pictures/hill_lane.png\"}"
+    ],
+    [
+     19,
+     "script",
+     "{\"src\":\"/world/scripts/town/room.talk\"}"
+    ],
+    [
+     19,
+     "timers",
+     "{\"every\":{\"reset\":1200}}"
+    ],
+    [
+     20,
+     "described",
+     "{\"description\":\"A granite cross, worn smooth by weather and leaning children.\",\"name\":\"Cross\"}"
+    ],
+    [
+     20,
+     "item",
+     "{\"is_takeable\":false,\"weight\":1}"
+    ],
+    [
+     20,
+     "location",
+     "{\"in\":17}"
+    ],
+    [
+     20,
+     "noun",
+     "{\"words\":[\"cross\",\"granite\"]}"
+    ],
+    [
+     20,
+     "readable",
+     "{\"text\":\"ERECTED BY THE PEOPLE OF PORTHLEVEN FOR THOSE WHO WENT TO SEA AND DID NOT COME HOME.\"}"
+    ],
+    [
+     20,
+     "responses",
+     "{\"indirect\":null,\"room\":null,\"target\":{\"take\":\"It won't budge.\"},\"veto\":null}"
+    ],
+    [
+     20,
+     "script",
+     "{\"src\":\"/mua-scripts/scripts/base/responsive.talk\"}"
+    ],
+    [
+     21,
+     "container",
+     "{\"capacity\":20,\"is_closed\":false}"
+    ],
+    [
+     21,
+     "described",
+     "{\"description\":\"A tin box with a slot in the lid, chained to the counter.\",\"name\":\"Honesty box\"}"
+    ],
+    [
+     21,
+     "location",
+     "{\"in\":18}"
+    ],
+    [
+     21,
+     "noun",
+     "{\"words\":[\"box\",\"honesty\"]}"
+    ],
+    [
+     22,
+     "described",
+     "{\"description\":\"A box of storm matches, the kind that stay lit in a gale.\",\"name\":\"Matches\"}"
+    ],
+    [
+     22,
+     "item",
+     "{\"is_takeable\":true,\"weight\":1}"
+    ],
+    [
+     22,
+     "location",
+     "{\"in\":18}"
+    ],
+    [
+     22,
+     "noun",
+     "{\"words\":[\"matches\",\"match\"]}"
+    ],
+    [
+     23,
+     "described",
+     "{\"description\":\"A coil of tarred hemp rope.\",\"name\":\"Rope\"}"
+    ],
+    [
+     23,
+     "item",
+     "{\"is_takeable\":true,\"weight\":1}"
+    ],
+    [
+     23,
+     "location",
+     "{\"in\":18}"
+    ],
+    [
+     23,
+     "noun",
+     "{\"words\":[\"rope\",\"coil\"]}"
+    ],
+    [
+     24,
+     "container",
+     "{\"capacity\":10,\"is_closed\":false}"
+    ],
+    [
+     24,
+     "described",
+     "{\"description\":\"A low-beamed bar, its ceiling hung with glass floats and an old ship's wheel. A fire smokes in the grate, and a door at the back leads north.\",\"name\":\"The Ship\"}"
+    ],
+    [
+     24,
+     "exits",
+     "{\"down\":null,\"east\":null,\"in\":null,\"north\":25,\"northeast\":null,\"northwest\":null,\"out\":null,\"south\":null,\"southeast\":null,\"southwest\":null,\"up\":null,\"west\":null}"
+    ],
+    [
+     24,
+     "picture",
+     "{\"src\":\"pictures/ship_bar.png\"}"
+    ],
+    [
+     24,
+     "script",
+     "{\"src\":\"/world/scripts/town/room.talk\"}"
+    ],
+    [
+     24,
+     "timers",
+     "{\"every\":{\"reset\":1200}}"
+    ],
+    [
+     25,
+     "container",
+     "{\"capacity\":10,\"is_closed\":false}"
+    ],
+    [
+     25,
+     "described",
+     "{\"description\":\"A cramped room stacked with barrels. Coats nobody came back for hang on a row of pegs.\",\"name\":\"Back Room\"}"
+    ],
+    [
+     25,
+     "picture",
+     "{\"src\":\"pictures/back_room.png\"}"
+    ],
+    [
+     25,
+     "script",
+     "{\"src\":\"/world/scripts/town/room.talk\"}"
+    ],
+    [
+     25,
+     "timers",
+     "{\"every\":{\"reset\":1200}}"
+    ],
+    [
+     26,
+     "container",
+     "{\"capacity\":5,\"is_closed\":false}"
+    ],
+    [
+     26,
+     "described",
+     "{\"description\":\"A long oak counter, polished by a century of elbows.\",\"name\":\"Counter\"}"
+    ],
+    [
+     26,
+     "location",
+     "{\"in\":24}"
+    ],
+    [
+     26,
+     "noun",
+     "{\"words\":[\"counter\",\"bar\"]}"
+    ],
+    [
+     26,
+     "script",
+     "{\"src\":\"/world/scripts/ship/counter.talk\"}"
+    ],
+    [
+     27,
+     "described",
+     "{\"description\":\"A pewter tankard of something dark, with a good head on it.\",\"name\":\"Tankard\"}"
+    ],
+    [
+     27,
+     "item",
+     "{\"is_takeable\":true,\"weight\":1}"
+    ],
+    [
+     27,
+     "location",
+     "{\"in\":26}"
+    ],
+    [
+     27,
+     "noun",
+     "{\"words\":[\"tankard\",\"ale\",\"beer\"]}"
+    ],
+    [
+     28,
+     "container",
+     "{\"capacity\":10,\"is_closed\":true}"
+    ],
+    [
+     28,
+     "described",
+     "{\"description\":\"A tea chest labelled LOST PROPERTY in Jory's capitals.\",\"name\":\"Lost property box\"}"
+    ],
+    [
+     28,
+     "location",
+     "{\"in\":25}"
+    ],
+    [
+     28,
+     "noun",
+     "{\"words\":[\"box\",\"chest\",\"property\"]}"
+    ],
+    [
+     29,
+     "described",
+     "{\"description\":\"A yellow oilskin coat, cracked at the elbows.\",\"name\":\"Oilskin\"}"
+    ],
+    [
+     29,
+     "item",
+     "{\"is_takeable\":true,\"weight\":1}"
+    ],
+    [
+     29,
+     "location",
+     "{\"in\":28}"
+    ],
+    [
+     29,
+     "noun",
+     "{\"words\":[\"oilskin\",\"coat\"]}"
+    ],
+    [
+     30,
+     "described",
+     "{\"description\":\"A page torn from a lighthouse logbook, in a careful, upright hand.\",\"name\":\"Torn page\"}"
+    ],
+    [
+     30,
+     "item",
+     "{\"is_takeable\":true,\"weight\":1}"
+    ],
+    [
+     30,
+     "location",
+     "{\"in\":28}"
+    ],
+    [
+     30,
+     "noun",
+     "{\"words\":[\"page\",\"torn\"]}"
+    ],
+    [
+     30,
+     "readable",
+     "{\"text\":\"14th. Wind backing south-west, glass falling fast. Lamp trimmed and lit at dusk. The spare key to the lamp room is in the shed at the cottage, as ever. If the weather holds I shall... The rest is torn away.\"}"
+    ],
+    [
+     31,
+     "described",
+     "{\"description\":\"The landlord of The Ship, broad as a door, polishing a glass that is already clean.\",\"name\":\"Jory\"}"
+    ],
+    [
+     31,
+     "location",
+     "{\"in\":24}"
+    ],
+    [
+     31,
+     "noun",
+     "{\"words\":[\"jory\",\"landlord\",\"innkeeper\"]}"
+    ],
+    [
+     31,
+     "npc",
+     "{\"active\":true}"
+    ],
+    [
+     31,
+     "script",
+     "{\"src\":\"/world/scripts/ship/jory.talk\"}"
+    ],
+    [
+     32,
+     "container",
+     "{\"capacity\":10,\"is_closed\":false}"
+    ],
+    [
+     32,
+     "described",
+     "{\"description\":\"Short turf and sea pinks run out to a rocky point. East, a causeway of weed-slick stones crosses to the lighthouse on its island.\",\"name\":\"Headland\"}"
+    ],
+    [
+     32,
+     "exits",
+     "{\"down\":null,\"east\":33,\"in\":null,\"north\":null,\"northeast\":null,\"northwest\":null,\"out\":null,\"south\":null,\"southeast\":null,\"southwest\":null,\"up\":null,\"west\":null}"
+    ],
+    [
+     32,
+     "picture",
+     "{\"src\":\"pictures/headland.png\"}"
+    ],
+    [
+     32,
+     "script",
+     "{\"src\":\"/world/scripts/town/tidal.talk\"}"
+    ],
+    [
+     32,
+     "shore",
+     "{\"high\":\"The tide is in, and the sea pours over the causeway.\",\"lit\":\"\",\"low\":\"The tide is out, and the causeway is clear to cross.\"}"
+    ],
+    [
+     32,
+     "timers",
+     "{\"every\":{\"reset\":900}}"
+    ],
+    [
+     33,
+     "container",
+     "{\"capacity\":10,\"is_closed\":false}"
+    ],
+    [
+     33,
+     "described",
+     "{\"description\":\"The whitewashed foot of the lighthouse tower. Coils of rope and a can of paraffin stand by an iron stair that winds up into the dark.\",\"name\":\"Lighthouse\"}"
+    ],
+    [
+     33,
+     "exits",
+     "{\"down\":null,\"east\":null,\"in\":null,\"north\":null,\"northeast\":null,\"northwest\":null,\"out\":null,\"south\":null,\"southeast\":null,\"southwest\":null,\"up\":{\"door\":35,\"to\":34},\"west\":null}"
+    ],
+    [
+     33,
+     "picture",
+     "{\"src\":\"pictures/lighthouse.png\"}"
+    ],
+    [
+     33,
+     "script",
+     "{\"src\":\"/world/scripts/town/tidal.talk\"}"
+    ],
+    [
+     33,
+     "shore",
+     "{\"high\":\"Through the door, the sea covers the causeway back to the headland.\",\"lit\":\"\",\"low\":\"Through the door, the causeway back to the headland is clear.\"}"
+    ],
+    [
+     33,
+     "timers",
+     "{\"every\":{\"reset\":900}}"
+    ],
+    [
+     34,
+     "container",
+     "{\"capacity\":10,\"is_closed\":false}"
+    ],
+    [
+     34,
+     "described",
+     "{\"description\":\"A round room of glass at the top of the tower, the great lamp at its centre. Through the salt-crusted panes you can see the whole harbour.\",\"name\":\"Lamp Room\"}"
+    ],
+    [
+     34,
+     "picture",
+     "{\"src\":\"pictures/lamp_room.png\"}"
+    ],
+    [
+     34,
+     "script",
+     "{\"src\":\"/world/scripts/headland/lamp-room.talk\"}"
+    ],
+    [
+     34,
+     "timers",
+     "{\"every\":{\"reset\":900}}"
+    ],
+    [
+     35,
+     "described",
+     "{\"description\":\"An iron door at the top of the stair, with a brass lock.\",\"name\":\"Iron door\"}"
+    ],
+    [
+     35,
+     "door",
+     "{\"is_closed\":true}"
+    ],
+    [
+     35,
+     "lockable",
+     "{\"is_locked\":true,\"lock\":\"lamp room\"}"
+    ],
+    [
+     35,
+     "noun",
+     "{\"words\":[\"door\",\"lock\"]}"
+    ],
+    [
+     36,
+     "beacon",
+     "{\"is_lit\":false}"
+    ],
+    [
+     36,
+     "described",
+     "{\"description\":\"A great paraffin lamp inside a lens as tall as a man.\",\"name\":\"Lamp\"}"
+    ],
+    [
+     36,
+     "item",
+     "{\"is_takeable\":false,\"weight\":1}"
+    ],
+    [
+     36,
+     "location",
+     "{\"in\":34}"
+    ],
+    [
+     36,
+     "noun",
+     "{\"words\":[\"lamp\",\"lens\",\"light\"]}"
+    ],
+    [
+     36,
+     "responses",
+     "{\"indirect\":null,\"room\":null,\"target\":{\"take\":\"It won't budge.\"},\"veto\":null}"
+    ],
+    [
+     36,
+     "script",
+     "{\"src\":\"/world/scripts/headland/lamp.talk\"}"
+    ],
+    [
+     37,
+     "described",
+     "{\"description\":\"The lighthouse logbook, its last page torn out and its cover warped by damp.\",\"name\":\"Logbook\"}"
+    ],
+    [
+     37,
+     "item",
+     "{\"is_takeable\":true,\"weight\":1}"
+    ],
+    [
+     37,
+     "location",
+     "{\"in\":34}"
+    ],
+    [
+     37,
+     "noun",
+     "{\"words\":[\"logbook\",\"log\",\"book\"]}"
+    ],
+    [
+     37,
+     "readable",
+     "{\"text\":\"The keeper's last entry, after the torn page: 15th. Storm through the night. A light seen out past the Bar, where no light should be. Took the punt out at first ebb to look. Mrs Pascoe will say I'm a fool. Nothing is written after it.\"}"
+    ],
+    [
+     38,
+     "container",
+     "{\"capacity\":10,\"is_closed\":false}"
+    ],
+    [
+     38,
+     "described",
+     "{\"description\":\"A gravel path runs between high brick walls behind the keeper's cottage. Rose bushes crowd the borders, and a wooden shed stands at the far end.\",\"name\":\"Garden Path\"}"
+    ],
+    [
+     38,
+     "exits",
+     "{\"down\":null,\"east\":{\"door\":42,\"to\":41},\"in\":null,\"north\":39,\"northeast\":null,\"northwest\":null,\"out\":null,\"south\":null,\"southeast\":null,\"southwest\":null,\"up\":null,\"west\":null}"
+    ],
+    [
+     38,
+     "picture",
+     "{\"src\":\"pictures/garden_path.png\"}"
+    ],
+    [
+     38,
+     "scent",
+     "{\"air\":\"The air is thick with the scent of roses.\"}"
+    ],
+    [
+     38,
+     "script",
+     "{\"src\":\"/world/scripts/town/fragrant.talk\"}"
+    ],
+    [
+     38,
+     "timers",
+     "{\"every\":{\"reset\":600}}"
+    ],
+    [
+     39,
+     "container",
+     "{\"capacity\":10,\"is_closed\":false}"
+    ],
+    [
+     39,
+     "described",
+     "{\"description\":\"Old apple trees lean together over long grass. Windfalls lie where they dropped.\",\"name\":\"Orchard\"}"
+    ],
+    [
+     39,
+     "exits",
+     "{\"down\":null,\"east\":null,\"in\":null,\"north\":40,\"northeast\":null,\"northwest\":null,\"out\":null,\"south\":null,\"southeast\":null,\"southwest\":null,\"up\":null,\"west\":null}"
+    ],
+    [
+     39,
+     "picture",
+     "{\"src\":\"pictures/orchard.png\"}"
+    ],
+    [
+     39,
+     "script",
+     "{\"src\":\"/world/scripts/town/room.talk\"}"
+    ],
+    [
+     39,
+     "timers",
+     "{\"every\":{\"reset\":600}}"
+    ],
+    [
+     40,
+     "container",
+     "{\"capacity\":10,\"is_closed\":false}"
+    ],
+    [
+     40,
+     "described",
+     "{\"description\":\"A mossy stone well sits in a clearing, a rope and bucket hanging from its winch.\",\"name\":\"Old Well\"}"
+    ],
+    [
+     40,
+     "picture",
+     "{\"src\":\"pictures/well.png\"}"
+    ],
+    [
+     40,
+     "script",
+     "{\"src\":\"/world/scripts/town/room.talk\"}"
+    ],
+    [
+     40,
+     "timers",
+     "{\"every\":{\"reset\":600}}"
+    ],
+    [
+     41,
+     "container",
+     "{\"capacity\":10,\"is_closed\":false}"
+    ],
+    [
+     41,
+     "described",
+     "{\"description\":\"Shelves of pots and tools line the walls. It smells of earth and creosote.\",\"name\":\"Garden Shed\"}"
+    ],
+    [
+     41,
+     "picture",
+     "{\"src\":\"pictures/shed.png\"}"
+    ],
+    [
+     41,
+     "script",
+     "{\"src\":\"/world/scripts/town/room.talk\"}"
+    ],
+    [
+     41,
+     "timers",
+     "{\"every\":{\"reset\":600}}"
+    ],
+    [
+     42,
+     "described",
+     "{\"description\":\"A green wooden door with a heavy padlock.\",\"name\":\"Shed door\"}"
+    ],
+    [
+     42,
+     "door",
+     "{\"is_closed\":true}"
+    ],
+    [
+     42,
+     "lockable",
+     "{\"is_locked\":true,\"lock\":\"shed\"}"
+    ],
+    [
+     42,
+     "noun",
+     "{\"words\":[\"door\",\"padlock\"]}"
+    ],
+    [
+     43,
+     "described",
+     "{\"description\":\"Tangled bushes heavy with red and white blooms, a little wilted in the heat.\",\"name\":\"Roses\"}"
+    ],
+    [
+     43,
+     "item",
+     "{\"is_takeable\":false,\"weight\":1}"
+    ],
+    [
+     43,
+     "location",
+     "{\"in\":38}"
+    ],
+    [
+     43,
+     "noun",
+     "{\"words\":[\"rose\",\"bushes\",\"bush\",\"flowers\"]}"
+    ],
+    [
+     43,
+     "script",
+     "{\"src\":\"/world/scripts/garden/roses.talk\"}"
+    ],
+    [
+     44,
+     "container",
+     "{\"capacity\":3,\"is_closed\":false}"
+    ],
+    [
+     44,
+     "described",
+     "{\"description\":\"A dented tin bucket on the end of the well rope.\",\"name\":\"Bucket\"}"
+    ],
+    [
+     44,
+     "location",
+     "{\"in\":40}"
+    ],
+    [
+     45,
+     "described",
+     "{\"description\":\"A small iron key, rusty from the damp.\",\"name\":\"Shed key\"}"
+    ],
+    [
+     45,
+     "item",
+     "{\"is_takeable\":true,\"weight\":1}"
+    ],
+    [
+     45,
+     "key",
+     "{\"opens\":[\"shed\"]}"
+    ],
+    [
+     45,
+     "location",
+     "{\"in\":44}"
+    ],
+    [
+     45,
+     "noun",
+     "{\"words\":[\"key\"]}"
+    ],
+    [
+     46,
+     "described",
+     "{\"description\":\"A dog-eared catalogue of seeds, its pages soft with handling.\",\"name\":\"Seed catalogue\"}"
+    ],
+    [
+     46,
+     "item",
+     "{\"is_takeable\":true,\"weight\":1}"
+    ],
+    [
+     46,
+     "location",
+     "{\"in\":41}"
+    ],
+    [
+     46,
+     "noun",
+     "{\"words\":[\"catalogue\",\"catalog\",\"book\"]}"
+    ],
+    [
+     46,
+     "readable",
+     "{\"text\":\"Page after page of roses, each ringed in pencil. In the margin Ezra has written: 'Water them every evening. Never forget.'\"}"
+    ],
+    [
+     47,
+     "described",
+     "{\"description\":\"A battered galvanised watering can, half full.\",\"name\":\"Watering can\"}"
+    ],
+    [
+     47,
+     "item",
+     "{\"is_takeable\":true,\"weight\":1}"
+    ],
+    [
+     47,
+     "location",
+     "{\"in\":41}"
+    ],
+    [
+     47,
+     "noun",
+     "{\"words\":[\"can\"]}"
+    ],
+    [
+     48,
+     "described",
+     "{\"description\":\"A trowel with a worn ash handle.\",\"name\":\"Trowel\"}"
+    ],
+    [
+     48,
+     "item",
+     "{\"is_takeable\":true,\"weight\":1}"
+    ],
+    [
+     48,
+     "location",
+     "{\"in\":41}"
+    ],
+    [
+     49,
+     "described",
+     "{\"description\":\"A heavy brass key on a loop of tarred twine, with a paper tag: LAMP ROOM.\",\"name\":\"Brass key\"}"
+    ],
+    [
+     49,
+     "item",
+     "{\"is_takeable\":true,\"weight\":1}"
+    ],
+    [
+     49,
+     "key",
+     "{\"opens\":[\"lamp room\"]}"
+    ],
+    [
+     49,
+     "location",
+     "{\"in\":41}"
+    ],
+    [
+     49,
+     "noun",
+     "{\"words\":[\"key\",\"brass\",\"tag\"]}"
+    ],
+    [
+     50,
+     "described",
+     "{\"description\":\"An elderly gardener in a battered straw hat, secateurs in hand.\",\"name\":\"Hollis\"}"
+    ],
+    [
+     50,
+     "location",
+     "{\"in\":39}"
+    ],
+    [
+     50,
+     "noun",
+     "{\"words\":[\"gardener\",\"hollis\"]}"
+    ],
+    [
+     50,
+     "npc",
+     "{\"active\":true}"
+    ],
+    [
+     50,
+     "script",
+     "{\"src\":\"/world/scripts/garden/gardener.talk\"}"
+    ]
+   ]
+  },
+  "entities": {
+   "columns": [
+    "eid"
+   ],
+   "rows": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ],
+    [
+     5
+    ],
+    [
+     6
+    ],
+    [
+     7
+    ],
+    [
+     8
+    ],
+    [
+     9
+    ],
+    [
+     10
+    ],
+    [
+     11
+    ],
+    [
+     12
+    ],
+    [
+     13
+    ],
+    [
+     14
+    ],
+    [
+     15
+    ],
+    [
+     16
+    ],
+    [
+     17
+    ],
+    [
+     18
+    ],
+    [
+     19
+    ],
+    [
+     20
+    ],
+    [
+     21
+    ],
+    [
+     22
+    ],
+    [
+     23
+    ],
+    [
+     24
+    ],
+    [
+     25
+    ],
+    [
+     26
+    ],
+    [
+     27
+    ],
+    [
+     28
+    ],
+    [
+     29
+    ],
+    [
+     30
+    ],
+    [
+     31
+    ],
+    [
+     32
+    ],
+    [
+     33
+    ],
+    [
+     34
+    ],
+    [
+     35
+    ],
+    [
+     36
+    ],
+    [
+     37
+    ],
+    [
+     38
+    ],
+    [
+     39
+    ],
+    [
+     40
+    ],
+    [
+     41
+    ],
+    [
+     42
+    ],
+    [
+     43
+    ],
+    [
+     44
+    ],
+    [
+     45
+    ],
+    [
+     46
+    ],
+    [
+     47
+    ],
+    [
+     48
+    ],
+    [
+     49
+    ],
+    [
+     50
+    ],
+    [
+     51
+    ],
+    [
+     52
+    ],
+    [
+     53
+    ],
+    [
+     54
+    ],
+    [
+     55
+    ],
+    [
+     56
+    ],
+    [
+     57
+    ],
+    [
+     58
+    ],
+    [
+     59
+    ],
+    [
+     60
+    ],
+    [
+     61
+    ],
+    [
+     62
+    ],
+    [
+     63
+    ],
+    [
+     64
+    ],
+    [
+     65
+    ],
+    [
+     66
+    ],
+    [
+     67
+    ],
+    [
+     68
+    ],
+    [
+     69
+    ],
+    [
+     70
+    ],
+    [
+     71
+    ],
+    [
+     72
+    ],
+    [
+     73
+    ],
+    [
+     74
+    ],
+    [
+     75
+    ],
+    [
+     76
+    ],
+    [
+     77
+    ],
+    [
+     78
+    ],
+    [
+     79
+    ],
+    [
+     80
+    ],
+    [
+     81
+    ],
+    [
+     82
+    ],
+    [
+     83
+    ],
+    [
+     84
+    ],
+    [
+     85
+    ],
+    [
+     86
+    ]
+   ]
+  },
+  "mua_identities": {
+   "columns": [
+    "sub",
+    "email",
+    "account"
+   ],
+   "rows": []
+  },
+  "mua_local": {
+   "columns": [
+    "key",
+    "value"
+   ],
+   "rows": [
+    [
+     "account",
+     84
+    ],
+    [
+     "character",
+     85
+    ]
+   ]
+  },
+  "mua_notices": {
+   "columns": [
+    "id",
+    "character",
+    "text"
+   ],
+   "rows": []
+  },
+  "mua_npc_queue": {
+   "columns": [
+    "id",
+    "actor",
+    "text"
+   ],
+   "rows": []
+  },
+  "mua_outbox": {
+   "columns": [
+    "id",
+    "character",
+    "text",
+    "suggestions",
+    "picture"
+   ],
+   "rows": []
+  }
+ }
+}
