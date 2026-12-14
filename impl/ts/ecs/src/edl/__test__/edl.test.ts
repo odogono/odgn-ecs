@@ -6,6 +6,7 @@ import {
   EDLExecutionError,
   EDLMissingPropertyError,
   EDLParseError,
+  EDLReference,
   EDLUnknownEntityReferenceError,
   executeEDL,
   parseEDL
@@ -119,7 +120,25 @@ describe('Entity Definition Language', () => {
         {
           type: 'entity',
           id: 'child',
-          components: { parent: { id: '$parent' } }
+          components: { parent: { id: new EDLReference('$parent') } }
+        }
+      ]);
+    });
+
+    it('parses only a bare $name as a Reference, never a quoted one', () => {
+      expect(
+        parseEDL(`entity a { c { x: $b y: "$b" z: ['$b.c.x', $b.c.x.0] } }`)
+      ).toEqual([
+        {
+          type: 'entity',
+          id: 'a',
+          components: {
+            c: {
+              x: new EDLReference('$b'),
+              y: '$b',
+              z: ['$b.c.x', new EDLReference('$b.c.x.0')]
+            }
+          }
         }
       ]);
     });

@@ -7,6 +7,7 @@ import {
   EDLParseError,
   EDLUnknownEntityReferenceError
 } from './errors';
+import { isReference, type EDLReference } from './grammar-types';
 import { dirname, resolve } from './paths';
 import { sha256 } from './sha256';
 
@@ -284,11 +285,12 @@ export const resolveEDL = (
     }
   }
 
-  // Helper to resolve reference strings like $name or $name.comp.prop
-  const resolveRef = (ref: string, seen: Set<string> = new Set()): unknown => {
-    if (!ref.startsWith('$')) {
-      return ref;
-    }
+  // Resolves a Reference, $name or $name.comp.prop
+  const resolveRef = (
+    reference: EDLReference,
+    seen: Set<string> = new Set()
+  ): unknown => {
+    const ref = reference.path;
     if (seen.has(ref)) {
       errors.push(new EDLCircularReferenceError(ref));
       return undefined;
@@ -329,7 +331,7 @@ export const resolveEDL = (
         return undefined;
       }
     }
-    if (typeof value === 'string' && value.startsWith('$')) {
+    if (isReference(value)) {
       return resolveRef(value, seen);
     }
     return value;
@@ -337,6 +339,9 @@ export const resolveEDL = (
 
   // Deeply resolve references within an object
   const resolveObject = (obj: unknown): unknown => {
+    if (isReference(obj)) {
+      return resolveRef(obj);
+    }
     if (Array.isArray(obj)) {
       return obj.map(resolveObject);
     }
@@ -346,9 +351,6 @@ export const resolveEDL = (
         out[k] = resolveObject(v);
       }
       return out;
-    }
-    if (typeof obj === 'string' && obj.startsWith('$')) {
-      return resolveRef(obj);
     }
     return obj;
   };

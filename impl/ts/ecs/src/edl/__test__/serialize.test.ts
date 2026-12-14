@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 
 import type { CDef, Components } from '../../types';
 import type { World } from '../../world';
+import { EDLReference } from '../grammar-types';
 import {
   serializeComponentDef,
   serializeEDL,
@@ -84,7 +85,11 @@ describe('serializeEntity', () => {
     const entity = {
       id: 7,
       location: {
-        in: '$room_1'
+        in: new EDLReference('$room_1')
+      },
+      named: {
+        // text, which a quoted string always is
+        label: '$5 off'
       },
       notes: {
         text: 'Line 1\n"quoted"'
@@ -97,6 +102,7 @@ describe('serializeEntity', () => {
     const expected = [
       'entity entity_7 {',
       '  location { in: $room_1 }',
+      '  named { label: "$5 off" }',
       String.raw`  notes { text: "Line 1\n\"quoted\"" }`,
       '}'
     ].join('\n');
