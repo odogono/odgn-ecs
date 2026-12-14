@@ -23,6 +23,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
+import { ADRS, adrConflicts } from './adr';
 import { fragmentMatches, parseFragment } from './fragment';
 import {
   CHANGELOG_TYPES,
@@ -110,33 +111,19 @@ const checkPullRequest = (): string[] => {
   return problems;
 };
 
-const ADRS = 'docs/adr/';
-const adrNumber = (path: string) =>
-  /^(\d{4})-/.exec(path.slice(ADRS.length))?.[1];
-
-const checkAdrNumbers = (): string[] => {
-  const added = git([
-    'diff',
-    '--name-only',
-    '--diff-filter=A',
-    `origin/${BASE}...HEAD`,
-    '--',
-    ADRS
-  ]).split('\n');
-  const taken = new Map(
-    git(['ls-tree', '--name-only', `origin/${BASE}`, ADRS])
-      .split('\n')
-      .map(path => [adrNumber(path), path] as const)
+const checkAdrNumbers = (): string[] =>
+  adrConflicts(
+    git([
+      'diff',
+      '--name-only',
+      '--diff-filter=A',
+      `origin/${BASE}...HEAD`,
+      '--',
+      ADRS
+    ]).split('\n'),
+    git(['ls-tree', '--name-only', `origin/${BASE}`, ADRS]).split('\n'),
+    BASE
   );
-  return added.flatMap(path => {
-    const other = taken.get(adrNumber(path));
-    return other && other !== path
-      ? [
-          `${path}: origin/${BASE} already has ADR ${adrNumber(path)} (${other}); take the next free number (docs/agents/domain.md)`
-        ]
-      : [];
-  });
-};
 
 const checkBranchFragments = (): string[] => {
   const { changed, fragments, problems } = touchedFragments();
