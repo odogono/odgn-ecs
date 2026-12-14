@@ -6,7 +6,7 @@ defmodule OdgnEcsEngine.StepsTest do
   alias OdgnEcs.{Column, Component, SQL}
   alias OdgnEcsEngine.{Delivery, Timers}
 
-  @spec_dir Path.expand("../../../spec/ecs/steps", __DIR__)
+  @spec_dir Path.expand("../../../../spec/ecs/steps", __DIR__)
 
   for file <- Path.wildcard(Path.join(@spec_dir, "*.json")) do
     @external_resource file

@@ -31,7 +31,7 @@ import {
   type System
 } from '../index';
 
-const SPEC_DIR = join(import.meta.dir, '../../../../../spec/ecs');
+const SPEC_DIR = join(import.meta.dir, '../../../../../../spec/ecs');
 
 type Spec = {
   cases: {

@@ -4,7 +4,7 @@ defmodule OdgnEcs.ConformanceTest do
 
   alias OdgnEcs.{Column, Component, System}
 
-  @spec_dir Path.expand("../../../spec/ecs", __DIR__)
+  @spec_dir Path.expand("../../../../spec/ecs", __DIR__)
 
   for file <- Path.wildcard(Path.join(@spec_dir, "query/*.json")) do
     @external_resource file

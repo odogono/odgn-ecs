@@ -29,7 +29,7 @@ import {
 } from '../engine';
 import { timerCapability } from '../timers';
 
-const SPEC_DIR = join(import.meta.dir, '../../../../spec/ecs/steps');
+const SPEC_DIR = join(import.meta.dir, '../../../../../spec/ecs/steps');
 
 type Json = Record<string, unknown>;
 

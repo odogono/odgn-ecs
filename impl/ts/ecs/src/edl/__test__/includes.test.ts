@@ -1,5 +1,12 @@
-import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { describe, expect, it } from 'bun:test';
 
@@ -129,19 +136,32 @@ describe('readEDL', () => {
     ).toThrow(/^\/game\/bad\.edl: EDL syntax error/);
   });
 
-  it('reads the Base Verbs into the command cases World from disk', () => {
-    const repo = resolve(import.meta.dir, '../../../../..');
-    const path = join(repo, 'spec/mua/commands/house.edl');
-    const edl = readFileSync(path, 'utf8');
-    const read = readEDL(edl, {
-      path,
-      roots: { 'mua-scripts': join(repo, 'packages/mua-scripts') }
-    });
-    const ids = read.nodes.map(node => node.id);
+  // Hero World's own check of this, which reads mua's Base Verbs, stays in
+  // Hero World (odogono/hero-world#339)
+  it('reads a named root include from disk, before what follows it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'edl-includes-'));
+    try {
+      mkdirSync(join(dir, 'lib/edl'), { recursive: true });
+      mkdirSync(join(dir, 'game'));
+      writeFileSync(
+        join(dir, 'lib/edl/base.edl'),
+        'atom base_verbs { verbs {} }\n'
+      );
+      const path = join(dir, 'game/main.edl');
+      writeFileSync(path, 'include "lib:edl/base.edl"\nentity ada {}\n');
 
-    expect(ids).toContain('base_verbs');
-    expect(ids).toContain('ada');
-    expect(ids.indexOf('base_verbs')).toBeLessThan(ids.indexOf('ada'));
+      const read = readEDL(readFileSync(path, 'utf8'), {
+        path,
+        roots: { lib: join(dir, 'lib') }
+      });
+      const ids = read.nodes.map(node => node.id);
+
+      expect(ids).toContain('base_verbs');
+      expect(ids).toContain('ada');
+      expect(ids.indexOf('base_verbs')).toBeLessThan(ids.indexOf('ada'));
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
   });
 });
 
