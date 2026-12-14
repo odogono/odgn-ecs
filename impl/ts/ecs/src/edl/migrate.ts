@@ -16,7 +16,11 @@ import { readEDL, type ReadOptions } from './includes';
 import { edlRecord, forgetEDLRecord } from './record';
 
 export type MigrateOptions = ReadOptions & {
-  /** Report what would change without changing anything */
+  /**
+   * Make the Migration, report it, then roll it all back, as `odgn_edl`
+   * does: the plan, and any error, are the real Migration's. `prune` is
+   * called too, inside the rolled-back savepoint.
+   */
   dryRun?: boolean;
   /**
    * Takes an entity gone from the EDL out of play, e.g. by moving it to
@@ -114,45 +118,22 @@ export const migrate = <T extends Components>(
   world.flush();
   // the record's tables exist before the savepoint, as odgn_edl's do
   edlRecord(world);
-  const before = {
-    components: new Map(world.store.components),
-    componentTypes: [...world.componentTypes],
-    defs: new Map(world.defs)
-  };
-  const rollBack = () => {
-    world.db.exec('ROLLBACK TO edl_migration');
-    world.db.exec('RELEASE edl_migration');
-    for (const [map, saved] of [
-      [world.store.components, before.components],
-      [world.defs, before.defs]
-    ] as [Map<unknown, unknown>, Map<unknown, unknown>][]) {
-      map.clear();
-      for (const [k, v] of saved) {
-        map.set(k, v);
-      }
-    }
-    world.componentTypes.splice(0, Infinity, ...before.componentTypes);
-    // what the Migration made pending, or cached, went with it
-    world.dirtyEntities.clear();
-    world.entitiesToDelete.clear();
-    world.entityCache.clear();
-    forgetEDLRecord(world);
-  };
-
-  world.db.exec('SAVEPOINT edl_migration');
-  let plan: MigrationPlan;
+  const keep = !options.dryRun;
   try {
-    plan = applyEDL(world, edl, options);
+    const plan = world.inSavepoint(
+      'edl_migration',
+      () => applyEDL(world, edl, options),
+      { keep }
+    );
+    if (!keep) {
+      forgetEDLRecord(world);
+    }
+    return plan;
   } catch (error) {
-    rollBack();
+    // the record's memory follows its tables back
+    forgetEDLRecord(world);
     throw error;
   }
-  if (options.dryRun) {
-    rollBack();
-  } else {
-    world.db.exec('RELEASE edl_migration');
-  }
-  return plan;
 };
 
 const applyEDL = <T extends Components>(
@@ -160,7 +141,7 @@ const applyEDL = <T extends Components>(
   edl: string,
   options: Options
 ): MigrationPlan => {
-  const { build = false, dryRun = false, path, prune } = options;
+  const { build = false, path, prune } = options;
   const record = edlRecord(world);
   const { nodes, source } = readEDL(edl, options);
 
@@ -237,23 +218,21 @@ const applyEDL = <T extends Components>(
     }
   }
 
-  // Entities are made in EDL order, so a Build numbers them in that order;
-  // on a dry run they get placeholder ids instead
+  // Entities are made in EDL order, so a Build numbers them in that order.
+  // Unnamed ones are made only by a Build, and get no id otherwise
   const missingNames = new Set(plan.missing.map(({ name }) => name));
   const toCreate = new Set(plan.created);
   const created = new Map<number, number>();
-  if (!dryRun) {
-    for (const [i, { name }] of compiled.entities.entries()) {
-      if (name ? toCreate.has(name) : build) {
-        created.set(i, world.create().id);
-      }
+  for (const [i, { name }] of compiled.entities.entries()) {
+    if (name ? toCreate.has(name) : build) {
+      created.set(i, world.create().id);
     }
   }
-  let placeholder = -1;
+  let unmade = -1;
   const ids = compiled.entities.map(({ name }, i) =>
     name && existing.has(name)
       ? existing.get(name)!
-      : (created.get(i) ?? placeholder--)
+      : (created.get(i) ?? unmade--)
   );
   const resolved = resolveEDL(compiled, ids);
   if (resolved.errors.length > 0) {
@@ -337,29 +316,23 @@ const applyEDL = <T extends Components>(
     }
     plan.updated.push(change);
 
-    if (!dryRun) {
-      const entity = world.query({
-        entity: { id: eid, world } as GenericEntity<T>,
-        maybe: [...world.defs.keys()] as (keyof T)[]
-      })! as GenericEntity<T>;
-      // Adding a component the entity has replaces it whole
-      addComponents(
-        entity as Parameters<typeof addComponents>[0],
-        Object.fromEntries(
-          [...change.added, ...change.changed].map(c => [c, desired[c]])
-        )
-      );
-      for (const component of change.removed) {
-        removeComponent(entity, component as keyof T);
-      }
-      if (change.lineage) {
-        record.setEntityLineage(eid, def.extends);
-      }
+    const entity = world.query({
+      entity: { id: eid, world } as GenericEntity<T>,
+      maybe: [...world.defs.keys()] as (keyof T)[]
+    })! as GenericEntity<T>;
+    // Adding a component the entity has replaces it whole
+    addComponents(
+      entity as Parameters<typeof addComponents>[0],
+      Object.fromEntries(
+        [...change.added, ...change.changed].map(c => [c, desired[c]])
+      )
+    );
+    for (const component of change.removed) {
+      removeComponent(entity, component as keyof T);
     }
-  }
-
-  if (dryRun) {
-    return plan;
+    if (change.lineage) {
+      record.setEntityLineage(eid, def.extends);
+    }
   }
 
   // What the EDL now sets is what later migrations compare play against

@@ -107,32 +107,74 @@ export class ChangeScope<TComponents extends Components = Components> {
       return;
     }
     const { world } = this;
-    const cache = world.entityCache.get(eid);
-    const snapshot: EntitySnapshot = {
-      created,
-      deleting: world.entitiesToDelete.has(eid),
-      dirty: world.dirtyEntities.has(eid)
-        ? new Set(world.dirtyEntities.get(eid))
-        : undefined
-    };
-    if (cache && !created) {
-      snapshot.entries = new Map();
-      for (const [name, entry] of Object.entries(cache)) {
-        if (!entry) {
-          continue;
-        }
-        const data = entry.data as Record<string, unknown> | null;
-        snapshot.entries.set(name, {
-          data,
-          exists: entry.exists,
-          fields: data === null ? null : structuredClone({ ...data })
-        });
-      }
-    }
-    this.snapshots.set(eid, snapshot);
+    this.snapshots.set(eid, snapshotOf(world, eid, created));
     world.changeHolders.set(eid, this as unknown as ChangeScope<TComponents>);
   }
 }
+
+/**
+ * Records each entity's pending state before it first changes, so it can be
+ * put back, as `World.inSavepoint` does when its savepoint rolls back.
+ * Unlike a Change Scope it holds nothing: `flush()` writes the entities it
+ * records as usual.
+ */
+export class PendingRecord<TComponents extends Components = Components> {
+  private snapshots = new Map<number, EntitySnapshot>();
+
+  constructor(readonly world: World<TComponents>) {}
+
+  /** @internal Called by the World before an entity's pending state changes */
+  noteChange(eid: number, created = false) {
+    if (!this.snapshots.has(eid)) {
+      this.snapshots.set(eid, snapshotOf(this.world, eid, created));
+    }
+  }
+
+  /** Puts every recorded entity's pending state and cache back as it was */
+  restore() {
+    const { world } = this;
+    for (const [eid, snapshot] of this.snapshots) {
+      if (snapshot.created) {
+        world.entityCache.delete(eid);
+        world.dirtyEntities.delete(eid);
+        world.entitiesToDelete.delete(eid);
+      } else {
+        restore(world, eid, snapshot);
+      }
+    }
+    this.snapshots.clear();
+  }
+}
+
+const snapshotOf = <TComponents extends Components>(
+  world: World<TComponents>,
+  eid: number,
+  created: boolean
+): EntitySnapshot => {
+  const cache = world.entityCache.get(eid);
+  const snapshot: EntitySnapshot = {
+    created,
+    deleting: world.entitiesToDelete.has(eid),
+    dirty: world.dirtyEntities.has(eid)
+      ? new Set(world.dirtyEntities.get(eid))
+      : undefined
+  };
+  if (cache && !created) {
+    snapshot.entries = new Map();
+    for (const [name, entry] of Object.entries(cache)) {
+      if (!entry) {
+        continue;
+      }
+      const data = entry.data as Record<string, unknown> | null;
+      snapshot.entries.set(name, {
+        data,
+        exists: entry.exists,
+        fields: data === null ? null : structuredClone({ ...data })
+      });
+    }
+  }
+  return snapshot;
+};
 
 const restore = <TComponents extends Components>(
   world: World<TComponents>,

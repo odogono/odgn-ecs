@@ -57,9 +57,16 @@ import type {
   GenericEntity,
   InferComponentsFromCDefs
 } from '../types';
-import { ChangeConflictError, ChangeScope } from './changes';
+import { ChangeConflictError, ChangeScope, PendingRecord } from './changes';
 
 export { ChangeConflictError, ChangeScope } from './changes';
+
+const replaceEntries = <K, V>(map: Map<K, V>, entries: Map<K, V>) => {
+  map.clear();
+  for (const [k, v] of entries) {
+    map.set(k, v);
+  }
+};
 
 const log = createLog('world');
 
@@ -221,6 +228,8 @@ export class World<TComponents extends Components> {
   activeChanges: ChangeScope<TComponents> | undefined;
   /** The open Change Scope holding each entity it has touched */
   changeHolders: Map<number, ChangeScope<TComponents>>;
+  /** What each `inSavepoint` running now has recorded, innermost last */
+  private recordings: PendingRecord<TComponents>[] = [];
 
   constructor(options: CreateWorldOptions) {
     this.options = options;
@@ -267,6 +276,55 @@ export class World<TComponents extends Components> {
       throw new ChangeConflictError(eid);
     }
     scope?.noteChange(eid, created);
+    for (const recording of this.recordings) {
+      recording.noteChange(eid, created);
+    }
+  }
+
+  /**
+   * Runs `fn` in a savepoint, and returns what it returns. If `fn` throws, or
+   * `keep` is false, the savepoint is rolled back, and the World's memory
+   * follows its file back:
+   *
+   * - the component definitions are as they were;
+   * - each entity `fn` changed has its pending state and cache entries back,
+   *   the same data objects, so proxies held from before still work;
+   * - writes pending from before, such as an open Change Scope's, stay
+   *   pending.
+   */
+  inSavepoint<T>(name: string, fn: () => T, { keep = true } = {}): T {
+    const before = {
+      components: new Map(this.store.components),
+      componentTypes: [...this.componentTypes],
+      defs: new Map(this.defs)
+    };
+    const recording = new PendingRecord(this);
+    const rollBack = () => {
+      this.db.exec(`ROLLBACK TO ${name}`);
+      this.db.exec(`RELEASE ${name}`);
+      replaceEntries(this.store.components, before.components);
+      replaceEntries(this.defs, before.defs);
+      this.componentTypes.splice(0, Infinity, ...before.componentTypes);
+      recording.restore();
+    };
+
+    this.db.exec(`SAVEPOINT ${name}`);
+    this.recordings.push(recording);
+    let result: T;
+    try {
+      result = fn();
+    } catch (error) {
+      this.recordings.pop();
+      rollBack();
+      throw error;
+    }
+    this.recordings.pop();
+    if (keep) {
+      this.db.exec(`RELEASE ${name}`);
+    } else {
+      rollBack();
+    }
+    return result;
   }
 
   /** Atoms and entities that own a Script, with the Script's source path */

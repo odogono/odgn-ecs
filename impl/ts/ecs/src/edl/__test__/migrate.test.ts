@@ -13,6 +13,7 @@ import {
 } from '..';
 import { defineComponent, s } from '../../component';
 import { DatabaseType } from '../../db';
+import { get } from '../../store';
 import { createWorld } from '../../world';
 import { edlRecord } from '../record';
 
@@ -676,6 +677,40 @@ describe('a failed Build or Migration leaves the World as it was', () => {
     // the refused write went with the Migration, so a corrected one runs
     migrateEDL(world, AFTER);
     expect(named(world, 'hall').described?.name).toBe('Great hall');
+  });
+
+  it("keeps an open Change Scope's edits, and proxies held from before", async () => {
+    const world = await open();
+    world.executeEDL(
+      'entity hall { described { name: "Hall" } }\nentity yard { described { name: "Yard" } }'
+    );
+    // as the file holds it, not the World's cache
+    const read = (name: string) =>
+      get(world.store, world.getDefinitionNames().get(name)!, 'described')
+        ?.name;
+    const proxy = (name: string) =>
+      world.query({
+        entity: { id: world.getDefinitionNames().get(name)!, world },
+        with: ['described']
+      })!;
+    const yard = proxy('yard');
+    const scope = world.openChanges();
+    scope.run(() => {
+      proxy('hall').described!.name = 'Scoped hall';
+    });
+
+    migrateEDL(world, 'entity hall { described { name: "Great hall" } }', {
+      dryRun: true
+    });
+    expect(() =>
+      migrateEDL(world, 'entity hall {}\nentity bad { location { in: "x" } }')
+    ).toThrow();
+
+    scope.commit();
+    yard.described!.name = 'Courtyard';
+    world.flush();
+    expect(read('hall')).toBe('Scoped hall');
+    expect(read('yard')).toBe('Courtyard');
   });
 
   it('defines nothing on a dry run', async () => {
