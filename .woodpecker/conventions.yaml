@@ -1,0 +1,27 @@
+# The PR title (the squash commit's subject) and its changelog fragment
+# (docs/agents/commits.md). Reruns when the PR's title, body or base branch
+# is edited. tools/commits/woodpecker.ts reads the PR from GitHub, since
+# Woodpecker's events lack its body.
+when:
+  - event: pull_request
+  - event: pull_request_metadata
+    evaluate: 'CI_PIPELINE_EVENT_REASON == "edited"'
+
+labels:
+  platform: linux/amd64
+  backend: docker
+  role: conventions
+
+clone:
+  - name: git
+    image: woodpeckerci/plugin-git:2.10.1
+    settings:
+      partial: false
+      depth: 0
+
+steps:
+  - name: conventions
+    image: odgn-ecs-ci:2026-12-14
+    commands:
+      - git config --global --add safe.directory "$PWD"
+      - bun tools/commits/woodpecker.ts
