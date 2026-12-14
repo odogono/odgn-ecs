@@ -69,7 +69,7 @@ OdgnEcs.select(world, ["position"], where: [{"position", "x", :<, 3}])
 Until the release, install from a checkout:
 
 - **TypeScript:** `bun run pack` writes the three packages, as npm will publish them, to `dist/packages/`. `bun add <path>/dist/packages/odgn-ecs-0.1.0.tgz` installs one.
-- **Elixir:** depend by path: `{:odgn_ecs, path: ".../impl/elixir/odgn_ecs"}`. Installing from Hex and Git is [#4](https://github.com/odogono/odgn-ecs/issues/4).
+- **Elixir:** depend by path: `{:odgn_ecs, path: ".../impl/elixir/odgn_ecs"}`. [`impl/elixir`](impl/elixir/README.md) shows how the release will install, the store and EDL from Hex, the adapter and engine by Git, and `sh tools/elixir/rehearse.sh` rehearses it.
 
 Each TypeScript package is ESM with declarations, for Bun and for browser bundlers. A browser bundle needs sqlite-wasm's two files beside it ([`impl/ts/ecs`](impl/ts/ecs/README.md#databases)).
 

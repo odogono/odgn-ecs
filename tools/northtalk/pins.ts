@@ -11,9 +11,33 @@ import { join, resolve } from 'node:path';
 const ROOT = resolve(import.meta.dir, '../..');
 const TS_DIRS = ['impl/ts', 'examples'];
 
+/**
+ * The packages that must pin NorthTalk: the adapter and engine in each
+ * language. One that loses its pin fails the check, rather than leaving
+ * fewer pins to compare.
+ */
+export const EXPECTED = [
+  'impl/elixir/odgn_ecs_talk/mix.exs',
+  'impl/elixir/odgn_ecs_engine/mix.exs',
+  'impl/ts/ecs-talk/package.json',
+  'impl/ts/ecs-engine/package.json'
+];
+
 /** The `north_talk` ref a mix.exs pins, or undefined if it has none */
 export const mixRef = (source: string): string | undefined =>
   /\{:north_talk,[^}]*?ref:\s*"([0-9a-f]+)"/s.exec(source)?.[1];
+
+/** The problems with which files pin NorthTalk: a missing expected pin, or a
+ * mix.exs that names `north_talk` without a ref */
+export const missingPins = (
+  pinned: ReadonlySet<string>,
+  unpinnedMix: readonly string[]
+): string[] => [
+  ...EXPECTED.filter(file => !pinned.has(file)).map(
+    file => `${file} must pin NorthTalk, and doesn't`
+  ),
+  ...unpinnedMix.map(file => `${file} names north_talk without a ref`)
+];
 
 /** What a package.json asks for `@northtalk/ts`, or undefined if nothing */
 export const tsRange = (json: string): string | undefined =>
@@ -93,11 +117,15 @@ const read = (file: string) => {
 
 if (import.meta.main) {
   const mix = new Map<string, string>();
+  const unpinnedMix: string[] = [];
   for (const dir of readdirSync(join(ROOT, 'impl/elixir'))) {
     const file = `impl/elixir/${dir}/mix.exs`;
-    const ref = mixRef(read(file) ?? '');
+    const source = read(file) ?? '';
+    const ref = mixRef(source);
     if (ref) {
       mix.set(file, ref);
+    } else if (source.includes(':north_talk')) {
+      unpinnedMix.push(file);
     }
   }
   const ts = new Map<string, string>();
@@ -113,7 +141,10 @@ if (import.meta.main) {
   }
   const { version } = tsVersion(ts);
   const gitHead = version ? await fetchGitHead(version) : undefined;
-  const errors = pinErrors(mix, ts, gitHead);
+  const errors = [
+    ...missingPins(new Set([...mix.keys(), ...ts.keys()]), unpinnedMix),
+    ...pinErrors(mix, ts, gitHead)
+  ];
   for (const error of errors) {
     console.error(`northtalk pins: ${error}`);
   }
