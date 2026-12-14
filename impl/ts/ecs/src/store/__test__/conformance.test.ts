@@ -140,7 +140,6 @@ const options = (q: Record<string, unknown>, ids: Ids): QueryOptions => ({
 });
 
 for (const [file, spec] of suite<Spec>('query')) {
-
   describe(`query/${file}`, () => {
     for (const c of spec.cases) {
       test(c.name, async () => {
@@ -233,7 +232,6 @@ const runOp = (store: Store, ids: Ids, op: unknown[]) => {
 };
 
 for (const [file, spec] of suite<ChangeSpec>('changes')) {
-
   describe(`changes/${file}`, () => {
     for (const c of spec.cases) {
       // Builds the World, takes its change set, runs the case's ops, and
@@ -268,7 +266,6 @@ type SystemSpec = Omit<Spec, 'cases'> & {
 };
 
 for (const [file, spec] of suite<SystemSpec>('systems')) {
-
   describe(`systems/${file}`, () => {
     for (const c of spec.cases) {
       test(c.name, async () => {
