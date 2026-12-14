@@ -7,7 +7,6 @@
 //
 // The workspace's own package.json files keep exporting src/, so the
 // workspace runs the TypeScript directly; only the packed manifests change.
-import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
@@ -81,14 +80,19 @@ export const publishManifest = (
 export const stripSourcePaths = (js: string) =>
   js.replaceAll(/^\/\/ (?:impl|examples)\/\S+\.ts\n/gm, '');
 
+/** The name a consumer imports a package's export by */
+export const specifier = (name: string, subpath: string) =>
+  subpath === '.' ? name : `${name}/${subpath.slice(2)}`;
+
 const run = (cmd: string[], cwd: string) => {
-  const result = spawnSync(cmd[0]!, cmd.slice(1), { cwd, encoding: 'utf8' });
-  if (result.status !== 0) {
+  const result = Bun.spawnSync(cmd, { cwd, stderr: 'pipe', stdout: 'pipe' });
+  const stdout = result.stdout.toString();
+  if (result.exitCode !== 0) {
     throw new Error(
-      `${cmd.join(' ')} failed in ${relative(ROOT, cwd)}:\n${result.stdout}${result.stderr}`
+      `${cmd.join(' ')} failed in ${relative(ROOT, cwd)}:\n${stdout}${result.stderr.toString()}`
     );
   }
-  return result.stdout;
+  return stdout;
 };
 
 const readManifest = (dir: string) =>
@@ -149,9 +153,7 @@ const build = async (
       exports: Record<string, { types: string }>;
     };
     for (const [subpath, { types }] of Object.entries(exports)) {
-      paths[subpath === '.' ? name : `${name}/${subpath.slice(2)}`] = [
-        join(at, types)
-      ];
+      paths[specifier(name, subpath)] = [join(at, types)];
     }
   }
   const tsconfig = join(stage, 'tsconfig.build.json');
@@ -178,9 +180,7 @@ const build = async (
     join(stage, 'package.json'),
     `${JSON.stringify(publishManifest(manifest, versionsOf()), null, 2)}\n`
   );
-  for (const file of ['README.md']) {
-    cpSync(join(pkg, file), join(stage, file), { force: true });
-  }
+  cpSync(join(pkg, 'README.md'), join(stage, 'README.md'));
   cpSync(join(ROOT, 'LICENSE'), join(stage, 'LICENSE'));
   built.set(manifest.name, stage);
 };

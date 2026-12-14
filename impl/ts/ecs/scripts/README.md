@@ -15,7 +15,7 @@ bun run generate:edl
 These write text for reading, or for a project that wants its own tables. A World doesn't use them. The SQL is the older `tbl_<name>_<hash>` layout with `id`, `created_at` and `updated_at` columns. The store keeps a World in the `c_<name>` layout instead ([`docs/api.md`](../docs/api.md), Storage), so this SQL won't open as a World.
 
 ```sh
-# From Component Definitions as JSON: one CDef, an array, or nested arrays
+# From Component Definitions as JSON: one definition, a list of them, or nested lists
 bun run generate:from-cdef --input cdefs.json \
   [--sql-out schema.sql] [--zod-out schemas.ts] [--include-entity] [--down] [--zod-no-imports]
 

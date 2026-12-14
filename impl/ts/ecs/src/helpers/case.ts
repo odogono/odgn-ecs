@@ -56,13 +56,12 @@ const splitIntoWords = (str: string): string[] => {
 };
 
 /**
- * Convert a string to kebab-case
+ * Convert a string to snake_case
  *
  * @param str - The string to convert
- * @param joinChar - The character to join the words with
- * @returns The kebab-case string
+ * @returns The snake_case string, or undefined for one with no words
  */
-const toKebabCase = (str: string, joinChar: string = '-') => {
+export const toSnakeCase = (str: string) => {
   const tokens = splitIntoWords(str);
   if (tokens.length === 0) {
     return undefined;
@@ -80,19 +79,8 @@ const toKebabCase = (str: string, joinChar: string = '-') => {
     filtered.push(cur);
   }
 
-  return filtered
-    .map(t => (RE_ALNUM.test(t) ? t.toLowerCase() : t))
-    .join(joinChar);
+  return filtered.map(t => (RE_ALNUM.test(t) ? t.toLowerCase() : t)).join('_');
 };
-
-/**
- * Convert a string to snake_case
- *
- * @param str - The string to convert
- * @param joinChar - The character to join the words with
- * @returns The snake_case string
- */
-export const toSnakeCase = (str: string) => toKebabCase(str, '_');
 
 /**
  * Convert a string to camelCase

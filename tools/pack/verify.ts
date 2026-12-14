@@ -18,9 +18,17 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
+import { PACKAGES, specifier } from './pack';
+
 const ROOT = resolve(import.meta.dir, '../..');
 const TARBALLS = resolve(process.argv[2] ?? join(ROOT, 'dist/packages'));
-const NAMES = ['odgn-ecs', 'odgn-ecs-talk', 'odgn-ecs-engine'];
+const NAMES = PACKAGES.map(p => p.name);
+/** The @northtalk/ts release the adapter and engine must name, as the workspace does */
+const NORTHTALK = (
+  (await Bun.file(join(ROOT, PACKAGES[1].dir, 'package.json')).json()) as {
+    dependencies: Record<string, string>;
+  }
+).dependencies['@northtalk/ts']!;
 
 let failed = false;
 const check = (ok: boolean, what: string) => {
@@ -30,13 +38,8 @@ const check = (ok: boolean, what: string) => {
   }
 };
 
-const sh = (cmd: string[], cwd: string, env?: Record<string, string>) => {
-  const r = Bun.spawnSync(cmd, {
-    cwd,
-    env: { ...process.env, ...env },
-    stderr: 'pipe',
-    stdout: 'pipe'
-  });
+const sh = (cmd: string[], cwd: string) => {
+  const r = Bun.spawnSync(cmd, { cwd, stderr: 'pipe', stdout: 'pipe' });
   return {
     ok: r.exitCode === 0,
     out: `${r.stdout.toString()}${r.stderr.toString()}`
@@ -112,8 +115,8 @@ for (const [name, manifest] of manifests) {
   }
   check(
     manifest.dependencies?.['@northtalk/ts'] ===
-      (name === 'odgn-ecs' ? undefined : '0.7.0'),
-    `${name}: ${name === 'odgn-ecs' ? 'no NorthTalk' : '@northtalk/ts 0.7.0'}`
+      (name === 'odgn-ecs' ? undefined : NORTHTALK),
+    `${name}: ${name === 'odgn-ecs' ? 'no NorthTalk' : `@northtalk/ts ${NORTHTALK}`}`
   );
 }
 
@@ -185,17 +188,18 @@ const full = consumer(NAMES, {
 });
 install(full);
 
+const subpaths = [...manifests].flatMap(([name, m]) =>
+  Object.keys(m.exports).map(p => specifier(name, p))
+);
+// a static import of each, so tsc checks every declaration file, and a
+// dynamic one, so Bun loads every module
 const exportsScript = `
-export {};
+${subpaths.map((s, i) => `import type * as types${i} from '${s}';`).join('\n')}
+export type All = [${subpaths.map((_, i) => `typeof types${i}`).join(', ')}];
+
 // odgn-ecs/types holds only types, so it is empty at runtime
 const typesOnly = new Set(['odgn-ecs/types']);
-const subpaths = ${JSON.stringify(
-  [...manifests].flatMap(([name, m]) =>
-    Object.keys(m.exports).map(p =>
-      p === '.' ? name : `${name}/${p.slice(2)}`
-    )
-  )
-)};
+const subpaths = ${JSON.stringify(subpaths)};
 for (const s of subpaths) {
   const m = await import(s);
   if (Object.keys(m).length === 0 && !typesOnly.has(s)) throw new Error(s + ' exports nothing');
