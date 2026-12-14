@@ -44,11 +44,11 @@ type Expect = {
 
 type Step = {
   build?: string;
-  parse?: string;
   dry_run?: boolean;
   expect?: Expect;
   files?: Record<string, string>;
   migrate?: string;
+  parse?: string;
   play?: unknown[][];
   prune?: boolean;
 };
