@@ -1,12 +1,19 @@
 defmodule OdgnEcs.MixProject do
   use Mix.Project
 
+  @version "0.1.0"
+  @source "https://github.com/odogono/odgn-ecs"
+
   def project do
     [
       app: :odgn_ecs,
-      version: "0.1.0",
+      version: @version,
       elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
+      description:
+        "An entity-component store on SQLite. A World written here opens in the TypeScript odgn-ecs too.",
+      package: package(),
+      source_url: @source,
       deps: deps()
     ]
   end
@@ -15,5 +22,13 @@ defmodule OdgnEcs.MixProject do
 
   defp deps do
     [{:exqlite, "~> 0.27"}]
+  end
+
+  defp package do
+    [
+      licenses: ["MIT"],
+      links: %{"GitHub" => @source},
+      files: ~w(lib mix.exs README.md LICENSE)
+    ]
   end
 end

@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test';
 
-import { mixRef, pinErrors, tsRange, tsVersion } from './pins';
+import {
+  EXPECTED,
+  missingPins,
+  mixRef,
+  pinErrors,
+  tsRange,
+  tsVersion
+} from './pins';
 
 const HEAD = '5bae9a9938925d7609476726b4cc8b5acd33277e';
 const TALK = 'impl/ts/ecs-talk/package.json';
@@ -62,5 +69,14 @@ test('fails when it finds nothing to compare', () => {
   expect(pinErrors(new Map(), new Map(), undefined)).toEqual([
     'no mix.exs pins north_talk; the Mix projects were not found',
     'no package.json depends on @northtalk/ts'
+  ]);
+});
+
+test('names an expected package that lost its pin, and a ref-less mix.exs', () => {
+  expect(missingPins(new Set(EXPECTED), [])).toEqual([]);
+  const [lost, ...rest] = EXPECTED;
+  expect(missingPins(new Set(rest), ['impl/elixir/x/mix.exs'])).toEqual([
+    `${lost} must pin NorthTalk, and doesn't`,
+    'impl/elixir/x/mix.exs names north_talk without a ref'
   ]);
 });
