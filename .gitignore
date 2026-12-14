@@ -8,3 +8,4 @@ impl/ts/ecs/generated
 _build
 deps
 /dist
+erl_crash.dump
