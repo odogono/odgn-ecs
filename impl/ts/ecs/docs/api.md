@@ -65,7 +65,7 @@ All of these were checked against the code:
 
 ## Change Scopes: `src/world/changes.ts`
 
-A Change Scope groups pending changes so they can be kept or undone together. `ecs-talk` opens one per NorthTalk Segment.
+A Change Scope groups pending changes so they can be kept or undone together. `odgn-ecs-talk` opens one per NorthTalk Segment.
 
 - `const scope = world.openChanges()`, then `scope.run(() => …)`: writes inside `run` (component sets, adds and removes, `world.create`, `world.delete`) join the scope. The first time it touches an entity, it records the entity's pending state.
 - `scope.commit()` keeps the changes as ordinary pending changes for the next flush. `scope.discard()` puts every entity it touched back as it was, and removes the entities it created.

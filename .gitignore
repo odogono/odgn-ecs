@@ -7,3 +7,4 @@ impl/ts/ecs/generated
 # Mix
 _build
 deps
+/dist

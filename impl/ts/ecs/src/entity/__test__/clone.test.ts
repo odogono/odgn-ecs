@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from 'bun:test';
-import { deleteTempFile, makeTempFile } from 'odgn-helpers/file';
 
+import { deleteTempFile, makeTempFile } from '../../__test__/support/temp-file';
 import { defineComponent, s } from '../../component';
 import { DatabaseType } from '../../db';
 import { createWorld } from '../../world';

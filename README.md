@@ -17,8 +17,8 @@ Use as much of it as you need:
 | --- | --- | --- |
 | Store | [`odgn-ecs`](impl/ts/ecs), with EDL as `odgn-ecs/edl` | [`odgn_ecs`](impl/elixir/odgn_ecs) |
 | EDL | (in `odgn-ecs`) | [`odgn_edl`](impl/elixir/odgn_edl) |
-| NorthTalk adapter | [`odgn-ecs-talk`](impl/ts/ecs-talk) (now `ecs-talk`) | [`odgn_ecs_talk`](impl/elixir/odgn_ecs_talk) |
-| Engine | [`odgn-ecs-engine`](impl/ts/ecs-engine) (now `ecs-engine`) | [`odgn_ecs_engine`](impl/elixir/odgn_ecs_engine) |
+| NorthTalk adapter | [`odgn-ecs-talk`](impl/ts/ecs-talk) | [`odgn_ecs_talk`](impl/elixir/odgn_ecs_talk) |
+| Engine | [`odgn-ecs-engine`](impl/ts/ecs-engine) | [`odgn_ecs_engine`](impl/elixir/odgn_ecs_engine) |
 
 The store needs neither NorthTalk nor the engine.
 
@@ -66,12 +66,12 @@ OdgnEcs.select(world, ["position"], where: [{"position", "x", :<, 3}])
 # [{1, %{"position" => %{"x" => 1, "y" => 2}}}]
 ```
 
-Until the release, depend on a checkout by path:
+Until the release, install from a checkout:
 
-- **TypeScript:** a Bun workspace.
-- **Elixir:** `{:odgn_ecs, path: ".../impl/elixir/odgn_ecs"}`.
+- **TypeScript:** `bun run pack` writes the three packages, as npm will publish them, to `dist/packages/`. `bun add <path>/dist/packages/odgn-ecs-0.1.0.tgz` installs one.
+- **Elixir:** depend by path: `{:odgn_ecs, path: ".../impl/elixir/odgn_ecs"}`. Installing from Hex and Git is [#4](https://github.com/odogono/odgn-ecs/issues/4).
 
-Installing from npm, Hex and Git is [#3](https://github.com/odogono/odgn-ecs/issues/3) and [#4](https://github.com/odogono/odgn-ecs/issues/4).
+Each TypeScript package is ESM with declarations, for Bun and for browser bundlers. A browser bundle needs sqlite-wasm's two files beside it ([`impl/ts/ecs`](impl/ts/ecs/README.md#databases)).
 
 ## The repository
 
@@ -100,6 +100,7 @@ bun run check              # everything: TypeScript, then Elixir
 bun run check:ts           # lint, format, typecheck and tests of the TypeScript packages
 bun run check:elixir       # format, warnings-as-errors compile and tests of each Mix project
 bun run check:northtalk    # the NorthTalk pins agree (asks the npm registry)
+bun run check:packages     # pack the TypeScript packages and use them from outside the workspace
 
 cd impl/elixir/odgn_ecs && mix deps.get && mix test   # one Mix project, without Bun
 ```

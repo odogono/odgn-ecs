@@ -1,4 +1,4 @@
-import type { EcsTalk } from 'ecs-talk';
+import type { EcsTalk } from 'odgn-ecs-talk';
 import type { Eid, Store } from 'odgn-ecs/store';
 
 import {

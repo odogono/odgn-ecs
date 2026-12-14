@@ -14,10 +14,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { toCamelCase, toSnakeCase } from 'odgn-helpers/string';
-
 import { defToTableName } from '../src';
 import { parseEDL } from '../src/edl';
+import { toCamelCase, toSnakeCase } from '../src/helpers/case';
 import { cdefToSql } from '../src/schema/cdef-to-sql';
 import { cdefToTypes } from '../src/schema/cdef-to-types';
 import { cdefToZod } from '../src/schema/cdef-to-zod';

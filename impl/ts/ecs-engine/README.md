@@ -1,6 +1,6 @@
-# ecs-engine
+# odgn-ecs-engine
 
-The engine above the [`odgn-ecs`](../ecs) store, the TypeScript twin of [`odgn_ecs_engine`](../../elixir/odgn_ecs_engine) ([ADR 0021](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0021-the-engine-is-its-own-package-in-both-languages.md)). It handles Steps, Deliveries, Waiting inputs, World time, timers and runs of Systems, for a World whose Scripts run through [`ecs-talk`](../ecs-talk). Both engines run the Step cases in [`spec/ecs/steps/`](../../../spec/ecs/README.md).
+The engine above the [`odgn-ecs`](https://github.com/odogono/odgn-ecs/tree/main/impl/ts/ecs) store, the TypeScript twin of [`odgn_ecs_engine`](https://github.com/odogono/odgn-ecs/tree/main/impl/elixir/odgn_ecs_engine) ([ADR 0021](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0021-the-engine-is-its-own-package-in-both-languages.md)). It handles Steps, Deliveries, Waiting inputs, World time, timers and runs of Systems, for a World whose Scripts run through [`odgn-ecs-talk`](https://github.com/odogono/odgn-ecs/tree/main/impl/ts/ecs-talk). Both engines run the Step cases in [`spec/ecs/steps/`](https://github.com/odogono/odgn-ecs/tree/main/spec/ecs/README.md).
 
 ```ts
 const talk = createEcsTalk(world, {
@@ -20,6 +20,6 @@ The engine keeps no clock: the Host gives it World time, in milliseconds. It kee
 
 ## How it differs from `odgn_ecs_engine`
 
-- **Async Steps:** `step` and `advance` return promises, because a Request's outcome settles as a promise (see `ecs-talk`). Run one Step at a time: the engine is the World's single writer (ADR 0011).
+- **Async Steps:** `step` and `advance` return promises, because a Request's outcome settles as a promise (see `odgn-ecs-talk`). Run one Step at a time: the engine is the World's single writer (ADR 0011).
 - **A mutable engine:** `step` and `advance` update the engine in place rather than returning a new one.
 - **No telemetry and no test faults:** there are no `:telemetry`, `:metadata` or `:fault` options, and a failed `COMMIT` throws instead of exiting a process.

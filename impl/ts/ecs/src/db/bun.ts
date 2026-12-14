@@ -1,5 +1,3 @@
-import { existsSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
-
 import type {
   Database as BunDatabase,
   Changes,
@@ -15,6 +13,21 @@ import type {
   StatementArgs,
   StatementRunResult
 } from './index';
+
+/**
+ * Bun's own modules, loaded when a World opens on Bun rather than imported,
+ * so a browser bundle of the store that never opens one still builds
+ */
+const builtin = <T>(id: string): T => {
+  const module = (
+    globalThis as { process?: { getBuiltinModule?: (id: string) => unknown } }
+  ).process?.getBuiltinModule?.(id) as T | undefined;
+  if (!module) {
+    throw new Error(`${id} is only available in Bun`);
+  }
+  return module;
+};
+const fs = () => builtin<typeof import('node:fs')>('node:fs');
 
 // Wrapper for Bun SQLite database
 export class BunDatabaseWrapper implements Database {
@@ -128,8 +141,8 @@ export class BunDatabaseWrapper implements Database {
 
   saveToPath(path: string) {
     // if the file exists, delete it
-    if (existsSync(path)) {
-      unlinkSync(path);
+    if (fs().existsSync(path)) {
+      fs().unlinkSync(path);
     }
 
     this.db.run(`VACUUM main INTO '${path}'`);
@@ -217,11 +230,11 @@ export const createBunDatabaseInstance = async (
     readonly = false,
     walMode = path === ':memory:' ? 'OFF' : 'WAL'
   } = options;
-  const { Database } = await import('bun:sqlite');
+  const { Database } = builtin<typeof import('bun:sqlite')>('bun:sqlite');
 
   if (path !== ':memory:' && clearExisting) {
-    if (existsSync(path)) {
-      unlinkSync(path);
+    if (fs().existsSync(path)) {
+      fs().unlinkSync(path);
     }
   }
 
@@ -246,7 +259,7 @@ const convertChangesToStatementRunResult = (
 /** Writes a database file's bytes at `path`, dropping its old journal */
 export const replaceBunDatabase = (path: string, bytes: Uint8Array) => {
   for (const suffix of ['-wal', '-shm', '-journal']) {
-    rmSync(`${path}${suffix}`, { force: true });
+    fs().rmSync(`${path}${suffix}`, { force: true });
   }
-  writeFileSync(path, bytes);
+  fs().writeFileSync(path, bytes);
 };

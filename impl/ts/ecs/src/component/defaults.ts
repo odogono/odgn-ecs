@@ -1,5 +1,4 @@
-import { createLog } from 'odgn-helpers/log';
-
+import { createLog } from '../helpers/log';
 import type {
   CDef,
   CDefColumnInfo,

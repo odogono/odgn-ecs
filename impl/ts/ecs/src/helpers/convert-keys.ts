@@ -1,4 +1,4 @@
-import { toSnakeCase } from 'odgn-helpers/string';
+import { toSnakeCase } from './case';
 
 // Helper function to convert object keys from camelCase to snake_case
 export const convertKeysToSnakeCase = (

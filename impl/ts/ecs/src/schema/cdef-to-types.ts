@@ -1,5 +1,4 @@
-import { toCamelCase, toSnakeCase } from 'odgn-helpers/string';
-
+import { toCamelCase, toSnakeCase } from '../helpers/case';
 import type { CDef, CDefColumnInfo, CDefColumnType } from '../types';
 
 const pascalCase = (str: string): string =>

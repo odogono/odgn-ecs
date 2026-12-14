@@ -1,0 +1,225 @@
+#!/usr/bin/env bun
+// Builds the three TypeScript packages and packs each as npm would publish
+// it: ESM in dist/, declarations beside it, and a manifest whose exports
+// point there and whose workspace dependencies name exact versions.
+//
+//   bun tools/pack/pack.ts [<outdir>]     tarballs into <outdir> (dist/packages)
+//
+// The workspace's own package.json files keep exporting src/, so the
+// workspace runs the TypeScript directly; only the packed manifests change.
+import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+
+const ROOT = resolve(import.meta.dir, '../..');
+
+/** The packages, in dependency order */
+export const PACKAGES = [
+  { dir: 'impl/ts/ecs', name: 'odgn-ecs' },
+  { dir: 'impl/ts/ecs-talk', name: 'odgn-ecs-talk' },
+  { dir: 'impl/ts/ecs-engine', name: 'odgn-ecs-engine' }
+] as const;
+
+type Manifest = {
+  dependencies?: Record<string, string>;
+  description?: string;
+  exports: Record<string, string>;
+  homepage?: string;
+  license?: string;
+  name: string;
+  repository?: unknown;
+  type?: string;
+  version: string;
+};
+
+/** `./src/world/index.ts` → `./dist/world/index` */
+const distBase = (src: string) =>
+  src.replace(/^\.\/src\//, './dist/').replace(/\.ts$/, '');
+
+/**
+ * The manifest npm gets: exports point at the built files and their
+ * declarations, and each workspace dependency names that package's exact
+ * version
+ */
+export const publishManifest = (
+  manifest: Manifest,
+  versions: ReadonlyMap<string, string>
+) => {
+  const dependencies = Object.fromEntries(
+    Object.entries(manifest.dependencies ?? {}).map(([name, range]) => {
+      if (!range.startsWith('workspace:')) {
+        return [name, range];
+      }
+      const version = versions.get(name);
+      if (!version) {
+        throw new Error(`${manifest.name} depends on unknown ${name}`);
+      }
+      return [name, version];
+    })
+  );
+  return {
+    description: manifest.description,
+    homepage: manifest.homepage,
+    license: manifest.license,
+    name: manifest.name,
+    repository: manifest.repository,
+    type: 'module',
+    version: manifest.version,
+    exports: Object.fromEntries(
+      Object.entries(manifest.exports).map(([path, src]) => [
+        path,
+        { import: `${distBase(src)}.js`, types: `${distBase(src)}.d.ts` }
+      ])
+    ),
+    files: ['dist'],
+    sideEffects: false,
+    ...(Object.keys(dependencies).length > 0 ? { dependencies } : {})
+  };
+};
+
+/** Drops the `// impl/ts/…` comments Bun writes before each module */
+export const stripSourcePaths = (js: string) =>
+  js.replaceAll(/^\/\/ (?:impl|examples)\/\S+\.ts\n/gm, '');
+
+/** The name a consumer imports a package's export by */
+export const specifier = (name: string, subpath: string) =>
+  subpath === '.' ? name : `${name}/${subpath.slice(2)}`;
+
+const run = (cmd: string[], cwd: string) => {
+  const result = Bun.spawnSync(cmd, { cwd, stderr: 'pipe', stdout: 'pipe' });
+  const stdout = result.stdout.toString();
+  if (result.exitCode !== 0) {
+    throw new Error(
+      `${cmd.join(' ')} failed in ${relative(ROOT, cwd)}:\n${stdout}${result.stderr.toString()}`
+    );
+  }
+  return stdout;
+};
+
+const readManifest = (dir: string) =>
+  JSON.parse(readFileSync(join(ROOT, dir, 'package.json'), 'utf8')) as Manifest;
+
+/** Builds one package into `stage` */
+const build = async (
+  dir: string,
+  stage: string,
+  built: Map<string, string>
+) => {
+  const manifest = readManifest(dir);
+  const pkg = join(ROOT, dir);
+  const entrypoints = [...new Set(Object.values(manifest.exports))].map(src =>
+    join(pkg, src)
+  );
+
+  const result = await Bun.build({
+    entrypoints,
+    // every dependency is installed beside it, never bundled, so a project
+    // has one copy of the store however many packages import it. Bun treats
+    // workspace packages as source, so each is named here, subpaths too.
+    external: [
+      'bun:sqlite',
+      'node:fs',
+      ...Object.keys(manifest.dependencies ?? {}).flatMap(name => [
+        name,
+        `${name}/*`
+      ])
+    ],
+    format: 'esm',
+    naming: {
+      chunk: 'chunks/[name]-[hash].[ext]',
+      entry: '[dir]/[name].[ext]'
+    },
+    outdir: join(stage, 'dist'),
+    packages: 'external',
+    root: join(pkg, 'src'),
+    splitting: true,
+    target: 'browser'
+  });
+  if (!result.success) {
+    throw new AggregateError(result.logs, `${manifest.name} did not build`);
+  }
+  // Bun marks where each module began with its path in this repository,
+  // which means nothing to whoever installs the package
+  for (const output of result.outputs) {
+    const text = await output.text();
+    await Bun.write(output.path, stripSourcePaths(text));
+  }
+
+  // declarations, typechecked against the packages built before this one
+  // Only each package's public subpaths resolve, as they will for whoever
+  // installs it, so a declaration can't name a module it doesn't export
+  const paths: Record<string, string[]> = {};
+  for (const [name, at] of built) {
+    const { exports } = (await Bun.file(join(at, 'package.json')).json()) as {
+      exports: Record<string, { types: string }>;
+    };
+    for (const [subpath, { types }] of Object.entries(exports)) {
+      paths[specifier(name, subpath)] = [join(at, types)];
+    }
+  }
+  const tsconfig = join(stage, 'tsconfig.build.json');
+  await Bun.write(
+    tsconfig,
+    JSON.stringify({
+      compilerOptions: {
+        declaration: true,
+        emitDeclarationOnly: true,
+        noEmit: false,
+        outDir: join(stage, 'dist'),
+        paths,
+        rootDir: join(pkg, 'src')
+      },
+      exclude: [join(pkg, 'src/**/__test__/**')],
+      extends: join(ROOT, 'tsconfig.json'),
+      include: [join(pkg, 'src/**/*.ts')]
+    })
+  );
+  run(['bunx', 'tsc', '-p', tsconfig], ROOT);
+  rmSync(tsconfig);
+
+  await Bun.write(
+    join(stage, 'package.json'),
+    `${JSON.stringify(publishManifest(manifest, versionsOf()), null, 2)}\n`
+  );
+  cpSync(join(pkg, 'README.md'), join(stage, 'README.md'));
+  cpSync(join(ROOT, 'LICENSE'), join(stage, 'LICENSE'));
+  built.set(manifest.name, stage);
+};
+
+const versionsOf = () =>
+  new Map(PACKAGES.map(p => [p.name, readManifest(p.dir).version] as const));
+
+if (import.meta.main) {
+  const out = resolve(process.argv[2] ?? join(ROOT, 'dist/packages'));
+  const stageRoot = join(ROOT, 'dist/stage');
+  rmSync(stageRoot, { force: true, recursive: true });
+  rmSync(out, { force: true, recursive: true });
+  mkdirSync(out, { recursive: true });
+
+  // Each staged package links its source package's node_modules until every
+  // package is built, so declarations that a later package reads resolve
+  // their own dependencies, such as @northtalk/ts, as an installed copy's
+  // would. The links go before anything is packed.
+  const built = new Map<string, string>();
+  const links: string[] = [];
+  try {
+    for (const { dir, name } of PACKAGES) {
+      const stage = join(stageRoot, name);
+      mkdirSync(stage, { recursive: true });
+      const modules = join(stage, 'node_modules');
+      symlinkSync(join(ROOT, dir, 'node_modules'), modules);
+      links.push(modules);
+      await build(dir, stage, built);
+    }
+  } finally {
+    for (const link of links) {
+      rmSync(link);
+    }
+  }
+  for (const [, stage] of built) {
+    const tarball = run(
+      ['bun', 'pm', 'pack', '--quiet', '--destination', out],
+      stage
+    ).trim();
+    console.log(relative(ROOT, join(out, tarball.split('/').pop()!)));
+  }
+}

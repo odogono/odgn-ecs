@@ -1,6 +1,6 @@
 # odgn_ecs_talk
 
-A [NorthTalk](https://github.com/odogono/odgn-talk) Host Adapter for an [`odgn_ecs`](../odgn_ecs) World built by [`odgn_edl`](../odgn_edl): the Elixir port of [`ecs-talk`](../../ts/ecs-talk). Mix builds and tests it without Bun.
+A [NorthTalk](https://github.com/odogono/odgn-talk) Host Adapter for an [`odgn_ecs`](../odgn_ecs) World built by [`odgn_edl`](../odgn_edl): the Elixir port of [`odgn-ecs-talk`](../../ts/ecs-talk). Mix builds and tests it without Bun.
 
 ```sh
 mix deps.get
@@ -29,7 +29,7 @@ The caller drives it: it Pumps with `pump/2` inside its own transaction, as Mua'
 - **Libraries:** `add_library/5` compiles a Library whose functions may call every Capability Scripts are granted, and any Capabilities named, with their caller's Grants.
 - **Service Scripts:** `load_service_script/4` loads a Script that no Message Path reaches. Send to it with `request_service/5` and `decide_service/4`.
 
-## How it differs from `ecs-talk`
+## How it differs from `odgn-ecs-talk`
 
 - **Read-only properties:** components can't be set as properties. Scripts change the World through `change`, `remove`, `moveTo` and `destroy`, so every write can roll back with its Segment (ADR 0015).
 - **Handles made outside a Pump:** callbacks can't make Host Objects, so an entity made during play needs `handle/2` before a Script can reach it.

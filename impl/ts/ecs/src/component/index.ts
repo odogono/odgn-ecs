@@ -1,9 +1,17 @@
-import { toCamelCase, toSnakeCase } from 'odgn-helpers/string';
-
+import { toCamelCase, toSnakeCase } from '../helpers/case';
 import type { CDef } from '../types';
 
 export { s } from './builder';
-export { type InferComponentType } from './types';
+// the schema builders' types, so a declaration of a component defined with
+// `s`, such as one a package exports, can name them
+export type {
+  ColumnBuilder,
+  DefineComponentProps,
+  DefineComponentSchema,
+  InferComponentType,
+  InferFromSchema,
+  ValueFromType
+} from './types';
 export { addComponent, addComponents } from './add';
 export { createComponent } from './create';
 export { defineComponent } from './define';

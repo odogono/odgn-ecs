@@ -1,3 +1,4 @@
+// createLog, from Hero World's odgn-helpers/log.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable no-console */
 

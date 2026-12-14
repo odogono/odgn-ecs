@@ -1,7 +1,7 @@
 // What spec/ecs/steps can't say, adapted from odgn_ecs_engine's
 // odgn_ecs_engine_test.exs and timers_test.exs.
 import { describe, expect, test } from 'bun:test';
-import { createEcsTalk, location, toValue } from 'ecs-talk';
+import { createEcsTalk, location, toValue } from 'odgn-ecs-talk';
 import { defineComponent, s } from 'odgn-ecs/component';
 import { DatabaseType } from 'odgn-ecs/db';
 import { armSystems, deleteEntity } from 'odgn-ecs/store';

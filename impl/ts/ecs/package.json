@@ -1,7 +1,14 @@
 {
   "name": "odgn-ecs",
-  "module": "index.ts",
+  "description": "An entity-component store on SQLite for Bun and the browser, with EDL to describe and migrate a World",
+  "version": "0.1.0",
+  "license": "MIT",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/odogono/odgn-ecs.git"
+  },
+  "homepage": "https://github.com/odogono/odgn-ecs",
   "exports": {
     ".": "./src/index.ts",
     "./component": "./src/index.ts",
@@ -15,34 +22,23 @@
     "./world": "./src/world/index.ts",
     "./types": "./src/types.ts"
   },
-  "devDependencies": {
-    "vite-tsconfig-paths": "^6.1.1",
-    "odgn-helpers": "workspace:*"
-  },
-  "peerDependencies": {
-    "eslint": "^9",
-    "prettier": "^3",
-    "typescript": "^6",
-    "zod": "^4"
-  },
   "scripts": {
     "coverage": "bun test --coverage",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "generate": "bun run scripts/generate-schemas.ts",
     "generate:edl": "bun run scripts/generate-edl-parser.ts",
-    "generate:help": "bun run scripts/generate-schemas.ts --help",
-    "generate:cdef": "bun run scripts/generate-from-cdef.ts",
+    "generate:from-cdef": "bun run scripts/generate-from-cdef.ts",
+    "generate:from-edl": "bun run scripts/generate-from-edl.ts",
     "lint": "eslint --cache .",
     "lint:fix": "eslint --fix .",
     "outdated": "bunx npm-check-updates --interactive --format group",
     "test": "bun test",
-    "test:coverage": "bun test --coverage",
-    "unused": "knip"
+    "test:coverage": "bun test --coverage"
   },
   "dependencies": {
-    "mitt": "^3.0.1",
-    "odgn-helpers": "workspace:*",
+    "@sqlite.org/sqlite-wasm": "^3.54.1-build1"
+  },
+  "devDependencies": {
     "peggy": "^5.1.1",
     "ts-pegjs": "^4.2.3"
   }

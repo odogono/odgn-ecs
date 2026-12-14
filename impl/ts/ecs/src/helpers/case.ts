@@ -1,0 +1,127 @@
+// toSnakeCase and toCamelCase, from Hero World's odgn-helpers/string, with
+// what they need. Component names and properties are converted with them.
+
+const RE_CAMEL_BOUNDARY = /([\p{Ll}])([\p{Lu}])/gu;
+const RE_ACRONYM_BOUNDARY = /([\p{Lu}]+)([\p{Lu}][\p{Ll}])/gu;
+const RE_LETTER_DIGIT = /([\p{L}])(\p{N})/gu;
+const RE_DIGIT_LETTER = /(\p{N})([\p{L}])/gu;
+const RE_TOKENIZE = /[\p{L}\p{N}]+|[^\p{L}\p{N}]/gu;
+const RE_SPACE = /^\s+$/u;
+const RE_ALNUM = /^[\p{L}\p{N}]+$/u;
+const RE_NUM = /^[\p{N}]+$/u;
+const RE_ALL_UPPER = /^[\p{Lu}]+$/u;
+const RE_SINGLE_LETTER = /^\p{L}$/u;
+
+const pascalize = (token: string): string => {
+  if (RE_NUM.test(token)) {
+    return token;
+  } // numeric-only
+  if (!RE_ALNUM.test(token)) {
+    return token;
+  } // symbol or punctuation
+  if (RE_ALL_UPPER.test(token)) {
+    return token.toLowerCase();
+  } // HTML -> html
+  const lower = token.toLowerCase();
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
+};
+
+/**
+ * Split a string into tokens.
+ * - Inserts boundaries on camelCase and letter↔digit transitions.
+ * - Returns alphanumeric runs as tokens and preserves non-alphanumeric
+ *   characters as single-character tokens, except hyphen/underscore which
+ *   are treated as delimiters (not returned) so case converters can
+ *   reinsert their own join character.
+ */
+const splitIntoWords = (str: string): string[] => {
+  if (!str) {
+    return [];
+  }
+
+  let s = str;
+
+  // Insert boundaries for casing and number transitions
+  s = s.replaceAll(RE_CAMEL_BOUNDARY, '$1 $2');
+  s = s.replaceAll(RE_ACRONYM_BOUNDARY, '$1 $2');
+  s = s.replaceAll(RE_LETTER_DIGIT, '$1 $2');
+  s = s.replaceAll(RE_DIGIT_LETTER, '$1 $2');
+
+  // Tokenize: alphanumeric runs or single non-alphanumeric chars
+  const tokens = s.match(RE_TOKENIZE) ?? [];
+
+  return tokens
+    .filter(t => !RE_SPACE.test(t)) // drop spaces
+    .filter(t => t !== '-' && t !== '_'); // treat -/_ as delimiters
+};
+
+/**
+ * Convert a string to snake_case
+ *
+ * @param str - The string to convert
+ * @returns The snake_case string, or undefined for one with no words
+ */
+export const toSnakeCase = (str: string) => {
+  const tokens = splitIntoWords(str);
+  if (tokens.length === 0) {
+    return undefined;
+  }
+
+  const filtered: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const cur = tokens[i]!;
+    const next = tokens[i + 1];
+    // Drop single-letter+digits version pair (e.g., V 2) between words
+    if (RE_SINGLE_LETTER.test(cur) && next && RE_NUM.test(next)) {
+      i += 1;
+      continue;
+    }
+    filtered.push(cur);
+  }
+
+  return filtered.map(t => (RE_ALNUM.test(t) ? t.toLowerCase() : t)).join('_');
+};
+
+/**
+ * Convert a string to camelCase
+ *
+ * @param str - The string to convert
+ * @param joinChar - The character to join the words with
+ * @returns The camelCase string
+ */
+export const toCamelCase = (str: string, joinChar: string = '') => {
+  const tokens = splitIntoWords(str);
+  if (tokens.length === 0) {
+    return '';
+  }
+  const first = tokens[0]!;
+  const last = tokens.at(-1)!;
+  if (tokens.length === 1 && RE_NUM.test(first)) {
+    return first;
+  }
+
+  const startsWithNumber = RE_NUM.test(first);
+  const endsWithNumber = tokens.length > 1 && RE_NUM.test(last);
+
+  // Build alpha/symbol portion: drop numeric-only tokens for camel body, strip digits from mixed tokens
+  const bodyTokens = tokens
+    .filter(t => !RE_NUM.test(t))
+    .map(t => (RE_ALNUM.test(t) ? t.replaceAll(/\p{N}+/gu, '') : t))
+    .filter(t => t.length > 0);
+
+  const pascal = bodyTokens.map(pascalize).join(joinChar);
+  const camelAlpha = pascal
+    ? pascal.charAt(0).toLowerCase() + pascal.slice(1)
+    : '';
+
+  if (startsWithNumber && endsWithNumber) {
+    return `${first}_${camelAlpha}${camelAlpha ? '_' : ''}${last}`;
+  }
+  if (startsWithNumber) {
+    return camelAlpha ? `${first}_${camelAlpha}` : first;
+  }
+  if (endsWithNumber) {
+    return camelAlpha ? `${camelAlpha}_${last}` : last;
+  }
+  return camelAlpha;
+};
