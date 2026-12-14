@@ -9,7 +9,8 @@ An entity-component store on SQLite in TypeScript and Elixir, with EDL, a NorthT
   - `ecs-talk` (`odgn-ecs-talk`): the NorthTalk adapter.
   - `ecs-engine` (`odgn-ecs-engine`): the engine.
 - `impl/elixir/`: four Mix projects, `odgn_ecs`, `odgn_edl`, `odgn_ecs_talk` and `odgn_ecs_engine`. Each builds and tests with Mix alone. They depend on each other by relative path.
-- `spec/`: the written rules. `spec/ecs/` holds the shared cases until #5 moves them to `corpus/`.
+- `spec/`: the written rules, indexed in `spec/README.md`.
+- `corpus/`: the shared cases every implementation runs, with their format in `corpus/README.md`.
 - `spec/ecs-baseline/`: the pre-extraction evidence. Its generators only run in Hero World. Don't regenerate it here.
 - `examples/arcade`, `bench/`, `tools/`.
 - `docs/adr/` and `GLOSSARY.md`: decisions and terms (`docs/agents/domain.md`).

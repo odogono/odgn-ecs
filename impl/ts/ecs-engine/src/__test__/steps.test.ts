@@ -1,6 +1,6 @@
-// Runs the shared Step cases in spec/ecs/steps (ADR 0021), as
+// Runs the shared Step cases in corpus/steps (ADR 0021), as
 // impl/elixir/odgn_ecs_engine/test/steps_test.exs does. The format is in
-// spec/ecs/README.md.
+// corpus/README.md.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -29,7 +29,28 @@ import {
 } from '../engine';
 import { timerCapability } from '../timers';
 
-const SPEC_DIR = join(import.meta.dir, '../../../../../spec/ecs/steps');
+const CORPUS = join(import.meta.dir, '../../../../../corpus');
+
+/**
+ * The files of one suite in corpus/, by name. A missing or empty suite, or a
+ * file without cases, fails the run rather than passing with nothing tested.
+ */
+const suite = <T extends { cases: unknown[] }>(
+  name: string
+): [file: string, spec: T][] => {
+  const dir = join(CORPUS, name);
+  const files = readdirSync(dir).filter(f => f.endsWith('.json'));
+  if (files.length === 0) {
+    throw new Error(`corpus/${name} has no cases`);
+  }
+  return files.map(file => {
+    const spec = JSON.parse(readFileSync(join(dir, file), 'utf8')) as T;
+    if (!Array.isArray(spec.cases) || spec.cases.length === 0) {
+      throw new Error(`corpus/${name}/${file} has no cases`);
+    }
+    return [file, spec];
+  });
+};
 
 type Json = Record<string, unknown>;
 
@@ -293,9 +314,7 @@ const checkDeadline = (engine: Engine, holder: Json) => {
   }
 };
 
-for (const file of readdirSync(SPEC_DIR).filter(f => f.endsWith('.json'))) {
-  const spec = JSON.parse(readFileSync(join(SPEC_DIR, file), 'utf8')) as Spec;
-
+for (const [file, spec] of suite<Spec>('steps')) {
   describe(`steps/${file}`, () => {
     for (const c of spec.cases) {
       test(c.name, async () => {

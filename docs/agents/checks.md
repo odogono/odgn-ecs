@@ -22,7 +22,7 @@ The `north_talk` git dependency sometimes fails on its first fetch in a fresh cl
 
 ## The shared cases
 
-The store and engine runners in both languages load the cases in `spec/ecs/` by relative path:
+The store and engine runners in both languages load the cases in `corpus/` by relative path, and fail when a suite is missing, has no files, or has a file with no cases:
 
 | Runner | Cases |
 | --- | --- |

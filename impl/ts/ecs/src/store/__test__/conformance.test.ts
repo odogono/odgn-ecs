@@ -1,4 +1,4 @@
-// Runs the shared, language-neutral cases in spec/ecs (ADR 0019), as
+// Runs the shared, language-neutral cases in corpus/ (corpus/README.md), as
 // impl/elixir/odgn_ecs/test/conformance_test.exs does.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,7 +31,28 @@ import {
   type System
 } from '../index';
 
-const SPEC_DIR = join(import.meta.dir, '../../../../../../spec/ecs');
+const CORPUS = join(import.meta.dir, '../../../../../../corpus');
+
+/**
+ * The files of one suite in corpus/, by name. A missing or empty suite, or a
+ * file without cases, fails the run rather than passing with nothing tested.
+ */
+const suite = <T extends { cases: unknown[] }>(
+  name: string
+): [file: string, spec: T][] => {
+  const dir = join(CORPUS, name);
+  const files = readdirSync(dir).filter(f => f.endsWith('.json'));
+  if (files.length === 0) {
+    throw new Error(`corpus/${name} has no cases`);
+  }
+  return files.map(file => {
+    const spec = JSON.parse(readFileSync(join(dir, file), 'utf8')) as T;
+    if (!Array.isArray(spec.cases) || spec.cases.length === 0) {
+      throw new Error(`corpus/${name}/${file} has no cases`);
+    }
+    return [file, spec];
+  });
+};
 
 type Spec = {
   cases: {
@@ -118,14 +139,7 @@ const options = (q: Record<string, unknown>, ids: Ids): QueryOptions => ({
   ...(q.limit !== undefined ? { limit: q.limit as number } : {})
 });
 
-const files = readdirSync(join(SPEC_DIR, 'query')).filter(f =>
-  f.endsWith('.json')
-);
-
-for (const file of files) {
-  const spec = JSON.parse(
-    readFileSync(join(SPEC_DIR, 'query', file), 'utf8')
-  ) as Spec;
+for (const [file, spec] of suite<Spec>('query')) {
 
   describe(`query/${file}`, () => {
     for (const c of spec.cases) {
@@ -218,14 +232,7 @@ const runOp = (store: Store, ids: Ids, op: unknown[]) => {
   }
 };
 
-const changeFiles = readdirSync(join(SPEC_DIR, 'changes')).filter(f =>
-  f.endsWith('.json')
-);
-
-for (const file of changeFiles) {
-  const spec = JSON.parse(
-    readFileSync(join(SPEC_DIR, 'changes', file), 'utf8')
-  ) as ChangeSpec;
+for (const [file, spec] of suite<ChangeSpec>('changes')) {
 
   describe(`changes/${file}`, () => {
     for (const c of spec.cases) {
@@ -260,14 +267,7 @@ type SystemSpec = Omit<Spec, 'cases'> & {
   }[];
 };
 
-const systemFiles = readdirSync(join(SPEC_DIR, 'systems')).filter(f =>
-  f.endsWith('.json')
-);
-
-for (const file of systemFiles) {
-  const spec = JSON.parse(
-    readFileSync(join(SPEC_DIR, 'systems', file), 'utf8')
-  ) as SystemSpec;
+for (const [file, spec] of suite<SystemSpec>('systems')) {
 
   describe(`systems/${file}`, () => {
     for (const c of spec.cases) {

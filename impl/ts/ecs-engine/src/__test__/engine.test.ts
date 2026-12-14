@@ -1,4 +1,4 @@
-// What spec/ecs/steps can't say, adapted from odgn_ecs_engine's
+// What corpus/steps can't say, adapted from odgn_ecs_engine's
 // odgn_ecs_engine_test.exs and timers_test.exs.
 import { describe, expect, test } from 'bun:test';
 import { createEcsTalk, location, toValue } from 'odgn-ecs-talk';
