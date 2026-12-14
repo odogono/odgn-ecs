@@ -316,45 +316,50 @@ export const resolveEDL = (
       return undefined;
     }
     let value: unknown = plan[componentName];
+    const missing = () =>
+      new EDLMissingPropertyError(
+        entityName,
+        `${componentName}.${propPath.join('.')}`
+      );
     for (const key of propPath) {
       if (value == null) {
         break;
       }
+      // a Reference is a token, not a value to step into, as in odgn_edl
+      if (isReference(value)) {
+        errors.push(missing());
+        return undefined;
+      }
       value = (value as Record<string, unknown>)[key];
       if (value === undefined) {
-        errors.push(
-          new EDLMissingPropertyError(
-            entityName,
-            `${componentName}.${propPath.join('.')}`
-          )
-        );
+        errors.push(missing());
         return undefined;
       }
     }
+    // a list or map the path leads to may hold References of its own
+    return resolveValue(value, seen);
+  };
+
+  // Resolves every Reference in a value. Each branch carries its own chain
+  // of References, so one repeated in sibling values isn't a circle
+  const resolveValue = (
+    value: unknown,
+    seen: Set<string> = new Set()
+  ): unknown => {
     if (isReference(value)) {
-      return resolveRef(value, seen);
+      return resolveRef(value, new Set(seen));
+    }
+    if (Array.isArray(value)) {
+      return value.map(v => resolveValue(v, seen));
+    }
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(
+        Object.entries(value).map(([k, v]) => [k, resolveValue(v, seen)])
+      );
     }
     return value;
   };
 
-  // Deeply resolve references within an object
-  const resolveObject = (obj: unknown): unknown => {
-    if (isReference(obj)) {
-      return resolveRef(obj);
-    }
-    if (Array.isArray(obj)) {
-      return obj.map(resolveObject);
-    }
-    if (obj && typeof obj === 'object') {
-      const out: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(obj)) {
-        out[k] = resolveObject(v);
-      }
-      return out;
-    }
-    return obj;
-  };
-
-  const components = planned.map(plan => resolveObject(plan) as ComponentData);
+  const components = planned.map(plan => resolveValue(plan) as ComponentData);
   return { components, errors, planned };
 };
