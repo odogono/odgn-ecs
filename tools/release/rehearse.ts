@@ -17,6 +17,7 @@
 // SHA-256, to <out>/rehearsal.md, and keeps the artifacts beside it.
 //
 //   bun tools/release/rehearse.ts [--tag v0.1.0] [--out dist/release]
+//   ... --allow-published   on a rerun after a partial publication
 //
 // It needs Bun, Node's npm, Mix, Git, OpenSSL, Playwright's Chromium and the
 // network, and no credentials: it never logs in to a registry.
@@ -39,7 +40,11 @@ const HEX = ['odgn_ecs', 'odgn_edl'] as const;
 const GIT = ['odgn_ecs_talk', 'odgn_ecs_engine'] as const;
 
 const { values } = parseArgs({
-  options: { out: { type: 'string' }, tag: { type: 'string' } }
+  options: {
+    'allow-published': { type: 'boolean' },
+    out: { type: 'string' },
+    tag: { type: 'string' }
+  }
 });
 const out = resolve(values.out ?? join(ROOT, 'dist/release'));
 
@@ -233,16 +238,51 @@ for (const app of HEX) {
   );
   taken ||= !free;
 }
-const tagged = capture([
+// Rehearsing a tag, the tag is pushed, and must be the commit rehearsed.
+// Rehearsing a candidate, no release tag may exist yet
+const remote = capture([
   'git',
   'ls-remote',
   '--tags',
   'origin',
-  `refs/tags/v${version}`
-]);
-unpublished.push(
-  `Git tag \`v${version}\` on origin: ${tagged.out === '' ? 'not pushed' : 'ALREADY PUSHED'}`
+  `refs/tags/v${version}`,
+  `refs/tags/v${version}^{}`
+]).out;
+const refs = new Map(
+  remote
+    .split('\n')
+    .filter(Boolean)
+    .map(line => line.split('\t').reverse() as [string, string])
 );
-taken ||= tagged.out !== '';
-steps.push({ name: 'nothing published yet', ok: !taken, seconds: 0 });
-finish(taken ? `${version} is already published somewhere` : undefined);
+const tagCommit =
+  refs.get(`refs/tags/v${version}^{}`) ?? refs.get(`refs/tags/v${version}`);
+if (values.tag) {
+  const ok = tagCommit === commit;
+  unpublished.push(
+    `Git tag \`v${version}\` on origin: ${
+      ok
+        ? 'at the candidate'
+        : `at ${tagCommit ?? 'nothing'}, NOT the candidate`
+    }`
+  );
+  steps.push({ name: 'the tag is the candidate', ok, seconds: 0 });
+  if (!ok) {
+    finish(`v${version} on origin isn't ${commit}`);
+  }
+} else {
+  unpublished.push(
+    `Git tag \`v${version}\` on origin: ${tagCommit ? 'ALREADY PUSHED' : 'not pushed'}`
+  );
+  taken ||= tagCommit !== undefined;
+}
+
+// A rerun after a partial publication allows what is already published
+const allowed = values['allow-published'] === true;
+steps.push({
+  name: allowed ? 'published so far (allowed)' : 'nothing published yet',
+  ok: allowed || !taken,
+  seconds: 0
+});
+finish(
+  taken && !allowed ? `${version} is already published somewhere` : undefined
+);

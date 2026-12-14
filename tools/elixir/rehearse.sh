@@ -20,6 +20,9 @@
 #
 #   sh tools/elixir/rehearse.sh            rehearses HEAD
 #   KEEP=1 sh tools/elixir/rehearse.sh     keeps the throwaway directory
+#   PUBLIC=1 sh tools/elixir/rehearse.sh   after publishing: steps 4 and 5
+#                                          with the packages from hex.pm and
+#                                          the v<version> tag from GitHub
 #
 # It needs Mix, Git and OpenSSL, and network access for NorthTalk's Git
 # dependency; Bun isn't involved. Commit first: it rehearses HEAD.
@@ -43,7 +46,7 @@ trap cleanup EXIT
 say() { printf '== %s\n' "$*"; }
 fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 
-[ -z "$(git -C "$root" status --porcelain -- impl/elixir)" ] ||
+[ -n "${PUBLIC:-}" ] || [ -z "$(git -C "$root" status --porcelain -- impl/elixir)" ] ||
   fail "impl/elixir has uncommitted changes; the rehearsal uses HEAD"
 commit=$(git -C "$root" rev-parse HEAD)
 say "rehearsing $version at $commit in $work"
@@ -52,77 +55,86 @@ say "rehearsing $version at $commit in $work"
 export HEX_HOME="$work/hex"
 mkdir -p "$HEX_HOME"
 
-# -- 1. The Hex packages --------------------------------------------------------
+if [ -n "${PUBLIC:-}" ]; then
+  # After publishing: the packages from hex.pm, and the release tag from
+  # GitHub, as a stranger gets them
+  commit=$(git -C "$root" rev-parse "v$version^{commit}") ||
+    fail "there is no v$version tag here; fetch the tags first"
+  export ODGN_ECS_GIT="https://github.com/odogono/odgn-ecs.git"
+  say "installing the published $version, tagged at $commit"
+else
+  # -- 1. The Hex packages --------------------------------------------------------
 
-registry="$work/registry"
-mkdir -p "$registry/tarballs"
-openssl genrsa -out "$work/key.pem" 2048 2>/dev/null
-openssl rsa -in "$work/key.pem" -pubout -out "$work/public.pem" 2>/dev/null
+  registry="$work/registry"
+  mkdir -p "$registry/tarballs"
+  openssl genrsa -out "$work/key.pem" 2048 2>/dev/null
+  openssl rsa -in "$work/key.pem" -pubout -out "$work/public.pem" 2>/dev/null
 
-# the third-party packages the libraries, and NorthTalk, need: the Hex
-# entries in every project's lock, from the local cache
-cache="${HEX_CACHE:-$HOME/.hex/packages/hexpm}"
-cat "$root"/impl/elixir/*/mix.lock |
-  sed -n 's/^ *"[a-z_]*": {:hex, :\([a-z_]*\), "\([^"]*\)".*/\1-\2/p' | sort -u |
-  while read -r pkg; do
-    [ -f "$cache/$pkg.tar" ] ||
-      fail "$pkg isn't in $cache; run mix deps.get in impl/elixir first"
-    cp "$cache/$pkg.tar" "$registry/tarballs/"
-  done
+  # the third-party packages the libraries, and NorthTalk, need: the Hex
+  # entries in every project's lock, from the local cache
+  cache="${HEX_CACHE:-$HOME/.hex/packages/hexpm}"
+  cat "$root"/impl/elixir/*/mix.lock |
+    sed -n 's/^ *"[a-z_]*": {:hex, :\([a-z_]*\), "\([^"]*\)".*/\1-\2/p' | sort -u |
+    while read -r pkg; do
+      [ -f "$cache/$pkg.tar" ] ||
+        fail "$pkg isn't in $cache; run mix deps.get in impl/elixir first"
+      cp "$cache/$pkg.tar" "$registry/tarballs/"
+    done
 
-build_registry() {
-  (cd "$work" && mix hex.registry build "$registry" --name hexpm \
-    --private-key "$work/key.pem" >/dev/null)
-}
+  build_registry() {
+    (cd "$work" && mix hex.registry build "$registry" --name hexpm \
+      --private-key "$work/key.pem" >/dev/null)
+  }
 
-# publish <app> [<sibling>...]: builds app's package, requiring each sibling
-# from Hex. Hex refuses to build a package that would leave out a path or Git
-# dependency, so the release mode's dependencies are what this checks.
-publish() {
-  app=$1
-  shift
-  say "building $app $version for Hex"
-  rm -rf "$work/build/$app"
-  mkdir -p "$work/build"
-  git -C "$root" archive "$commit" "impl/elixir/$app" | tar -x -C "$work/build"
-  mv "$work/build/impl/elixir/$app" "$work/build/$app"
-  (
-    cd "$work/build/$app"
-    ODGN_ECS_DEPS=release mix hex.build --output "$registry/tarballs/$app-$version.tar" >/dev/null
-  ) || fail "Hex wouldn't build $app"
-  tar -xOf "$registry/tarballs/$app-$version.tar" metadata.config > "$work/metadata.config"
-  for dep in "$@"; do
-    erl -noshell -eval '
-      {ok, Terms} = file:consult("'"$work/metadata.config"'"),
-      Want = [{<<"name">>, <<"'"$dep"'">>}, {<<"requirement">>, <<"~> '"$version"'">>},
-              {<<"repository">>, <<"hexpm">>}],
-      Found = [R || R <- proplists:get_value(<<"requirements">>, Terms), Want -- R =:= []],
-      halt(case Found of [] -> 1; _ -> 0 end).' || fail "$app's package doesn't require $dep ~> $version from Hex"
-  done
+  # publish <app> [<sibling>...]: builds app's package, requiring each sibling
+  # from Hex. Hex refuses to build a package that would leave out a path or Git
+  # dependency, so the release mode's dependencies are what this checks.
+  publish() {
+    app=$1
+    shift
+    say "building $app $version for Hex"
+    rm -rf "$work/build/$app"
+    mkdir -p "$work/build"
+    git -C "$root" archive "$commit" "impl/elixir/$app" | tar -x -C "$work/build"
+    mv "$work/build/impl/elixir/$app" "$work/build/$app"
+    (
+      cd "$work/build/$app"
+      ODGN_ECS_DEPS=release mix hex.build --output "$registry/tarballs/$app-$version.tar" >/dev/null
+    ) || fail "Hex wouldn't build $app"
+    tar -xOf "$registry/tarballs/$app-$version.tar" metadata.config > "$work/metadata.config"
+    for dep in "$@"; do
+      erl -noshell -eval '
+        {ok, Terms} = file:consult("'"$work/metadata.config"'"),
+        Want = [{<<"name">>, <<"'"$dep"'">>}, {<<"requirement">>, <<"~> '"$version"'">>},
+                {<<"repository">>, <<"hexpm">>}],
+        Found = [R || R <- proplists:get_value(<<"requirements">>, Terms), Want -- R =:= []],
+        halt(case Found of [] -> 1; _ -> 0 end).' || fail "$app's package doesn't require $dep ~> $version from Hex"
+    done
+    build_registry
+  }
+
   build_registry
-}
+  cd "$work"
+  erl -noshell -eval "
+    inets:start(),
+    {ok, _} = inets:start(httpd, [{port, $port}, {server_name, \"localhost\"},
+      {server_root, \"$work\"}, {document_root, \"$registry\"},
+      {bind_address, {127,0,0,1}}]),
+    timer:sleep(infinity)." &
+  server=$!
+  sleep 1
+  mix hex.repo set hexpm --url "http://localhost:$port" --public-key "$work/public.pem" >/dev/null
 
-build_registry
-cd "$work"
-erl -noshell -eval "
-  inets:start(),
-  {ok, _} = inets:start(httpd, [{port, $port}, {server_name, \"localhost\"},
-    {server_root, \"$work\"}, {document_root, \"$registry\"},
-    {bind_address, {127,0,0,1}}]),
-  timer:sleep(infinity)." &
-server=$!
-sleep 1
-mix hex.repo set hexpm --url "http://localhost:$port" --public-key "$work/public.pem" >/dev/null
+  publish odgn_ecs
+  publish odgn_edl odgn_ecs
 
-publish odgn_ecs
-publish odgn_edl odgn_ecs
+  # -- 2. The Git mirror ------------------------------------------------------------
 
-# -- 2. The Git mirror ------------------------------------------------------------
-
-say "mirroring the repository with a local v$version tag"
-git clone -q --mirror "$root" "$work/odgn-ecs.git"
-git -C "$work/odgn-ecs.git" tag -f "v$version" "$commit" >/dev/null
-export ODGN_ECS_GIT="file://$work/odgn-ecs.git"
+  say "mirroring the repository with a local v$version tag"
+  git clone -q --mirror "$root" "$work/odgn-ecs.git"
+  git -C "$work/odgn-ecs.git" tag -f "v$version" "$commit" >/dev/null
+  export ODGN_ECS_GIT="file://$work/odgn-ecs.git"
+fi
 
 # -- Consumers --------------------------------------------------------------------
 
