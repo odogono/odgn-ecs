@@ -19,7 +19,7 @@ export default [
         {
           packageDir: [
             import.meta.dirname,
-            resolve(import.meta.dirname, '../..')
+            resolve(import.meta.dirname, '../../..')
           ]
         }
       ],
