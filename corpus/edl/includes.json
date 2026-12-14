@@ -1,0 +1,75 @@
+{
+  "components": [
+    {
+      "name": "described",
+      "columns": [
+        { "name": "name", "type": "string" },
+        { "name": "note", "type": "string" }
+      ]
+    },
+    { "name": "link", "columns": [{ "name": "to", "type": "eid" }] }
+  ],
+  "files": {
+    "rooms.edl": "# included by the cases, and by lib/base.edl\natom room {\n  described { name: \"Room\" }\n}\nentity hall : room {}\n",
+    "lib/base.edl": "include \"../rooms.edl\"\nentity yard : room {\n  described { name: \"Yard\" }\n}\n"
+  },
+  "roots": { "lib": "lib" },
+  "cases": [
+    {
+      "name": "an include brings its definitions in where it stands, reading each file once",
+      "steps": [
+        {
+          "build": "include \"rooms.edl\"\ninclude \"lib:base.edl\"\ninclude \"rooms.edl\"\nentity gate {\n  link { to: $yard }\n}\n",
+          "expect": {
+            "world": {
+              "hall": { "described": { "name": "Room", "note": null } },
+              "yard": { "described": { "name": "Yard", "note": null } },
+              "gate": { "link": { "to": { "$ref": "yard" } } }
+            },
+            "names": { "hall": 1, "yard": 2, "gate": 3 }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an included file's change is a change to the EDL, which a Migration brings in",
+      "steps": [
+        { "build": "include \"rooms.edl\"\n" },
+        {
+          "files": {
+            "rooms.edl": "atom room {\n  described { name: \"Room\" note: \"Dusty\" }\n}\nentity hall : room {}\n"
+          },
+          "migrate": "include \"rooms.edl\"\n",
+          "expect": {
+            "plan": {
+              "updated": [
+                { "name": "hall", "added": [], "changed": ["described"], "removed": [] }
+              ]
+            },
+            "world": {
+              "hall": { "described": { "name": "Room", "note": "Dusty" } }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an include that can't be read fails the Build",
+      "steps": [
+        {
+          "build": "include \"missing.edl\"\nentity a {}\n",
+          "expect": { "error": "include", "world": {}, "names": {} }
+        }
+      ]
+    },
+    {
+      "name": "an include under a root that isn't configured fails the Build",
+      "steps": [
+        {
+          "build": "include \"nowhere:rooms.edl\"\n",
+          "expect": { "error": "include", "world": {} }
+        }
+      ]
+    }
+  ]
+}

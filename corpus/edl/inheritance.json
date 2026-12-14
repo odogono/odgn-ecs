@@ -1,0 +1,55 @@
+{
+  "components": [
+    {
+      "name": "described",
+      "columns": [
+        { "name": "name", "type": "string" },
+        { "name": "note", "type": "string" }
+      ]
+    },
+    { "name": "shape", "columns": [{ "name": "x", "type": "json" }] }
+  ],
+  "cases": [
+    {
+      "name": "an entity takes its atoms' components, the rightmost base winning, then its own",
+      "steps": [
+        {
+          "build": "atom a {\n  described { name: \"A\" note: \"from a\" }\n}\natom b : a {\n  described { name: \"B\" }\n}\natom c {\n  described { note: \"from c\" }\n}\nentity e : b c {}\nentity f : b {\n  described { note: \"own\" }\n}\n",
+          "expect": {
+            "world": {
+              "e": { "described": { "name": "B", "note": "from c" } },
+              "f": { "described": { "name": "B", "note": "own" } }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "merging is per component property, so a json value is replaced whole",
+      "steps": [
+        {
+          "build": "atom base {\n  shape { x: { p: 1 q: 2 } }\n}\nentity e : base {\n  shape { x: { p: 3 } }\n}\n",
+          "expect": { "world": { "e": { "shape": { "x": { "p": 3 } } } } }
+        }
+      ]
+    },
+    {
+      "name": "an entity can't extend another entity",
+      "steps": [
+        {
+          "build": "entity a {}\nentity b : a {}\n",
+          "expect": { "error": "invalid_extend", "world": {} }
+        }
+      ]
+    },
+    {
+      "name": "atoms that extend each other in a circle fail the Build",
+      "steps": [
+        {
+          "build": "atom a : b {}\natom b : a {}\nentity e {}\n",
+          "expect": { "error": "circular", "world": {} }
+        }
+      ]
+    }
+  ]
+}

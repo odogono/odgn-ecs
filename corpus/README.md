@@ -8,6 +8,7 @@ Language-neutral cases that every implementation runs. A case states its input a
 | [`changes/`](changes) | transactions and change sets | the same | the same |
 | [`systems/`](systems) | System schedules and runs | the same | the same |
 | [`steps/`](steps) | the engine's Steps | `impl/ts/ecs-engine/src/__test__/steps.test.ts` | `impl/elixir/odgn_ecs_engine/test/steps_test.exs` |
+| [`edl/`](edl) | EDL's includes, inheritance, References, Build, Migration and rollback | `impl/ts/ecs/src/edl/__test__/corpus.test.ts` | `impl/elixir/odgn_edl/test/corpus_test.exs` |
 | [`interchange/`](interchange) | World files passed between languages | [`tools/interchange`](../tools/interchange), across both | the same |
 
 Every runner reads its suites from this directory by relative path. A suite with no files, or a file with no cases, fails the run, so a moved or emptied directory can't pass by testing nothing.
@@ -92,3 +93,55 @@ A Step's expectation checks only the keys it has:
 - **`world_time`**: the Step's World time.
 - **`world`**: `{label: {component: data | null}}`, read after the Step.
 - **`next_deadline`**: when the engine next has work, after the Step, or `null`.
+
+## EDL cases (`edl/*.json`)
+
+Each file defines `components`, as the query cases do, plus `play_state: true` for a Play state component. Each case runs its `steps` in order on a new World in memory. The EDL is given the path `main.edl` in a directory of its own, so includes resolve against it.
+
+- **`files`** (optional): `{path: text}`, written into that directory before the case, for includes.
+- **`roots`** (optional): `{root: subdirectory}`, so `include "root:file.edl"` reads from that subdirectory.
+
+A step is one of these:
+
+- **`{"build": edl}`**: builds the World from the EDL.
+- **`{"migrate": edl, "dry_run"?: true, "prune"?: true}`**: migrates it. With `prune`, entities gone from the EDL are pruned, by a callback that does nothing else.
+- **`{"play": ops}`**: edits made during play, between Builds and Migrations:
+  - `["create", label]`
+  - `["put", label, component, data]`
+  - `["remove", label, component]`
+  - `["delete", label]`
+- **`files`** on any step rewrites those files first. This is how a case changes an included file.
+
+A `build` or `migrate` step may have an `expect`. It checks only the keys it has:
+
+- **`error`**: the step fails with an error of this kind. Without `error`, the step must succeed. The kinds are:
+  - `syntax`
+  - `include`
+  - `unknown_reference`
+  - `missing_component`
+  - `missing_property`
+  - `circular`
+  - `invalid_extend`
+  - `already_built`
+  - `invalid_rename`
+  - `store`, for a value or definition the store refuses
+
+  Where TypeScript collects several errors, the first one's kind counts.
+- **`world`**: every entity in the World, as `{label: {component: data}}`. An entity is labelled by:
+  - its Definition name;
+  - the label a `play` step gave it;
+  - `#id`, its id, when it has neither.
+
+  `edl_definition` is left out of the data, as the label holds it. `{"$ref": label}` stands for that entity's id.
+- **`plan`**: the Migration plan. Entities are named, not numbered, and every list is sorted:
+  - `atoms`: `{added, changed, removed}`
+  - `created`
+  - `updated`: each `{name, added, changed, removed}`, with `lineage` `{from, to}` when the entity's bases change
+  - `kept`: each `{name, components}`
+  - `renamed`: each `{from, to}`
+  - `gone`
+  - `missing`
+  - `pruned`
+
+  A key left out of `plan` is expected empty, or `false`.
+- **`names`**: every Definition name with its entity's id, including the names of entities deleted in play.
