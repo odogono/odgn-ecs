@@ -1,0 +1,30 @@
+Frame budget 8 ms; 60 warm-up + 300 measured Frames; Bun 1.4.5
+
+## memory
+      K  entities   median     p99    flush  µs/entity | per system (median ms)
+    100       109    0.36    1.08    0.11      3.29  | events 0.01, control 0.03, movement 0.07, bullets 0.00, collision 0.10, waves 0.02
+    250       258    0.69    1.47    0.21      2.66  | events 0.01, control 0.03, movement 0.16, bullets 0.00, collision 0.21, waves 0.06
+    500       508    1.26    1.95    0.36      2.48  | events 0.01, control 0.03, movement 0.30, bullets 0.00, collision 0.36, waves 0.11
+   1000      1008    2.51    3.17    0.69      2.49  | events 0.01, control 0.03, movement 0.55, bullets 0.00, collision 0.69, waves 0.22
+   2000      2007    4.84    5.68    1.39      2.41  | events 0.01, control 0.03, movement 1.15, bullets 0.01, collision 1.37, waves 0.44
+   5000      5007   11.89   14.54    3.57      2.37 ✗| events 0.01, control 0.03, movement 2.95, bullets 0.01, collision 3.78, waves 1.15
+
+## memory-no-triggers
+      K  entities   median     p99    flush  µs/entity | per system (median ms)
+    100       109    0.29    0.94    0.06      2.69  | events 0.01, control 0.03, movement 0.07, bullets 0.00, collision 0.10, waves 0.03
+    250       258    0.56    1.19    0.11      2.17  | events 0.01, control 0.03, movement 0.14, bullets 0.00, collision 0.20, waves 0.05
+    500       508    1.05    1.82    0.20      2.07  | events 0.01, control 0.03, movement 0.28, bullets 0.00, collision 0.36, waves 0.11
+   1000      1008    2.20    2.84    0.37      2.19  | events 0.01, control 0.03, movement 0.56, bullets 0.00, collision 0.69, waves 0.22
+   2000      2007    4.07    4.83    0.72      2.03  | events 0.01, control 0.03, movement 1.12, bullets 0.01, collision 1.35, waves 0.43
+   5000      5007   10.46   13.22    1.92      2.09 ✗| events 0.01, control 0.03, movement 3.15, bullets 0.01, collision 3.82, waves 1.17
+
+## file
+      K  entities   median     p99    flush  µs/entity | per system (median ms)
+    100       109    0.38    2.33    0.12      3.46  | events 0.01, control 0.03, movement 0.06, bullets 0.01, collision 0.10, waves 0.02
+    250       258    0.75    3.47    0.24      2.90  | events 0.01, control 0.03, movement 0.15, bullets 0.01, collision 0.21, waves 0.06
+    500       508    1.33    3.63    0.40      2.63  | events 0.01, control 0.03, movement 0.28, bullets 0.01, collision 0.37, waves 0.11
+   1000      1008    2.63    4.65    0.77      2.60  | events 0.01, control 0.03, movement 0.57, bullets 0.01, collision 0.71, waves 0.22
+   2000      2007    5.09    7.39    1.52      2.54  | events 0.02, control 0.03, movement 1.18, bullets 0.01, collision 1.44, waves 0.46
+   5000      5007   15.26   20.33    5.79      3.05 ✗| events 0.03, control 0.04, movement 3.65, bullets 0.03, collision 4.19, waves 1.25
+
+  = p99 within budget   ~ median within, p99 over   ✗ median over
