@@ -1,6 +1,6 @@
 # ecs-engine
 
-The engine above the [`odgn-ecs`](../ecs) store, the TypeScript twin of [`odgn_ecs_engine`](../odgn_ecs_engine) ([ADR 0021](../../docs/adr/0021-the-engine-is-its-own-package-in-both-languages.md)). It handles Steps, Deliveries, Waiting inputs, World time, timers and runs of Systems, for a World whose Scripts run through [`ecs-talk`](../ecs-talk). Both engines run the Step cases in [`spec/ecs/steps/`](../../spec/ecs/README.md).
+The engine above the [`odgn-ecs`](../ecs) store, the TypeScript twin of [`odgn_ecs_engine`](../../elixir/odgn_ecs_engine) ([ADR 0021](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0021-the-engine-is-its-own-package-in-both-languages.md)). It handles Steps, Deliveries, Waiting inputs, World time, timers and runs of Systems, for a World whose Scripts run through [`ecs-talk`](../ecs-talk). Both engines run the Step cases in [`spec/ecs/steps/`](../../../spec/ecs/README.md).
 
 ```ts
 const talk = createEcsTalk(world, {

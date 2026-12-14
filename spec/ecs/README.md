@@ -1,6 +1,6 @@
 # ECS conformance suite
 
-Language-neutral cases that both ECS implementations run: `packages/odgn_ecs` (Elixir, `test/conformance_test.exs`) and `packages/ecs` (TypeScript, `src/store/__test__/conformance.test.ts`). The suite, not either implementation, defines what the store does. A change to the store or EDL lands in both languages in the same PR ([ADR 0019](../../docs/adr/0019-the-typescript-ecs-is-kept-at-parity-for-the-browser.md)).
+Language-neutral cases that both ECS implementations run: `impl/elixir/odgn_ecs` (Elixir, `test/conformance_test.exs`) and `impl/ts/ecs` (TypeScript, `src/store/__test__/conformance.test.ts`). The suite, not either implementation, defines what the store does. A change to the store or EDL lands in both languages in the same PR ([ADR 0019](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0019-the-typescript-ecs-is-kept-at-parity-for-the-browser.md)).
 
 ## Query cases (`query/*.json`)
 
@@ -52,7 +52,7 @@ Each file builds the World from `components` and `entities`, as the query cases 
 
 ## Step cases (`steps/*.json`)
 
-Cases for the engine (ADR 0021): `packages/odgn_ecs_engine` runs them in `test/steps_test.exs`, and `packages/ecs-engine` runs the same files in `src/__test__/steps.test.ts`. Each file builds one World, fresh for each case:
+Cases for the engine (ADR 0021): `impl/elixir/odgn_ecs_engine` runs them in `test/steps_test.exs`, and `impl/ts/ecs-engine` runs the same files in `src/__test__/steps.test.ts`. Each file builds one World, fresh for each case:
 
 - **`components`**: Component Definitions, as above. The adapter's `location` is always defined.
 - **`edl`**: EDL source, built into the World. Entities are named by their Definition name, which is their label in the case.

@@ -1,4 +1,4 @@
-// Adapted from packages/odgn_ecs_talk/test/elements_test.exs
+// Adapted from impl/elixir/odgn_ecs_talk/test/elements_test.exs
 import { describe, expect, test } from 'bun:test';
 import { defineComponent, s } from 'odgn-ecs/component';
 import { DatabaseType } from 'odgn-ecs/db';

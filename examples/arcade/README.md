@@ -54,6 +54,6 @@ The headless benchmark and the browser game run this same code. The benchmark ad
 
 ## In the browser
 
-In the browser the World runs in a Web Worker on in-memory sqlite-wasm, as a Local World does ([ADR 0023](../../docs/adr/0023-a-local-world-runs-in-a-worker.md)). Each frame, the page sends the keyboard state, which the game writes into `input` before the next Frame. After each batch of Frames, the Worker posts a snapshot of every `transform` and `collider`, and the page draws it with Three.js, blending between the last two snapshots. `scripts/bundle.ts` builds the page, the Worker and the sqlite-wasm files into one folder, which must be served cross-origin isolated (COOP and COEP).
+In the browser the World runs in a Web Worker on in-memory sqlite-wasm, as a Local World does ([ADR 0023](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0023-a-local-world-runs-in-a-worker.md)). Each frame, the page sends the keyboard state, which the game writes into `input` before the next Frame. After each batch of Frames, the Worker posts a snapshot of every `transform` and `collider`, and the page draws it with Three.js, blending between the last two snapshots. `scripts/bundle.ts` builds the page, the Worker and the sqlite-wasm files into one folder, which must be served cross-origin isolated (COOP and COEP).
 
 Controls: ←/→ or A/D turn, ↑ or W thrust, space fire, R restart.

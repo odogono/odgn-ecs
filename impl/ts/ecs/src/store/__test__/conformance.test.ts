@@ -1,5 +1,5 @@
 // Runs the shared, language-neutral cases in spec/ecs (ADR 0019), as
-// packages/odgn_ecs/test/conformance_test.exs does.
+// impl/elixir/odgn_ecs/test/conformance_test.exs does.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 

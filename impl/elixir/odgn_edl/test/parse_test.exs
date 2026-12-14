@@ -1,4 +1,4 @@
-# Adapted from packages/ecs/src/edl/__test__/edl.test.ts and
+# Adapted from impl/ts/ecs/src/edl/__test__/edl.test.ts and
 # edl-component-def.test.ts (the parsing cases).
 defmodule OdgnEdl.ParseTest do
   use ExUnit.Case, async: true

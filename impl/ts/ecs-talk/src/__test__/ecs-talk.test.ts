@@ -1,4 +1,4 @@
-// Adapted from packages/odgn_ecs_talk/test/odgn_ecs_talk_test.exs, case for
+// Adapted from impl/elixir/odgn_ecs_talk/test/odgn_ecs_talk_test.exs, case for
 // case, so the two Hosts stay in step (ADR 0021).
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

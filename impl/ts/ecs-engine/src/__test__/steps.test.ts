@@ -1,5 +1,5 @@
 // Runs the shared Step cases in spec/ecs/steps (ADR 0021), as
-// packages/odgn_ecs_engine/test/steps_test.exs does. The format is in
+// impl/elixir/odgn_ecs_engine/test/steps_test.exs does. The format is in
 // spec/ecs/README.md.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
