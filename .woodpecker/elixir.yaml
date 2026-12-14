@@ -1,7 +1,8 @@
 # Each Mix project builds and tests with Mix alone, without Bun: deps, format,
 # a warnings-as-errors compile and the tests, the corpus runners among them
-# (impl/elixir/README.md). The steps run in parallel; Hex's download cache is
-# kept on the agent's cache volume.
+# (impl/elixir/README.md). The steps run in parallel, each the `mix` step
+# below in its own project; Hex's download cache is kept on the agent's cache
+# volume.
 when:
   - event: pull_request
   - event: push
@@ -15,51 +16,31 @@ clone:
   - name: git
     image: woodpeckerci/plugin-git:2.10.1
 
+variables:
+  - &mix
+    image: odgn-ecs-ci:2026-12-14
+    environment:
+      HEX_HOME: /woodpecker-go-cache/${CI_REPO}/hex
+    commands:
+      # The north_talk git dependency's first fetch can fail; a second works.
+      - mix deps.get || mix deps.get
+      - mix format --check-formatted
+      - mix compile --warnings-as-errors
+      - mix test
+
 steps:
   - name: odgn-ecs
-    image: odgn-ecs-ci:2026-12-14
+    <<: *mix
     directory: impl/elixir/odgn_ecs
-    environment:
-      HEX_HOME: /woodpecker-go-cache/${CI_REPO}/hex
-    commands:
-      # The north_talk git dependency's first fetch can fail; a second works.
-      - mix deps.get || mix deps.get
-      - mix format --check-formatted
-      - mix compile --warnings-as-errors
-      - mix test
 
   - name: odgn-edl
-    image: odgn-ecs-ci:2026-12-14
+    <<: *mix
     directory: impl/elixir/odgn_edl
-    environment:
-      HEX_HOME: /woodpecker-go-cache/${CI_REPO}/hex
-    commands:
-      # The north_talk git dependency's first fetch can fail; a second works.
-      - mix deps.get || mix deps.get
-      - mix format --check-formatted
-      - mix compile --warnings-as-errors
-      - mix test
 
   - name: odgn-ecs-talk
-    image: odgn-ecs-ci:2026-12-14
+    <<: *mix
     directory: impl/elixir/odgn_ecs_talk
-    environment:
-      HEX_HOME: /woodpecker-go-cache/${CI_REPO}/hex
-    commands:
-      # The north_talk git dependency's first fetch can fail; a second works.
-      - mix deps.get || mix deps.get
-      - mix format --check-formatted
-      - mix compile --warnings-as-errors
-      - mix test
 
   - name: odgn-ecs-engine
-    image: odgn-ecs-ci:2026-12-14
+    <<: *mix
     directory: impl/elixir/odgn_ecs_engine
-    environment:
-      HEX_HOME: /woodpecker-go-cache/${CI_REPO}/hex
-    commands:
-      # The north_talk git dependency's first fetch can fail; a second works.
-      - mix deps.get || mix deps.get
-      - mix format --check-formatted
-      - mix compile --warnings-as-errors
-      - mix test

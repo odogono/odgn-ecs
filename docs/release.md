@@ -27,7 +27,7 @@ Ordinary CI runs on Woodpecker ([`tools/ci`](../tools/ci/README.md)). Releasing 
 3. packs the npm packages, installs those very tarballs outside the workspace and uses them, and runs `npm publish --dry-run` on each;
 4. builds the two Hex packages in release mode;
 5. installs the Elixir release in clean Mix projects, from a throwaway Hex registry and a disposable Git mirror (`tools/elixir/rehearse.sh`);
-6. checks that no name and version is on npm or Hex yet, and that no release tag is pushed, unless it is rehearsing that tag.
+6. looks up each name on npm and Hex, and reports who holds it. It fails if the release's version is already published, or if a registry gives any answer but found or not found. No release tag may be pushed yet, unless it is rehearsing that tag.
 
 It writes `dist/release/rehearsal.md` with the candidate commit, every step's result and each artifact's SHA-256, and keeps the artifacts beside it. The Release check uploads that folder.
 
@@ -37,7 +37,7 @@ npm tarballs are reproducible: the same commit packs the same bytes on macOS and
 
 These need someone with the accounts. Confirm each before tagging:
 
-- [ ] **The names are free.** On 2026-12-14, `odgn-ecs`, `odgn-ecs-talk` and `odgn-ecs-engine` were unpublished on npm, and `odgn_ecs`, `odgn_edl`, `odgn_ecs_talk` and `odgn_ecs_engine` on Hex. The rehearsal checks this again every time.
+- [ ] **The names are free, or ours.** On 2026-12-14 no one held `odgn-ecs`, `odgn-ecs-talk` or `odgn-ecs-engine` on npm, or `odgn_ecs`, `odgn_edl`, `odgn_ecs_talk` or `odgn_ecs_engine` on Hex. Every rehearsal looks each name up again and reports who holds it, if anyone. It fails only if the release's version is already published, so read its report to check a held name is ours.
 - [ ] **npm:** an account that may publish unscoped packages, with 2FA. Store an npm granular access token, able to publish new packages, as the `NPM_TOKEN` secret of the GitHub environment `release`. Trusted publishing can't create a package. After the first release, set each package's trusted publisher to this repository's `publish.yml`, then delete the token.
 - [ ] **Hex:** an account that will own `odgn_ecs` and `odgn_edl`. Store a key with the `api:write` permission (`mix hex.user key generate --key-name odgn-ecs-release --permission api:write`) as the `HEX_API_KEY` secret of `release`.
 - [ ] **GitHub:** create the environment `release`, with its two secrets. Make a maintainer a required reviewer, and allow only `v*` tags to deploy to it.
@@ -52,7 +52,7 @@ These need someone with the accounts. Confirm each before tagging:
 
    Merge it.
 2. **The tag:** on the merge commit, `git tag -a v<version> -m v<version>`, then push it. The Release check runs on the tag. Wait for it to pass, and read its `rehearsal.md`.
-3. **Publish:** run **Publish** with the tag, twice over (`tag` and `confirm`), and approve the `release` environment. Its jobs:
+3. **Publish:** run **Publish**, choosing the tag `v<version>` under "Use workflow from". The `release` environment accepts only `v*` tags, so a run from `main` is refused. Give the tag twice, as `tag` and `confirm`, and approve the environment. Its jobs:
    - **`verify`:** rehearses the tag again, and uploads the artifacts;
    - **`npm`:** publishes `odgn-ecs`, then `odgn-ecs-talk`, then `odgn-ecs-engine`, with provenance;
    - **`hex`:** publishes `odgn_ecs`, then `odgn_edl`;

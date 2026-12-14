@@ -34,6 +34,8 @@ jobs:
       - name: The tag, confirmed
         run: |
           [ "$TAG" = "$CONFIRM" ] || { echo "::error::confirm must repeat the tag"; exit 1; }
+          [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" = "$TAG" ] ||
+            { echo "::error::run Publish from the tag $TAG, chosen under 'Use workflow from'"; exit 1; }
           case "$TAG" in v[0-9]*) ;; *) echo "::error::$TAG isn't a release tag"; exit 1 ;; esac
         env:
           TAG: ${{ inputs.tag }}
@@ -43,11 +45,21 @@ jobs:
           ref: refs/tags/${{ inputs.tag }}
           fetch-depth: 0
       - uses: ./.github/actions/setup
-      - run: bun tools/release/versions.ts --tag "${{ inputs.tag }}" --released
+      - run: bun tools/release/versions.ts --tag "$TAG" --released
+        env:
+          TAG: ${{ inputs.tag }}
       # The very artifacts the next jobs publish, built and checked here.
       # It fails if any of them is already published, so a rerun after a
-      # partial publication sets SKIP_PUBLISHED_CHECK.
-      - run: bun tools/release/rehearse.ts --tag "${{ inputs.tag }}" ${{ vars.SKIP_PUBLISHED_CHECK == '1' && '--allow-published' || '' }}
+      # partial publication sets the variable SKIP_PUBLISHED_CHECK=1.
+      - run: |
+          if [ "$SKIP_PUBLISHED_CHECK" = 1 ]; then
+            bun tools/release/rehearse.ts --tag "$TAG" --allow-published
+          else
+            bun tools/release/rehearse.ts --tag "$TAG"
+          fi
+        env:
+          TAG: ${{ inputs.tag }}
+          SKIP_PUBLISHED_CHECK: ${{ vars.SKIP_PUBLISHED_CHECK }}
       - uses: actions/upload-artifact@v4
         with:
           name: release
@@ -96,16 +108,22 @@ jobs:
         with:
           otp-version: "28"
           elixir-version: "1.20"
-      # The store first: EDL requires it from Hex
+      # The store first: EDL requires it from Hex, so EDL waits until Hex
+      # serves it
       - name: Publish
         run: |
           version="${TAG#v}"
+          published() { curl -sf "https://hex.pm/api/packages/$1/releases/$version" >/dev/null; }
           for app in odgn_ecs odgn_edl; do
-            if curl -sf "https://hex.pm/api/packages/$app/releases/$version" >/dev/null; then
+            if published "$app"; then
               echo "$app $version is already published; skipping it"
               continue
             fi
-            (cd "impl/elixir/$app" && mix deps.get && mix hex.publish package --yes)
+            if [ "$app" = odgn_edl ]; then
+              for _ in $(seq 1 30); do published odgn_ecs && break; sleep 10; done
+              published odgn_ecs || { echo "::error::Hex doesn't serve odgn_ecs $version"; exit 1; }
+            fi
+            (cd "impl/elixir/$app" && (mix deps.get || (sleep 30 && mix deps.get)) && mix hex.publish package --yes)
           done
         env:
           TAG: ${{ inputs.tag }}

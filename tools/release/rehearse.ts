@@ -219,24 +219,62 @@ run('Elixir release installed from a throwaway Hex and Git mirror', [
 
 // -- 6. Not on the registries yet ------------------------------------------------------
 
-const absent = async (url: string) =>
-  (await fetch(url, { method: 'GET' })).status === 404;
+/**
+ * What a registry holds at `url`: its JSON on 200, undefined on 404. Any
+ * other answer, such as 429 or a 5xx, stops the rehearsal, since it can't
+ * tell what is published.
+ */
+const lookup = async (
+  url: string
+): Promise<Record<string, unknown> | undefined> => {
+  const r = await fetch(url, { headers: { Accept: 'application/json' } });
+  if (r.status === 404) {
+    return undefined;
+  }
+  if (r.status !== 200) {
+    return finish(
+      `${url} answered HTTP ${r.status}, so what is published is unknown`
+    );
+  }
+  return (await r.json()) as Record<string, unknown>;
+};
+const holders = (people: unknown, key: string) =>
+  Array.isArray(people)
+    ? people.map(p => String((p as Record<string, unknown>)[key])).join(', ')
+    : 'unknown';
 let taken = false;
+// A name someone holds is reported with its holders, to check they are us;
+// the release's version must not be published under it
 for (const { name } of PACKAGES) {
-  const free = await absent(`https://registry.npmjs.org/${name}/${version}`);
-  unpublished.push(
-    `npm \`${name}@${version}\`: ${free ? 'not published' : 'ALREADY PUBLISHED'}`
+  const pkg = await lookup(`https://registry.npmjs.org/${name}`);
+  const published = Boolean(
+    (pkg?.versions as Record<string, unknown> | undefined)?.[version]
   );
-  taken ||= !free;
+  unpublished.push(
+    `npm \`${name}\`: ${
+      pkg
+        ? `the name is held by ${holders(pkg.maintainers, 'name')}`
+        : 'the name is free'
+    }; ${version} is ${published ? 'ALREADY PUBLISHED' : 'not published'}`
+  );
+  taken ||= published;
 }
-for (const app of HEX) {
-  const free = await absent(
-    `https://hex.pm/api/packages/${app}/releases/${version}`
+for (const app of [...HEX, ...GIT]) {
+  const pkg = await lookup(`https://hex.pm/api/packages/${app}`);
+  const published = Boolean(
+    (pkg?.releases as { version: string }[] | undefined)?.some(
+      r => r.version === version
+    )
   );
+  const released = (HEX as readonly string[]).includes(app);
   unpublished.push(
-    `Hex \`${app} ${version}\`: ${free ? 'not published' : 'ALREADY PUBLISHED'}`
+    `Hex \`${app}\`: ${
+      pkg
+        ? `the name is held by ${holders(pkg.owners, 'username')}`
+        : 'the name is free'
+    }${released ? `; ${version} is ${published ? 'ALREADY PUBLISHED' : 'not published'}` : ', released by Git for now'}`
   );
-  taken ||= !free;
+  taken ||= released && published;
 }
 // Rehearsing a tag, the tag is pushed, and must be the commit rehearsed.
 // Rehearsing a candidate, no release tag may exist yet

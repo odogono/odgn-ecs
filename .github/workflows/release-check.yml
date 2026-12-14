@@ -23,7 +23,12 @@ jobs:
       # On a tag, it must be the libraries' version, with its changelog
       - if: github.ref_type == 'tag'
         run: bun tools/release/versions.ts --tag "$GITHUB_REF_NAME" --released
-      - run: bun tools/release/rehearse.ts ${{ github.ref_type == 'tag' && format('--tag {0}', github.ref_name) || '' }}
+      - run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            bun tools/release/rehearse.ts --tag "$GITHUB_REF_NAME"
+          else
+            bun tools/release/rehearse.ts
+          fi
       - if: always()
         uses: actions/upload-artifact@v4
         with:
