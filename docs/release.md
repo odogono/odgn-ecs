@@ -38,7 +38,7 @@ npm tarballs are reproducible: the same commit packs the same bytes on macOS and
 These need someone with the accounts. Confirm each before tagging:
 
 - [ ] **The names are free, or ours.** On 2026-12-14 no one held `@odgn/ecs`, `@odgn/ecs-talk` or `@odgn/ecs-engine` on npm, or `odgn_ecs`, `odgn_edl`, `odgn_ecs_talk` or `odgn_ecs_engine` on Hex. Every rehearsal looks each name up again and reports who holds it, if anyone. It fails only if the release's version is already published, so read its report to check a held name is ours.
-- [ ] **npm:** an account that may publish unscoped packages, with 2FA. Store an npm granular access token, able to publish new packages, as the `NPM_TOKEN` secret of the GitHub environment `release`. Trusted publishing can't create a package. After the first release, set each package's trusted publisher to this repository's `publish.yml`, then delete the token.
+- [ ] **npm:** the packages are published under the `@odgn` scope, which we own. The account needs publish rights in the `@odgn` organisation, with 2FA. Store an npm granular access token, with read and write access to `@odgn`'s packages, as the `NPM_TOKEN` secret of the GitHub environment `release`. The packed manifests say `publishConfig.access: public`, as a scoped package is private otherwise. Trusted publishing can't create a package. After the first release, set each package's trusted publisher to this repository's `publish.yml`, then delete the token.
 - [ ] **Hex:** an account that will own `odgn_ecs` and `odgn_edl`. Store a key with the `api:write` permission (`mix hex.user key generate --key-name odgn-ecs-release --permission api:write`) as the `HEX_API_KEY` secret of `release`.
 - [ ] **GitHub:** create the environment `release`, with its two secrets. Make a maintainer a required reviewer, and allow only `v*` tags to deploy to it.
 - [ ] **A rehearsal** of the candidate commit has passed, in CI and on a maintainer's machine.
@@ -79,5 +79,6 @@ The Git-released libraries live only in the tag. Never move or delete a tag once
 | --- | --- | --- | --- |
 | 2026-12-14 | `e7/ci` at `88c1f0c` ([#7](https://github.com/odogono/odgn-ecs/issues/7)) | macOS arm64: Bun 1.4.5, npm 11.21.3, Elixir 1.20.5 | passed |
 | 2026-12-14 | `e7/ci` at `27d27f8` | the `odgn-ecs-ci:2026-12-14` image, Linux arm64 | passed. The npm tarballs' SHA-256 match the macOS run's. |
+| 2026-12-14 | `rename/odgn-scope` at `615102d`, the `@odgn` names | macOS arm64 | passed. `@odgn/ecs`, `@odgn/ecs-talk` and `@odgn/ecs-engine` are free on npm. |
 
 The release's own candidate is rehearsed again in [#8](https://github.com/odogono/odgn-ecs/issues/8).
