@@ -1,173 +1,33 @@
-# ECS Code Generation Scripts
+# Generators
 
-This directory contains scripts for generating TypeScript types and SQLite schemas from ECS component definitions.
+Each runs from `impl/ts/ecs`, with `bun run <script>` or the `just` recipe of the same name.
 
-## Schema Generation Script
+## The EDL parser
 
-### Usage
-
-#### Using npm scripts:
-
-```bash
-# Run with default component file (__test__/definitions.ts)
-bun run generate
-
-# Run with a specific component file
-bun run scripts/generate-schemas.ts path/to/components.ts
-
-# Show help
-bun run generate:help
+```sh
+bun run generate:edl
 ```
 
-#### Using Justfile (recommended):
+[`generate-edl-parser.ts`](generate-edl-parser.ts) compiles the grammar, [`src/edl/edl.peggy`](../src/edl/edl.peggy), with Peggy and ts-pegjs into `src/edl/parser.ts`, then formats it with Prettier. Edit the grammar, never the parser. Regenerating from an unchanged grammar leaves the committed parser byte for byte the same, so a diff in `parser.ts` means the grammar changed. The Elixir parser in `impl/elixir/odgn_edl` is a rule-by-rule port of this grammar and must change with it.
 
-```bash
-# Run with default component file
-just generate-schemas
+## Schema text from definitions
 
-# Run with a specific component file
-just generate-schemas src/components.ts
-just generate-schemas path/to/components.ts
+These write text for reading, or for a project that wants its own tables. A World doesn't use them. The SQL is the older `tbl_<name>_<hash>` layout with `id`, `created_at` and `updated_at` columns. The store keeps a World in the `c_<name>` layout instead ([`docs/api.md`](../docs/api.md), Storage), so this SQL won't open as a World.
 
-# Show help
-just generate-schemas-help
+```sh
+# From Component Definitions as JSON: one CDef, an array, or nested arrays
+bun run generate:from-cdef --input cdefs.json \
+  [--sql-out schema.sql] [--zod-out schemas.ts] [--include-entity] [--down] [--zod-no-imports]
 
-# Clean generated files
-just clean
+# From an EDL file: its `def` blocks, and INSERTs for its entities
+bun run generate:from-edl --input world.edl \
+  [--sql-out world.sql] [--types-out components.d.ts] [--zod-out schemas.ts] \
+  [--include-entity] [--down] [--zod-no-imports]
 ```
 
-The script automatically discovers all exported component definitions from any TypeScript file, making it flexible and reusable across different component files.
+With no `--*-out` option, each prints to stdout. They use the library's own `cdefToSql`, `cdefToZod` and `cdefToTypes` (`odgn-ecs`'s `schema` exports). The Zod text imports `zod`, which your project provides; `odgn-ecs` itself doesn't depend on it.
 
-### What it generates
-
-The script reads component definitions from any specified TypeScript file and generates:
-
-1. **TypeScript component types** (`generated/component-types.ts`)
-   - Individual component type definitions
-   - Zod schemas for runtime validation
-   - Union type for all components
-   - Components interface for ECS World type inference
-
-2. **SQLite schema** (`generated/schema.sql`)
-   - CREATE TABLE statements for each component
-   - Proper foreign key relationships with cascade delete
-   - Indexes where specified in component metadata
-   - Compatible with the ECS library's SQLite backend
-
-### Generated Files
-
-```
-generated/
-├── component-types.ts  # TypeScript types and Zod schemas
-└── schema.sql         # SQLite database schema
-```
-
-### Example Output
-
-**TypeScript Types:**
-
-```typescript
-export type PositionComponent = z.infer<typeof positionComponentSchema>;
-export const positionComponentSchema = z.object({
-  x: z.number(),
-  y: z.number()
-});
-
-export interface Components {
-  position: PositionComponent;
-  velocity: VelocityComponent;
-  // ...
-}
-```
-
-**SQLite Schema:**
-
-```sql
-CREATE TABLE IF NOT EXISTS tbl_position (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  eid INTEGER NULL,
-  x REAL NOT NULL,
-  y REAL NOT NULL,
-  FOREIGN KEY (eid) REFERENCES tbl_entity (id) ON DELETE CASCADE
-);
-```
-
-### Adding New Components
-
-1. Define your component in any TypeScript file using `defineComponent()`
-2. Export it from the file
-3. Run `bun run generate` (for default file) or `bun run scripts/generate-schemas.ts path/to/your/components.ts`
-
-The script automatically discovers all exported components - no manual configuration needed!
-
-### Features
-
-- **Type Safety**: Generated TypeScript types provide full type safety
-- **Schema Validation**: Zod schemas enable runtime validation
-- **Database Integration**: SQLite schema works seamlessly with the ECS library
-- **Automatic Field Mapping**: Handles camelCase ↔ snake_case conversion
-- **Foreign Keys**: Proper entity relationships with cascade delete
-- **Default Values**: Preserves default values from component definitions
-
-## CDef JSON Generation Script
-
-Generate SQL and Zod schema text directly from JSON component definitions in the CDef format used by the ECS package.
-
-### Usage
-
-```bash
-# From a JSON file containing a CDef, CDef[] or nested arrays
-bun run scripts/generate-from-cdef.ts --input path/to/cdefs.json \
-  --sql-out generated/schema.sql \
-  --zod-out generated/schemas.ts \
-  --include-entity \
-  --down
-
-# Omit imports in Zod output (useful for embedding into existing files)
-bun run scripts/generate-from-cdef.ts --input cdefs.json --zod-no-imports
-```
-
-Options:
-
-- `--input <path>` JSON file with a single CDef, `CDef[]`, or nested array
-- `--sql-out <path>` Write SQL output to file
-- `--zod-out <path>` Write Zod schemas TS to file
-- `--include-entity` Include `tbl_entity` in SQL output
-- `--down` Append DROP statements after CREATE
-- `--zod-no-imports` Omit `import { z } from 'zod'` in Zod output
-
-This script uses the same conversion logic as the library functions `cdefToSql` and `cdefToZod`.
-
-## EDL Generation Script
-
-Generate SQL (including INSERTs for entities), TypeScript types, and Zod schemas directly from an EDL file.
-
-### Usage
-
-```bash
-# From an EDL file
-bun run scripts/generate-from-edl.ts --input examples/zork.edl \
-  --sql-out generated/zork.sql \
-  --types-out generated/components.d.ts \
-  --zod-out generated/schemas.ts \
-  --include-entity
-
-# Print to stdout (no outputs specified)
-bun run scripts/generate-from-edl.ts --input examples/zork.edl --include-entity
-```
-
-Options:
-
-- `--input <path>` EDL file path
-- `--sql-out <path>` Write SQL (DDL + entity/component INSERTs) to file
-- `--types-out <path>` Write TypeScript component types to file
-- `--zod-out <path>` Write Zod schemas TS to file
-- `--include-entity` Include `tbl_entity` in SQL up/down
-- `--down` Append DROP statements after CREATE
-- `--zod-no-imports` Omit `import { z } from 'zod'` in Zod output
-
-Notes:
-
-- Entity IDs are assigned deterministically in order of appearance starting at 1, and `$name` references are resolved to these IDs.
-- Inherited components via `extends` are merged (atoms and entities supported); entity-local component values override inherited values.
-- Component columns are matched via camelCase ↔ snake_case mapping.
+- **`--include-entity`** adds `tbl_entity`.
+- **`--down`** appends `DROP` statements.
+- **`--zod-no-imports`** leaves out `import { z } from 'zod'`.
+- **The EDL generator** numbers entities from 1 in order of appearance, and resolves `$name` References to those numbers.

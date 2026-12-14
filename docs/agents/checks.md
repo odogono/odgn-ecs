@@ -5,8 +5,9 @@ In a fresh clone or worktree, run `bun run setup` first. It runs `bun install`, 
 | Command | What it runs |
 | --- | --- |
 | `bun run check` | `check:ts`, then `check:elixir` |
-| `bun run check:ts` | ESLint and Prettier on `ecs`, `ecs-talk`, `ecs-engine` and `arcade`; Prettier on `tools/`; `tsc` on each of those, on `helpers` and on `tools/` ([`tools/typecheck/check.ts`](../../tools/typecheck/check.ts)); and the tests of all of them. `tools/` and `helpers` aren't linted, and `helpers` is temporary until #3 |
+| `bun run check:ts` | ESLint and Prettier on `odgn-ecs`, `odgn-ecs-talk`, `odgn-ecs-engine` and `arcade`; Prettier on `tools/`; `tsc` on each of those and on `tools/` ([`tools/typecheck/check.ts`](../../tools/typecheck/check.ts)); and the tests of all of them. `tools/` isn't linted |
 | `bun run check:elixir` | in each Mix project: `deps.get`, `format --check-formatted`, `compile --warnings-as-errors` and `test` ([`tools/elixir/check.sh`](../../tools/elixir/check.sh)). Without `mix` it fails rather than check nothing; set `CHECK_ELIXIR_SKIP=1` to skip it on purpose |
+| `bun run check:packages` | packs the three TypeScript packages as npm would publish them ([`tools/pack/pack.ts`](../../tools/pack/pack.ts)), then installs the tarballs in projects outside the workspace and uses them as a consumer would ([`tools/pack/verify.ts`](../../tools/pack/verify.ts)): every export in Bun, the declarations with `skipLibCheck` off, one store, a Chromium Worker on sqlite-wasm, and the store alone without NorthTalk. It needs the npm registry and Playwright's Chromium (`cd examples/arcade && bunx playwright install chromium`), so it isn't part of `check` |
 | `bun run check:northtalk` | that every package depending on `@northtalk/ts` names the same exact release, and that it was published from the commit each `mix.exs` pins. It asks the npm registry, so it isn't part of `check`, and it fails when it finds no pins on either side |
 
 `bun run check` takes a minute or two, and the `pre-push` hook runs it again. Run it once and keep its exit status: `set -o pipefail; bun run check 2>&1 | tail -20`.

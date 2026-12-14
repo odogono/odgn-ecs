@@ -11,7 +11,6 @@ const PROJECTS = [
   'impl/ts/ecs',
   'impl/ts/ecs-talk',
   'impl/ts/ecs-engine',
-  'impl/ts/helpers',
   'examples/arcade',
   'tools'
 ];

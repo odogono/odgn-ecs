@@ -1,4 +1,4 @@
-import { toSnakeCase } from 'odgn-helpers/string';
+import { toSnakeCase } from '../helpers/case';
 
 export const convertKeysToNamedParams = (
   obj: Record<string, unknown>

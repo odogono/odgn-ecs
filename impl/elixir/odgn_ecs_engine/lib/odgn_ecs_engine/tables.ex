@@ -32,7 +32,7 @@ defmodule OdgnEcsEngine.Tables do
   transaction, or on start, before anything else writes: running it again
   after a crash part way finishes the move.
 
-  The move is Elixir's only: `ecs-engine` came after the engine kept its
+  The move is Elixir's only: `odgn-ecs-engine` came after the engine kept its
   own timers, so no World it ever ran has `talk_timer` entities (#309).
   """
   def ensure(%OdgnEcs{conn: conn} = world) do

@@ -13,15 +13,16 @@
     "check:ts": "bun run lint && bun run format:check && bun run typecheck && bun run test",
     "check:elixir": "sh tools/elixir/check.sh",
     "check:northtalk": "bun tools/northtalk/pins.ts",
-    "lint": "bun run --filter odgn-ecs --filter ecs-talk --filter ecs-engine --filter arcade lint",
-    "format:check": "bun run --filter odgn-ecs --filter ecs-talk --filter ecs-engine --filter arcade format:check && prettier --check tools",
+    "pack": "bun tools/pack/pack.ts",
+    "check:packages": "bun tools/pack/pack.ts && bun tools/pack/verify.ts",
+    "lint": "bun run --filter odgn-ecs --filter odgn-ecs-talk --filter odgn-ecs-engine --filter arcade lint",
+    "format:check": "bun run --filter odgn-ecs --filter odgn-ecs-talk --filter odgn-ecs-engine --filter arcade format:check && prettier --check tools",
     "typecheck": "bun tools/typecheck/check.ts",
-    "test": "bun test tools && bun run --filter odgn-ecs --filter odgn-helpers --filter ecs-talk --filter ecs-engine --filter arcade test",
+    "test": "bun test tools && bun run --filter odgn-ecs --filter odgn-ecs-talk --filter odgn-ecs-engine --filter arcade test",
     "changelog": "bun tools/commits/changelog.ts"
   },
   "dependencies": {
-    "@sqlite.org/sqlite-wasm": "^3.54.1-build1",
-    "zod": "^4.6.7"
+    "@sqlite.org/sqlite-wasm": "^3.54.1-build1"
   },
   "devDependencies": {
     "@ianvs/prettier-plugin-sort-imports": "^4.7.1",

@@ -1,5 +1,4 @@
-import { toSnakeCase } from 'odgn-helpers/string';
-
+import { toSnakeCase } from '../helpers/case';
 import {
   hashComponentDefinition,
   type HashComponentDefinitionInput

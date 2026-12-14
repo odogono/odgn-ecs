@@ -1,7 +1,14 @@
 {
-  "name": "ecs-engine",
+  "name": "odgn-ecs-engine",
+  "description": "Steps, Deliveries, World time and durable timers for an odgn-ecs World whose Scripts run through odgn-ecs-talk",
+  "version": "0.1.0",
+  "license": "MIT",
   "type": "module",
-  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/odogono/odgn-ecs.git"
+  },
+  "homepage": "https://github.com/odogono/odgn-ecs",
   "exports": {
     ".": "./src/index.ts"
   },
@@ -14,10 +21,7 @@
   },
   "dependencies": {
     "@northtalk/ts": "0.7.0",
-    "ecs-talk": "workspace:*",
-    "odgn-ecs": "workspace:*"
-  },
-  "peerDependencies": {
-    "typescript": "^6"
+    "odgn-ecs": "workspace:*",
+    "odgn-ecs-talk": "workspace:*"
   }
 }

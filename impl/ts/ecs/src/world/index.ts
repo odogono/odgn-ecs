@@ -1,5 +1,3 @@
-import { createLog } from 'odgn-helpers/log';
-
 import {
   addComponent,
   applyComponentDefaults,
@@ -36,6 +34,7 @@ import {
   createEntityNotFoundError,
   createWorldNotInitializedError
 } from '../error';
+import { createLog } from '../helpers/log';
 import {
   createEntity as createInStore,
   define as defineInStore,

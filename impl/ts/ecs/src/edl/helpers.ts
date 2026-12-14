@@ -1,6 +1,7 @@
 import { parseEDL } from '.';
 import { hashComponentDefinition } from '../schema/component-hash';
-import type { CDef, CDefColumnInfo } from '../types';
+import type { CDef, CDefColumnInfo, CDefColumnType } from '../types';
+import type { EDLComponentDef } from './grammar-types';
 
 // Helper to parse an EDL default literal from a line-tail token into a typed value
 export const parseEDLDefault = (
@@ -40,20 +41,22 @@ export const parseEDLDefault = (
   return s;
 };
 
-type EDLComponentNode = { columns?: CDefColumnInfo[]; id: string };
-
-export const cdefFromEDL = (d: EDLComponentNode) => {
-  const columns = (d.columns || []).map((c: CDefColumnInfo) => ({
+/** A Component Definition from an EDL `def` block */
+export const cdefFromEDL = (d: EDLComponentDef) => {
+  const columns = (d.columns || []).map(c => ({
     foreignKey: c.foreignKey,
     isIndexed: c.isIndexed,
     isUnique: c.isUnique,
     name: c.name,
     optional: c.optional,
-    type: c.type,
+    // the grammar takes any word; the store checks it when it is defined
+    type: c.type as CDefColumnType,
     values: c.values,
     // Convert simple literal defaults into typed values where possible
     default:
-      typeof c.default === 'string' ? parseEDLDefault(c.default) : c.default
+      typeof c.default === 'string'
+        ? parseEDLDefault(c.default)
+        : (c.default as CDefColumnInfo['default'])
   }));
   const id = d.id;
   const hash = hashComponentDefinition({ columns, id });
@@ -67,8 +70,5 @@ export const cdefFromEDL = (d: EDLComponentNode) => {
 
 export const parseDefsFromEDL = (edl: string) =>
   parseEDL(edl)
-    .filter(
-      (d: unknown) =>
-        d && typeof d === 'object' && 'type' in d && d.type === 'component'
-    )
+    .filter((d): d is EDLComponentDef => d.type === 'component')
     .map(cdefFromEDL);

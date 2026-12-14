@@ -1,6 +1,5 @@
-import { murmurHash } from 'odgn-helpers/hash';
-import { toSnakeCase } from 'odgn-helpers/string';
-
+import { toSnakeCase } from '../helpers/case';
+import { murmurHash } from '../helpers/hash';
 import type { CDef, CDefColumnInfo } from '../types';
 import { cdefToSqlCreate } from './cdef-to-sql';
 

@@ -1,48 +1,5 @@
 {
-  // Types and helpers available to actions
-  type EDLDefinition = {
-    type: 'atom' | 'entity';
-    id: string | undefined;
-    extends?: string[];
-    /** The Definition name the entity had before a rename */
-    was?: string;
-    components: Record<string, Record<string, unknown>>;
-  };
-
-  type EDLColumnType =
-  | 'string'
-  | 'email'
-  | 'enum'
-  | 'int'
-  | 'float'
-  | 'boolean'
-  | 'datetime'
-  | 'date'
-  | 'pk'
-  | 'time'
-  | 'timestamp'
-  | 'json'
-  | 'array';
-
-  // Component definition types
-  type EDLComponentColumn = {
-    name: string;
-    type: EDLColumnType;
-    optional?: boolean;
-    foreignKey?: string;
-    isIndexed?: boolean;
-    isUnique?: boolean;
-    default?: string;
-    values?: string[];
-  };
-  
-  type EDLComponentDef = {
-    type: 'component';
-    id: string;
-    tableName?: string;
-    columns: EDLComponentColumn[];
-  };
-
+  // Helpers available to actions; their types are in grammar-types.ts
   const componentsFromEntries = (
     entries: Array<[string, Record<string, unknown>]>
   ): Record<string, Record<string, unknown>> => {

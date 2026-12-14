@@ -12,7 +12,7 @@ import {
   toValue,
   type Outcome,
   type Pending
-} from 'ecs-talk';
+} from 'odgn-ecs-talk';
 import { defineComponent, s } from 'odgn-ecs/component';
 import { DatabaseType } from 'odgn-ecs/db';
 import { armSystems, get, query, type Eid, type Store } from 'odgn-ecs/store';
