@@ -43,7 +43,12 @@
           "expect": {
             "plan": {
               "updated": [
-                { "name": "hall", "added": [], "changed": ["described"], "removed": [] }
+                {
+                  "name": "hall",
+                  "added": [],
+                  "changed": ["described"],
+                  "removed": []
+                }
               ]
             },
             "world": {

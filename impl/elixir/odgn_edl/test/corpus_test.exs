@@ -71,6 +71,15 @@ defmodule OdgnEdl.CorpusTest do
 
     {run, plan, error} =
       case s do
+        %{"parse" => source} ->
+          case OdgnEdl.read(source, edl_opts(run)) do
+            {:ok, definitions, _source} ->
+              {Map.put(run, :definitions, Enum.map(definitions, &definition/1)), nil, nil}
+
+            {:error, e} ->
+              {run, nil, kind(e)}
+          end
+
         %{"build" => source} ->
           case OdgnEdl.build(run.world, source, edl_opts(run)) do
             {:ok, world} -> {%{run | world: world}, nil, nil}
@@ -91,6 +100,13 @@ defmodule OdgnEdl.CorpusTest do
 
     want = s["expect"] || %{}
     assert error == want["error"]
+    if want["definitions"], do: assert(run[:definitions] == want["definitions"])
+
+    if want["components"] do
+      defined = run.world.components |> Map.keys() |> List.delete("edl_definition") |> Enum.sort()
+      assert defined == want["components"]
+    end
+
     if want["plan"], do: assert(normalise(plan) == expected_plan(want["plan"]))
 
     if want["world"] do
@@ -101,6 +117,29 @@ defmodule OdgnEdl.CorpusTest do
     if want["names"], do: assert(OdgnEdl.definition_names(run.world) == want["names"])
     run
   end
+
+  # A definition as parse cases state it
+  defp definition(%OdgnEdl.ComponentDef{name: name, columns: columns}),
+    do: %{
+      "def" => name,
+      "columns" => for(c <- columns, do: %{"name" => c.name, "type" => to_string(c.type)})
+    }
+
+  defp definition(%OdgnEdl.Atom{} = a),
+    do: %{"atom" => a.name, "extends" => a.extends, "components" => neutral(a.components)}
+
+  defp definition(%OdgnEdl.Entity{} = e) do
+    base = %{"entity" => e.name, "extends" => e.extends, "components" => neutral(e.components)}
+    if e.was, do: Map.put(base, "was", e.was), else: base
+  end
+
+  # A value as parse cases state it: a Reference as %{"reference" => text}
+  defp neutral(%OdgnEdl.Ref{name: name, path: path}),
+    do: %{"reference" => "$" <> name <> Enum.map_join(path, &("." <> to_string(&1)))}
+
+  defp neutral(%{} = m), do: Map.new(m, fn {k, v} -> {k, neutral(v)} end)
+  defp neutral(list) when is_list(list), do: Enum.map(list, &neutral/1)
+  defp neutral(v), do: v
 
   # An error's kind as corpus/README.md names it
   defp kind(%OdgnEdl.Error{kind: :ecs}), do: "store"

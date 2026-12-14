@@ -1,13 +1,45 @@
 {
   "components": [
-    { "name": "link", "columns": [{ "name": "to", "type": "eid" }] },
-    { "name": "shape", "columns": [{ "name": "x", "type": "json" }] },
-    { "name": "text", "columns": [{ "name": "x", "type": "string" }] },
+    {
+      "name": "link",
+      "columns": [
+        {
+          "name": "to",
+          "type": "eid"
+        }
+      ]
+    },
+    {
+      "name": "shape",
+      "columns": [
+        {
+          "name": "x",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "name": "text",
+      "columns": [
+        {
+          "name": "x",
+          "type": "string"
+        }
+      ]
+    },
     {
       "name": "stats",
       "columns": [
-        { "name": "hp", "type": "int", "optional": false, "default": 10 },
-        { "name": "tags", "type": "array" }
+        {
+          "name": "hp",
+          "type": "int",
+          "optional": false,
+          "default": 10
+        },
+        {
+          "name": "tags",
+          "type": "array"
+        }
       ]
     }
   ],
@@ -19,8 +51,20 @@
           "build": "entity a {\n  link { to: $b }\n}\nentity b {\n  link { to: $a }\n}\n",
           "expect": {
             "world": {
-              "a": { "link": { "to": { "$ref": "b" } } },
-              "b": { "link": { "to": { "$ref": "a" } } }
+              "a": {
+                "link": {
+                  "to": {
+                    "$ref": "b"
+                  }
+                }
+              },
+              "b": {
+                "link": {
+                  "to": {
+                    "$ref": "a"
+                  }
+                }
+              }
             }
           }
         }
@@ -33,8 +77,24 @@
           "build": "atom tough {\n  stats { hp: 30 }\n}\nentity b : tough {\n  stats { tags: [\"x\" \"y\"] }\n}\nentity a {\n  shape { x: [$b.stats.hp, $b.stats.tags.1, $b.stats] }\n}\n",
           "expect": {
             "world": {
-              "a": { "shape": { "x": [30, "y", { "hp": 30, "tags": ["x", "y"] }] } },
-              "b": { "stats": { "hp": 30, "tags": ["x", "y"] } }
+              "a": {
+                "shape": {
+                  "x": [
+                    30,
+                    "y",
+                    {
+                      "hp": 30,
+                      "tags": ["x", "y"]
+                    }
+                  ]
+                }
+              },
+              "b": {
+                "stats": {
+                  "hp": 30,
+                  "tags": ["x", "y"]
+                }
+              }
             }
           }
         }
@@ -47,9 +107,81 @@
           "build": "entity c {\n  stats { hp: 9 }\n}\nentity b {\n  stats { hp: $c.stats.hp }\n}\nentity a {\n  stats { hp: $b.stats.hp }\n}\n",
           "expect": {
             "world": {
-              "a": { "stats": { "hp": 9, "tags": null } },
-              "b": { "stats": { "hp": 9, "tags": null } },
-              "c": { "stats": { "hp": 9, "tags": null } }
+              "a": {
+                "stats": {
+                  "hp": 9,
+                  "tags": null
+                }
+              },
+              "b": {
+                "stats": {
+                  "hp": 9,
+                  "tags": null
+                }
+              },
+              "c": {
+                "stats": {
+                  "hp": 9,
+                  "tags": null
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a path that leads to a list or map resolves the References in it",
+      "steps": [
+        {
+          "build": "entity c {}\nentity b {\n  shape { x: { all: [$c, $c] one: $c } }\n}\nentity a {\n  shape { x: [$b.shape.x.all, $b.shape.x] }\n}\n",
+          "expect": {
+            "world": {
+              "c": {},
+              "b": {
+                "shape": {
+                  "x": {
+                    "all": [
+                      {
+                        "$ref": "c"
+                      },
+                      {
+                        "$ref": "c"
+                      }
+                    ],
+                    "one": {
+                      "$ref": "c"
+                    }
+                  }
+                }
+              },
+              "a": {
+                "shape": {
+                  "x": [
+                    [
+                      {
+                        "$ref": "c"
+                      },
+                      {
+                        "$ref": "c"
+                      }
+                    ],
+                    {
+                      "all": [
+                        {
+                          "$ref": "c"
+                        },
+                        {
+                          "$ref": "c"
+                        }
+                      ],
+                      "one": {
+                        "$ref": "c"
+                      }
+                    }
+                  ]
+                }
+              }
             }
           }
         }
@@ -64,12 +196,24 @@
             "world": {
               "b": {},
               "a": {
-                "text": { "x": "$b" },
+                "text": {
+                  "x": "$b"
+                },
                 "shape": {
                   "x": {
-                    "k": { "$ref": "b" },
+                    "k": {
+                      "$ref": "b"
+                    },
                     "q": "$b",
-                    "l": [{ "$ref": "b" }, "$b", "$nobody", "$5", "$"]
+                    "l": [
+                      {
+                        "$ref": "b"
+                      },
+                      "$b",
+                      "$nobody",
+                      "$5",
+                      "$"
+                    ]
                   }
                 }
               }
@@ -83,7 +227,10 @@
       "steps": [
         {
           "build": "entity a {\n  link { to: $nobody }\n}\n",
-          "expect": { "error": "unknown_reference", "world": {} }
+          "expect": {
+            "error": "unknown_reference",
+            "world": {}
+          }
         }
       ]
     },
@@ -92,7 +239,10 @@
       "steps": [
         {
           "build": "atom thing {}\nentity a {\n  link { to: $thing }\n}\n",
-          "expect": { "error": "unknown_reference", "world": {} }
+          "expect": {
+            "error": "unknown_reference",
+            "world": {}
+          }
         }
       ]
     },
@@ -101,7 +251,10 @@
       "steps": [
         {
           "build": "entity b {}\nentity a {\n  stats { hp: $b.stats.hp }\n}\n",
-          "expect": { "error": "missing_component", "world": {} }
+          "expect": {
+            "error": "missing_component",
+            "world": {}
+          }
         }
       ]
     },
@@ -110,7 +263,10 @@
       "steps": [
         {
           "build": "entity b {\n  stats { tags: [\"x\"] }\n}\nentity a {\n  stats { hp: $b.stats.hp }\n}\n",
-          "expect": { "error": "missing_property", "world": {} }
+          "expect": {
+            "error": "missing_property",
+            "world": {}
+          }
         }
       ]
     },
@@ -119,7 +275,22 @@
       "steps": [
         {
           "build": "entity b {\n  stats { tags: [\"x\"] }\n}\nentity a {\n  shape { x: $b.stats.tags.3 }\n}\n",
-          "expect": { "error": "missing_property", "world": {} }
+          "expect": {
+            "error": "missing_property",
+            "world": {}
+          }
+        }
+      ]
+    },
+    {
+      "name": "a path can't step into a Reference",
+      "steps": [
+        {
+          "build": "entity c {}\nentity b {\n  shape { x: $c }\n}\nentity a {\n  shape { x: $b.shape.x.path }\n}\n",
+          "expect": {
+            "error": "missing_property",
+            "world": {}
+          }
         }
       ]
     },
@@ -128,7 +299,10 @@
       "steps": [
         {
           "build": "entity a {\n  stats { hp: $b.stats.hp }\n}\nentity b {\n  stats { hp: $a.stats.hp }\n}\n",
-          "expect": { "error": "circular", "world": {} }
+          "expect": {
+            "error": "circular",
+            "world": {}
+          }
         }
       ]
     }

@@ -1,10 +1,9 @@
 // Runs the shared, language-neutral cases in corpus/ (corpus/README.md), as
 // impl/elixir/odgn_ecs/test/conformance_test.exs does.
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
 
 import { describe, expect, test } from 'bun:test';
 
+import { suite } from '../../__test__/support/corpus';
 import { DatabaseType, createDatabase } from '../../db';
 import {
   armSystems,
@@ -30,29 +29,6 @@ import {
   type Store,
   type System
 } from '../index';
-
-const CORPUS = join(import.meta.dir, '../../../../../../corpus');
-
-/**
- * The files of one suite in corpus/, by name. A missing or empty suite, or a
- * file without cases, fails the run rather than passing with nothing tested.
- */
-const suite = <T extends { cases: unknown[] }>(
-  name: string
-): [file: string, spec: T][] => {
-  const dir = join(CORPUS, name);
-  const files = readdirSync(dir).filter(f => f.endsWith('.json'));
-  if (files.length === 0) {
-    throw new Error(`corpus/${name} has no cases`);
-  }
-  return files.map(file => {
-    const spec = JSON.parse(readFileSync(join(dir, file), 'utf8')) as T;
-    if (!Array.isArray(spec.cases) || spec.cases.length === 0) {
-      throw new Error(`corpus/${name}/${file} has no cases`);
-    }
-    return [file, spec];
-  });
-};
 
 type Spec = {
   cases: {

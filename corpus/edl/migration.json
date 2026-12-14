@@ -17,7 +17,14 @@
     {
       "name": "door",
       "play_state": true,
-      "columns": [{ "name": "is_open", "type": "boolean", "optional": false, "default": false }]
+      "columns": [
+        {
+          "name": "is_open",
+          "type": "boolean",
+          "optional": false,
+          "default": false
+        }
+      ]
     }
   ],
   "cases": [
@@ -42,9 +49,24 @@
             "plan": {
               "created": ["garden"],
               "updated": [
-                { "name": "hall", "added": [], "changed": ["described"], "removed": [] },
-                { "name": "lamp", "added": [], "changed": ["stats"], "removed": [] },
-                { "name": "seat", "added": [], "changed": ["described"], "removed": [] }
+                {
+                  "name": "hall",
+                  "added": [],
+                  "changed": ["described"],
+                  "removed": []
+                },
+                {
+                  "name": "lamp",
+                  "added": [],
+                  "changed": ["stats"],
+                  "removed": []
+                },
+                {
+                  "name": "seat",
+                  "added": [],
+                  "changed": ["described"],
+                  "removed": []
+                }
               ],
               "kept": [
                 { "name": "gate", "components": ["door"] },
@@ -84,7 +106,14 @@
           "migrate": "entity hall {\n  described { name: \"Great hall\" }\n}\nentity lamp {\n  described { name: \"Broken lamp\" }\n}\nentity gate {\n  described { name: \"Gate\" }\n}\nentity seat {\n  described { name: \"Seat\" }\n}\nentity sign {\n  described { name: \"Sign\" }\n}\nentity garden {\n  described { name: \"Garden\" }\n}\n",
           "expect": {
             "plan": {
-              "updated": [{ "name": "lamp", "added": [], "changed": [], "removed": ["stats"] }],
+              "updated": [
+                {
+                  "name": "lamp",
+                  "added": [],
+                  "changed": [],
+                  "removed": ["stats"]
+                }
+              ],
               "gone": ["cup"],
               "missing": ["sign"]
             },
@@ -107,13 +136,18 @@
     {
       "name": "with prune, an entity gone from the EDL loses its Definition name",
       "steps": [
-        { "build": "entity a {}\nentity b {\n  described { name: \"B\" }\n}\n" },
+        {
+          "build": "entity a {}\nentity b {\n  described { name: \"B\" }\n}\n"
+        },
         {
           "migrate": "entity a {}\n",
           "prune": true,
           "expect": {
             "plan": { "gone": ["b"], "pruned": true },
-            "world": { "a": {}, "#2": { "described": { "name": "B", "note": null } } },
+            "world": {
+              "a": {},
+              "#2": { "described": { "name": "B", "note": null } }
+            },
             "names": { "a": 1 }
           }
         }
@@ -125,7 +159,10 @@
         {
           "build": "entity {\n  described { name: \"Anon\" }\n}\nentity a {}\n",
           "expect": {
-            "world": { "#1": { "described": { "name": "Anon", "note": null } }, "a": {} }
+            "world": {
+              "#1": { "described": { "name": "Anon", "note": null } },
+              "a": {}
+            }
           }
         },
         {
@@ -157,7 +194,11 @@
         { "build": "entity a {}\n" },
         {
           "migrate": "entity a {}\nentity b was a {}\n",
-          "expect": { "error": "invalid_rename", "world": { "a": {} }, "names": { "a": 1 } }
+          "expect": {
+            "error": "invalid_rename",
+            "world": { "a": {} },
+            "names": { "a": 1 }
+          }
         }
       ]
     }

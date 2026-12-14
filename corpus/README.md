@@ -103,8 +103,9 @@ Each file defines `components`, as the query cases do, plus `play_state: true` f
 
 A step is one of these:
 
+- **`{"parse": edl}`**: reads the EDL as a Build would, with its includes, without building anything.
 - **`{"build": edl}`**: builds the World from the EDL.
-- **`{"migrate": edl, "dry_run"?: true, "prune"?: true}`**: migrates it. With `prune`, entities gone from the EDL are pruned, by a callback that does nothing else.
+- **`{"migrate": edl, "dry_run"?: true, "prune"?: true}`**: migrates it. With `prune`, entities gone from the EDL are pruned, by a callback that does nothing else. A dry run makes the Migration, then rolls it back.
 - **`{"play": ops}`**: edits made during play, between Builds and Migrations:
   - `["create", label]`
   - `["put", label, component, data]`
@@ -112,7 +113,7 @@ A step is one of these:
   - `["delete", label]`
 - **`files`** on any step rewrites those files first. This is how a case changes an included file.
 
-A `build` or `migrate` step may have an `expect`. It checks only the keys it has:
+A `parse`, `build` or `migrate` step may have an `expect`. It checks only the keys it has:
 
 - **`error`**: the step fails with an error of this kind. Without `error`, the step must succeed. The kinds are:
   - `syntax`
@@ -145,3 +146,10 @@ A `build` or `migrate` step may have an `expect`. It checks only the keys it has
 
   A key left out of `plan` is expected empty, or `false`.
 - **`names`**: every Definition name with its entity's id, including the names of entities deleted in play.
+- **`components`**: the names of the World's components, sorted, less `edl_definition`.
+- **`definitions`**, for `parse`: the definitions in order, includes expanded:
+  - `{"atom": name, "extends": [...], "components": {...}}`
+  - `{"entity": name or null, "was"?: name, "extends": [...], "components": {...}}`
+  - `{"def": name, "columns": [{"name", "type"}]}`
+
+  A Reference is `{"reference": "$name.component.property"}`, as written. A quoted string is a plain string, even one that starts with `$`.

@@ -1,13 +1,6 @@
 // Runs the shared EDL cases in corpus/edl (corpus/README.md), as
 // impl/elixir/odgn_edl/test/corpus_test.exs does.
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync
-} from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -16,38 +9,18 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import {
   executeEDL,
   migrateEDL,
+  readEDL,
   type EDLExecutionError,
   type MigrationPlan
 } from '..';
+import { suite } from '../../__test__/support/corpus';
 import { addComponents, defineComponent, s } from '../../component';
 import { removeComponent } from '../../component/remove';
 import { DatabaseType } from '../../db';
 import { components as componentsOf, type Eid } from '../../store';
 import type { Components, GenericEntity } from '../../types';
 import { createWorld, type World } from '../../world';
-
-const CORPUS = join(import.meta.dir, '../../../../../../corpus');
-
-/**
- * The files of one suite in corpus/, by name. A missing or empty suite, or a
- * file without cases, fails the run rather than passing with nothing tested.
- */
-const suite = <T extends { cases: unknown[] }>(
-  name: string
-): [file: string, spec: T][] => {
-  const dir = join(CORPUS, name);
-  const files = readdirSync(dir).filter(f => f.endsWith('.json'));
-  if (files.length === 0) {
-    throw new Error(`corpus/${name} has no cases`);
-  }
-  return files.map(file => {
-    const spec = JSON.parse(readFileSync(join(dir, file), 'utf8')) as T;
-    if (!Array.isArray(spec.cases) || spec.cases.length === 0) {
-      throw new Error(`corpus/${name}/${file} has no cases`);
-    }
-    return [file, spec];
-  });
-};
+import { isReference } from '../grammar-types';
 
 type Json = Record<string, unknown>;
 
@@ -60,6 +33,9 @@ type ColumnSpec = {
 };
 
 type Expect = {
+  /** The World's components, less `edl_definition` */
+  components?: string[];
+  definitions?: unknown[];
   error?: string;
   names?: Record<string, number>;
   plan?: Json;
@@ -68,6 +44,7 @@ type Expect = {
 
 type Step = {
   build?: string;
+  parse?: string;
   dry_run?: boolean;
   expect?: Expect;
   files?: Record<string, string>;
@@ -274,6 +251,39 @@ const play = (run: Run, op: unknown[]) => {
   run.world.flush();
 };
 
+/** A value as parse cases state it: a Reference as `{reference: text}` */
+const neutral = (v: unknown): unknown =>
+  isReference(v)
+    ? { reference: v.path }
+    : Array.isArray(v)
+      ? v.map(neutral)
+      : v && typeof v === 'object'
+        ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, neutral(x)]))
+        : v;
+
+/** A definition as parse cases state it */
+const definition = (node: Json): Json => {
+  if (node.type === 'component') {
+    return {
+      columns: (node.columns as Json[]).map(({ name, type }) => ({
+        name,
+        type
+      })),
+      def: node.id
+    };
+  }
+  const components = neutral(node.components);
+  const bases = (node.extends as string[] | undefined) ?? [];
+  return node.type === 'atom'
+    ? { atom: node.id, components, extends: bases }
+    : {
+        components,
+        entity: node.id ?? null,
+        extends: bases,
+        ...(node.was ? { was: node.was } : {})
+      };
+};
+
 const runStep = (run: Run, step: Step) => {
   writeFiles(run.dir, step.files);
   if (step.play) {
@@ -283,9 +293,14 @@ const runStep = (run: Run, step: Step) => {
     return;
   }
   let plan: MigrationPlan | undefined;
+  let definitions: unknown[] | undefined;
   let error: string | undefined;
   try {
-    if (step.build !== undefined) {
+    if (step.parse !== undefined) {
+      definitions = readEDL(step.parse, edlOptions(run)).nodes.map(n =>
+        definition(n as unknown as Json)
+      );
+    } else if (step.build !== undefined) {
       executeEDL(run.world, step.build, edlOptions(run));
     } else {
       plan = migrateEDL(run.world, step.migrate!, {
@@ -299,6 +314,16 @@ const runStep = (run: Run, step: Step) => {
   }
   const want = step.expect ?? {};
   expect(error).toEqual(want.error as never);
+  if (want.definitions) {
+    expect(definitions).toEqual(want.definitions);
+  }
+  if (want.components) {
+    expect(
+      [...run.world.store.components.keys()]
+        .filter(name => name !== 'edl_definition')
+        .sort()
+    ).toEqual(want.components);
+  }
   if (want.plan) {
     expect(normalisePlan(plan!)).toEqual(expectedPlan(want.plan));
   }
