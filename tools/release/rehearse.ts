@@ -240,14 +240,18 @@ for (const app of HEX) {
 }
 // Rehearsing a tag, the tag is pushed, and must be the commit rehearsed.
 // Rehearsing a candidate, no release tag may exist yet
-const remote = capture([
+const listed = capture([
   'git',
   'ls-remote',
   '--tags',
   'origin',
   `refs/tags/v${version}`,
   `refs/tags/v${version}^{}`
-]).out;
+]);
+if (!listed.ok) {
+  finish(`can't read origin's tags: ${listed.out}`);
+}
+const remote = listed.out;
 const refs = new Map(
   remote
     .split('\n')
