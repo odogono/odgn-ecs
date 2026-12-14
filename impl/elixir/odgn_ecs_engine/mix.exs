@@ -46,7 +46,18 @@ defmodule OdgnEcsEngine.MixProject do
   defp local? do
     System.get_env("ODGN_ECS_DEPS") != "release" and
       File.dir?(Path.expand("../odgn_ecs", __DIR__)) and
-      "deps" not in Path.split(__DIR__)
+      (Mix.Project.get() == nil or ours?(Mix.Project.project_file()))
+  end
+
+  # Mix.Project.get/0 is nil while Mix loads the project it was run in, and
+  # is that project while Mix loads its dependencies, whatever its deps_path.
+  # The siblings are local only when that project is one of them. Compared
+  # by inode, as Mix's paths and __DIR__ can differ through symlinks.
+  defp ours?(project_file) do
+    with {:ok, %{inode: i, major_device: d}} <- File.stat(Path.expand("../..", project_file)),
+         {:ok, %{inode: ^i, major_device: ^d}} <- File.stat(Path.expand("..", __DIR__)),
+         do: true,
+         else: (_ -> false)
   end
 
   # The store and EDL are on Hex. The adapter and engine depend on NorthTalk

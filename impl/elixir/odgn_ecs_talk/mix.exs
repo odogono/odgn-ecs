@@ -35,9 +35,8 @@ defmodule OdgnEcsTalk.MixProject do
 
   # The sibling libraries come from this checkout, by path, while you
   # develop in it, and from their releases everywhere else: when this
-  # project is itself a dependency, from Hex or Git, and when
-  # ODGN_ECS_DEPS=release, which is how a release is built and rehearsed
-  # (impl/elixir/README.md).
+  # project is itself a dependency, and when ODGN_ECS_DEPS=release, which is
+  # how a release is built and rehearsed (impl/elixir/README.md).
   defp sibling(app) do
     if local?(), do: {app, path: "../#{app}"}, else: released(app)
   end
@@ -45,18 +44,20 @@ defmodule OdgnEcsTalk.MixProject do
   defp local? do
     System.get_env("ODGN_ECS_DEPS") != "release" and
       File.dir?(Path.expand("../odgn_ecs", __DIR__)) and
-      "deps" not in Path.split(__DIR__)
+      (Mix.Project.get() == nil or ours?(Mix.Project.project_file()))
   end
 
-  # The store and EDL are on Hex. The adapter and engine depend on NorthTalk
-  # by Git, which Hex doesn't allow, so they come from this repository's
-  # release tag; ODGN_ECS_GIT points that at a mirror to rehearse a release.
-  defp released(app) when app in [:odgn_ecs, :odgn_edl], do: {app, "~> #{@version}"}
+  # Mix.Project.get/0 is nil while Mix loads the project it was run in, and
+  # is that project while Mix loads its dependencies, whatever its deps_path.
+  # The siblings are local only when that project is one of them. Compared
+  # by inode, as Mix's paths and __DIR__ can differ through symlinks.
+  defp ours?(project_file) do
+    with {:ok, %{inode: i, major_device: d}} <- File.stat(Path.expand("../..", project_file)),
+         {:ok, %{inode: ^i, major_device: ^d}} <- File.stat(Path.expand("..", __DIR__)),
+         do: true,
+         else: (_ -> false)
+  end
 
-  defp released(app),
-    do:
-      {app,
-       git: System.get_env("ODGN_ECS_GIT", "#{@source}.git"),
-       tag: "v#{@version}",
-       subdir: "impl/elixir/#{app}"}
+  # The store and EDL, this project's only siblings, are on Hex.
+  defp released(app), do: {app, "~> #{@version}"}
 end

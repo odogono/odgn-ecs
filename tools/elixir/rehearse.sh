@@ -2,15 +2,19 @@
 # Rehearses installing the four Elixir libraries' release, before anything
 # is public (impl/elixir/README.md). In a throwaway directory it:
 #
-#   1. builds odgn_ecs, then odgn_edl, as Hex packages, in release mode;
+#   1. builds odgn_ecs, then odgn_edl, as Hex packages, in release mode,
+#      checking odgn_edl's package requires odgn_ecs from Hex;
 #   2. serves them on localhost as the hexpm repository, signed with a
 #      throwaway key, with the third-party packages they need from the local
 #      Hex cache, to a HEX_HOME of its own;
 #   3. mirrors this repository and tags the commit being rehearsed v<version>
 #      there, as the release will tag it;
-#   4. installs the store and EDL alone in a new Mix project and runs them,
-#      checking no NorthTalk, adapter or engine came with them;
-#   5. installs the engine from the mirror's tag in another, checking the
+#   4. installs the store alone in a new Mix project, then EDL alone in
+#      another, which must bring the store, and runs them, checking no
+#      NorthTalk, adapter or engine came with them;
+#   5. installs the engine from the mirror's tag in another, whose
+#      dependencies aren't under deps/ (so the Git checkout's siblings are
+#      beside the engine, and must not be used by path), checking the
 #      adapter and engine resolve to the one commit, the store and EDL to the
 #      Hex packages and NorthTalk to its pin, and runs a Step.
 #
@@ -23,7 +27,9 @@ set -eu
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 version=$(sed -n 's/^  @version "\(.*\)"$/\1/p' "$root/impl/elixir/odgn_ecs/mix.exs")
-northtalk=5bae9a9938925d7609476726b4cc8b5acd33277e
+# the adapter's NorthTalk pin, which check:northtalk keeps in step
+northtalk=$(sed -n 's/^ *ref: "\([0-9a-f]*\)".*/\1/p' "$root/impl/elixir/odgn_ecs_talk/mix.exs")
+[ -n "$version" ] && [ -n "$northtalk" ] || { echo "can't read the version or NorthTalk pin" >&2; exit 1; }
 port=${PORT:-48731}
 work=$(mktemp -d "${TMPDIR:-/tmp}/odgn-ecs-rehearse-XXXXXX")
 server=""
@@ -69,8 +75,12 @@ build_registry() {
     --private-key "$work/key.pem" >/dev/null)
 }
 
+# publish <app> [<sibling>...]: builds app's package, requiring each sibling
+# from Hex. Hex refuses to build a package that would leave out a path or Git
+# dependency, so the release mode's dependencies are what this checks.
 publish() {
   app=$1
+  shift
   say "building $app $version for Hex"
   rm -rf "$work/build/$app"
   mkdir -p "$work/build"
@@ -79,10 +89,16 @@ publish() {
   (
     cd "$work/build/$app"
     ODGN_ECS_DEPS=release mix hex.build --output "$registry/tarballs/$app-$version.tar" >/dev/null
-  )
-  # the package must name only Hex dependencies
-  tar -xOf "$registry/tarballs/$app-$version.tar" metadata.config |
-    grep -q '<<"path">>\|<<"git">>' && fail "$app's package names a path or Git dependency"
+  ) || fail "Hex wouldn't build $app"
+  tar -xOf "$registry/tarballs/$app-$version.tar" metadata.config > "$work/metadata.config"
+  for dep in "$@"; do
+    erl -noshell -eval '
+      {ok, Terms} = file:consult("'"$work/metadata.config"'"),
+      Want = [{<<"name">>, <<"'"$dep"'">>}, {<<"requirement">>, <<"~> '"$version"'">>},
+              {<<"repository">>, <<"hexpm">>}],
+      Found = [R || R <- proplists:get_value(<<"requirements">>, Terms), Want -- R =:= []],
+      halt(case Found of [] -> 1; _ -> 0 end).' || fail "$app's package doesn't require $dep ~> $version from Hex"
+  done
   build_registry
 }
 
@@ -99,7 +115,7 @@ sleep 1
 mix hex.repo set hexpm --url "http://localhost:$port" --public-key "$work/public.pem" >/dev/null
 
 publish odgn_ecs
-publish odgn_edl
+publish odgn_edl odgn_ecs
 
 # -- 2. The Git mirror ------------------------------------------------------------
 
@@ -110,14 +126,15 @@ export ODGN_ECS_GIT="file://$work/odgn-ecs.git"
 
 # -- Consumers --------------------------------------------------------------------
 
+# consumer <name> <deps> <script> [<project options>]
 consumer() {
-  name=$1 deps=$2 script=$3
+  name=$1 deps=$2 script=$3 options=${4:-}
   dir="$work/$name"
   mkdir -p "$dir/lib"
   cat > "$dir/mix.exs" <<EOF
 defmodule Consumer.MixProject do
   use Mix.Project
-  def project, do: [app: :consumer, version: "0.0.0", deps: [$deps]]
+  def project, do: [app: :consumer, version: "0.0.0", ${options}deps: [$deps]]
 end
 EOF
   printf '%s\n' "$script" > "$dir/run.exs"
@@ -127,22 +144,40 @@ EOF
 
 lock_has() { grep -q "$2" "$work/$1/mix.lock"; }
 
-# -- 3. The store and EDL alone ----------------------------------------------------
+# -- 3. The store alone, then EDL alone -------------------------------------------
 
-say "installing odgn_edl and odgn_ecs from Hex in a new project"
-consumer store '{:odgn_ecs, "~> '"$version"'"}, {:odgn_edl, "~> '"$version"'"}' '
+no_engine() {
+  for absent in north_talk odgn_ecs_talk odgn_ecs_engine; do
+    lock_has "$1" "\"$absent\"" && fail "$1 installed $absent"
+  done
+  return 0
+}
+
+say "installing odgn_ecs alone from Hex in a new project"
+consumer store '{:odgn_ecs, "~> '"$version"'"}' '
+alias OdgnEcs.{Column, Component}
+{:ok, w} = OdgnEcs.open(":memory:")
+{:ok, w} = OdgnEcs.define(w, %Component{name: "position", columns: [%Column{name: "x", type: :int}]})
+{:ok, e} = OdgnEcs.create(w)
+:ok = OdgnEcs.put(w, e, "position", %{"x" => 1})
+[{^e, %{"position" => %{"x" => 1}}}] = OdgnEcs.select(w, ["position"])
+IO.puts("store ok")'
+lock_has store '"odgn_ecs": {:hex, :odgn_ecs, "'"$version"'"' || fail "odgn_ecs didn't come from Hex"
+lock_has store '"odgn_edl"' && fail "the store alone installed odgn_edl"
+no_engine store
+
+say "installing odgn_edl alone from Hex in another, which must bring odgn_ecs"
+consumer edl '{:odgn_edl, "~> '"$version"'"}' '
 alias OdgnEcs.{Column, Component}
 {:ok, w} = OdgnEcs.open(":memory:")
 {:ok, w} = OdgnEcs.define(w, %Component{name: "position", columns: [%Column{name: "x", type: :int}]})
 {:ok, w} = OdgnEdl.build(w, "entity a { position { x: 1 } }\nentity b { position { x: 5 } }")
 [{_, %{"position" => %{"x" => 1}}}] = OdgnEcs.select(w, ["position"], where: [{"position", "x", :<, 3}])
-IO.puts("store and EDL ok")'
-lock_has store '"odgn_ecs": {:hex, :odgn_ecs, "'"$version"'"' || fail "odgn_ecs didn't come from Hex"
-lock_has store '"odgn_edl": {:hex, :odgn_edl, "'"$version"'"' || fail "odgn_edl didn't come from Hex"
-for absent in north_talk odgn_ecs_talk odgn_ecs_engine; do
-  lock_has store "\"$absent\"" && fail "the store alone installed $absent"
-done
-say "ok: the store and EDL installed without NorthTalk, the adapter or the engine"
+IO.puts("EDL ok")'
+lock_has edl '"odgn_edl": {:hex, :odgn_edl, "'"$version"'"' || fail "odgn_edl didn't come from Hex"
+lock_has edl '"odgn_ecs": {:hex, :odgn_ecs, "'"$version"'"' || fail "odgn_edl didn't bring odgn_ecs from Hex"
+no_engine edl
+say "ok: the store and EDL each installed from Hex, without NorthTalk, the adapter or the engine"
 
 # -- 4. The full engine ------------------------------------------------------------
 
@@ -166,7 +201,7 @@ engine = OdgnEcsEngine.new(w, talk, world_time: 0)
 tower = OdgnEdl.entity_named(w, "tower")
 {{:ok, _}, _} = OdgnEcsEngine.step(engine, [%Delivery{to: tower, message: "arm", args: [5]}], at: 1000)
 [_timer] = OdgnEcsEngine.Timers.all(w)
-IO.puts("engine ok")'
+IO.puts("engine ok")' 'deps_path: "vendor", '
 
 talk_rev=$(sed -n 's/^ *"odgn_ecs_talk": {:git, "[^"]*", "\([0-9a-f]*\)".*/\1/p' "$work/engine/mix.lock")
 engine_rev=$(sed -n 's/^ *"odgn_ecs_engine": {:git, "[^"]*", "\([0-9a-f]*\)".*/\1/p' "$work/engine/mix.lock")
