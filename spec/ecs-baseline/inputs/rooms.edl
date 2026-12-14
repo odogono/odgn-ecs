@@ -1,0 +1,16 @@
+# Included by main.edl and main-v2.edl
+atom room {
+  described { name: "Room" }
+}
+atom portal {}
+
+entity hall : room {
+  meta { props: { id: "hall" } }
+  described { name: "Hall" }
+  exits { to: { north: $yard } }
+}
+entity yard : room {
+  meta { props: { id: "yard" } }
+  described { name: "Yard" }
+  exits { to: { south: $hall } }
+}

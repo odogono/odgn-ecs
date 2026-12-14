@@ -1,0 +1,73 @@
+{
+ "frames": 360,
+ "input": "bench.ts scriptedInput",
+ "runs": [
+  {
+   "checkpoints": [
+    "fe28d59fb5f1cb0fa05eb8d4864cbc81b5f39fe22e5cff4b0189f0fe705fd313",
+    "4cf321d9887def64e17ad60f273116999bfdcf78229ad518c50f721ee80281b6",
+    "863b23e359527afcee2600d79abfcab2ab324ff85d5b3157ff3b4de4f85f684c",
+    "6fab67da98cf9f31b95bfcb07a0d56e8d192f2164389d9106249294a7897a852",
+    "31383461e0a7d7328f9eeb54dfc65317c52bd2e420fe54709c24bed91babb1a0",
+    "e58bbb845910bfe8b372193bdc195915c56cf9e7b103263c48952607cfc486ea"
+   ],
+   "k": 100,
+   "last": {
+    "entities": {
+     "asteroid": 100,
+     "bullet": 7,
+     "ship": 1
+    },
+    "lives": 3,
+    "score": 360,
+    "time": 6000.00000000002,
+    "wave": 1
+   }
+  },
+  {
+   "checkpoints": [
+    "7b7379b0d807d8dc9f41f16fcd51fca4bd6655150b4727facbac61b3cc46b54d",
+    "068619c90df5c855ebd2e256cf3ecb67be83502cc0f5c4c3b77c48b5bea5165a",
+    "ad1887ab0e6ddf19c8c13ac442a27672a6ec94f926d0f9e2a3adeafff191b01d",
+    "cd2eb47987f07d78ff3b4555e297a09f59340bbc43866065337816ad4819d44e",
+    "b9705e17f768a249c05997d613d31f591a79af8743b939f0132749192baa4cba",
+    "1b59dbcf74f79897c1ab9351bb6a0fae05babf1924c6fde5b523252667602591"
+   ],
+   "k": 500,
+   "last": {
+    "entities": {
+     "asteroid": 502,
+     "bullet": 3,
+     "ship": 1
+    },
+    "lives": 3,
+    "score": 680,
+    "time": 6000.00000000002,
+    "wave": 1
+   }
+  },
+  {
+   "checkpoints": [
+    "2bbc07ac2410f4f9dd47510d9af1baeaf2230444ee1e851c3c1b62d7dd7f5c6d",
+    "199b28f1722ed0af7585407d1cefdb78015a555ecbb68526f2a3c4596a787525",
+    "4b798ddf038a04ee104357492086fbe08b65b35c88e7d6bcc7895837c6a2b5e3",
+    "a0fcc613bda0ffc1a646cfde5fa363510a2ef67784c59cf0daa8f80fb7d02da6",
+    "de3f89cf52b373c3921dc56da75082633f6136d84227b37034dc9c81c4a26092",
+    "278d93bbeb16668eec950187b4e912cdcf6c0b13a1c7ad7479ed55990bb24c3c"
+   ],
+   "k": 1000,
+   "last": {
+    "entities": {
+     "asteroid": 1001,
+     "bullet": 3,
+     "ship": 1
+    },
+    "lives": 3,
+    "score": 640,
+    "time": 6000.00000000002,
+    "wave": 1
+   }
+  }
+ ],
+ "seed": 42
+}

@@ -1,0 +1,342 @@
+hero_world	odgn_ecs	subject
+063dc9f90290bd3b9ccb094bda55d524fa824090	b70d77369dbc0865175f426628b7d532a535cadc	chore: initial checkin
+cfeb9fd27a3298a6fd8ff792fe9ced2196c66b12	cbd9ac1aab2c37a8e72a3861461194a557e77927	chore: split out fns
+6cc0b369c17c7cc88cf0f4c83a82d400e809cf40	57566a4cbbbb1c7665c40a89b2b4de4589d334ba	feat: sqlite world
+016ad74d3e9d502cc526b900a0713b3674725523	f09f7006ae04b5337aaad96d0acd7fc9dbd91d6e	chore: select location by name
+156ea49a9bb44f02cb643a17fd66f9fe8fa965e3	dd0484568771d9ca585e93e65470918aa632ca9e	feat: foreign key and select where
+c59f509d987cb351792a7d78cfccef8b73394e10	8deaa97eb62751e6293767fc09fd3c36158d4045	feat: world componentDef
+fb073ede5642f15640ee30fb54ae30a00bb0edd9	bcac0541bde30567074373b4a21f5a856911eee9	chore: proxy based components
+154288790155976a823d4ea60efdfdeef7e310d5	697a267901ea61f0ea10fac9f082892d69a6220e	fix: named params to statement need prefix
+59a52c37632bb063ee655c63f602c07a6bfb5f91	ad4ccbbae080076f93ce6e59d6b86d9ff60837e6	fix: string test fail on fromUrl
+b8b7d4d60ee9dad60488a4c932dfb2bfeb95eec9	0ebc9c474861255a1f14a9bda77abf4ef213507f	feat: createEntity with components
+76f9639ff5f195a288991e40a250cc185cbece9d	af79155de288609d0a1978552013812eec0701b1	chore: restructure
+05773ff7f48db65c2a8116d2a3688f447fcc3074	cd0d849eda61c14b63de205e1a60c2c4e1cf7513	chore: tidied world creation
+e46761812ac9b5466a7b8a84f024b0baa30d10e3	a2e5851e8c297395bcdbaec1f0a2a8a03777800c	chore: eslint fixes
+1d896f58e7aa41b0bbc416d738246be225d6a649	1ce5d722ab8abd76ab4bed9be1380f1f0c4ae0e6	chore: deleteEntity tests
+28d2d1e4d66791845c27f810f7f18f984678d491	9ed46983d19482c2929f96656cbafb409aa52f25	chore: better defineComponent
+ee811887ffb937b07715f22912378662e95921a2	1b70bef7939b0f4f0ee5ffa452fcdf48411f08dd	chore: add flush to world type
+d4e41cd32b91d2c8ed7bcad8e76f90f368023acb	910fff2fdd8b44769e2bb8441a5f07e063fc5f5b	feat: query where option
+3fad30d14970e49076377b1f94f659bd841213bd	de50784c16c9ccdab359916ea2c71d394708e378	feat: query limit and offset
+33ee9816f1ecc9af1ad9bd509f91083d06eebb7c	50489aa7301fd3ba97e10f26b45f4da97b9db226	feat: query iterator
+b6de5c3178c485ddd839a3afbedf5f82450e6072	1cf8dbfe2de362c162d0b6d30b30d67e9ce65cd8	chore: query optional entities
+73e0267ff4d06d83687b2b55762b3d6f644046b7	d661a1ecfde9b39e5f31349913363af606227f2c	chore: refactor query with/without
+241890c4eae188307ddaede2c93d1101c4cd42b8	8c8b970565b4800564d92c134d492ab4087c9e3a	chore: improving typing
+e77a836c62db7fbabac3c806515b399d3f3a282d	989d3abfe583b51457c5db0efe62edcff6392882	feat: add and remove multiple components from an entity
+85bb5c57722839944f841a820410f9bc21eb3554	5d2cde433a7b0073aa10241f9d21f4c530669e7c	feat: rudimentary system
+c6661e9095fc85a268d5699ebd036149e1536cb9	d2a942fd8ce287b0df6b25216964b863071965c8	chore: remove old code
+10cb23381439fadfd5334077b242e11d3024371d	35b21f9914b6ef9cde53ffeb9bd25713add196ff	chore: default values
+ed669b44b2492659a0a2323a0aff0fe5fe372c4d	18ebf0c24b534082e654a8bc6b0728a1dad8d897	feat: schema to sql indexes
+2d1fe85dc98c0709a608d32865f695e49ee7c9e7	0279ffc9be489fc145127c22d3711a11091d7507	chore: refactor schema
+36ad64af5f356021f2b9c2e5a46b8aac01aa86cc	4709ada7fa6b4c4c0d3336a28f8b6686df92b4ef	chore: remove unneeded deps
+e12ec38354ac6416c3040667543f7e7d3c032314	ea4a384032a40040b3a699dc605a3f8f7d7b758e	chore: tidy
+5e821299d7b55f802bd41ddf7fd2cf716e257667	6930683c725aeea9aaf1584d05ed6d2297e7255c	chore: query with args
+b671e5ceda7e0486439f0834b25c35c2d044f1e3	7266f676488119a173288621dc6da841c86ea319	fix: kind of fixing types
+3f750e101325d180f77b880fb373a3d5026305fd	b313965f620592df916b3eae65ae6f1719f89e02	feat: event system
+82f1ea2c682c021ca8aa4f074c4673b8474dccef	e98f3697df5ff41852a112691d50ce57a574ad95	chore: moved ecs into packages
+6e889a70122514f3a9bf3d4d17da71c3c691f5de	c23f317bfee40d374c8bb929a3fba1541e2b4757	chore: set up tank-world
+badbc965f43f5387ea2e5417f9b383dec6fe9ae3	e872913e60e561f19dae1212949c2c4307c76f6b	chore: sqlite in tank-world
+f9b2f5f90ddd2ac06e926f80c0c29d47f07470ae	fccbd1ebec551ba63a1badf1b52c3d9fcc57c55c	chore: sqlite wasm tests
+27bba22ec7021aa2bb101a86e68e15d8fa05abfc	7b95ab9bab5b392827312db28a10dd9e92721ebf	feat: initial db factory
+915272ecd3be5d320e0d92d86d99ba8a50f3513b	51e33a57204bd06d3f54babbb33b58ed651378c9	chore: entity tests running against db factory
+66f4af3d270164df166805076ea476460bbc3bd3	6084b6013e6df92e1d235e836073effbc7e7e61a	chore: sqlite-wasm adapter
+9cb75fb780e8f09d2cbc9b5de3074c58e290d309	7608bc0d744f1b2b6bfb237c2b265a80879e1a02	chore: working sqlite-wasm
+9afcc02103cf23344dcba03b4e4dad8031c50b0c	2846b9f8feff44f9ba6d3acf330ceac408860389	chore: wasm/bun working against c/e/q
+84b860cbc21df13c886dbe83c6b343001a49d56d	8b9c6af8bc786ab0baf0d2d85794c3992e22222c	chore: correct system/event tests
+3132812898ff56ff85cded9b07bfa30df170bb9b	ebca85508ec6308e857bcafe39b3176a5b190b1c	chore: updated all tests to bun/wasm
+2df1a5b9a6e89a4797db8e28fd1d285aab8eba44	8ad203b265d3fc447f29597ab6e0ce2e06472ad7	chore: reduced systems
+244776f45ae9fae6b021d81158701010576de83b	80590d06073ed42175246831249205a742936fab	feat: json import/export
+e4e3fd3fdcba7f8c66409bb7984a3b721acc6072	67befd56b4a060be3eb1c7ae7b71b6fd01cdb093	feat: experimental alasql
+ca44277ed8ea5815c80f1a2063042262c18a3be8	d73409faefa2db83dbe98bd145f3c1342add3028	feat: queryEntity
+f50b86011b18eb63932d5beb4131fca67fe22f1b	11cffe5347ae8cb7f7bd7fd5a2eff41bf849aac9	chore: world.close; db enhancements
+84118783064d1025536914632d6d90973237d9d4	0cf71de98a6532473ee89ddd68ef3c586c7e98ce	chore: slight types improvement
+69a02351f9277ff596fbc6a480db18553db66824	bbfd5d6c57bd316041f66e0e42fbca29b7a5297d	chore: alasql fixes
+d8d0eee43dfcca0c00b182d6ec2facfb9dab504a	7f6303db57507d7ddbbf3a810f08e29e6a3a5af2	fix: alasql
+1dedc5c8099727b4d9bcbb6925d18adedee14c47	e49714419bbd3194d5431fb646fd2992cdaad4b4	chore: remove createEventAwareGameLoop
+11141628237a09f6e727301233c9de6b2b508ca0	09e38cbf6746cf03264f5ad504bf4cdd16889ec6	feat: delete entity is deferred until flush
+38b57b71a4ff5db5f8f87e0eb3b233f13740dd02	c5f3e4feffaa5d0a62ab2457b4a9daceaf049890	chore: delete evts after sys
+f18fb0789ed4df9d7a8ff41a7a4d804d2272f9eb	6c7a1fc78770646ce94ed86cd915afc4400d4964	chore: enforcement of cases
+6e6dbefef6819eb1aed3590d60ad91b803b75181	f0714a9d2dda68f921189cb68c9a529e3997238e	feat: component add/remove via entity props
+1cfd8fb3d43af4d1a76db6f6b2c0b3131b65b0fb	9119970e04a3e10f0af64fe8eea1da44f5a8ebfd	chore: removeComponent replaced with markComponentForDeletion
+19cbdaf2b2d7a27055a4e7120cc3d54cc9d445b4	d5a7d3ecd62a461b659c3e11b8a67554cf1d5c5e	chore: clarity over persisting snapshot entities
+4ffff3242333314eb685228eed559115498381e6	7e0903ea6c9fc3a8ae561415f3598cf58c70cf9a	chore: asProxy
+2b0160c393036c15a5b40a6f2d3a54b62bbdf14c	0f2c7397dd19899a30c8c330587504000b9a1946	fix: component types not correctly inferred
+e42b56d34523ae2297a0fdd99e55c65c7cb7956a	406720073b26cbfe8255723ac92285fdc26ddcd2	chore: better component types
+ff8e077c1de1a8f356ab4535ecc730c916f7b141	2f8b0b0302d2cac0710b6cc3380d785790aa1d0b	chore: type fixes
+16e1644e00896b4de61ff2d94c5f345409d40ba5	6e76175f005412398fa6300796249a1f807c21cc	chore: type fixes
+d0ddb94b77ba2316fd0059c0dae5418d9b4d10f2	19e636b2fcd3e8dc9f9ef477301466378a9f24e5	chore: further type fixes
+c79646acdfeb7a3ca1862ecac44ca16578a63a2f	6728f2ddc2b5ec3075a0121b11b77d173ee2428e	fix: system types
+45c1ca9af3eac07fc9863d7dfe5d5aec1d5f1a89	c9c8542111dfe83507d7801a4ab96ae101a5698f	chore: queryEntityIterator with disposable
+4e435b806bc10e1dd7f08eeffb59a77f4067e6d7	a3750d6f319f5d30be374a257f2ce3939d53dc4d	chore: remove explicit system-id from events
+327c34f83199194540c110fdff5f506f5691e342	445023f84b7e62adf6e2b7c85f4234fe3d9d855c	chore: changes to system event collection
+d3e34156d6a60f302013b37f857c9f122a39aab8	088128b3ac1d1860741f93e5aa1adebf0fedd1df	chore: further helpers
+2262f44950bad58322f80cd23ccb5ca16ad768ce	b0dad6719a1e190be1d6df46073a701a65bf5c04	chore: refactored system; removed events
+af9e1a0b51940151de78815d8b0bf89224b9382a	c95b03903aceac7d717ff8f32d7fa6031da18058	chore: type fixes
+7c6aa5c0d1d1faffedc38f1c14d9e5d9cfa23034	14860431d38e4ee391a0b4897dc746b5851f4868	chore: event tests
+614aeaeea218a203b93453010f8847c531b7e07b	d99fd10b4d03cfe30189756f1415e67410ce27e9	chore: rename
+0226009aa81e496a79c230d82421e89fa073fdcd	7f17bb1ac3b7b3f2798752d67bc9a6b669b69d56	chore: event typing
+2a861d8a714776d3d4648d8dc581a85d0f5df9a8	2dea98ab52e795e16226aabc0d93cfcbee66b82d	chore: cleanup
+f15aa6154d985488223f8cdcc51e5276cd7f8e73	-	chore: stable tank-world
+6eba00f3f69b90053c3817cab79cad4bb5485a27	-	chore: refactor
+e462b9647f4e10ed6b2519fa550f7c736e83dd83	-	feat: simple test ui
+7b2fe0a48336611ab9c7c3c4faba1b5ae0aee3c6	-	feat: integrate game with server
+c887643d5dabda5f80da7f9243830400106366a5	d993a85326e37fa3b8930b1627902d67534bbf27	feat: mua setup
+ca90a9d22c07a9c4a82b87da286f34c7414512d4	-	chore: tank stuff
+f0518399e3898496eeaefe979996d73faad02eee	-	chore: int rev
+f8bb1c4a5d039b5fcbdf7fdfb58e891dd3d383ce	6207854f392f3a2fb78404e56470ad9b50a91cae	feat: generate schemas from component defs
+6793bcfa3c11640a64ebd2787d1c665f41553835	36f7ae76b59fb3b4b23f594fe639bea47e6e0301	chore: static world
+146946c14c85a1e47426fe4c69092942693a8bfe	81b8b8b32266c8cf77b679ea9dfc13aab0578bb3	chore: world-static replaces world
+3902affdbcd948814a0228cccd19e45150aaa819	090503d63d80944d38f6f335e3a7c4f3a894099c	chore: remove world builder
+f5bc9a8e8e837f485418be8a1c9ec8dbb9ddacf1	e62e3e96c3aa5bcce3a5da56ecad3898d55ea00d	fix: string conversion drops numbers
+c5e96618f7ba2ac752044fadf004de9928086945	ea12c648a019d329a34f204d7b99419902ed9432	feat: world db loading compat checks
+df3881b13d3b6440d33955aaf56a7e370c0ca576	4b89cc432cb9fb7f0148fb34f29b3dd60ba24d30	feat: EDL parsing
+30f22033ccf55ac1c97db6466f4544dab4bcc481	a4f4192355a733d12963f4966ad8ea460b0dde30	chore: improve edl parsing
+062bfd8da822ea1bf11a422c25182cdde59fa939	c9abd90773adc1d64cf00b59414edafc05d566d3	chore: further edl cases
+67b9c0de2e511ee6edc05242b2d63c4bde47e113	d6f9ea67e4588d0b327954a5f55670a2eb2cb9b4	chore: peggy based edl parser
+dc0213e1d121bcc6de9a303fedeeb8084a2efcdf	a961bc231e25e47fbb8b8a5dbd2c022b799ea2d9	chore: edl execution
+79d02585273a8aa90b2c339141d749903c9daca7	c626de0b62dc98fac994786df53f70dc536b8cdb	chore: edl example
+9fe2c3cee33be2b3e72e87ac197665fc5f1306a9	b7f693b867544f1db93eac320c9a8d02c3c1bf42	feat: edl commands
+e1890c89724d50101703582a2f6fe76808fc446d	6f6e4eaa1283043a27af8d96eba266163da0adfe	feat: edl command helpers
+05014eb3f93b91b3fb9b90396bc6b7e4c40e1f7a	95fd90db6b243478496a2688d384354ac4939096	chore: move tests
+66e71f94956cb2111dd7ac4d5024e41f7df73d62	d6bf5e621114ca535c9adc70587be6e98267fec2	chore: cleanup
+5246bdb099beb101ec643f2c207bd1a7f3433d5a	2e59ed8f57770a140009f98ce6d92d8ff03b0e72	feat: cdef to zod/types
+756624824c5d08351fbd89ea91a0685b27c01f3f	c669b3f9f869e66194618d76a925528eb6b52b1d	feat: zork.edl
+c9494138763045645d9a12d67ec12d8e557b6e5e	f30d8d0b73248f9b4415488ff226c7ace2447f97	chore: generate from edl script
+0b594e20659566299f548eedd9f6eed2fae4bd75	f167bde45a0766622d853e3e53dff5ae02f6465a	chore: refactor to introduce next component def
+72e4a1d5464f0b9fc1d0f1bd5e52ab6d20bf088d	7bfeb0b60c324d30605b3ccaba6df539081dff30	chore: cdef next type inference
+ddbc8c14842d6faeb8e3590959b1b72d744fa583	b1dbb50304817a05fe900b90266ad96354b041e7	chore: refactor from legacy to next component defs
+4e3035634eae4154e60f2b62e370ad63aebb0529	b4c2cf547e7189dfd9f495715e318512e493e278	chore: enums in defs
+a586b9ad3c04ff841c7a77f84eb24ebbbea8c650	4f39001abed183b49052b2723fa105fc6e5e23c5	chore: test fixes. createComponent throws error on non-compliant data
+a6be957ca4f84fb5bd934053c7ad68c7d8fff6c7	6b78f973bc4aac0f0846412466ce8ab2d9bf12be	chore: removed legacy zod based component
+2621b671c6e5ce2a91895850196ff6ff88e745c3	a606ec9f0c9c7bd30936e2c92760448f078a5d16	chore: agents update
+59f28855f4f27b807602600a1170098522159d7e	ddbd2dd7d02bd82e0f92007ac8fcfbe319963750	feat: createWorld accepts edl
+2a630b9a285f3e47c1a9f5281fc7fc2cf62c6a90	a3181d34e9e3057a9ebfbdd8f16f0a99d654e6ed	chore: coverage settings
+61890ebe4a0c617a79116169bb44342d530c1488	616235922e5d93f5e240505e95f422530261d665	chore: minor zorky changes
+991d9a98f88990f050269492c57f4b4bd62b4b73	ab65be00371396be5b360f75d54e8cd8c3fbaa83	feat: lua integration
+f6c027563cafd4957c91b9fbe2c992d0f3e15991	5da6418a28caa2fd4ba64833621c4c9acacab6f0	chore: refactor world into class
+87f4f3aa9dd24fd01e191ca8c1b66e8a8620291d	317ae7e631d7ed4fa5c6e1559cd51f78b8193570	fix: def properties with reserved sql names fail
+e8f3d9b1e38b48e07325c15edac211ee4482afca	2c1795666b5cfb187fe71c3440484f30c1fc44b8	feat: add executeEDL to world
+33462dac70988bef450655d407bfad07eabe0cb2	ce866192351a7628626af4d7f391ffc075668a7b	chore: improved edl errors
+7039d07f92b3355c825bcc08850132a9464a0946	af9af550199ba495d0dab116be19f8365dee4564	feat: edl atom inheritance
+57490195df5a55d53a02233d4223df798620dba4	187153ce7a4c8c6997c73c12a7345c09da21c4bf	feat: edl JSON
+b242bb881a4ff76899233c232ff0a528504b5162	b4ee257f0a162bfa0f1fe790ef4ea3bea6c35b05	fix: optional def props cause insert error
+9104c9e1c6114f8dfc0209f126cc866fb2b1d0ab	79160c9a8f061312555b90d271e728ff33a9c267	chore: handle component query paths with json values
+9a21e03875a0e32535950595b49990931a22be6d	ca290c4fd7c58bf0fa7e35f364ca3f2f8a71760f	chore: refactor entity
+c719c73a8e359411ebd1da251f3e83afff063979	-	chore: helpers refactor
+7e5b109afc652f351a330e2c3def050b6c2ac15c	43203baed1bb336f5485de58845fa9cb84f26bfb	feat: clone, copy entity
+907d16ec6a27a5a4bd6cff749a316af4531ec194	d6b29914d24baa3f2a81abc61698be5b7531d554	fix: cdefs can define reserved columns id,eid
+9f6f340360bb87025f6f4a8c75e16c308f0712d5	24fbf43936d58a5c4de1f658b2d6c1626c9c865f	chore: world.clone uses sql
+408063be7f55baea3a259d9ab23729cc57897bf7	7067b3421badb72caff86e46568366056f43e551	chore: world.copy refactor
+4d1972814bf0e6a81c66cdbcd9893343a17d6362	-	chore: mua world foundation
+189dd279d48236be7bd50b596ab9f83d05f675fe	-	chore: helpers - boolean, random, password
+3c8a7d23f8e4c5fdabaa6991cb2ce5a108d0220e	db0682d263ec88a3fe20af9f3915678665ed5a76	chore: relaxed edl parser to allow anon entities
+8ce796cef06b10081357bb575039e03390f4934f	0aff0a637b154d7bbc027a4f46a52d16b785f6f5	feat: query maybe
+2cc99966ae30ed45581d1df6a0472d8f71371247	d79236c79a059474f2c902d6e075c900ee99a819	feat: serialise entity/def to edl
+a669ab1be4f99a8e746d07fcd3bf86ac502e0778	d54a421d0652990d44f437ead4111293e5f4af0a	chore: mua improvements
+b8a38ad745011c8a6349f62e70e8a7315db8da29	-	feat: completed game loop
+afa54c61ccaffb1464d726416ecfed62de3f2934	-	chore: tui enhancements and fixes
+c859e378449d6e0050424de80393fed29472fd25	-	chore: configure agent skills for GitHub issues and triage (#8)
+e61b34c1c02c35ae3ed606e9bc505f5c56dd31d8	-	docs: add GLOSSARY.md for world data and behaviour terms (#11)
+b195d7b68f3cf2f5ad2f7bea82b4890cdc7f3f62	2f521b51ed321dfc08c26b08340f0a7cace75094	feat(ecs): keep atom Lineage after EDL load; only atoms may be extended (#12)
+b3f949124f98eb39feec713726675a6727800565	cc4818f60df8c3760ec231b7758bccde2b2ea69a	chore: upgrade dependencies and fix all lint errors (#13)
+c36713d864975956dd260dbd6a7a06bef30cc0e2	76a6d301fd8a2ea85b0e7241a969fcb90a3dd719	feat(ecs-talk): let NorthTalk Scripts drive an odgn-ecs World (#16)
+4d75fdb11e6b3c35153d4de458b5d36730009db1	cb42e472ca61fac4929f1f4d9e7fb2f4ef55b9b4	feat(ecs): attach NorthTalk Scripts to atoms and entities via an EDL script component (#14)
+162856490cc1b8b83094cb7ffcf27c61814e76f9	-	feat(mua): make the game loop playable end to end, with verbs defined as data (#18)
+305c529c7f2371f3230222f3879165ef3e53caee	-	feat(mua): bind typed object names to things in scope (#19)
+c3e36a6c19cca8b8e952b9e4d63eed999aa8f05f	7b0169d8f84eb3a0cbd7c96b804b68f87e73c0b8	fix(ecs): stop queries from discarding unsaved component changes (#20)
+e03e831fcf132160ad54ab92c19308ddfbc6900b	-	feat(mua): offer commands to the room, the second object, then the target (#21)
+ca4d5a9b3a6a2d38ca4a94bf686a24aeab5b14fa	-	feat(mua): let NorthTalk Scripts on atoms handle commands (#22)
+5e80c9d898491d0143f251fda7a814e3d7b506ce	-	feat(mua): answer commands within one tick, however many Scripts they reach (#23)
+4b692905176ac37bedc0179d1be6a3e73d06b12a	-	feat(mua): let things set their own action messages, and send look as data (#24)
+9e5306271dee998a3fb17543ceb0f61ad5b70d29	9a1dbb13c620b571655fded1772aae84a56b0041	fix(ecs-talk): make each Handle with its parent, and drop the eager Handles (#17)
+7e10b6ebe98a9ca3be8c8020e17afa3b0cb0f5de	-	ci(repo): check commits, changelog fragments, lint, format, types and tests (#26)
+d1d344942a9d37feb23afe52acf86356b3ad57c4	-	feat(mua): address output to entities, not connections (#25)
+caaa2e476beaf70cbb987409483f8e5ef1d4e3dd	59e1e021f0932a5a43383d4d9e60e425b8d0dd55	docs(repo): point agents at all five packages, the ECS API and outside sources (#27)
+de2cfe50f465b330d08503a042ab9dd87bc9bb2e	8b5e9665e9fb55433e2b3921077dbe79e522760c	fix(ecs): type query results by their with components, and typecheck from other packages (#28)
+8cb46496ab1bf75249272916d0d04be234a1346f	e85e8ff68458109d6e92db3532ec97ebf19fa78e	fix(ecs): type component fields as the values the database returns (#29)
+3bd57257450b180305edd9ef32f85427212a34b6	eb7f19e2178bbfed8a129c75b970159d14ac9d54	fix(ecs): stop silently losing component assignments and system errors (#30)
+48c7060992c2b8750d9a6892fad101a94414ab9a	fd76c46bc83fdf9ecd867060a95f8237a96a2047	fix(ecs): let world.create leave out fields that have a default (#31)
+4f98ec78477ec9c8eed47f0c1bfec1aa4a4c3c6a	7205829f7854c0041d24256153fe5462a51a26eb	fix(ecs-talk): let the EcsTalk type take a world's components (#32)
+aedd28c946357f1d6aee10e7f7207c9098d9713a	1b1098a1e6e057a4559bdcbfa24e3ee0434b4b4f	chore(repo): remove tank-world (#33)
+75921ff6c3371c7071ef2bbc0ecb603deb3e56c9	79ba4a399b124515b4467388531625d3b1bbeb7e	fix(ecs): accept readonly arrays for a query's with, without and maybe (#34)
+0d4fa025a89b5f3104d9f10bca46c8dfc5084143	3ed1cade30ed203e538616ec3e969498d13782d8	refactor(helpers): typecheck against the root config and run helpers tests in the check (#35)
+19788796a6ad50424afe1cbc88d62a19c83069b6	d58b028b797dafd121f20a7e0936efb59e11b0ca	fix(ecs): clear the type errors in ecs source (#36)
+c43957dd07a673ef24ed68954f5501efc2d1ea84	8240a0660bb53296142bf76aa1e29694bb6715ed	fix(ecs): type enum fields and untyped systems, and clear the type errors in ecs tests (#37)
+5fb9ceadd8f990f76eca4f1cf6dc223b9a2c8db1	ec507c255c8b11f40ea529887e5cf09f0831409d	chore(ecs): remove the examples (#38)
+849bda95e82ba046dc3fe6ee6aca0d302dc4e5fb	-	fix(mua): enforce requireAuth, fix TUI colours, and clear mua's type errors (#39)
+b33e43ab51b3f2328fbcec7d12d8522bba036710	2ae64037c83065316723a62e976f269e3b8b710c	ci(repo): fail the typecheck on any error, now that there are none (#40)
+258dc2d98aeccd4ada9b780fd29cf4a05442d655	5777bd40077e90e2190f2a07d9ded81f2bf6383e	feat(ecs): make commas optional between EDL object and array entries (#42)
+ebcddf1b9aa2e3fba80d676e2fcd82f8765f5fec	-	feat(mua): declare a room's exits inline, with the way back made for you (#41)
+e2ecb5c9941de68076934a7b0012bb2afe9ea4f1	-	feat(mua): let rooms and things veto moves, takes and drops (#43)
+9e428d42c0fe98e53b640b393a25aace700b54af	-	feat(mua): add Limbo, a system actor, and start and reset messages (#44)
+0e3530db069440201d560c03ae12168b3c6d709b	ae4e6bc4b9110990f1ca01bbcb9cf683494883b2	feat(ecs-talk): offer durable timers, owned by the entity a Run was delivered to (#46)
+bb64895637c00208c8bef1fb0050865c9ad7839b	-	feat(mua): add a world clock and timers (#45)
+e810f0174cae199cc90c328d09a7e7d17ccab778	-	feat(mua): add NPCs that act through commands and react to what happens around them (#47)
+cfc0c8cbe9b173e9b10dc64dc22e1635ee2f5151	e42e24ec173f0b3b8e059c735d21fc7f638c987e	feat(ecs-talk): let the Host schedule and handle its own timers (#48)
+c5030ff15952b67c5ab911e1a4549a497b5359fc	-	feat(mua): send the verbs to complete from the server (#49)
+14c69387f304116145dc72ed28e4facac4f1a3c0	-	feat(mua): let Scripts read the command they handle and tell everyone else (#51)
+e63e6ecf332aaafc6b17321c1cd0b2b7ae8f30cc	-	feat(mua): add locks and keys (#50)
+373cdd893c9a3346eff45c640c7807a5032be4eb	-	feat(mua): add locks and keys as a NorthTalk Script, as a pilot (#52)
+c02f5ecf4f387886c8c2b4d8ee5363599af6df58	-	feat(mua): add doors shared by both sides of a doorway (#53)
+380d638daa7064fdb4634477623a8154a8c0f646	da9eb801e5c6cd57027425bf304db32556881f69	feat(mua): give behaviour Scripts message templates and a shared Library (#54)
+304f95e286acc7e9bc4d3c55f189251b2219029d	-	feat(mua): let Scripts add to a built-in reply (#55)
+1ab03eba9bc06e7fed94759e47c2be519bdc07ce	-	feat(mua): let a world add verbs in EDL (#56)
+24397fa700c17965495d6a66c13ec09e26db02b1	b3906ca3dc72c04a063a16ed879dca2f1bb01bc8	fix(ecs): keep EDL Lineage and Script owners in the database (#58)
+2401fb942740d642f3ba504750993fda01e052e0	-	feat(mua): keep the world in a file so it survives a restart (#60)
+3de2dc629a5430a0d2995cae6f15a89d7e284c8f	-	feat(mua): add help and read, and tidy look, after a playtest (#61)
+af8df7269248aacacf7f63515d507dd50e4caf55	-	feat(mua): add a walled garden to the main world (#62)
+5e5387c51270ab043f319a671e6fefc88260b546	-	docs(repo): record ADRs for timers, commands in Scripts, NPCs and the saved world (#63)
+a7112c09065eeb206bdae07bebb3f60ca0d97647	-	feat(mua): log players in with a password (#64)
+3a752d9d2af8fff607c584027f7eeb06f542b938	-	fix(mua): mask passwords in the TUI and name things with 'the' in look (#65)
+e1a0c7d158db129e116c4843c59a2d17cde19a4d	ebbcfcd1df374998d2d60fc3ec61a699361f7a5f	feat(ecs-talk): roll back Script writes with their Segment (#4) (#67)
+b8b0e724288812ef7c763a0361420104fd6e467f	451a8a3c160e998063491f4bd51352536da1afc5	feat(mua): run look and move as NorthTalk Scripts (#5) (#68)
+aecf7da58e2911c3c9d0091a4478e68807c7d2a6	-	refactor(mua): filter a room's contents with whose and put after (#69)
+e2fd55cacbb2c88bafa2543d47e69ae07c546c6a	faa9f08c23f5ac2eba946f60cc4205bc80b54f07	refactor(ecs): remove the Lua VM (#6) (#70)
+15b24eb311df14952a8a122fb5beef7ad18d6038	98e196c71b1e609a321c84ff0009c8cb06957a87	refactor(ecs): replace path aliases with relative imports (#15) (#71)
+aebf90fab82411eb3d2a874e3ed10939bb957f9f	026c8f1338397df70713289c78332f14593af2e7	feat(ecs-talk)!: reach every scripted base on a Message Path (#10) (#72)
+a1bcf63c4fac35666bb06dfa0dbb70725570efef	c3a277a8cb38b4574db999947f234c74c54ec2c7	feat(ecs): migrate a world to a changed EDL without losing play (#66) (#73)
+73a1e1445e988605951ca0795b12a6fae4643beb	39c7d834135b76262ab87704bfcf289d8df1539a	feat(mua): bring a world file up to date after editing the EDL (#66) (#75)
+19a60e1e143e467e3b1193fe81d4cc50c10b33e8	1b8196437474f0c5296c5ecebc9a98a3c9926ba6	fix(ecs): leave out a maybe component the entity lacks, even with booleans (#74)
+4a0374fdff5812e75cc940d6c4d50e1604042cf1	fc22ce1cab31aba37540c3a38c33e20e045533e7	fix(ecs): replace a component an entity has when adding it again (#76) (#80)
+35fd3513e3a2ecd9d3dcd77db34c57b1932c683e	f74a8e0d2e7a253e1578d83502327d93df651ac3	feat(ecs): apply EDL edits to play state that play never changed (#77) (#81)
+0aad5a401523409e9dafcd46b05dbba72b9bdd69	45d9a106cd9cbc51523fe7fd5cc0e1b87e5894c3	feat(ecs): rename an entity in the EDL without a migration duplicating it (#78) (#82)
+12654969891e473eb23b4d70d274676e32d6c233	c6a79ea7bd17e2d82ec1764f6a05e3ed2d5eabad	fix(ecs): allow only one row per entity in a component table (#79) (#83)
+87ca5282558af25899f6066724664f4603007c01	-	docs(repo): record a Build as a Migration from empty, and keeping live edits (#86) (#92)
+59488d7afdba938076d6166066818298730837b1	5a47b2546cc3db46f59372027058f1808c7742c8	feat(ecs)!: remove commands from EDL (#87) (#93)
+7f110269ed6fdcce93d51fda488a9ac794b361df	bd31f7e6f3810ca275f0160e726150a4c284f8e5	feat(ecs)!: build a world as the migration of an empty one (#88) (#94)
+cdb0a09738188facde603e683ce5c7f616ed66c1	-	docs(repo): plan mua on an elixir server with a preact client (#105)
+bdabe86ffd8268529ebc06c7101e6f816f71c1d4	05cd4e9af83bd493074f30e507b4c988f455fbc1	feat(ecs): keep components edited live through a migration (#90) (#106)
+af0d126896ae6eba18d99f77f08e29e158841080	-	docs(repo): record the elixir world process model and commit boundary (#95) (#107)
+b11be89177e484357d3e3aa4b583003b1b7fe241	-	docs(repo): define a step and keep restart state in components (#102) (#108)
+0bd3428b08d0be72db65a821a04697d1e0fb90bb	-	feat(mua): prove an elixir world that commits each step before it speaks (#102) (#109)
+d380f04db2b690aa2c4fe93da7640d414605ff36	312ecca372a0b3fd520ddb31031749dcb2fe8488	feat(ecs): parse edl in an elixir library (#96) (#110)
+420676d6aa657327dfa3777a28fd0745040ee02c	57b0e39e3f24fbe98b2249cf74603aeeddbd7873	feat(ecs): build and resume an elixir world from edl (#96) (#111)
+cbe6fa2dd1c29e87919d22a737d0872023bf6f50	-	docs(repo): keep accounts as entities in the world (#103) (#117)
+b8152506ecb08d3efc1942447529828a9c419857	e049150a9b8d93a047415705560d474c37cd1ad0	feat(mua): run the elixir world on the ecs libraries with an ecs-talk adapter (#112) (#118)
+0b5cbc2b7f1afed545f3056c95af60b682c6c362	1ac973d17737b74ce6707190679cda7ad7b6e12e	feat(mua): parse, bind and dispatch commands in elixir (#113) (#119)
+0fd4c94b296abd11979f084a17c53e6ec7a0c20e	-	feat(mua): veto, show and route output in elixir (#114) (#120)
+d8d66942ddb0ff16658517fc359120c193670491	-	feat(mua): accounts, characters, limbo and the starting room in elixir (#115) (#121)
+99c0e4f864b30c8ba39d98e41ad698681539f0c3	cd5e1f89f72169148e931008744bb29e38c08efd	feat(mua): world time, timers and npcs in elixir (#116) (#122)
+4a1d285bcaeae6b0d7e5d67920165843adf35959	81a1162051b6bd21112fe1e90c994fdadff57782	feat(mua): update authored content without losing play (#100) (#123)
+b248f990440daf3e363519f443a36599d77738c5	-	feat(mua): map identities to accounts and give characters a view (#97) (#124)
+1e9a5415c32f1d67e167becc060d24f845fa45ac	-	feat(mua): sign in with google and play over phoenix channels (#97) (#125)
+0c0b0cc4f863b68c99bd7293fa1d84420f03fcd9	-	feat(mua): play in the browser with a preact client (#104) (#127)
+a86341daf7aa7dc6e4efefd08a433df2c3a4a5f6	-	feat(mua): bring scripted interactions and npcs to the browser (#98) (#128)
+e5450ff1dc038807ccfa514a550b54c5f5df747b	5f13e57bdd709909f7956c6fe4acbe2ab9f43c05	feat(mua): run northtalk at an admin prompt (#91) (#129)
+2318ac479f62ef896d504825eebfdba39eda0504	-	feat(mua): build a reproducible release image for the alpha (#130) (#135)
+44fb1e23b084e11b56714bd7e0c368ead9500b07	-	feat(mua): back up, migrate, restore and watch the alpha (#131) (#136)
+8a9686e136c0e35abc153e5f6a82f4c068031184	-	fix(mua): stop a replaced tab's command from running after a takeover (#99) (#137)
+41b6dddc3ebb28bfbc857f28ac7b6a0b721f2905	-	feat(mua): measure the alpha under dozens of players (#132) (#138)
+ff34b68f23158ad0a5f0734a5646d201aff8e46c	d843cd71476d748a279a52e46e2442cc82da031f	refactor(repo): delete the TypeScript mua and ecs-talk packages (#133) (#140)
+2c6fe1f3f3584daea27257e50782ebdd4dd802ab	948755eddde2d0476df1f90569b079571d4e9df6	docs(repo): point agents at the elixir packages and run their checks locally (#141)
+4924faaaba0bc4c993dde261ca34a1e36c99157d	-	build(mua): add a wizard that deploys the alpha on almere (#134) (#143)
+40f4fb6cc5665e43d93a8c1d2ffc0a4f864dea4f	-	fix(mua): write the almere wizard's env file without quotes (#134) (#144)
+f48e444f5744b7ee228726ba12bf276c099fea2f	-	fix(mua): skip saved google and allowlist steps when re-running the almere wizard (#134) (#145)
+4032c0c707b204df12b16529e54bb911bfeb80a1	-	fix(mua): show refused players a page and reload the env file properly (#134) (#146)
+dfca851b6f4fe584053a8cc79ab1c4c84c691b8f	-	feat(mua): redesign the command box for multi-line input (#134) (#147)
+f1022a2355949ba216b344079b1f1b6d55d69777	-	feat(mua): add a profile badge, a version line, and a chat-style transcript (#134) (#148)
+8e38dacd5b2f1f04fb31ffeff9ef7321c3e1367a	-	feat(mua): back up the alpha on a schedule, off almere (#142) (#150)
+f261f05ff20eb50ef2493f97dfbdf383de152a05	-	fix(mua): stop pruned places re-arming their timers on restart (#126) (#155)
+35ecff1a1a72b78ec7904736b9287aba5d8b3dce	-	feat(mua): keep the transcript and sent commands across a page reload (#156)
+ad30ed88187f1d8b8d82061b43245d59dc8fc71e	-	fix(mua): stop greeting you again on every page reload (#157)
+e37d1ae202b815175a7042ebb9ef6e18aa3d412b	-	fix(mua): keep the transcript at the bottom when it starts with a command or marker (#158)
+2bb6169af4988f0feb5af9d90444dfc72506c4c4	5f7af8fa9c1e295f4af279c34eb9ed6f25afd896	fix(mua): stop timer Runs seeing the last player's command (#151) (#159)
+4d0dca72afc0823c770e23bcbe58bab7e2c0a52d	234f0c8dbfddaa41312ee97abfc349e18c58d80c	refactor(mua): pull the Step out of MuaWorld and hide NorthTalk's pump protocol (#152) (#160)
+11614394de3b68c5bd594a338d19b31c1386a7c8	-	docs(repo): record the direction of the ECS libraries (#168)
+8e6fa2eb025db3c6ae086950868a3bf407b46ad9	5e32bdc0da8f282d0f59a36565c6a5b88b632f04	perf(ecs): answer queries with data, operators and indexes in one statement (#167) (#169)
+21e3b4c6a82d9fc5f4bc27c38572a26164785550	4c593e903c5b0eafa8ed4b002c88400fb9c482ab	feat(ecs): keep References whole with foreign keys and on_delete (#167) (#170)
+514675d2ef408d00700da4e9033f361035d82a9b	96841afed477554a3d03e762b0c04e8010da2362	feat(ecs): keep Definition names as a component and Character names unique (#167) (#171)
+09b8207e26bce97da4af1d5422437c394973e6de	a2c825bd3a45b4179a45a98dae12aa2c2a4bd726	refactor(mua): ask one place what is in a place (#167) (#173)
+f25023015ae1e0fc120f1d1f3eef015785125672	eac01672425db6cf0b8ff8c4f3019647501be06c	feat(mua): give NPCs a heartbeat from a System (#161) (#174)
+a42d9fc815b2bd2dc5932d63fa5fad6d10a5c49e	848546bfb8a924b462b609a36285dee1d1dd2f35	feat(ecs)!: rebuild the TypeScript store to the shared World layout (#162) (#175)
+3b1877901c671405f7623665cb764a3b9c68b90f	d131f3449fcfc61fd183123bd040cf9253bab781	feat(ecs): report each transaction's change set (#163) (#176)
+f9f8724812ef90bc85faa3b65fa864e1ee465d5f	-	docs: design for the TypeScript engine and Local Worlds (#166) (#179)
+73442160a44a8e23c4ba94a7ab7861eba7c29885	-	docs(mua): where the Host stops and Scripts begin (#177) (#180)
+c6edbf2f60e4ecc69dd00e54ed630577952441a7	5f73993ad15ce0983aeb8f50db95c5bba48f3523	feat(mua): make verbs World data that every World includes from mua-scripts (#181) (#186)
+54e3c901a1a42cb0cc8cc5b0b100c6b92cc552e1	-	refactor(mua): lock and unlock as one Service Script (#182) (#187)
+74da6bfd118680df73ae070d8f118f1513b46e3e	-	feat(mua)!: every Action is a Service Script both Hosts can share (#183) (#188)
+f488f900ab8fb8a9480be5b47b85fd088cd4ed06	-	refactor(mua): write the Service Scripts with NorthTalk's idioms (#193)
+6b189e8673b4b577646acc35cecd27e2f73a3adb	78d8d76804407db5be79406c0124dec94069dc91	chore: pin NorthTalk to reactor-v0.21.0 for reserved-word errors (#194)
+3dea7dc72cb800c9ff24b0c6a9621e1a109179c2	5987941ca3bbe8a5653eb4709b9a4041882ce764	fix(mua): a failed admin line no longer crashes the World on the next one (#195)
+e15739a4299fca13ba46976e28b9dbd9dbe8cf00	911faa9a0766f497743a1be9b701832c3b649b7a	feat(ecs): read EDL include lines and named roots in TypeScript (#185) (#196)
+0ac9d7d558c7e2f6c3031f04a94a243b94a58805	-	fix(mua): fail a Request's reply that is a map but not a refusal (#197)
+4936e12eed63cca85c97026852430950a077b035	282b9632cb0514ddadf3b2c69aaafba837628fd1	fix(mua): name the Script that fails to load when a World starts (#198)
+a3a4ddf1022eff3c38039d670f38ae816f20ee47	9cfc31ae6084696d92f454b9ab4158e0b45db8c9	feat(mua): read Commands in TypeScript with the shared command cases (#185) (#199)
+c6312aafd2cd404d1b7c0013eb27cc7c8ed2f15b	-	refactor(mua): a place's reset is carried out by a Script (#184) (#200)
+c5b1a83afa84cb957ac8671e8e34505bd34c1eac	-	docs(repo): define Waiting input (#166) (#206)
+358bf76221acdba7774f98f44c2b09e983ac9e8e	73faf789577f3e0c08d78891f4509e3ff3a458be	feat(ecs)!: let Scripts compare entity references with Handles (#189) (#207)
+aee9315328694d2043f81c7e98911d0e8c94ca75	1dd29d8a879446e723ca55384765214c3426efe4	feat(ecs): extract odgn_ecs_engine from mua_world (#201) (#208)
+bd71250122f11b2e006eb23aa6c338935559fb23	056a5ab09e1b9d378367d92324b54367a717db64	feat(ecs): the engine keeps timers in its own table, not as talk_timer entities (#209)
+a95c50f00bcf05f1de58a7fa0f11cfe157e849b2	8107258a5438585f68c3e368139f1bccb6928299	feat(ecs): bring back ecs-talk as the TypeScript twin of odgn_ecs_talk (#203) (#210)
+93586754812e326b9897b2941e4dcb0a7cf7c10a	2213e18a5427afc710b8972713a7abaa0cb1746e	feat(ecs)!: give TypeScript Systems the Elixir form (#204) (#211)
+a4ee8094835a8f585bc55f190588f98272868098	db26273367fb24c0667273ed885c76fb059a2d96	feat(ecs): add Step conformance cases, run by odgn_ecs_engine (#205) (#212)
+856e5b93674ab161cf72e40579a226a5a3dc66cb	85dabb1a3dded356ed20edb1dde0abeb5217029d	feat(ecs): add ecs-engine, the TypeScript twin of odgn_ecs_engine (#205) (#213)
+02994457f3d8ae203c6883528abbbd2ae097a5a6	-	feat(mua): add Step cases for Commands, run by MuaWorld (#215) (#220)
+cc907def04ebb3871aad5b502fe8c9f6c48f4f66	f5dfa5dbd8cd45a33a67632cd4e0c623c376d3bb	feat(mua): add a TypeScript Host for Commands on ecs-engine (#216) (#221)
+ab0838f9667aba2a53413e4d49d1bd630a86fba9	8b69780914e1850c378084521a34336b362a6a92	feat(mua): run a Local World in a Web Worker (#217) (#223)
+c942f6fd249776a3e1454d4edf08ce8377a27dc0	210e098826652b1fac411876a8baa8576b1ea1b1	feat(ecs): show SQLite holds 60 fps with 500 asteroids in a new arcade benchmark (#224)
+7e1267418524bc743d43ed26d7bd33b0ac81c78b	0e02983e5761a88aa9ee3d77d3f809096f11e0d3	feat(ecs): play the arcade game in the browser, its World in a Worker on sqlite-wasm (#225)
+c00fd46347030db81dba557b7ccce08179b30214	-	feat(mua): play a Local World offline from the browser client (#218) (#226)
+b79e77860fb5803b9f5f2369bf58a63a117c547a	ab9a99b11655cfbeb0954fca082f591a472f7194	feat(mua): save a Local World as a file and load one back (#219) (#227)
+742d675502ff9f9e055f8f499752c2cc9d195ef8	4322828062216532baeda81bc7a25893cc4ab63e	perf(ecs): cut writes' change-tracking cost so 1000 entities fit a 60 fps Frame (#230)
+ad5d12ec69d399434f87074df36aa1ee85425247	-	ci(repo): run CI on Woodpecker alongside GitHub Actions (#228)
+a151978af0e3f0c08ba5b99795d0d189eb69cf51	2134014429c5125fff8139c03d03044441e2264c	feat(ecs): add a Frame loop that commits once per Frame and keeps change sets bounded (#229) (#232)
+282cff8d0ccad2fde268c1c73aab03d2587a4760	-	fix(mua): build the release image with a Local World's dependencies (#233)
+d25098d30573ec9933dadad09a055fa92a664efb	69548fee066834bae24ef7d7f9d8385ba51c863d	fix(ecs): stop queries returning entities deleted before the next flush (#231) (#234)
+77443f5c886351f4d68929ead165b0dfa2359363	e2f01e6d19846815eb4ce5bfa37a873570471f45	perf(ecs): write components 4× faster with putMany and no pre-write existence check (#235)
+49fba79cb34094c1cd910ccfba6e164302b34064	34e47cfd0093e9f1a2dc109d8f338ee4a9806ef1	test(ecs): hold the arcade benchmark's asteroid count steady and report µs per entity (#236)
+7c19e9589db34090cd769f65793b37c0a3751858	04faff20fb8e7c9f861972dceefa3d060f2e39dd	perf(ecs): refresh cached components in place so queries stay 40% cheaper (#237)
+bd8d4012331b7f0ea3787bdeabba195891415f32	5ec572335e88be5562140122934ac09dfe414859	perf(ecs): read query rows twice as fast by working out their keys once per query (#238)
+1991fed80586b52edd28eacf961cb64ce4786d45	1cbfee0c9e604409fe13df9d49c7dad7594eb30c	perf(ecs): start queries from their first required component, not every entity (#239)
+612e51ce2e0daf1b4b2fa94e9fa677d7e8c2ffb9	3e2be29ce84b6836ed7a7de0b539b379ce9db688	docs(ecs): explain the arcade game's components, entities and Systems (#241)
+ad097e044a92d0c39cadd25de1c44d0375e764f0	-	refactor(mua): run a bound command within a Step from Dispatch (#153) (#242)
+7d7f37ae3adc41ecb2be99bde6d1ec31c971009d	-	docs(repo): name Recipes and Preview Worlds for the editors (#243) (#244)
+0982956fd562963958978659f2493494930ac515	-	feat(mua): one Perception gate for what a Character can know (#164) (#245)
+297f27fb80588a61cf7f9af55d7bb7396b5e75cf	-	feat(mua): send a client its Character's Perception and each Step's changes (#164) (#246)
+1e01aafd5e3be9fe7a942101768ca50ee4df3a70	-	feat(mua): keep a mirror of the Character's Perception in the browser (#164) (#247)
+156845d4f3f39f0bf22c0da263f56c7790a16446	-	fix(mua): keep World time still between manual advances (#249)
+cba5f8954e2745dc3d2178b1cefa99aecd4f189c	-	feat(mua): a Preview World to build from EDL or load from a subset (#243) (#250)
+36e362636ae699416f5464fb8b10fdb9ab34734d	-	fix(mua): refuse commands as busy when the World is behind (#139) (#253)
+177b370d37a3c256c40daae0e46b1cc60763a9ef	-	feat(mua): run a Preview World in a browser Worker (#243) (#251)
+610ca477f2c013f43a6254b3d630b8e4f239e6f5	-	feat(mua): an Admin Preview World page with a component inspector (#243) (#252)
+8ddaf1171915a425cb09f996cca03ed5dd599416	da011b7388e98eb77cff34607c1a734346afedbb	feat(mua): migrate a Preview World to edited EDL (#165) (#255)
+b7b12a1f862e84f920f333525e8ce47d4fcb670a	-	feat(mua): edit EDL and Build or Migrate it in the World editor (#165) (#256)
+e091ae45c80c551e1424fa083b0ea634a045a15f	194b855848c04cc896b3f11a626e33c23a0684a0	feat(mua): let Builders place a thing they composed, checked by a Script (#258) (#266)
+79ec856e5f0b8a2a3c2d9f493a532df72d1ce5b4	e5ab66d736ee10a1bf5d5bf7000765c2e2c36ea7	feat(mua): mark which components a builder may compose, alike in both Hosts (#259) (#267)
+c5cb175220a15e887c08f235ede1f9cc5010d712	-	feat(mua): try out a builder's composition in a Preview World of their mirror (#259) (#268)
+3ebb9d6c66c2194ded7852065535770213ce1bd6	-	feat(mua): a composer panel for Builders to make, try and place a thing (#260) (#269)
+085be9a70da8c7d58642eb1a70464d7b34952769	-	chore(repo): add bun run setup and document Woodpecker logs for agents (#270)
+7c6117508a5ba0c888321618d1aad0bcf63231bb	-	docs(repo): name Signature, Store and Destroy, and widen Builder (#262) (#273)
+16f61fe01301f102f8f08a8bdc5550eda5d31703	-	fix(mua): leave placed things where play puts them across resets (#271) (#277)
+fe8f22e3b8ec73e83975f0a1d9917cc0b70bd4a6	e32b20e1e8c009d6b6b417dc51e76a9a774813df	feat(mua): edit a placed thing with the edit Verb (#274) (#278)
+f5002358a260cfebcbcdae9d8526c01dc9773dc1	-	feat(mua): edit a placed thing in the Composer (#275) (#279)
+7b14fc98a741c6d60197b1babecdb053231b40c0	-	feat(mua): name a placed thing's Maker when it is examined (#276) (#280)
+ca1a7d06cb9898db824e78315d05cec4afa123b6	baefe9e65ecd4469c9b8d7f100291aa9febcebb1	feat(mua): let a Script destroy an entity, in both Hosts (#281) (#285)
+2c7fe8951348f4995d57cf21b664486bfb0a3396	-	feat(mua): destroy a placed thing with the destroy Verb (#283) (#286)
+c758e40f59ce63e33784ca3b0d9719d487e22a4a	-	feat(mua): store a placed thing and bring it back (#282) (#287)
+8176633a5ac2fb41b5eeca8d2b219caf1db4a4c8	-	feat(mua): store and destroy a placed thing from the Composer (#284) (#288)
+4903bf85f27d9b756b27d10a3c038b5d928e87bb	-	fix(mua): migrate a World from before the engine's own tables (#289)
+c295c5c40b3739cbf8635f29de62785c31968381	-	feat(mua): place, edit, store and destroy in the TypeScript Host (#290) (#294)
+2d8b86c07958b4f6363624d837b9e7d428c7eceb	-	feat(mua): a mirror snapshot in the TypeScript Host (#291) (#295)
+4ca7f392ed914ca9e0fb2ebff7e00c7de2d8439c	-	feat(mua): building messages in a Local World (#292) (#296)
+6c19e882484731c5ff9218cb319d375881af5dac	f2a632797e84c46917891dd48e344ac46b2c17ce	feat(mua): replace the house with Porthleven, a harbour town that shows off mua (#300)
+b0c1c0370e2e692e112a41e70211888851a8856f	-	feat(mua): illustrate places with Pictures, starting with three of Porthleven's (#301)
+2a7099d36e465a5afc2ac9ff61ca26c1496ec29a	-	feat(mua): give every place in Porthleven a Picture, with a guide to drawing more (#303)
+6dea032addd2e7644b7e394028680c324d50867c	-	fix(mua): settle every Try it request, even when a Worker fails (#310) (#316)
+a0dac5bd85edce58dc03e989d62e913ea43f1d75	-	docs(mua): define Snapshot in the glossary (#311) (#315)
+9322c85ad63475572be882e50ffefa34e1eb6542	-	feat(mua): play offline with Suggestions, the Composer and Try it, through one Connection (#304) (#312)
+07e120707f5b5d93dde3dd3832aa21579378ddba	-	fix(mua): say why Try it can't read a Local World's Snapshot (#313) (#317)
+0ecce81db3b0d2405ee5ceeb237557db73b6f974	-	test(mua): compose, try, place, edit, store and destroy a satchel offline (#293) (#318)
+45abbb2428050ec90fd9e144aa80366578e99519	-	feat(mua): let Try it ask the server for a fresh Mirror when the client's falls out of step (#314) (#320)
+6b0a5d3c1f372bc604a0c96b61abe206240c2dfc	-	fix(mua): roll back a failed reset or refused admin line by asking Service Scripts in one place (#305) (#322)
+1ac2e711a0b1533539dd681e23a5560423470bae	-	fix(mua): roll back a failed reset or refused placing in a Local World by asking Service Scripts in one place (#319) (#323)
+9d6f8445064e8aa4262bb05ccd2f8883fe48836c	-	docs(mua): decide that the build Service owns every Composer rule (#306) (#324)
+f9b98d4e95c47e79fb72ce304dc3a83e9bdae45f	-	test(mua): pin placing, saving, storing and destroying with Step cases in both Hosts (#306) (#326)
+b0f45d7a14469770f17c26cb59b064e8e9ff0424	-	refactor(mua): let the build Service check the Composer and Reach, so no Host words a Builder refusal (#306) (#327)
+18016e42b6b9a10636294891077483ff2f7bed78	-	test(mua): pin a Connection's message checks with protocol cases in the server and a Local World (#325) (#328)
+02b2f155bd29a9eacb82f8c87b9c8a2d1327d828	-	docs(mua): decide that a Verb form asks for a named Action, and EDL names its Service (#307) (#329)
+451e8d820c57a90f35ba7cc05c0c9c895c984b50	-	feat(mua)!: a World's EDL declares its Actions and Service Scripts, so a new Verb needs no Host change (#307) (#331)
+663403737338af02e08ad0cf9ec2aed490d3bd84	-	feat(mua): a World's EDL declares the Libraries its Scripts use (#330) (#332)
+8608eea40b6ce87351cf265dbfe1cb922f03c93a	-	feat(mua): let Characters and NPCs hand each other things with give (#298) (#335)
+79c41332381270f8f5f324633d1e0123df26dad3	-	fix(mua): let a client rejoin as its Connection's grace period ends (#336) (#337)
+e809b45f4b7d167a379e46f66a76b23951bcc43b	d9e8d3e7b4c5674caec700a186c1506301df7403	refactor(mua): open a World in one place (#309) (#334)
+11d23159c8c2eb1efe4df7e713d2192ec3879844	f57918161adae8340507e92388827098edb4b98a	test(ecs): capture the pre-extraction baseline and sample Worlds (#338) (#342)
