@@ -7,7 +7,7 @@ EDL describes a World in text. A Build makes a World from it once, and a Migrati
 **A Reference is a bare `$name`.** It may be followed by a path: `$name.component.property`, with integer steps into lists, such as `$b.stats.tags.1`.
 
 - **`$name` is the entity's id,** wherever that entity is defined in the text, before or after.
-- **A path is the value the EDL gives,** with the entity's atoms merged in and before defaults are applied. A value that is itself a Reference resolves through it.
+- **A path is the value the EDL gives,** with the entity's atoms merged in and before defaults are applied. A value that is itself a Reference resolves through it, as does every Reference in a list or map the path leads to. A path can't step into a Reference: `$b.shape.x.path`, where `x` is `$c`, is `missing_property`.
 - **These fail the Build or Migration:**
   - a name no entity has, or an atom's name: `unknown_reference`;
   - a component the entity isn't given: `missing_component`;
@@ -41,7 +41,7 @@ A Build or Migration runs in one savepoint. If it fails for any reason, the Worl
 - its Definition names, saved values, Lineage and hash;
 - the components its `def` blocks defined.
 
-A Build that failed can run again, and a corrected Migration runs after a failed one. A dry run makes the plan the same way, then rolls everything back. Writes a TypeScript World holds pending are flushed before a Migration starts, so they are kept either way.
+A Build that failed can run again, and a corrected Migration runs after a failed one. A dry run makes the whole Migration, then rolls everything back. Its plan, or its error, is the real Migration's, and `prune` is called inside it. Writes a TypeScript World holds pending are flushed before a Migration starts, so they are kept either way. An open Change Scope's writes stay pending, and proxies taken before the Migration keep working.
 
 ## What a Migration keeps
 

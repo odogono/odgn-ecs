@@ -39,7 +39,7 @@ Found by running both implementations side by side for [#5](https://github.com/o
 - **Elixir:** stores `x` as null. With `x: string not null`, it fails with `store`.
 - **TypeScript:** stores `x` as `""`, and a missing `int` as `0`, even for `not null`.
 - **Intended:** Elixir's behaviour. A column with no flag is optional, and a required one with no value is refused.
-- **Also:** TypeScript's World layer fills a missing required property this way for any component (S6). The saved `edl_value` differs as a result.
+- **Also:** TypeScript's World layer fills a missing required property this way for any component (S7). The saved `edl_value` differs as a result.
 
 **E6. Lenient Reference paths.**
 - **Through a null value:**
@@ -153,8 +153,11 @@ Fixed in [#5](https://github.com/odogono/odgn-ecs/issues/5), each with corpus ca
   - **Before:** TypeScript resolved it as a Reference.
   - **Now:** only a bare `$name` is a Reference in both languages, and a quoted string is always text (`corpus/edl/references.json`).
 - **All-or-nothing Builds and Migrations:**
-  - **Before:** a failed TypeScript Build or Migration left entities, names and a hash behind, and a refused value stayed pending.
-  - **Now:** both languages roll back a failure or a dry run (`corpus/edl/rollback.json`).
+  - **Before:** a failed TypeScript Build or Migration left entities, names and a hash behind, and a refused value stayed pending. A TypeScript dry run skipped the writes, so it couldn't see a value the store would refuse, and never pruned.
+  - **Now:** both languages roll back a failure or a dry run, and a dry run makes the whole Migration before rolling it back (`corpus/edl/rollback.json`).
+- **References in a value a path leads to:**
+  - **Before:** TypeScript left a Reference unresolved inside a list or map that `$name.component.property` led to, and stepped into a Reference as if it were a map.
+  - **Now:** both resolve those References, and a path can't step into one (`corpus/edl/references.json`).
 - **Saved EDL values:**
   - **Before:** a Migration compared `edl_value` with the World as text. A World built in one language and migrated in the other kept components with whole-number floats as if play had changed them.
   - **Now:** both compare JSON values.
