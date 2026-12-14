@@ -18,7 +18,7 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
-import { PACKAGES, specifier, tarballName } from './pack';
+import { PACKAGES, specifier, tarballPrefix } from './pack';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const TARBALLS = resolve(process.argv[2] ?? join(ROOT, 'dist/packages'));
@@ -47,9 +47,8 @@ const sh = (cmd: string[], cwd: string) => {
 };
 
 const tarball = (name: string) => {
-  const base = tarballName(name, '0.0.0').replace(/-0\.0\.0\.tgz$/, '');
   const file = readdirSync(TARBALLS).find(f =>
-    new RegExp(`^${base}-\\d+\\.\\d+\\.\\d+\\.tgz$`).test(f)
+    new RegExp(`^${tarballPrefix(name)}-\\d+\\.\\d+\\.\\d+\\.tgz$`).test(f)
   );
   if (!file) {
     throw new Error(

@@ -1,6 +1,11 @@
 import { expect, test } from 'bun:test';
 
-import { publishManifest, stripSourcePaths } from './pack';
+import {
+  publishManifest,
+  stripSourcePaths,
+  tarballName,
+  tarballPrefix
+} from './pack';
 
 const versions = new Map([
   ['@odgn/ecs', '0.1.0'],
@@ -25,6 +30,14 @@ test('points exports at dist, with their declarations', () => {
   });
   expect(manifest.files).toEqual(['dist']);
   expect('dependencies' in manifest).toBe(false);
+  // a scoped package is private on npm unless it says so
+  expect(manifest.publishConfig).toEqual({ access: 'public' });
+});
+
+test("names a scoped package's tarball as npm and Bun pack it", () => {
+  expect(tarballPrefix('@odgn/ecs-talk')).toBe('odgn-ecs-talk');
+  expect(tarballName('@odgn/ecs', '0.1.0')).toBe('odgn-ecs-0.1.0.tgz');
+  expect(tarballName('plain', '1.2.3')).toBe('plain-1.2.3.tgz');
 });
 
 test('names exact versions for workspace dependencies, and keeps the rest', () => {

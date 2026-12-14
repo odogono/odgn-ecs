@@ -82,14 +82,18 @@ export const publishManifest = (
 export const stripSourcePaths = (js: string) =>
   js.replaceAll(/^\/\/ (?:impl|examples)\/\S+\.ts\n/gm, '');
 
-/** The name a consumer imports a package's export by */
 /**
- * The tarball npm and Bun pack a package into: `@odgn/ecs` 0.1.0 is
- * odgn-ecs-0.1.0.tgz
+ * How npm and Bun name a package's tarball, before its version: `@odgn/ecs`
+ * is packed as odgn-ecs-<version>.tgz
  */
-export const tarballName = (name: string, version: string) =>
-  `${name.replace(/^@/, '').replace('/', '-')}-${version}.tgz`;
+export const tarballPrefix = (name: string) =>
+  name.replace(/^@/, '').replace('/', '-');
 
+/** The tarball a package's `version` is packed in */
+export const tarballName = (name: string, version: string) =>
+  `${tarballPrefix(name)}-${version}.tgz`;
+
+/** The name a consumer imports a package's export by */
 export const specifier = (name: string, subpath: string) =>
   subpath === '.' ? name : `${name}/${subpath.slice(2)}`;
 
