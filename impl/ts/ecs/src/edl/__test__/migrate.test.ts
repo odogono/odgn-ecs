@@ -547,6 +547,35 @@ describe('a Migration keeps components edited live (#90)', () => {
     ]);
   });
 
+  it('compares a saved value as JSON, as either language wrote it', async () => {
+    const weight = defineComponent({
+      id: 'weight' as const,
+      schema: { kg: s.float() }
+    });
+    const world = await createWorld([weight], {
+      path: ':memory:',
+      type: DatabaseType.BUN
+    });
+    world.executeEDL('entity yard { weight { kg: 2 } }');
+    const yard = world.getDefinitionNames().get('yard')!;
+    // odgn_edl saves a whole-number float as one, and sorts keys bytewise
+    world.db.exec('UPDATE edl_value SET value = ?1 WHERE eid = ?2', [
+      '{"kg":2.0}',
+      yard
+    ]);
+
+    const plan = migrateEDL(world, 'entity yard { weight { kg: 3 } }');
+
+    expect(plan.kept).toEqual([]);
+    expect(
+      world.query({
+        asProxy: false,
+        entity: { id: yard, world },
+        with: ['weight']
+      })?.weight
+    ).toEqual({ kg: 3 });
+  });
+
   it('keeps a live edit through later Migrations until it matches the EDL', async () => {
     const world = await editedLive();
     migrateEDL(world, hallAs('Great hall'));

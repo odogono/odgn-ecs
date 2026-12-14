@@ -7,7 +7,8 @@ import {
   edlValues,
   isPlayState,
   normalise,
-  readComponents
+  readComponents,
+  sameValue
 } from './edl-values';
 import { EDLExecutionError } from './errors';
 import { cdefFromEDL } from './helpers';
@@ -249,7 +250,7 @@ export const migrate = <T extends Components>(
         const untouched =
           saved === undefined
             ? !isPlayState(world, component)
-            : saved === stored;
+            : sameValue(saved, stored);
         (untouched ? change.changed : kept).push(component);
       }
     }

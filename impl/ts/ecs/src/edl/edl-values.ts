@@ -29,6 +29,14 @@ export const normalise = <T extends Components>(
   );
 };
 
+/**
+ * Whether a saved EDL value and a stored one hold the same JSON. They are
+ * compared as values, not text: another implementation may have saved the
+ * value, writing a whole-number float as `1.0` or ordering keys its own way.
+ */
+export const sameValue = (saved: string, stored: string) =>
+  stable(JSON.parse(saved)) === stable(JSON.parse(stored));
+
 export const isPlayState = <T extends Components>(
   world: World<T>,
   component: string
