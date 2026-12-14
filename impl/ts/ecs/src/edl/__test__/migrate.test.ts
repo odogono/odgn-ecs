@@ -4,7 +4,13 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'bun:test';
 
-import { EDLError, isEDLChanged, migrateEDL } from '..';
+import {
+  EDLError,
+  EDLExecutionError,
+  isEDLBuilt,
+  isEDLChanged,
+  migrateEDL
+} from '..';
 import { defineComponent, s } from '../../component';
 import { DatabaseType } from '../../db';
 import { createWorld } from '../../world';
@@ -607,5 +613,80 @@ describe('a Migration keeps components edited live (#90)', () => {
     expect(plan.updated.map(u => [u.name, u.removed])).toEqual([
       ['sign', ['readable']]
     ]);
+  });
+});
+
+/** Every entity id, in order */
+const entities = (world: Defs) =>
+  (
+    world.db.query('SELECT eid FROM entities ORDER BY eid') as {
+      eid: number;
+    }[]
+  ).map(r => r.eid);
+
+it('after an unknown Reference, a Build leaves no entity and can run again', async () => {
+  const world = await open();
+  expect(() =>
+    world.executeEDL(
+      'entity ok { described { name: "Ok" } }\nentity bad { location { in: $nope } }'
+    )
+  ).toThrow(EDLExecutionError);
+  expect(entities(world)).toEqual([]);
+  expect(isEDLBuilt(world)).toBe(false);
+
+  world.executeEDL('entity ok { described { name: "Ok" } }');
+  expect(entities(world)).toEqual([1]);
+});
+
+it('after a value the store refuses, a Build records nothing and can run again', async () => {
+  const world = await open();
+  expect(() =>
+    world.executeEDL('entity gate { location { in: "nowhere" } }')
+  ).toThrow();
+  expect(entities(world)).toEqual([]);
+  expect([...world.getDefinitionNames()]).toEqual([]);
+  expect(isEDLBuilt(world)).toBe(false);
+
+  world.executeEDL('entity gate { location { in: 1 } }');
+  expect(named(world, 'gate').location).toEqual({ in: 1 });
+});
+
+it('after a value the store refuses, a Migration changes nothing, and the next one runs', async () => {
+  const { world } = await played();
+  const hash = edlRecord(world).getEDLHash();
+  const hall = world.getDefinitionNames().get('hall')!;
+  const saved = edlRecord(world).getEDLValues(hall).get('described');
+  const before = entities(world);
+
+  expect(() =>
+    migrateEDL(
+      world,
+      AFTER.replace('"Great hall"', '"Hall E"') +
+        '\nentity extra { location { in: "nowhere" } }'
+    )
+  ).toThrow();
+
+  expect(entities(world)).toEqual(before);
+  expect(named(world, 'hall').described?.name).toBe('Hall');
+  expect(edlRecord(world).getEDLValues(hall).get('described')).toBe(saved);
+  expect(edlRecord(world).getEDLHash()).toBe(hash);
+  expect(world.getDefinitionNames().has('extra')).toBe(false);
+
+  // the refused write went with the Migration, so a corrected one runs
+  migrateEDL(world, AFTER);
+  expect(named(world, 'hall').described?.name).toBe('Great hall');
+});
+
+it('defines nothing on a dry run', async () => {
+  const world = await open();
+  world.executeEDL('entity hall { described { name: "Hall" } }');
+
+  migrateEDL(world, 'def mark {\n  x: int\n}\nentity hall { mark { x: 1 } }', {
+    dryRun: true
+  });
+
+  describe('a failed Build or Migration leaves the World as it was', () => {
+    expect(world.defs.has('mark')).toBe(false);
+    expect(world.store.components.has('mark')).toBe(false);
   });
 });

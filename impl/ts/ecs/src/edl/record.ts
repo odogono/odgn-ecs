@@ -268,6 +268,14 @@ export class EDLRecord {
 
 const records = new WeakMap<object, EDLRecord>();
 
+/**
+ * Drops a world's cached record, so the next `edlRecord` reads it from the
+ * database again, as after a Migration rolls back
+ */
+export const forgetEDLRecord = <T extends Components>(world: World<T>) => {
+  records.delete(world);
+};
+
 /** A world's EDL record, read from its database the first time it is asked for */
 export const edlRecord = <T extends Components>(world: World<T>): EDLRecord => {
   let record = records.get(world);

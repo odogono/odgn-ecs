@@ -13,7 +13,7 @@ import {
 import { EDLExecutionError } from './errors';
 import { cdefFromEDL } from './helpers';
 import { readEDL, type ReadOptions } from './includes';
-import { edlRecord } from './record';
+import { edlRecord, forgetEDLRecord } from './record';
 
 export type MigrateOptions = ReadOptions & {
   /** Report what would change without changing anything */
@@ -95,14 +95,70 @@ export const migrateEDL = <T extends Components>(
   options: MigrateOptions = {}
 ): MigrationPlan => migrate(world, edl, options);
 
+type Options = MigrateOptions & { build?: boolean };
+
 /**
  * A Migration, or with `build` a Build: the Migration of an empty world,
- * which also makes the EDL's entities that have no Definition name
+ * which also makes the EDL's entities that have no Definition name.
+ *
+ * It is all or nothing, as `odgn_edl`'s is. It runs in one savepoint, so if
+ * it fails, or is a dry run, the World is left exactly as it was: its file,
+ * its definitions and its EDL record. Writes the World holds pending are
+ * flushed first, so they are kept either way.
  */
 export const migrate = <T extends Components>(
   world: World<T>,
   edl: string,
-  options: MigrateOptions & { build?: boolean } = {}
+  options: Options = {}
+): MigrationPlan => {
+  world.flush();
+  // the record's tables exist before the savepoint, as odgn_edl's do
+  edlRecord(world);
+  const before = {
+    components: new Map(world.store.components),
+    componentTypes: [...world.componentTypes],
+    defs: new Map(world.defs)
+  };
+  const rollBack = () => {
+    world.db.exec('ROLLBACK TO edl_migration');
+    world.db.exec('RELEASE edl_migration');
+    for (const [map, saved] of [
+      [world.store.components, before.components],
+      [world.defs, before.defs]
+    ] as [Map<unknown, unknown>, Map<unknown, unknown>][]) {
+      map.clear();
+      for (const [k, v] of saved) {
+        map.set(k, v);
+      }
+    }
+    world.componentTypes.splice(0, Infinity, ...before.componentTypes);
+    // what the Migration made pending, or cached, went with it
+    world.dirtyEntities.clear();
+    world.entitiesToDelete.clear();
+    world.entityCache.clear();
+    forgetEDLRecord(world);
+  };
+
+  world.db.exec('SAVEPOINT edl_migration');
+  let plan: MigrationPlan;
+  try {
+    plan = applyEDL(world, edl, options);
+  } catch (error) {
+    rollBack();
+    throw error;
+  }
+  if (options.dryRun) {
+    rollBack();
+  } else {
+    world.db.exec('RELEASE edl_migration');
+  }
+  return plan;
+};
+
+const applyEDL = <T extends Components>(
+  world: World<T>,
+  edl: string,
+  options: Options
 ): MigrationPlan => {
   const { build = false, dryRun = false, path, prune } = options;
   const record = edlRecord(world);
