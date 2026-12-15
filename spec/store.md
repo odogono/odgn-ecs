@@ -2,7 +2,14 @@
 
 The Store is the set of operations a Host uses to query and change a World. This chapter gives the rules every storage backend keeps, whatever holds the World's state. How the SQLite backend lays a World out in a file is in [`storage.md`](storage.md).
 
-[ADR 0004](../docs/adr/0004-separate-worlds-from-storage-backends.md) separates Worlds from storage backends. [ADR 0005](../docs/adr/0005-the-store-backend-contract-is-synchronous-and-checks-before-the-backend.md) divides the work: the Store checks definitions, values and queries the same way for every backend, and each backend carries out References, queries, Change sets and transactions itself. Each backend must give the results and errors below. The contract a backend implements is `StoreBackend` in TypeScript (`@odgn/ecs/experimental/store`) and the `OdgnEcs.Store` behaviour in Elixir. Both are experimental until a second backend has used them. The store suites in [`corpus/`](../corpus) state these rules as cases, and every backend runs them: `query`, `changes`, `references`, `definitions`, `values` and `systems`.
+[ADR 0004](../docs/adr/0004-separate-worlds-from-storage-backends.md) separates Worlds from storage backends. [ADR 0005](../docs/adr/0005-the-store-backend-contract-is-synchronous-and-checks-before-the-backend.md) divides the work: the Store checks definitions, values and queries the same way for every backend, and each backend carries out References, queries, Change sets and transactions itself. Each backend must give the results and errors below. The contract a backend implements is `StoreBackend` in TypeScript (`@odgn/ecs/experimental/store`) and the `OdgnEcs.Store` behaviour in Elixir. Both are experimental until third-party backends are supported. The store suites in [`corpus/`](../corpus) state these rules as cases, and every backend (`sqlite` and `memory`) runs them: `query`, `changes`, `references`, `definitions`, `values` and `systems`.
+
+## Opening a World
+
+- **Default:** opening a World with no backend or path (`openStore()` / `createWorld(defs)` in TypeScript, `OdgnEcs.open/0` or `OdgnEcs.open/1` with options in Elixir) creates a fresh, private in-memory World with no SQLite connection. Simultaneous memory Worlds are isolated from one another.
+- **Lifetime:** closing a memory World discards its state. On Elixir, its state is also discarded automatically when the process that opened it exits.
+- **Explicit SQLite:** passing a path (including `:memory:`) or explicit SQLite options selects SQLite.
+- **Unavailable backend:** requesting a backend that is not available fails clearly rather than falling back to memory.
 
 Where the implementations still differ, [`discrepancies.md`](discrepancies.md) says how. A rule marked **(gap)** is one the libraries don't keep yet.
 

@@ -116,7 +116,7 @@ describe('World', () => {
       }
     });
 
-    const world = await createWorld([statsComponent]);
+    const world = await createWorld([statsComponent], { path: ':memory:' });
 
     // Verify the statement was registered
     const def = world.defs.get('metrics');

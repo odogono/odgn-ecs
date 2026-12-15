@@ -16,7 +16,11 @@ import {
   type Input,
   type StepResult
 } from '@odgn/ecs/engine';
-import { sqliteBackend, type StoreBackend } from '@odgn/ecs/experimental/store';
+import {
+  memoryBackend,
+  sqliteBackend,
+  type StoreBackend
+} from '@odgn/ecs/experimental/store';
 import {
   armSystems,
   closeStore,
@@ -254,7 +258,7 @@ const portableWithOutbox = (inner: StoreBackend) => {
   };
 };
 
-const build = async (spec: Spec, kind: 'portable' | 'sqlite') => {
+const build = async (spec: Spec, kind: 'memory' | 'portable' | 'sqlite') => {
   const defs = spec.components.map(c =>
     defineComponent({
       id: c.name,
@@ -264,11 +268,13 @@ const build = async (spec: Spec, kind: 'portable' | 'sqlite') => {
     })
   );
   const outbox =
-    kind === 'portable'
-      ? portableWithOutbox(
-          sqliteBackend(await createDatabase({ type: DatabaseType.BUN }))
-        )
-      : undefined;
+    kind === 'memory'
+      ? portableWithOutbox(memoryBackend())
+      : kind === 'portable'
+        ? portableWithOutbox(
+            sqliteBackend(await createDatabase({ type: DatabaseType.BUN }))
+          )
+        : undefined;
   const world = await createWorld(
     [location, ...defs],
     outbox ? { backend: outbox.backend } : { type: DatabaseType.BUN }
@@ -471,7 +477,7 @@ const checkDeadline = (engine: Engine<Value>, holder: Json) => {
   }
 };
 
-for (const kind of ['sqlite', 'portable'] as const) {
+for (const kind of ['sqlite', 'memory', 'portable'] as const) {
   for (const [file, spec] of suite<Spec>('steps')) {
     describe(`${kind} steps/${file}`, () => {
       for (const c of spec.cases) {

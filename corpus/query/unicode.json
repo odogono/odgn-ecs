@@ -1,0 +1,54 @@
+{
+  "components": [
+    {
+      "name": "tag",
+      "columns": [
+        {
+          "name": "text",
+          "type": "string"
+        }
+      ]
+    }
+  ],
+  "entities": [
+    {
+      "id": "emoji",
+      "components": {
+        "tag": {
+          "text": "😀"
+        }
+      }
+    },
+    {
+      "id": "bmp_high",
+      "components": {
+        "tag": {
+          "text": "\ue000"
+        }
+      }
+    }
+  ],
+  "cases": [
+    {
+      "name": "string < compares by Unicode code point, not UTF-16 code unit",
+      "query": {
+        "where": [["tag", "text", "<", "😀"]]
+      },
+      "expect": ["bmp_high"]
+    },
+    {
+      "name": "string order_by ascending compares by Unicode code point",
+      "query": {
+        "order_by": [["tag", "text"]]
+      },
+      "expect": ["bmp_high", "emoji"]
+    },
+    {
+      "name": "string order_by descending compares by Unicode code point",
+      "query": {
+        "order_by": [["tag", "text", "desc"]]
+      },
+      "expect": ["emoji", "bmp_high"]
+    }
+  ]
+}

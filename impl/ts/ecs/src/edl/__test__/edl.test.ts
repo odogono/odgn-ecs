@@ -403,14 +403,9 @@ entity lockable_chest: chest {
 
       executeEDL(world, edl);
 
-      const parent = world.query({
-        with: ['thing'],
-        where: 'thing.weight = 20'
-      })!;
-      const child = world.query({
-        with: ['thing'],
-        where: 'thing.weight = 5'
-      })!;
+      const things = world.queryAll({ with: ['thing'] });
+      const parent = things.find(e => e.thing.weight === 20)!;
+      const child = things.find(e => e.thing.weight === 5)!;
 
       expect(child.thing.size).toBe(parent.thing.size);
       expect(child.thing.weight).toBe(5);
@@ -494,10 +489,9 @@ entity lockable_chest: chest {
       const world = await createWorld([thingComponent, statsArrayComponent]);
       executeEDL(world, edl);
 
-      const child = world.query({
-        with: ['thing'],
-        where: 'thing.weight = 5'
-      })!;
+      const child = world
+        .queryAll({ with: ['thing'] })
+        .find(e => e.thing.weight === 5)!;
       expect(child.thing.size).toBe(20);
       expect(child.thing.weight).toBe(5);
     });
@@ -511,12 +505,11 @@ entity lockable_chest: chest {
       const world = await createWorld([thingComponent]);
       executeEDL(world, edl);
 
-      const inherited = world.query({
-        with: ['thing'],
-        where: 'thing.size = 7 AND thing.weight = 9'
-      });
+      const inherited = world
+        .queryAll({ with: ['thing'] })
+        .find(e => e.thing.size === 7 && e.thing.weight === 9);
 
-      expect(inherited).not.toBeNull();
+      expect(inherited).toBeDefined();
     });
 
     it('should inherit from multiple atoms with rightmost precedence', async () => {
@@ -529,12 +522,11 @@ entity lockable_chest: chest {
       const world = await createWorld([thingComponent]);
       executeEDL(world, edl);
 
-      const e = world.query({
-        with: ['thing'],
-        where: 'thing.size = 10 AND thing.weight = 2'
-      });
+      const e = world
+        .queryAll({ with: ['thing'] })
+        .find(item => item.thing.size === 10 && item.thing.weight === 2);
 
-      expect(e).not.toBeNull();
+      expect(e).toBeDefined();
     });
 
     it('should reject an entity extending an entity', async () => {
@@ -573,14 +565,12 @@ entity lockable_chest: chest {
       const world = await createWorld([thingComponent]);
       executeEDL(world, edl);
 
-      const rock = world.query({ with: ['thing'], where: 'thing.size = 99' })!;
+      const things = world.queryAll({ with: ['thing'] });
+      const rock = things.find(e => e.thing.size === 99)!;
       expect(rock.thing.weight).toBe(50);
       expect(world.getEntityLineage(rock.id)).toEqual(['heavy', 'big']);
 
-      const pebble = world.query({
-        with: ['thing'],
-        where: 'thing.size = 1'
-      })!;
+      const pebble = things.find(e => e.thing.size === 1)!;
       expect(world.getEntityLineage(pebble.id)).toEqual([]);
 
       expect(world.getAtomLineage('heavy')).toEqual(['base']);
