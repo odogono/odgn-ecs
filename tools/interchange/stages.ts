@@ -32,20 +32,28 @@ import {
 } from '@odgn/ecs/engine';
 import {
   armSystems,
+  closeStore,
   components as componentsOf,
   createEntity,
   defineCollection,
   deleteEntity,
+  entities as entitiesOf,
   exists,
+  forkWorld,
   get,
   hostCollections,
   hostGet,
   hostPut,
   hostScan,
+  memoryBackend,
   put,
+  restoreWorld,
+  snapshotWorld,
   takeChanges,
+  worldId,
   type Eid,
   type Store,
+  type StoreError,
   type System
 } from '@odgn/ecs/store';
 import { createWorld } from '@odgn/ecs/world';
@@ -56,10 +64,12 @@ import MAIN_V2 from '../../spec/ecs-baseline/inputs/main-v2.edl' with { type: 't
 import MAIN from '../../spec/ecs-baseline/inputs/main.edl' with { type: 'text' };
 import ROOMS from '../../spec/ecs-baseline/inputs/rooms.edl' with { type: 'text' };
 
-export const STAGES = ['write', 'migrate', 'play', 'read'] as const;
+export const STAGES = ['write', 'migrate', 'play', 'read', 'transfer'] as const;
 export type Stage = (typeof STAGES)[number];
 
 export type Target = {
+  /** Deletes the target SQLite file so `transfer` can restore into a fresh file */
+  clearTarget?: () => Promise<void>;
   opfs?: boolean;
   /**
    * Declares every Reference optional, as the pre-extraction TypeScript
@@ -436,6 +446,108 @@ const sortKeys = (o: Record<string, unknown>) =>
     Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   );
 
+/**
+ * transfer: verifies unmapped custom SQL table fails with `lossy_transfer`
+ * without damaging the source; maps `host_outbox` into a Host collection,
+ * restores into memory, advances in memory, forks with Host transform, and
+ * exports back to a fresh SQLite file at `target.path`.
+ */
+const transfer = async (target: Target) => {
+  const world = await open(target);
+  const store = world.store;
+  const sourceId = worldId(store);
+  const sourceEntities = entitiesOf(store);
+
+  // 1. Unmapped custom SQL table (`host_outbox`) must fail with lossy_transfer
+  let unmappedCode: string | undefined;
+  try {
+    snapshotWorld(store);
+  } catch (error) {
+    unmappedCode = (error as StoreError).code;
+  }
+  const outboxBefore = sqliteDb(store).query(
+    'SELECT id, actor, text FROM host_outbox ORDER BY id'
+  ) as { actor: number; id: number; text: string }[];
+
+  // 2. Explicit mapping + Restore into memory
+  const snap = snapshotWorld(store, {
+    customTables: {
+      host_outbox: {
+        collection: 'mapped_outbox',
+        key: row => Number(row.id),
+        keyType: 'int',
+        value: row => ({ actor: Number(row.actor), text: String(row.text) })
+      }
+    }
+  });
+  await world.close();
+
+  const restored = restoreWorld(snap, memoryBackend(), {
+    writerAuthority: 'interchange-memory'
+  });
+  const mem = restored.store;
+
+  // 3. Advance in memory and confirm saved receipt deduplicates
+  const eng = createEngine(mem);
+  const dedup = await eng.step(
+    () => {
+      throw new Error('transfer retry must not execute');
+    },
+    { idempotencyKey: 'interchange-step-1' }
+  );
+  const advanced = await eng.step(
+    step => {
+      hostPut(step.store, 'host_notes', 'mem_roundtrip', true);
+    },
+    { at: 8000, idempotencyKey: 'transfer-mem-step', receiptResult: 'mem-ok' }
+  );
+  const memSnap = snapshotWorld(mem);
+
+  // 4. Fork from memory, clearing mapped_outbox
+  const forked = forkWorld(memSnap, memoryBackend(), {
+    transformHostCollections: { mapped_outbox: 'clear' }
+  });
+  const forkReport = {
+    entities_match:
+      JSON.stringify(entitiesOf(forked)) === JSON.stringify(sourceEntities),
+    new_world_id: worldId(forked) !== sourceId,
+    outbox_count: hostScan(forked, 'mapped_outbox').length,
+    receipts_count: listReceipts(forked).length,
+    waiting_count: takeWaiting(forked).length
+  };
+  closeStore(forked);
+
+  // 5. Export memory -> fresh SQLite file at target.path
+  if (target.clearTarget) {
+    await target.clearTarget();
+  }
+  const freshDb = await createDatabase({
+    clearExisting: true,
+    path: target.path,
+    type: target.type,
+    ...(target.opfs ? { opfs: true } : {})
+  });
+  const exported = restoreWorld(memSnap, sqliteBackend(freshDb), {
+    writerAuthority: 'interchange-sqlite'
+  });
+  const exportedReport = {
+    advanced_ok: advanced.ok,
+    deduplicated_in_memory: dedup.ok && dedup.deduplicated === true,
+    fork: forkReport,
+    mapped_outbox: hostScan(exported.store, 'mapped_outbox'),
+    mem_roundtrip_value: hostGet(exported.store, 'host_notes', 'mem_roundtrip'),
+    outbox_intact: outboxBefore.length > 0,
+    same_world_id:
+      worldId(mem) === sourceId && worldId(exported.store) === sourceId,
+    unmapped_error: unmappedCode,
+    world_id: worldId(exported.store),
+    world_time: storedWorldTime(exported.store)
+  };
+  closeStore(mem);
+  closeStore(exported.store);
+  return exportedReport;
+};
+
 export const runStage = (stage: Stage, target: Target): Promise<unknown> => {
   switch (stage) {
     case 'write':
@@ -446,5 +558,7 @@ export const runStage = (stage: Stage, target: Target): Promise<unknown> => {
       return play(target);
     case 'read':
       return read(target);
+    case 'transfer':
+      return transfer(target);
   }
 };

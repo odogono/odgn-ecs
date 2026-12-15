@@ -360,7 +360,7 @@ export type MemoryBackendOptions = {
 export const memoryBackend = (
   options: MemoryBackendOptions = {}
 ): StoreBackend => {
-  const id =
+  let id =
     options.worldId === undefined
       ? generateWorldId()
       : normaliseWorldId(options.worldId);
@@ -579,6 +579,13 @@ export const memoryBackend = (
       }
       return filtered.map(t => ({ ...t }));
     },
+    listWaiting: (): StoredWaiting[] => {
+      ensureOpen();
+      return state.engine.waiting.map(({ actor, input }) => ({
+        actor,
+        input
+      }));
+    },
     nextTimerAt: () => {
       ensureOpen();
       let min: number | undefined;
@@ -625,6 +632,28 @@ export const memoryBackend = (
     removeTimer: id => {
       ensureOpen();
       state.engine.timers = state.engine.timers.filter(t => t.id !== id);
+    },
+    restoreTimer: timer => {
+      ensureOpen();
+      if (!state.entities.has(timer.owner)) {
+        throw new StoreError(
+          'constraint',
+          `Timer owner entity ${timer.owner} does not exist.`
+        );
+      }
+      state.engine.timers = state.engine.timers.filter(
+        t =>
+          t.id !== timer.id &&
+          !(
+            t.owner === timer.owner &&
+            t.script === timer.script &&
+            t.name === timer.name
+          )
+      );
+      state.engine.timers.push({ ...timer });
+      if (timer.id >= nextTimerId) {
+        nextTimerId = timer.id + 1;
+      }
     },
     scheduleTimer: (timer: NewStoredTimer) => {
       ensureOpen();
@@ -989,6 +1018,10 @@ export const memoryBackend = (
       return state.frameTime;
     },
     host,
+    inTransaction: () => {
+      ensureOpen();
+      return stack.length > 0;
+    },
     name: 'memory',
     recordSystemRun: (name, at) => {
       ensureOpen();
@@ -1135,6 +1168,10 @@ export const memoryBackend = (
     setFrameTime: time => {
       ensureOpen();
       state.frameTime = time;
+    },
+    setWorldId: nextId => {
+      ensureOpen();
+      id = normaliseWorldId(nextId);
     },
     systemRuns: () => {
       ensureOpen();

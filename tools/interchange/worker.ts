@@ -29,6 +29,9 @@ self.addEventListener('message', async event => {
     stage: Stage;
   };
   const target = {
+    clearTarget: async () => {
+      await (await root()).removeEntry(NAME).catch(() => undefined);
+    },
     opfs: true,
     optionalReferences: optionalReferences === true,
     path: `/${NAME}`,

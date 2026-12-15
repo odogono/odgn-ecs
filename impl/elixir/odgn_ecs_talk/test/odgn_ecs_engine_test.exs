@@ -247,6 +247,10 @@ defmodule OdgnEcsEngineTest do
     @impl true
     def world_id(%{sqlite: s}), do: SQLite.world_id(s)
     @impl true
+    def set_world_id(%{sqlite: s}, id), do: SQLite.set_world_id(s, id)
+    @impl true
+    def in_transaction?(%{sqlite: s}), do: SQLite.in_transaction?(s)
+    @impl true
     def definitions(%{sqlite: s}), do: SQLite.definitions(s)
     @impl true
     def definition(%{sqlite: s}, name), do: SQLite.definition(s, name)
@@ -254,6 +258,8 @@ defmodule OdgnEcsEngineTest do
     def define(%{sqlite: s}, p, n, c), do: SQLite.define(s, p, n, c)
     @impl true
     def create(%{sqlite: s}), do: SQLite.create(s)
+    @impl true
+    def ensure_entity(%{sqlite: s}, eid), do: SQLite.ensure_entity(s, eid)
     @impl true
     def exists?(%{sqlite: s}, eid), do: SQLite.exists?(s, eid)
     @impl true
@@ -328,6 +334,8 @@ defmodule OdgnEcsEngineTest do
     @impl true
     def engine_remove_timer(%{sqlite: s}, id), do: SQLite.engine_remove_timer(s, id)
     @impl true
+    def engine_restore_timer(%{sqlite: s}, t), do: SQLite.engine_restore_timer(s, t)
+    @impl true
     def engine_list_timers(%{sqlite: s}, f), do: SQLite.engine_list_timers(s, f)
     @impl true
     def engine_next_timer_at(%{sqlite: s}), do: SQLite.engine_next_timer_at(s)
@@ -335,6 +343,8 @@ defmodule OdgnEcsEngineTest do
     def engine_insert_waiting(%{sqlite: s}, a, i), do: SQLite.engine_insert_waiting(s, a, i)
     @impl true
     def engine_delete_waiting(%{sqlite: s}, id), do: SQLite.engine_delete_waiting(s, id)
+    @impl true
+    def engine_list_waiting(%{sqlite: s}), do: SQLite.engine_list_waiting(s)
     @impl true
     def engine_take_waiting(%{sqlite: s}), do: SQLite.engine_take_waiting(s)
     @impl true

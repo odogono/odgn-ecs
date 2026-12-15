@@ -1,0 +1,182 @@
+{
+  "description": "Lossless World snapshot, Restore and isolated Fork semantics (ADR 0004)",
+  "cases": [
+    {
+      "name": "restore preserves world ID, sparse entity IDs, components, references, timers, host collections, receipts and waiting inputs while discarding changes",
+      "mode": "restore",
+      "writer_authority": "writer-2",
+      "setup": {
+        "components": [
+          {
+            "name": "room",
+            "columns": [{ "name": "title", "type": "string" }]
+          },
+          {
+            "name": "location",
+            "play_state": true,
+            "columns": [
+              { "name": "in", "type": "eid", "on_delete": "restrict" }
+            ]
+          }
+        ],
+        "entities": [
+          { "id": "hall", "components": { "room": { "title": "Hall" } } },
+          { "id": "temp", "components": { "room": { "title": "Temp" } } },
+          {
+            "id": "lamp",
+            "components": { "location": { "in": { "$ref": "hall" } } }
+          }
+        ],
+        "delete": ["temp"],
+        "world_time": 4200,
+        "system_runs": { "decay": 3000 },
+        "timers": [
+          {
+            "owner": "lamp",
+            "script": "bell",
+            "name": "chime",
+            "at": 9000000,
+            "message": "ring",
+            "args": "[5,\"loud\"]"
+          }
+        ],
+        "waiting": [{ "actor": "lamp", "input": "look" }],
+        "host_collections": {
+          "outbox": { "key_type": "int", "items": [[1, "hello"], [2, null]] },
+          "meta": { "key_type": "string", "items": [["mode", "live"]] }
+        },
+        "receipts": [
+          { "key": "buy-1", "world_time": 4100, "has_result": true, "result": { "ok": true } }
+        ]
+      },
+      "expect": {
+        "same_world_id": true,
+        "entities": ["hall", "lamp"],
+        "next_eid_after": "lamp",
+        "world_time": 4200,
+        "system_runs": { "decay": 3000 },
+        "timers": [
+          {
+            "owner": "lamp",
+            "script": "bell",
+            "name": "chime",
+            "at": 9000000,
+            "message": "ring",
+            "args": "[5,\"loud\"]"
+          }
+        ],
+        "abandoned_waiting": [{ "actor": "lamp", "input": "look" }],
+        "host_collections": {
+          "outbox": { "key_type": "int", "items": [[1, "hello"], [2, null]] },
+          "meta": { "key_type": "string", "items": [["mode", "live"]] }
+        },
+        "receipts": [
+          { "key": "buy-1", "world_time": 4100, "has_result": true, "result": { "ok": true } }
+        ],
+        "changes_empty": true
+      }
+    },
+    {
+      "name": "fork generates a new world ID, preserves IDs/references/timers, transforms host collections, and clears waiting and receipts",
+      "mode": "fork",
+      "clear_host_collections": ["outbox"],
+      "setup": {
+        "components": [
+          {
+            "name": "room",
+            "columns": [{ "name": "title", "type": "string" }]
+          },
+          {
+            "name": "location",
+            "play_state": true,
+            "columns": [
+              { "name": "in", "type": "eid", "on_delete": "restrict" }
+            ]
+          }
+        ],
+        "entities": [
+          { "id": "hall", "components": { "room": { "title": "Hall" } } },
+          { "id": "temp", "components": { "room": { "title": "Temp" } } },
+          {
+            "id": "lamp",
+            "components": { "location": { "in": { "$ref": "hall" } } }
+          }
+        ],
+        "delete": ["temp"],
+        "world_time": 4200,
+        "system_runs": { "decay": 3000 },
+        "timers": [
+          {
+            "owner": "lamp",
+            "script": "bell",
+            "name": "chime",
+            "at": 9000000,
+            "message": "ring",
+            "args": "[5]"
+          }
+        ],
+        "waiting": [{ "actor": "lamp", "input": "look" }],
+        "host_collections": {
+          "outbox": { "key_type": "int", "items": [[1, "hello"]] },
+          "meta": { "key_type": "string", "items": [["mode", "live"]] }
+        },
+        "receipts": [
+          { "key": "buy-1", "world_time": 4100, "has_result": true, "result": { "ok": true } }
+        ]
+      },
+      "expect": {
+        "same_world_id": false,
+        "entities": ["hall", "lamp"],
+        "next_eid_after": "lamp",
+        "world_time": 4200,
+        "system_runs": { "decay": 3000 },
+        "timers": [
+          {
+            "owner": "lamp",
+            "script": "bell",
+            "name": "chime",
+            "at": 9000000,
+            "message": "ring",
+            "args": "[5]"
+          }
+        ],
+        "abandoned_waiting": [],
+        "host_collections": {
+          "outbox": { "key_type": "int", "items": [] },
+          "meta": { "key_type": "string", "items": [["mode", "live"]] }
+        },
+        "receipts": [],
+        "changes_empty": true
+      }
+    },
+    {
+      "name": "restore without fresh writer authority fails with authority_required",
+      "mode": "restore",
+      "setup": { "components": [], "entities": [] },
+      "expect_error": "authority_required"
+    },
+    {
+      "name": "snapshot inside an open transaction fails with uncommitted_transaction",
+      "mode": "restore",
+      "writer_authority": "writer-2",
+      "open_transaction": true,
+      "setup": { "components": [], "entities": [] },
+      "expect_error": "uncommitted_transaction"
+    },
+    {
+      "name": "restore into a non-empty destination fails with lossy_transfer",
+      "mode": "restore",
+      "writer_authority": "writer-2",
+      "non_empty_destination": true,
+      "setup": { "components": [], "entities": [] },
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "fork with the source world ID fails with invalid_value",
+      "mode": "fork",
+      "reuse_source_world_id": true,
+      "setup": { "components": [], "entities": [] },
+      "expect_error": "invalid_value"
+    }
+  ]
+}

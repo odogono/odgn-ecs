@@ -312,6 +312,106 @@ defmodule Interchange do
     report
   end
 
+  def stage("transfer", path) do
+    world = open(path)
+    source_id = OdgnEcs.world_id(world)
+    source_entities = OdgnEcs.entities(world)
+
+    # 1. Unmapped custom SQL table (`host_outbox`) must fail with :lossy_transfer
+    unmapped_error =
+      case OdgnEcs.snapshot(world) do
+        {:error, %OdgnEcs.Error{kind: kind}} -> Atom.to_string(kind)
+        {:ok, _} -> nil
+      end
+
+    outbox_before =
+      OdgnEcs.SQL.all!(
+        OdgnEcsSqlite.conn!(world),
+        "SELECT id, actor, text FROM host_outbox ORDER BY id"
+      )
+
+    # 2. Explicit mapping + Restore into memory
+    {:ok, snap} =
+      OdgnEcs.snapshot(world,
+        custom_tables: %{
+          "host_outbox" => %{
+            collection: "mapped_outbox",
+            key_type: :int,
+            key: & &1["id"],
+            value: fn row -> %{"actor" => row["actor"], "text" => row["text"]} end
+          }
+        }
+      )
+
+    OdgnEcs.close(world)
+
+    {:ok, mem, _} = OdgnEcs.restore(snap, nil, writer_authority: "interchange-memory")
+
+    # 3. Advance in memory and confirm saved receipt deduplicates
+    eng = OdgnEcsEngine.new(mem)
+
+    {{:ok, dedup}, eng} =
+      OdgnEcsEngine.step(eng, fn _ -> raise "transfer retry must not execute" end,
+        idempotency_key: "interchange-step-1"
+      )
+
+    {{:ok, _}, eng} =
+      OdgnEcsEngine.step(
+        eng,
+        fn step ->
+          :ok = OdgnEcs.host_put(step.world, "host_notes", "mem_roundtrip", true)
+          :ok
+        end,
+        at: 8000,
+        idempotency_key: "transfer-mem-step",
+        receipt_result: "mem-ok"
+      )
+
+    {:ok, mem_snap} = OdgnEcs.snapshot(eng.world)
+
+    # 4. Fork from memory, clearing mapped_outbox
+    {:ok, forked} =
+      OdgnEcs.fork(mem_snap, nil, transform_host_collections: %{"mapped_outbox" => :clear})
+
+    {:ok, fork_outbox} = OdgnEcs.host_scan(forked, "mapped_outbox")
+
+    fork_report = %{
+      "entities_match" => OdgnEcs.entities(forked) == source_entities,
+      "new_world_id" => OdgnEcs.world_id(forked) != source_id,
+      "outbox_count" => length(fork_outbox),
+      "receipts_count" => length(OdgnEcsEngine.list_receipts(forked)),
+      "waiting_count" => length(forked.backend.engine_take_waiting(forked.state))
+    }
+
+    OdgnEcs.close(forked)
+
+    # 5. Export memory -> fresh SQLite file at path
+    for suffix <- ["", "-wal", "-shm"], do: File.rm(path <> suffix)
+    {:ok, fresh_dst} = OdgnEcs.open(path)
+    {:ok, exported, _} = OdgnEcs.restore(mem_snap, fresh_dst, writer_authority: "interchange-sqlite")
+
+    {:ok, mapped_outbox} = OdgnEcs.host_scan(exported, "mapped_outbox")
+    {:ok, mem_roundtrip_val} = OdgnEcs.host_get(exported, "host_notes", "mem_roundtrip")
+
+    report = %{
+      "advanced_ok" => true,
+      "deduplicated_in_memory" => dedup.deduplicated == true,
+      "fork" => fork_report,
+      "mapped_outbox" => Enum.map(mapped_outbox, fn {k, v} -> [k, v] end),
+      "mem_roundtrip_value" => mem_roundtrip_val,
+      "outbox_intact" => outbox_before != [],
+      "same_world_id" =>
+        OdgnEcs.world_id(mem) == source_id and OdgnEcs.world_id(exported) == source_id,
+      "unmapped_error" => unmapped_error,
+      "world_id" => OdgnEcs.world_id(exported),
+      "world_time" => exported.backend.engine_world_time(exported.state)
+    }
+
+    OdgnEcs.close(mem)
+    OdgnEcs.close(exported)
+    report
+  end
+
   # Atom keys order by when the VM made each atom; string keys by their text
   def string_keys(%{} = map) when not is_struct(map),
     do: Map.new(map, fn {k, v} -> {to_string(k), string_keys(v)} end)
@@ -321,7 +421,7 @@ defmodule Interchange do
 end
 
 case System.argv() do
-  [stage, path, out] when stage in ~w(write migrate play read) ->
+  [stage, path, out] when stage in ~w(write migrate play read transfer) ->
     report = Interchange.stage(stage, Path.expand(path))
     File.write!(out, JSON.encode!(report) <> "\n")
 

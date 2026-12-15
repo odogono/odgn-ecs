@@ -54,7 +54,8 @@ defmodule OdgnEcs.Memory do
         {:state, %Data{}},
         {:stack, []},
         {:next_timer_id, 0},
-        {:next_waiting_id, 0}
+        {:next_waiting_id, 0},
+        {:world_id, world_id}
       ])
 
       {:ok, %__MODULE__{table: table, world_id: world_id}}
@@ -62,9 +63,28 @@ defmodule OdgnEcs.Memory do
   end
 
   @impl true
-  def world_id(%__MODULE__{table: table, world_id: id}) do
+  def world_id(%__MODULE__{table: table, world_id: fallback}) do
     _ = get_state!(table)
-    id
+
+    case :ets.lookup(table, :world_id) do
+      [{:world_id, id}] -> id
+      _ -> fallback
+    end
+  end
+
+  @impl true
+  def set_world_id(%__MODULE__{table: table}, next_id) do
+    _ = get_state!(table)
+
+    with {:ok, normalized} <- Format.normalise_world_id(next_id) do
+      :ets.insert(table, {:world_id, normalized})
+      :ok
+    end
+  end
+
+  @impl true
+  def in_transaction?(%__MODULE__{table: table}) do
+    get_stack!(table) != []
   end
 
   @impl true
@@ -183,6 +203,18 @@ defmodule OdgnEcs.Memory do
 
     put_state!(table, next_data)
     {:ok, eid}
+  end
+
+  @impl true
+  def ensure_entity(%__MODULE__{table: table}, eid) do
+    data = get_state!(table)
+
+    if MapSet.member?(data.entities, eid) do
+      :ok
+    else
+      put_state!(table, %{data | entities: MapSet.put(data.entities, eid)})
+      :ok
+    end
   end
 
   @impl true
@@ -866,6 +898,27 @@ defmodule OdgnEcs.Memory do
   end
 
   @impl true
+  def engine_restore_timer(%__MODULE__{table: table}, timer) do
+    data = get_state!(table)
+    id = timer["id"]
+
+    timers =
+      data.engine_timers
+      |> Enum.reject(fn t ->
+        t["id"] == id or
+          (t["owner"] == timer["owner"] and t["script"] == timer["script"] and
+             t["name"] == timer["name"])
+      end)
+      |> Kernel.++([timer])
+
+    put_state!(table, %{data | engine_timers: timers})
+
+    [{:next_timer_id, cur}] = :ets.lookup(table, :next_timer_id)
+    if id > cur, do: :ets.insert(table, {:next_timer_id, id})
+    :ok
+  end
+
+  @impl true
   def engine_list_timers(%__MODULE__{table: table}, filter) do
     data = get_state!(table)
 
@@ -908,6 +961,13 @@ defmodule OdgnEcs.Memory do
     waiting = Enum.reject(data.engine_waiting, fn {wid, _, _} -> wid == id end)
     put_state!(table, %{data | engine_waiting: waiting})
     :ok
+  end
+
+  @impl true
+  def engine_list_waiting(%__MODULE__{table: table}) do
+    Enum.map(get_state!(table).engine_waiting, fn {_id, actor, input} ->
+      %{actor: actor, input: input}
+    end)
   end
 
   @impl true

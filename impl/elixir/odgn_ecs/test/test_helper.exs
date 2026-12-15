@@ -44,6 +44,10 @@ defmodule OdgnEcs.PortableBackend do
   @impl true
   def world_id(%{inner: s}), do: Memory.world_id(s)
   @impl true
+  def set_world_id(%{inner: s}, id), do: Memory.set_world_id(s, id)
+  @impl true
+  def in_transaction?(%{inner: s}), do: Memory.in_transaction?(s)
+  @impl true
   def definitions(%{inner: s}), do: Memory.definitions(s)
   @impl true
   def definition(%{inner: s}, name), do: Memory.definition(s, name)
@@ -51,6 +55,8 @@ defmodule OdgnEcs.PortableBackend do
   def define(%{inner: s}, prev, next, changes), do: Memory.define(s, prev, next, changes)
   @impl true
   def create(%{inner: s}), do: Memory.create(s)
+  @impl true
+  def ensure_entity(%{inner: s}, eid), do: Memory.ensure_entity(s, eid)
   @impl true
   def exists?(%{inner: s}, eid), do: Memory.exists?(s, eid)
   @impl true
@@ -139,6 +145,8 @@ defmodule OdgnEcs.PortableBackend do
   @impl true
   def engine_remove_timer(%{inner: s}, id), do: Memory.engine_remove_timer(s, id)
   @impl true
+  def engine_restore_timer(%{inner: s}, t), do: Memory.engine_restore_timer(s, t)
+  @impl true
   def engine_list_timers(%{inner: s}, filter), do: Memory.engine_list_timers(s, filter)
   @impl true
   def engine_next_timer_at(%{inner: s}), do: Memory.engine_next_timer_at(s)
@@ -148,6 +156,8 @@ defmodule OdgnEcs.PortableBackend do
 
   @impl true
   def engine_delete_waiting(%{inner: s}, id), do: Memory.engine_delete_waiting(s, id)
+  @impl true
+  def engine_list_waiting(%{inner: s}), do: Memory.engine_list_waiting(s)
   @impl true
   def engine_take_waiting(%{inner: s}), do: Memory.engine_take_waiting(s)
   @impl true

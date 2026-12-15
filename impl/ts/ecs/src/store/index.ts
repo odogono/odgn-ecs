@@ -39,6 +39,23 @@ export * from './component';
 export { StoreError } from './error';
 export * from './format';
 export { memoryBackend } from './memory';
+export {
+  forkWorld,
+  restoreWorld,
+  snapshotWorld,
+  type CustomTableContext,
+  type CustomTableMapping,
+  type ForkWorldOptions,
+  type HostCollectionTransform,
+  type RestoreWorldOptions,
+  type RestoreWorldResult,
+  type SnapshotEdl,
+  type SnapshotEdlAtom,
+  type SnapshotEngine,
+  type SnapshotHost,
+  type SnapshotWorldOptions,
+  type WorldSnapshot
+} from './transfer';
 export type {
   Data,
   Eid,

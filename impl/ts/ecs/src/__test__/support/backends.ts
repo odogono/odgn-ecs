@@ -56,10 +56,12 @@ export const portableBackend = (
     insertWaiting: (actor, input) => inner.engine.insertWaiting(actor, input),
     listReceipts: () => inner.engine.listReceipts(),
     listTimers: filter => inner.engine.listTimers(filter),
+    listWaiting: () => inner.engine.listWaiting(),
     nextTimerAt: () => inner.engine.nextTimerAt(),
     pruneReceipts: opts => inner.engine.pruneReceipts(opts),
     putReceipt: r => inner.engine.putReceipt(r),
     removeTimer: id => inner.engine.removeTimer(id),
+    restoreTimer: t => inner.engine.restoreTimer(t),
     scheduleTimer: t => inner.engine.scheduleTimer(t),
     setWorldTime: ms =>
       options.onSetWorldTime
@@ -81,6 +83,7 @@ export const portableBackend = (
     put: (c, t, k, v) => inner.host.put(c, t, k, v),
     scan: (c, t, opts) => inner.host.scan(c, t, opts)
   },
+  inTransaction: () => inner.inTransaction(),
   name: 'portable',
   recordSystemRun: (name, at) => inner.recordSystemRun(name, at),
   release: name => inner.release(name),
@@ -90,6 +93,7 @@ export const portableBackend = (
   savepoint: name => inner.savepoint(name),
   select: (q, selected) => inner.select(q, selected),
   setFrameTime: time => inner.setFrameTime(time),
+  setWorldId: id => inner.setWorldId(id),
   systemRuns: () => inner.systemRuns(),
   takeChanges: () =>
     options.onTakeChanges

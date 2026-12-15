@@ -243,6 +243,8 @@ export type StoreEngineBackend = {
    * set, and by `id` otherwise.
    */
   listTimers: (filter?: TimerFilter) => StoredTimer[];
+  /** Lists all Waiting inputs in insertion order without removing them */
+  listWaiting: () => StoredWaiting[];
   /** Earliest scheduled timer deadline in microseconds, or undefined */
   nextTimerAt: () => number | undefined;
   /** Prunes matching Step receipts and returns the count removed */
@@ -251,6 +253,11 @@ export type StoreEngineBackend = {
   putReceipt: (receipt: StoredReceipt) => void;
   /** Removes a timer by id */
   removeTimer: (id: number) => void;
+  /**
+   * Restores a timer preserving its exact `id` and advances the timer ID
+   * counter past it (used by Restore and Fork).
+   */
+  restoreTimer: (timer: StoredTimer) => void;
   /**
    * Schedules a timer, atomically replacing any existing timer of the same
    * `(owner, script, name)`. Returns the new timer's id, strictly higher
@@ -270,6 +277,11 @@ export type StoreBackend = {
   close: () => void;
   commit: () => void;
   createEntity: () => Eid;
+  /** Optional SQLite-only hook for inspecting custom tables outside the ECS schema */
+  readonly customTables?: {
+    list: () => string[];
+    read: (table: string) => Record<string, unknown>[];
+  };
   /**
    * Makes the World hold `next`, atomically. `previous` is the definition it
    * holds now, if any, and `changes` the steps between them, empty when the
@@ -300,6 +312,8 @@ export type StoreBackend = {
   frameTime: () => number;
   /** Transactional Host collection operations */
   readonly host: StoreHostBackend;
+  /** True when a transaction or savepoint is currently open on this backend */
+  inTransaction: () => boolean;
   /** The name a backend-specific error uses as its code, such as `sqlite` */
   readonly name: string;
   recordSystemRun: (name: string, at: number) => void;
@@ -321,6 +335,8 @@ export type StoreBackend = {
   ) => [Eid, Record<string, Data>][];
   /** Records the TypeScript-only fractional Frame loop clock */
   setFrameTime: (time: number) => void;
+  /** Updates the World's canonical UUID (used by Restore and Fork on an empty destination) */
+  setWorldId: (worldId: string) => void;
   /** The World time each System last ran, by name */
   systemRuns: () => Map<string, number>;
   /** The Change set notes since this was last called, in entity then component order */

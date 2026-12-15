@@ -428,6 +428,86 @@ try {
       { file: join(BASELINE, `${first}-played.db`), legacy: isTs(first) }
     );
   }
+
+  // lossless transfer: SQLite -> memory (advance + Fork + custom table failure) -> SQLite
+  // across Bun, Elixir, and Chromium browser Worker
+  for (const [first, second] of pairs) {
+    console.log(`transfer via memory: ${first} → ${second}`);
+    const file = fresh(`transfer-${first}-${second}`);
+    copyFileSync(written[first]!, file);
+    await run(second, 'migrate', file);
+    await run(second, 'play', file);
+    const beforeId = readWorldId(file);
+    const report = (await run(first, 'transfer', file)) as {
+      advanced_ok: boolean;
+      deduplicated_in_memory: boolean;
+      fork: {
+        entities_match: boolean;
+        new_world_id: boolean;
+        outbox_count: number;
+        receipts_count: number;
+        waiting_count: number;
+      };
+      mapped_outbox: unknown[];
+      mem_roundtrip_value: unknown;
+      outbox_intact: boolean;
+      same_world_id: boolean;
+      unmapped_error: string;
+      world_id: string;
+      world_time: number;
+    };
+    check(
+      `${first} refuses unmapped custom table with lossy_transfer`,
+      report.unmapped_error,
+      'lossy_transfer'
+    );
+    check(
+      `${first} keeps source custom table intact after failure`,
+      report.outbox_intact,
+      true
+    );
+    check(
+      `${first} restores to memory, advances, and exports with same World ID`,
+      {
+        advanced_ok: report.advanced_ok,
+        deduplicated_in_memory: report.deduplicated_in_memory,
+        mem_roundtrip_value: report.mem_roundtrip_value,
+        same_world_id: report.same_world_id,
+        world_id: report.world_id,
+        world_time: report.world_time
+      },
+      {
+        advanced_ok: true,
+        deduplicated_in_memory: true,
+        mem_roundtrip_value: true,
+        same_world_id: true,
+        world_id: beforeId,
+        world_time: 8000
+      }
+    );
+    check(
+      `${first} forks from memory with new ID, cleared outbox/receipts/waiting, preserved entities`,
+      report.fork,
+      {
+        entities_match: true,
+        new_world_id: true,
+        outbox_count: 0,
+        receipts_count: 0,
+        waiting_count: 0
+      }
+    );
+    check(
+      `${first} mapped host_outbox rows into mapped_outbox Host collection`,
+      report.mapped_outbox.length > 0,
+      true
+    );
+    // The other language reads the memory-round-tripped SQLite file
+    check(
+      `${second} sees the same World ID and format 2 after ${first}'s memory round-trip`,
+      { format: marker(file), world_id: readWorldId(file) },
+      { format: 2, world_id: beforeId }
+    );
+  }
 } finally {
   await browser?.close();
 }

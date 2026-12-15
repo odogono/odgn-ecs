@@ -115,6 +115,10 @@ defmodule OdgnEcsTalk.PortableBackend do
   @impl true
   def world_id(%{mod: m, inner: s}), do: m.world_id(s)
   @impl true
+  def set_world_id(%{mod: m, inner: s}, id), do: m.set_world_id(s, id)
+  @impl true
+  def in_transaction?(%{mod: m, inner: s}), do: m.in_transaction?(s)
+  @impl true
   def definitions(%{mod: m, inner: s}), do: m.definitions(s)
   @impl true
   def definition(%{mod: m, inner: s}, name), do: m.definition(s, name)
@@ -122,6 +126,8 @@ defmodule OdgnEcsTalk.PortableBackend do
   def define(%{mod: m, inner: s}, prev, next, changes), do: m.define(s, prev, next, changes)
   @impl true
   def create(%{mod: m, inner: s}), do: m.create(s)
+  @impl true
+  def ensure_entity(%{mod: m, inner: s}, eid), do: m.ensure_entity(s, eid)
   @impl true
   def exists?(%{mod: m, inner: s}, eid), do: m.exists?(s, eid)
   @impl true
@@ -204,6 +210,8 @@ defmodule OdgnEcsTalk.PortableBackend do
   @impl true
   def engine_remove_timer(%{mod: m, inner: s}, id), do: m.engine_remove_timer(s, id)
   @impl true
+  def engine_restore_timer(%{mod: m, inner: s}, t), do: m.engine_restore_timer(s, t)
+  @impl true
   def engine_list_timers(%{mod: m, inner: s}, filter), do: m.engine_list_timers(s, filter)
   @impl true
   def engine_next_timer_at(%{mod: m, inner: s}), do: m.engine_next_timer_at(s)
@@ -213,6 +221,8 @@ defmodule OdgnEcsTalk.PortableBackend do
 
   @impl true
   def engine_delete_waiting(%{mod: m, inner: s}, id), do: m.engine_delete_waiting(s, id)
+  @impl true
+  def engine_list_waiting(%{mod: m, inner: s}), do: m.engine_list_waiting(s)
   @impl true
   def engine_take_waiting(%{mod: m, inner: s}), do: m.engine_take_waiting(s)
   @impl true

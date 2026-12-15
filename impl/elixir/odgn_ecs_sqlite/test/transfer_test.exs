@@ -1,0 +1,360 @@
+defmodule OdgnEcsSqlite.TransferTest do
+  use ExUnit.Case, async: true
+
+  alias OdgnEcs.{Column, Component, Corpus, CorpusBackends, Error, SQL}
+
+  defp resolve_refs(%{"$ref" => label}, ids), do: Map.fetch!(ids, label)
+
+  defp resolve_refs(map, ids) when is_map(map) do
+    Map.new(map, fn {k, v} -> {k, resolve_refs(v, ids)} end)
+  end
+
+  defp resolve_refs(other, _ids), do: other
+
+  defp build_component(spec) do
+    cols =
+      for c <- spec["columns"] do
+        %Column{
+          name: c["name"],
+          type: String.to_existing_atom(c["type"]),
+          optional: Map.get(c, "optional", true),
+          unique: Map.get(c, "unique", false),
+          default: Map.get(c, "default"),
+          index: Map.get(c, "index", false),
+          case_insensitive: Map.get(c, "case_insensitive", false),
+          on_delete: String.to_existing_atom(Map.get(c, "on_delete", "restrict"))
+        }
+      end
+
+    %Component{
+      name: spec["name"],
+      columns: cols,
+      play_state: Map.get(spec, "play_state", false),
+      buildable: Map.get(spec, "buildable", false)
+    }
+  end
+
+  defp run_case(backend_name, c) do
+    {:ok, source} = CorpusBackends.open(backend_name)
+    setup = c["setup"]
+
+    source =
+      Enum.reduce(setup["components"] || [], source, fn comp, w ->
+        {:ok, w} = OdgnEcs.define(w, build_component(comp))
+        w
+      end)
+
+    ids =
+      Enum.reduce(setup["entities"] || [], %{}, fn e, acc ->
+        {:ok, eid} = OdgnEcs.create(source)
+        acc = Map.put(acc, e["id"], eid)
+
+        for {comp, data} <- e["components"] || %{} do
+          :ok = OdgnEcs.put(source, eid, comp, resolve_refs(data, acc))
+        end
+
+        acc
+      end)
+
+    for del <- setup["delete"] || [] do
+      :ok = OdgnEcs.delete(source, Map.fetch!(ids, del))
+    end
+
+    for {name, at} <- setup["system_runs"] || %{} do
+      :ok = OdgnEcs.record_system_run(source, name, at)
+    end
+
+    for {name, col} <- setup["host_collections"] || %{} do
+      kt = String.to_existing_atom(col["key_type"])
+      :ok = OdgnEcs.define_collection(source, name, kt)
+
+      for [k, v] <- col["items"] do
+        :ok = OdgnEcs.host_put(source, name, k, v)
+      end
+    end
+
+    b = source.backend
+    s = source.state
+
+    if setup["world_time"] != nil or (setup["timers"] || []) != [] or
+         (setup["waiting"] || []) != [] or (setup["receipts"] || []) != [] do
+      :ok = b.engine_ensure(s)
+      if setup["world_time"] != nil, do: :ok = b.engine_put_world_time(s, setup["world_time"])
+
+      for t <- setup["timers"] || [] do
+        {:ok, _} =
+          b.engine_schedule_timer(s, %{
+            owner: Map.fetch!(ids, t["owner"]),
+            script: t["script"],
+            name: t["name"],
+            at: t["at"],
+            message: t["message"],
+            args: t["args"]
+          })
+      end
+
+      for w <- setup["waiting"] || [] do
+        actor = if w["actor"] == nil, do: nil, else: Map.fetch!(ids, w["actor"])
+        {:ok, _} = b.engine_insert_waiting(s, actor, w["input"])
+      end
+
+      for r <- setup["receipts"] || [] do
+        rec =
+          %{key: r["key"], world_time: r["world_time"], has_result: r["has_result"]}
+          |> then(fn m -> if r["has_result"], do: Map.put(m, :result, r["result"]), else: m end)
+
+        :ok = b.engine_put_receipt(s, rec)
+      end
+    end
+
+    if c["open_transaction"], do: :ok = OdgnEcs.begin(source)
+
+    {:ok, dest} = CorpusBackends.open(backend_name)
+    if c["non_empty_destination"], do: {:ok, _} = OdgnEcs.create(dest)
+
+    result =
+      with {:ok, snap} <- OdgnEcs.snapshot(source) do
+        case c["mode"] do
+          "restore" ->
+            opts =
+              if c["writer_authority"],
+                do: [writer_authority: c["writer_authority"]],
+                else: []
+
+            OdgnEcs.restore(snap, dest, opts)
+
+          "fork" ->
+            opts =
+              []
+              |> then(fn o ->
+                case c["clear_host_collections"] do
+                  nil ->
+                    o
+
+                  names ->
+                    Keyword.put(
+                      o,
+                      :transform_host_collections,
+                      Map.new(names, &{&1, :clear})
+                    )
+                end
+              end)
+              |> then(fn o ->
+                if c["reuse_source_world_id"],
+                  do: Keyword.put(o, :world_id, OdgnEcs.world_id(source)),
+                  else: o
+              end)
+
+            OdgnEcs.fork(snap, dest, opts)
+        end
+      end
+
+    if c["open_transaction"], do: :ok = OdgnEcs.rollback(source)
+
+    case c["expect_error"] do
+      nil ->
+        exp = c["expect"]
+
+        {target, abandoned} =
+          case result do
+            {:ok, w, %{abandoned_waiting: aw}} -> {w, aw}
+            {:ok, w} -> {w, nil}
+          end
+
+        if exp["same_world_id"] do
+          assert OdgnEcs.world_id(target) == OdgnEcs.world_id(source)
+        else
+          refute OdgnEcs.world_id(target) == OdgnEcs.world_id(source)
+        end
+
+        assert OdgnEcs.entities(target) == Enum.map(exp["entities"], &Map.fetch!(ids, &1))
+        assert target.backend.engine_world_time(target.state) == exp["world_time"]
+        assert OdgnEcs.system_runs(target) == exp["system_runs"]
+
+        actual_timers =
+          target.backend.engine_list_timers(target.state, [])
+          |> Enum.map(&Map.take(&1, ["owner", "script", "name", "at", "message", "args"]))
+
+        expected_timers =
+          Enum.map(exp["timers"], fn t ->
+            Map.put(t, "owner", Map.fetch!(ids, t["owner"]))
+          end)
+
+        assert actual_timers == expected_timers
+
+        expected_waiting =
+          Enum.map(exp["abandoned_waiting"], fn w ->
+            %{
+              actor: if(w["actor"] == nil, do: nil, else: Map.fetch!(ids, w["actor"])),
+              input: w["input"]
+            }
+          end)
+
+        if abandoned != nil, do: assert(abandoned == expected_waiting)
+        assert target.backend.engine_take_waiting(target.state) == expected_waiting
+
+        expected_cols =
+          Map.new(exp["host_collections"], fn {k, v} ->
+            {k, String.to_existing_atom(v["key_type"])}
+          end)
+
+        assert OdgnEcs.host_collections(target) == expected_cols
+
+        for {name, col} <- exp["host_collections"] do
+          {:ok, items} = OdgnEcs.host_scan(target, name)
+          assert items == Enum.map(col["items"], fn [k, v] -> {k, v} end)
+        end
+
+        expected_receipts =
+          Enum.map(exp["receipts"], fn r ->
+            %{key: r["key"], world_time: r["world_time"], has_result: r["has_result"]}
+            |> then(fn m -> if r["has_result"], do: Map.put(m, :result, r["result"]), else: m end)
+          end)
+
+        assert target.backend.engine_list_receipts(target.state) == expected_receipts
+        if exp["changes_empty"], do: assert(OdgnEcs.take_changes(target) == [])
+
+        {:ok, next_eid} = OdgnEcs.create(target)
+        assert next_eid == Map.fetch!(ids, exp["next_eid_after"]) + 1
+
+      kind ->
+        assert {:error, %Error{kind: actual}} = result
+        assert Atom.to_string(actual) == kind
+    end
+
+    OdgnEcs.close(source)
+    OdgnEcs.close(dest)
+  end
+
+  for backend_name <- CorpusBackends.names() do
+    for {_path, label, spec} <- Corpus.suite!("transfer") do
+      describe "#{backend_name} > #{label}" do
+        for c <- spec["cases"] do
+          @case_data c
+          @backend_name backend_name
+          test c["name"] do
+            run_case(@backend_name, @case_data)
+          end
+        end
+      end
+    end
+  end
+
+  test "round-trips SQLite -> memory (advance) -> SQLite disk file losslessly" do
+    dir = Path.join(System.tmp_dir!(), "odgn-ecs-transfer-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    src_path = Path.join(dir, "src.db")
+    dst_path = Path.join(dir, "dst.db")
+
+    try do
+      {:ok, src} = OdgnEcs.open(src_path)
+
+      {:ok, src} =
+        OdgnEcs.define(src, %Component{name: "stats", columns: [%Column{name: "hp", type: :int}]})
+
+      {:ok, hero} = OdgnEcs.create(src)
+      :ok = OdgnEcs.put(src, hero, "stats", %{"hp" => 10})
+      :ok = OdgnEcs.define_collection(src, "notes", :string)
+      :ok = OdgnEcs.host_put(src, "notes", "a", %{"ok" => true})
+      orig_id = OdgnEcs.world_id(src)
+
+      {:ok, snap} = OdgnEcs.snapshot(src)
+      OdgnEcs.close(src)
+
+      {:ok, mem, _} = OdgnEcs.restore(snap, nil, writer_authority: "mem-writer")
+      engine = OdgnEcsEngine.new(mem)
+
+      {{:ok, _}, engine} =
+        OdgnEcsEngine.step(
+          engine,
+          fn step ->
+            :ok = OdgnEcs.put(step.world, hero, "stats", %{"hp" => 25})
+            :ok = OdgnEcs.host_put(step.world, "notes", "b", nil)
+            :ok
+          end,
+          at: 1500,
+          idempotency_key: "mem-step-1",
+          receipt_result: %{"hp" => 25}
+        )
+
+      {:ok, snap2} = OdgnEcs.snapshot(engine.world)
+      OdgnEcs.close(mem)
+
+      {:ok, dst} = OdgnEcs.open(dst_path)
+      {:ok, dst, _} = OdgnEcs.restore(snap2, dst, writer_authority: "disk-writer")
+      OdgnEcs.close(dst)
+
+      {:ok, reopened} = OdgnEcs.open(dst_path)
+      assert OdgnEcs.world_id(reopened) == orig_id
+      assert OdgnEcs.get(reopened, hero, "stats") == %{"hp" => 25}
+      assert {:ok, [{"a", %{"ok" => true}}, {"b", nil}]} = OdgnEcs.host_scan(reopened, "notes")
+      assert reopened.backend.engine_world_time(reopened.state) == 1500
+
+      assert reopened.backend.engine_list_receipts(reopened.state) == [
+               %{key: "mem-step-1", world_time: 1500, has_result: true, result: %{"hp" => 25}}
+             ]
+
+      OdgnEcs.close(reopened)
+    after
+      File.rm_rf!(dir)
+    end
+  end
+
+  test "rejects unmapped custom SQL tables with :lossy_transfer without damaging source, and accepts explicit mappings" do
+    {:ok, src} = OdgnEcs.open(":memory:")
+
+    {:ok, src} =
+      OdgnEcs.define(src, %Component{
+        name: "tag",
+        columns: [%Column{name: "label", type: :string}]
+      })
+
+    {:ok, eid} = OdgnEcs.create(src)
+    :ok = OdgnEcs.put(src, eid, "tag", %{"label" => "keep"})
+
+    conn = OdgnEcsSqlite.conn!(src)
+
+    :ok =
+      SQL.exec(
+        conn,
+        "CREATE TABLE host_outbox (seq INTEGER PRIMARY KEY, actor INTEGER NOT NULL, text TEXT NOT NULL)"
+      )
+
+    :ok =
+      SQL.run!(
+        conn,
+        "INSERT INTO host_outbox (seq, actor, text) VALUES (1, ?1, ?2)",
+        [eid, "hello"]
+      )
+
+    # Unmapped custom table fails with :lossy_transfer and leaves source intact
+    assert {:error, %Error{kind: :lossy_transfer}} = OdgnEcs.snapshot(src)
+    assert OdgnEcs.get(src, eid, "tag") == %{"label" => "keep"}
+    assert SQL.all!(conn, "SELECT seq, actor, text FROM host_outbox") == [[1, eid, "hello"]]
+
+    # Explicit mapping transfers custom SQL rows into a Host collection
+    {:ok, snap} =
+      OdgnEcs.snapshot(src,
+        custom_tables: %{
+          "host_outbox" => %{
+            collection: "outbox",
+            key_type: :int,
+            key: & &1["seq"],
+            value: fn row -> %{"actor" => row["actor"], "text" => row["text"]} end
+          }
+        }
+      )
+
+    {:ok, mem, _} = OdgnEcs.restore(snap, nil, writer_authority: "writer-2")
+    assert {:ok, [{1, %{"actor" => ^eid, "text" => "hello"}}]} = OdgnEcs.host_scan(mem, "outbox")
+
+    # Explicit :ignore drops the custom table
+    {:ok, ignored_snap} = OdgnEcs.snapshot(src, custom_tables: %{"host_outbox" => :ignore})
+    {:ok, forked} = OdgnEcs.fork(ignored_snap)
+    assert OdgnEcs.host_collections(forked) == %{}
+
+    OdgnEcs.close(src)
+    OdgnEcs.close(mem)
+    OdgnEcs.close(forked)
+  end
+end
