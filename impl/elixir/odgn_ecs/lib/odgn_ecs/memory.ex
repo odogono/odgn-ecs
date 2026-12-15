@@ -32,6 +32,7 @@ defmodule OdgnEcs.Memory do
               engine_world_time: 0,
               engine_timers: [],
               engine_waiting: [],
+              engine_receipts: %{},
               host_collections: %{},
               host_items: %{}
   end
@@ -918,6 +919,50 @@ defmodule OdgnEcs.Memory do
 
     put_state!(table, %{data | engine_waiting: []})
     rows
+  end
+
+  @impl true
+  def engine_get_receipt(%__MODULE__{table: table}, key) do
+    case Map.fetch(get_state!(table).engine_receipts, key) do
+      {:ok, receipt} -> {:ok, receipt}
+      :error -> :not_found
+    end
+  end
+
+  @impl true
+  def engine_put_receipt(%__MODULE__{table: table}, %{key: key} = receipt) do
+    data = get_state!(table)
+    put_state!(table, %{data | engine_receipts: Map.put(data.engine_receipts, key, receipt)})
+    :ok
+  end
+
+  @impl true
+  def engine_list_receipts(%__MODULE__{table: table}) do
+    get_state!(table).engine_receipts
+    |> Map.values()
+    |> Enum.sort_by(& &1.key)
+  end
+
+  @impl true
+  def engine_prune_receipts(%__MODULE__{table: table}, opts) do
+    data = get_state!(table)
+    key_set = if Keyword.has_key?(opts, :keys), do: MapSet.new(opts[:keys]), else: nil
+    before = Keyword.get(opts, :before_world_time)
+
+    {pruned, kept} =
+      Enum.reduce(data.engine_receipts, {0, %{}}, fn {k, r}, {count, acc} ->
+        key_match? = is_nil(key_set) or MapSet.member?(key_set, k)
+        time_match? = is_nil(before) or r.world_time < before
+
+        if key_match? and time_match? do
+          {count + 1, acc}
+        else
+          {count, Map.put(acc, k, r)}
+        end
+      end)
+
+    put_state!(table, %{data | engine_receipts: kept})
+    {:ok, pruned}
   end
 
   # -- Host collections -------------------------------------------------------

@@ -12,6 +12,7 @@ export type {
   HostKeyType,
   HostScanOptions,
   NewStoredTimer,
+  PruneReceiptsOptions,
   ScriptOwner,
   StoreBackend,
   StoreCondition,
@@ -20,6 +21,7 @@ export type {
   StoreHostBackend,
   StoreOrder,
   StoreQuery,
+  StoredReceipt,
   StoredTimer,
   StoredWaiting,
   TimerFilter

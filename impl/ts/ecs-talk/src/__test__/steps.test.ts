@@ -11,9 +11,11 @@ import { defineComponent, s } from '@odgn/ecs/component';
 import { DatabaseType, createDatabase } from '@odgn/ecs/db';
 import {
   createEngine,
+  pruneReceipts,
   type Delivery,
   type Engine,
   type Input,
+  type StepOptions,
   type StepResult
 } from '@odgn/ecs/engine';
 import { sqliteBackend, type StoreBackend } from '@odgn/ecs/experimental/store';
@@ -167,9 +169,13 @@ const portable = (inner: StoreBackend): StoreBackend => ({
       inner.engine.cancelTimer(owner, script, name),
     deleteWaiting: id => inner.engine.deleteWaiting(id),
     ensure: () => inner.engine.ensure(),
+    getReceipt: key => inner.engine.getReceipt(key),
     insertWaiting: (actor, input) => inner.engine.insertWaiting(actor, input),
+    listReceipts: () => inner.engine.listReceipts(),
     listTimers: filter => inner.engine.listTimers(filter),
     nextTimerAt: () => inner.engine.nextTimerAt(),
+    pruneReceipts: opts => inner.engine.pruneReceipts(opts),
+    putReceipt: r => inner.engine.putReceipt(r),
     removeTimer: id => inner.engine.removeTimer(id),
     scheduleTimer: t => inner.engine.scheduleTimer(t),
     setWorldTime: ms => inner.engine.setWorldTime(ms),
@@ -382,10 +388,20 @@ const checkStep = (built: Built, exp: Json, result: StepResult) => {
         kind,
         data
       ]),
-      output: (out.output as [Eid, string][]).map(([eid, text]) => [
-        labels.get(eid),
-        text
-      ]),
+      deduplicated: result.deduplicated,
+      output: ((out.output as [Eid, string][] | undefined) ?? []).map(
+        ([eid, text]) => [labels.get(eid), text]
+      ),
+      receipt: result.receipt
+        ? {
+            has_result: result.receipt.hasResult,
+            key: result.receipt.key,
+            ...(result.receipt.hasResult
+              ? { result: result.receipt.result }
+              : {}),
+            world_time: result.receipt.worldTime
+          }
+        : undefined,
       result: out.result,
       world_time: out.world_time
     };
@@ -426,13 +442,40 @@ for (const kind of ['sqlite', 'memory', 'portable'] as const) {
           answered = undefined;
           for (const s of c.steps) {
             if ('step' in s) {
+              const stepOpts: StepOptions = {};
+              if (s.at !== undefined) {
+                stepOpts.at = s.at as number;
+              }
+              if (s.idempotency_key !== undefined) {
+                stepOpts.idempotencyKey = s.idempotency_key as string;
+              }
+              if ('receipt_result' in s) {
+                stepOpts.receiptResult =
+                  s.receipt_result as StepOptions['receiptResult'];
+              }
               const result = await built.engine.step(
                 input(built, s.step as Json),
-                s.at === undefined ? {} : { at: s.at as number }
+                stepOpts
               );
-              built.steps.length = 0;
+              const emitted = built.steps.splice(0);
+              if (result.ok && result.deduplicated) {
+                expect(emitted.length).toBe(0);
+              }
               checkStep(built, s.expect as Json, result);
               checkDeadline(built.engine, s.expect as Json);
+            } else if ('prune_receipts' in s) {
+              const raw = s.prune_receipts as Json;
+              const pruned = pruneReceipts(built.store, {
+                ...(raw.keys === undefined
+                  ? {}
+                  : { keys: raw.keys as string[] }),
+                ...(raw.before_world_time === undefined
+                  ? {}
+                  : { beforeWorldTime: raw.before_world_time as number })
+              });
+              if ('expect' in s) {
+                expect(pruned).toBe(s.expect as number);
+              }
             } else {
               await built.engine.advance(s.advance as number);
               const ran = built.steps.splice(0);

@@ -306,7 +306,13 @@
     "world_time",
     "result"
    ],
-   "rows": []
+   "rows": [
+    [
+     "interchange-step-1",
+     6500,
+     "{\"ok\":true,\"stage\":\"play\"}"
+    ]
+   ]
   },
   "ecs_engine_timers": {
    "columns": [

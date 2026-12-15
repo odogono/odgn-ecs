@@ -145,6 +145,26 @@ export type TimerFilter = {
 /** A Waiting input as a restart reports it */
 export type StoredWaiting = { actor: Eid | null; input: string };
 
+/** A committed Step receipt keyed by its Host-supplied Idempotency key */
+export type StoredReceipt = {
+  /** Whether a Host receipt result was recorded */
+  hasResult: boolean;
+  /** World-scoped Idempotency key */
+  key: string;
+  /** JSON-compatible Host result, present when `hasResult` is true */
+  result?: unknown;
+  /** World time (ms) at which the Step committed */
+  worldTime: number;
+};
+
+/** Options for pruning stored Step receipts */
+export type PruneReceiptsOptions = {
+  /** Prune receipts with `worldTime < beforeWorldTime` */
+  beforeWorldTime?: number;
+  /** Prune only receipts whose keys are in this list */
+  keys?: readonly string[];
+};
+
 /** Supported key types for transactional Host collections (ADR 0004) */
 export type HostKeyType = 'int' | 'string';
 
@@ -212,8 +232,12 @@ export type StoreEngineBackend = {
   deleteWaiting: (id: number) => void;
   /** Ensures engine storage is ready */
   ensure: () => void;
+  /** Reads a Step receipt by Idempotency key, or undefined when absent */
+  getReceipt: (key: string) => StoredReceipt | undefined;
   /** Inserts a Waiting input and returns its row id */
   insertWaiting: (actor: Eid | null, input: string) => number;
+  /** Lists all stored Step receipts ordered by key ascending */
+  listReceipts: () => StoredReceipt[];
   /**
    * Lists timers matching `filter`. Ordered by `(at, id)` when `dueAt` is
    * set, and by `id` otherwise.
@@ -221,6 +245,10 @@ export type StoreEngineBackend = {
   listTimers: (filter?: TimerFilter) => StoredTimer[];
   /** Earliest scheduled timer deadline in microseconds, or undefined */
   nextTimerAt: () => number | undefined;
+  /** Prunes matching Step receipts and returns the count removed */
+  pruneReceipts: (options?: PruneReceiptsOptions) => number;
+  /** Persists a Step receipt atomically in the active transaction */
+  putReceipt: (receipt: StoredReceipt) => void;
   /** Removes a timer by id */
   removeTimer: (id: number) => void;
   /**

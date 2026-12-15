@@ -98,7 +98,7 @@ Cases for the [engine](../spec/engine.md). Each file builds one World, fresh for
 
 World time starts at 0, in milliseconds. A case's `steps` run in order. Each entry is one of two kinds.
 
-**`{"step": input, "at"?: ms, "expect": {...}}`** runs one Step. `at` moves World time first. `input` is one of these fixture shapes:
+**`{"step": input, "at"?: ms, "idempotency_key"?: key, "receipt_result"?: json, "expect": {...}}`** runs one Step. `at` moves World time first. `idempotency_key` deduplicates retries against committed Step receipts, with an optional JSON-compatible `receipt_result`. `input` is one of these fixture shapes:
 
 - **`deliver`**: a list of Deliveries, sent in order.
 - **`decide_until_veto`**: asks each Delivery as a Decision, in order, and stops at the first Veto. The Step's `result` is `{"vetoed": reason}`, or `"passed"` if none vetoed.
@@ -107,11 +107,15 @@ World time starts at 0, in milliseconds. A case's `steps` run in order. Each ent
 
 A Delivery is `{"to": label, "message": ..., "args"?: [...], "asks"?: "deliver" | "request" | "decide"}`. In `args`, `{"$ref": label}` is that entity's Handle.
 
+**`{"prune_receipts": {"keys"?: [...], "before_world_time"?: ms}, "expect"?: count}`** prunes committed Step receipts and checks the count removed.
+
 **`{"advance": ms, "expect": [...], "next_deadline"?: ms | null}`** moves World time to `ms`. `expect` lists, in order, what each Step that `advance` ran should give. At one World time those are the due timers, earliest first, then NorthTalk's deadline, then the due Systems.
 
 A Step's expectation checks only the keys it has:
 
 - **`error: true`**: the Step rolled back. Otherwise it must have committed.
+- **`deduplicated`**: `true` when an `idempotency_key` matched an existing receipt (and no `onStep` notification was emitted), `false` on a fresh keyed commit.
+- **`receipt`**: `{"key", "world_time", "has_result", "result"?}` for a keyed Step.
 - **`result`**: the input's result. An outcome is `{"replied": value}`, `"passed"`, `{"vetoed": reason}`, `"failed"` or `"waiting"`.
 - **`answered`**: the outcome a waiting input was given in this Step.
 - **`output`**: `[label, text]` for each `show`, in order. Output is kept in the World's transaction, as a Host's outbox is, so a Segment or Step that rolls back sends none.

@@ -169,6 +169,7 @@ CREATE INDEX ecs_engine_timers_at ON ecs_engine_timers (at);
 - **`ecs_engine_meta`** holds one key, `world_time`.
 - **A timer** is scoped to its owner, script name and own name. Storing one with the same three replaces it. Deleting the owner deletes its timers.
 - **A waiting input** is recorded only while its Run hasn't ended at a commit. A restarted Host takes these rows and tells each `actor` its input was abandoned. The Run itself is not kept ([Hero World ADR 0014](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0014-a-restart-keeps-timers-and-abandons-waiting-scripts.md)).
+- **A Step receipt (`ecs_engine_receipts`)** stores the Step's Idempotency `key` (UTF-8 `TEXT`), the committed `world_time` (`INTEGER` ms), and `result`: SQL `NULL` when no Host result was supplied, or canonical JSON text (`"null"` for a stored JSON `null`).
 
 ## Encodings
 

@@ -267,6 +267,9 @@ defmodule OdgnEcs do
          "Collection '#{name}' expects a safe integer key in ±(2^53 - 1)."
        )}
 
+  @doc false
+  def validate_json_value(value), do: check_json_value(value)
+
   defp check_json_value(v) when is_nil(v) or is_boolean(v) or is_number(v),
     do: :ok
 

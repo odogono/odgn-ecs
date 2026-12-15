@@ -1,0 +1,224 @@
+{
+  "components": [
+    {
+      "name": "wallet",
+      "columns": [{ "name": "gold", "type": "int", "default": 0 }]
+    }
+  ],
+  "edl": "atom shop {}\nentity hero : shop { wallet { gold: 100 } }\n",
+  "scripts": [
+    {
+      "atom": "shop",
+      "source": "on buy price\n  put (the gold of the wallet of the target) - price into remaining\n  change the target, \"wallet\", {gold: remaining}\n  show the target, \"bought\"\n  return remaining\nend buy\n\non slow_buy price\n  wait 2 s\n  put (the gold of the wallet of the target) - price into remaining\n  change the target, \"wallet\", {gold: remaining}\n  show the target, \"slow_bought\"\n  return remaining\nend slow_buy\n"
+    }
+  ],
+  "cases": [
+    {
+      "name": "duplicate submission returns saved receipt without re-executing or emitting output or changes",
+      "steps": [
+        {
+          "step": {
+            "deliver": [{ "to": "hero", "message": "buy", "args": [30] }]
+          },
+          "at": 1000,
+          "idempotency_key": "purchase-1",
+          "receipt_result": { "item": "sword", "paid": 30 },
+          "expect": {
+            "deduplicated": false,
+            "receipt": {
+              "key": "purchase-1",
+              "world_time": 1000,
+              "has_result": true,
+              "result": { "item": "sword", "paid": 30 }
+            },
+            "output": [["hero", "bought"]],
+            "changes": [["hero", "wallet", "changed", { "gold": 70 }]],
+            "world_time": 1000,
+            "world": { "hero": { "wallet": { "gold": 70 } } }
+          }
+        },
+        {
+          "step": {
+            "deliver": [{ "to": "hero", "message": "buy", "args": [30] }]
+          },
+          "at": 2500,
+          "idempotency_key": "purchase-1",
+          "receipt_result": { "item": "other", "paid": 99 },
+          "expect": {
+            "deduplicated": true,
+            "receipt": {
+              "key": "purchase-1",
+              "world_time": 1000,
+              "has_result": true,
+              "result": { "item": "sword", "paid": 30 }
+            },
+            "result": { "item": "sword", "paid": 30 },
+            "changes": [],
+            "world_time": 1000,
+            "world": { "hero": { "wallet": { "gold": 70 } } }
+          }
+        }
+      ]
+    },
+    {
+      "name": "rolled-back Step leaves no receipt so a retry executes normally",
+      "steps": [
+        {
+          "step": {
+            "fail": [{ "to": "hero", "message": "buy", "args": [25] }]
+          },
+          "at": 500,
+          "idempotency_key": "purchase-rollback",
+          "receipt_result": { "ok": true },
+          "expect": {
+            "error": true,
+            "world": { "hero": { "wallet": { "gold": 100 } } }
+          }
+        },
+        {
+          "step": {
+            "deliver": [{ "to": "hero", "message": "buy", "args": [25] }]
+          },
+          "at": 600,
+          "idempotency_key": "purchase-rollback",
+          "receipt_result": { "ok": true },
+          "expect": {
+            "deduplicated": false,
+            "receipt": {
+              "key": "purchase-rollback",
+              "world_time": 600,
+              "has_result": true,
+              "result": { "ok": true }
+            },
+            "output": [["hero", "bought"]],
+            "changes": [["hero", "wallet", "changed", { "gold": 75 }]],
+            "world_time": 600,
+            "world": { "hero": { "wallet": { "gold": 75 } } }
+          }
+        }
+      ]
+    },
+    {
+      "name": "waiting Request commits a Step receipt without a final reply and deduplicates retries",
+      "steps": [
+        {
+          "step": {
+            "ask": {
+              "to": "hero",
+              "message": "slow_buy",
+              "args": [40],
+              "asks": "request"
+            }
+          },
+          "at": 1000,
+          "idempotency_key": "slow-purchase-1",
+          "receipt_result": { "status": "accepted" },
+          "expect": {
+            "deduplicated": false,
+            "result": "waiting",
+            "receipt": {
+              "key": "slow-purchase-1",
+              "world_time": 1000,
+              "has_result": true,
+              "result": { "status": "accepted" }
+            },
+            "world_time": 1000,
+            "world": { "hero": { "wallet": { "gold": 100 } } }
+          }
+        },
+        {
+          "step": {
+            "ask": {
+              "to": "hero",
+              "message": "slow_buy",
+              "args": [40],
+              "asks": "request"
+            }
+          },
+          "at": 1500,
+          "idempotency_key": "slow-purchase-1",
+          "expect": {
+            "deduplicated": true,
+            "result": { "status": "accepted" },
+            "receipt": {
+              "key": "slow-purchase-1",
+              "world_time": 1000,
+              "has_result": true,
+              "result": { "status": "accepted" }
+            },
+            "changes": [],
+            "world_time": 1000,
+            "world": { "hero": { "wallet": { "gold": 100 } } }
+          }
+        },
+        {
+          "advance": 3000,
+          "expect": [
+            {
+              "answered": { "replied": 60 },
+              "output": [["hero", "slow_bought"]],
+              "changes": [["hero", "wallet", "changed", { "gold": 60 }]],
+              "world_time": 3000,
+              "world": { "hero": { "wallet": { "gold": 60 } } }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pruning a receipt allows resubmitting the key to run a new Step",
+      "steps": [
+        {
+          "step": {
+            "deliver": [{ "to": "hero", "message": "buy", "args": [10] }]
+          },
+          "at": 100,
+          "idempotency_key": "k1",
+          "expect": {
+            "deduplicated": false,
+            "receipt": { "key": "k1", "world_time": 100, "has_result": false },
+            "world": { "hero": { "wallet": { "gold": 90 } } }
+          }
+        },
+        {
+          "step": {
+            "deliver": [{ "to": "hero", "message": "buy", "args": [10] }]
+          },
+          "at": 200,
+          "idempotency_key": "k1",
+          "expect": {
+            "deduplicated": true,
+            "receipt": { "key": "k1", "world_time": 100, "has_result": false },
+            "world_time": 100,
+            "world": { "hero": { "wallet": { "gold": 90 } } }
+          }
+        },
+        {
+          "prune_receipts": { "keys": ["k1"] },
+          "expect": 1
+        },
+        {
+          "step": {
+            "deliver": [{ "to": "hero", "message": "buy", "args": [10] }]
+          },
+          "at": 300,
+          "idempotency_key": "k1",
+          "receipt_result": null,
+          "expect": {
+            "deduplicated": false,
+            "receipt": {
+              "key": "k1",
+              "world_time": 300,
+              "has_result": true,
+              "result": null
+            },
+            "output": [["hero", "bought"]],
+            "changes": [["hero", "wallet", "changed", { "gold": 80 }]],
+            "world_time": 300,
+            "world": { "hero": { "wallet": { "gold": 80 } } }
+          }
+        }
+      ]
+    }
+  ]
+}

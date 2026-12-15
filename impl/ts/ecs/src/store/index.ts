@@ -685,7 +685,10 @@ const checkHostKey = (
   return key === 0 ? 0 : key;
 };
 
-const checkJsonValue = (value: unknown, seen = new Set<unknown>()): void => {
+export const checkJsonValue = (
+  value: unknown,
+  seen = new Set<unknown>()
+): void => {
   if (value === null || typeof value === 'boolean') {
     return;
   }

@@ -215,6 +215,14 @@ defmodule OdgnEcsTalk.PortableBackend do
   def engine_delete_waiting(%{mod: m, inner: s}, id), do: m.engine_delete_waiting(s, id)
   @impl true
   def engine_take_waiting(%{mod: m, inner: s}), do: m.engine_take_waiting(s)
+  @impl true
+  def engine_get_receipt(%{mod: m, inner: s}, k), do: m.engine_get_receipt(s, k)
+  @impl true
+  def engine_put_receipt(%{mod: m, inner: s}, r), do: m.engine_put_receipt(s, r)
+  @impl true
+  def engine_list_receipts(%{mod: m, inner: s}), do: m.engine_list_receipts(s)
+  @impl true
+  def engine_prune_receipts(%{mod: m, inner: s}, o), do: m.engine_prune_receipts(s, o)
 
   @impl true
   def host_collections(%{mod: m, inner: s}), do: m.host_collections(s)

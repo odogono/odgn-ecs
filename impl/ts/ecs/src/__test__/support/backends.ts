@@ -54,9 +54,13 @@ export const portableBackend = (
       inner.engine.cancelTimer(owner, script, name),
     deleteWaiting: id => inner.engine.deleteWaiting(id),
     ensure: () => inner.engine.ensure(),
+    getReceipt: key => inner.engine.getReceipt(key),
     insertWaiting: (actor, input) => inner.engine.insertWaiting(actor, input),
+    listReceipts: () => inner.engine.listReceipts(),
     listTimers: filter => inner.engine.listTimers(filter),
     nextTimerAt: () => inner.engine.nextTimerAt(),
+    pruneReceipts: opts => inner.engine.pruneReceipts(opts),
+    putReceipt: r => inner.engine.putReceipt(r),
     removeTimer: id => inner.engine.removeTimer(id),
     scheduleTimer: t => inner.engine.scheduleTimer(t),
     setWorldTime: ms =>

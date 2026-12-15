@@ -28,9 +28,26 @@ defmodule OdgnEcsEngine.StepsTest do
 
   defp run_step(%{"step" => input} = s, engine) do
     {result, engine} = OdgnEcsEngine.step(engine, input(engine, input), step_opts(s))
-    take(:steps)
+    emitted = take(:steps)
+
+    if match?({:ok, %{deduplicated: true}}, result) do
+      assert emitted == []
+    end
+
     check_step(engine, s["expect"], result)
     check_deadline(engine, s)
+    engine
+  end
+
+  defp run_step(%{"prune_receipts" => raw} = s, engine) do
+    opts =
+      Enum.flat_map(raw, fn
+        {"keys", keys} -> [keys: keys]
+        {"before_world_time", ms} -> [before_world_time: ms]
+      end)
+
+    {:ok, pruned} = OdgnEcsEngine.prune_receipts(engine, opts)
+    if Map.has_key?(s, "expect"), do: assert(pruned == s["expect"])
     engine
   end
 
@@ -47,8 +64,19 @@ defmodule OdgnEcsEngine.StepsTest do
     engine
   end
 
-  defp step_opts(%{"at" => ms}), do: [at: ms]
-  defp step_opts(_), do: []
+  defp step_opts(s) do
+    opts = []
+    opts = if Map.has_key?(s, "at"), do: Keyword.put(opts, :at, s["at"]), else: opts
+
+    opts =
+      if Map.has_key?(s, "idempotency_key"),
+        do: Keyword.put(opts, :idempotency_key, s["idempotency_key"]),
+        else: opts
+
+    if Map.has_key?(s, "receipt_result"),
+      do: Keyword.put(opts, :receipt_result, s["receipt_result"]),
+      else: opts
+  end
 
   # -- Building ---------------------------------------------------------------
 
@@ -238,8 +266,28 @@ defmodule OdgnEcsEngine.StepsTest do
         check(expect, "result", out.result)
         check(expect, "answered", answered)
         check(expect, "world_time", out.world_time)
+        check(expect, "deduplicated", Map.get(out, :deduplicated))
 
-        check(expect, "output", for([eid, text] <- out.output, do: [labels[eid], text]))
+        if Map.has_key?(expect, "receipt") do
+          receipt =
+            case Map.get(out, :receipt) do
+              nil ->
+                nil
+
+              r ->
+                base = %{
+                  "key" => r.key,
+                  "world_time" => r.world_time,
+                  "has_result" => r.has_result
+                }
+
+                if r.has_result, do: Map.put(base, "result", r.result), else: base
+            end
+
+          assert receipt == expect["receipt"], "receipt"
+        end
+
+        check(expect, "output", for([eid, text] <- out.output || [], do: [labels[eid], text]))
 
         check(
           expect,

@@ -15,6 +15,7 @@ import type {
   HostKeyType,
   HostScanOptions,
   NewStoredTimer,
+  PruneReceiptsOptions,
   ScriptOwner,
   StoreBackend,
   StoreCondition,
@@ -23,6 +24,7 @@ import type {
   StoreHostBackend,
   StoreOrder,
   StoreQuery,
+  StoredReceipt,
   StoredTimer,
   StoredWaiting,
   TimerFilter
@@ -59,6 +61,7 @@ type WaitingRow = {
 };
 
 type EngineState = {
+  receipts: Map<string, StoredReceipt>;
   timers: StoredTimer[];
   waiting: WaitingRow[];
   worldTime: number;
@@ -132,6 +135,15 @@ const cloneState = (s: MemoryState): MemoryState => {
     }
     hostItems.set(col, copy);
   }
+  const receipts = new Map<string, StoredReceipt>();
+  for (const [k, r] of s.engine.receipts) {
+    receipts.set(k, {
+      hasResult: r.hasResult,
+      key: r.key,
+      ...(r.hasResult ? { result: clone(r.result) } : {}),
+      worldTime: r.worldTime
+    });
+  }
   return {
     changeNotes,
     definitions,
@@ -149,6 +161,7 @@ const cloneState = (s: MemoryState): MemoryState => {
       values
     },
     engine: {
+      receipts,
       timers: s.engine.timers.map(t => ({ ...t })),
       waiting: s.engine.waiting.map(w => ({ ...w })),
       worldTime: s.engine.worldTime
@@ -177,6 +190,7 @@ const emptyState = (): MemoryState => ({
     values: new Map()
   },
   engine: {
+    receipts: new Map(),
     timers: [],
     waiting: [],
     worldTime: 0
@@ -511,11 +525,35 @@ export const memoryBackend = (
     ensure: () => {
       ensureOpen();
     },
+    getReceipt: key => {
+      ensureOpen();
+      const r = state.engine.receipts.get(key);
+      if (!r) {
+        return undefined;
+      }
+      return {
+        hasResult: r.hasResult,
+        key: r.key,
+        ...(r.hasResult ? { result: clone(r.result) } : {}),
+        worldTime: r.worldTime
+      };
+    },
     insertWaiting: (actor, input) => {
       ensureOpen();
       const id = nextWaitingId++;
       state.engine.waiting.push({ actor, id, input });
       return id;
+    },
+    listReceipts: () => {
+      ensureOpen();
+      return [...state.engine.receipts.values()]
+        .sort((a, b) => compareCodePoints(a.key, b.key))
+        .map(r => ({
+          hasResult: r.hasResult,
+          key: r.key,
+          ...(r.hasResult ? { result: clone(r.result) } : {}),
+          worldTime: r.worldTime
+        }));
     },
     listTimers: (filter: TimerFilter = {}) => {
       ensureOpen();
@@ -550,6 +588,39 @@ export const memoryBackend = (
         }
       }
       return min;
+    },
+    pruneReceipts: (options: PruneReceiptsOptions = {}) => {
+      ensureOpen();
+      const keySet =
+        options.keys === undefined ? undefined : new Set(options.keys);
+      let pruned = 0;
+      for (const [k, r] of state.engine.receipts) {
+        if (keySet !== undefined && !keySet.has(k)) {
+          continue;
+        }
+        if (
+          options.beforeWorldTime !== undefined &&
+          !(r.worldTime < options.beforeWorldTime)
+        ) {
+          continue;
+        }
+        state.engine.receipts.delete(k);
+        pruned += 1;
+      }
+      return pruned;
+    },
+    putReceipt: receipt => {
+      ensureOpen();
+      const stored: StoredReceipt = {
+        hasResult: receipt.hasResult,
+        key: receipt.key,
+        worldTime: receipt.worldTime
+      };
+      if (receipt.hasResult) {
+        const encoded = JSON.stringify(receipt.result);
+        stored.result = JSON.parse(encoded);
+      }
+      state.engine.receipts.set(receipt.key, stored);
     },
     removeTimer: id => {
       ensureOpen();
