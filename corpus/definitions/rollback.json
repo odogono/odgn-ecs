@@ -1,0 +1,335 @@
+{
+  "components": [
+    {
+      "name": "stats",
+      "columns": [
+        {
+          "name": "hp",
+          "type": "int"
+        }
+      ]
+    }
+  ],
+  "entities": [
+    {
+      "id": "a",
+      "components": {
+        "stats": {
+          "hp": 5
+        }
+      }
+    },
+    {
+      "id": "b",
+      "components": {
+        "stats": {
+          "hp": 10
+        }
+      }
+    }
+  ],
+  "cases": [
+    {
+      "name": "rolling back a transaction discards a new component definition",
+      "ops": [
+        ["begin"],
+        [
+          "define",
+          {
+            "name": "tag",
+            "columns": []
+          }
+        ],
+        ["rollback"],
+        ["fails", "unknown_component", ["put", "a", "tag", {}]]
+      ],
+      "expect": []
+    },
+    {
+      "name": "rolling back a savepoint discards a new component definition",
+      "ops": [
+        ["savepoint", "s"],
+        [
+          "define",
+          {
+            "name": "tag",
+            "columns": []
+          }
+        ],
+        ["rollback_to", "s"],
+        ["fails", "unknown_component", ["put", "a", "tag", {}]]
+      ],
+      "expect": []
+    },
+    {
+      "name": "rolling back a transaction restores a redefined component and its Change set",
+      "ops": [
+        ["begin"],
+        [
+          "define",
+          {
+            "name": "stats",
+            "columns": [
+              {
+                "name": "hp",
+                "type": "int"
+              },
+              {
+                "name": "mana",
+                "type": "int"
+              }
+            ]
+          }
+        ],
+        ["rollback"],
+        [
+          "fails",
+          "unknown_property",
+          [
+            "put",
+            "a",
+            "stats",
+            {
+              "hp": 6,
+              "mana": 1
+            }
+          ]
+        ],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 5
+          }
+        ],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 6
+          }
+        ]
+      ],
+      "expect": [
+        [
+          "a",
+          "stats",
+          "changed",
+          {
+            "hp": 6
+          }
+        ]
+      ]
+    },
+    {
+      "name": "rolling back a savepoint restores a redefined component and its Change set",
+      "ops": [
+        ["savepoint", "s"],
+        [
+          "define",
+          {
+            "name": "stats",
+            "columns": [
+              {
+                "name": "hp",
+                "type": "int"
+              },
+              {
+                "name": "mana",
+                "type": "int"
+              }
+            ]
+          }
+        ],
+        ["rollback_to", "s"],
+        [
+          "fails",
+          "unknown_property",
+          [
+            "put",
+            "a",
+            "stats",
+            {
+              "hp": 6,
+              "mana": 1
+            }
+          ]
+        ],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 5
+          }
+        ],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 6
+          }
+        ]
+      ],
+      "expect": [
+        [
+          "a",
+          "stats",
+          "changed",
+          {
+            "hp": 6
+          }
+        ]
+      ]
+    },
+    {
+      "name": "rolling back a transaction discards a definition from a released savepoint",
+      "ops": [
+        ["begin"],
+        ["savepoint", "inner"],
+        [
+          "define",
+          {
+            "name": "tag",
+            "columns": []
+          }
+        ],
+        ["release", "inner"],
+        ["rollback"],
+        ["fails", "unknown_component", ["put", "a", "tag", {}]]
+      ],
+      "expect": []
+    },
+    {
+      "name": "rolling back an outer savepoint discards a redefinition from a released inner savepoint",
+      "ops": [
+        ["savepoint", "outer"],
+        ["savepoint", "inner"],
+        [
+          "define",
+          {
+            "name": "stats",
+            "columns": [
+              {
+                "name": "hp",
+                "type": "int"
+              },
+              {
+                "name": "mana",
+                "type": "int"
+              }
+            ]
+          }
+        ],
+        ["release", "inner"],
+        ["rollback_to", "outer"],
+        [
+          "fails",
+          "unknown_property",
+          [
+            "put",
+            "a",
+            "stats",
+            {
+              "hp": 7,
+              "mana": 1
+            }
+          ]
+        ],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 5
+          }
+        ],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 7
+          }
+        ]
+      ],
+      "expect": [
+        [
+          "a",
+          "stats",
+          "changed",
+          {
+            "hp": 7
+          }
+        ]
+      ]
+    },
+    {
+      "name": "rolling back an inner savepoint keeps a definition from the outer transaction",
+      "ops": [
+        ["begin"],
+        [
+          "define",
+          {
+            "name": "tag",
+            "columns": []
+          }
+        ],
+        ["savepoint", "inner"],
+        [
+          "define",
+          {
+            "name": "extra",
+            "columns": []
+          }
+        ],
+        ["rollback_to", "inner"],
+        ["put", "a", "tag", {}],
+        ["fails", "unknown_component", ["put", "a", "extra", {}]],
+        ["commit"]
+      ],
+      "expect": [["a", "tag", "added", {}]]
+    },
+    {
+      "name": "rolling back a savepoint after a table-rebuilding redefinition restores constraints and Change sets",
+      "ops": [
+        ["savepoint", "s"],
+        [
+          "define",
+          {
+            "name": "stats",
+            "columns": [
+              {
+                "name": "hp",
+                "type": "int",
+                "unique": true
+              }
+            ]
+          }
+        ],
+        ["rollback_to", "s"],
+        [
+          "put",
+          "b",
+          "stats",
+          {
+            "hp": 5
+          }
+        ]
+      ],
+      "expect": [
+        [
+          "b",
+          "stats",
+          "changed",
+          {
+            "hp": 5
+          }
+        ]
+      ]
+    }
+  ]
+}

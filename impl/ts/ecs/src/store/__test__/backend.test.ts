@@ -2,14 +2,19 @@ import { describe, expect, test } from 'bun:test';
 
 import { DatabaseType, createDatabase } from '../../db';
 import {
+  begin,
   component,
   createEntity,
   define,
   get,
+  getComponent,
   openStore,
   put,
   query,
-  rollback
+  release,
+  rollback,
+  rollbackTo,
+  savepoint
 } from '../index';
 
 const open = async () =>
@@ -52,5 +57,40 @@ describe('the store over the SQLite backend', () => {
     expect(() => rollback(store)).toThrow(
       expect.objectContaining({ code: 'sqlite' })
     );
+  });
+
+  test('restores getComponent and store.components on rollback and rollbackTo', async () => {
+    const store = await open();
+    define(store, component('stats', [{ name: 'hp', type: 'int' }]));
+
+    begin(store);
+    savepoint(store, 'inner');
+    define(store, component('tag', []));
+    define(
+      store,
+      component('stats', [
+        { name: 'hp', type: 'int' },
+        { name: 'mana', type: 'int' }
+      ])
+    );
+    expect(getComponent(store, 'tag')).toBeDefined();
+    expect(getComponent(store, 'stats')?.columns.map(c => c.name)).toEqual([
+      'hp',
+      'mana'
+    ]);
+    release(store, 'inner');
+    rollback(store);
+
+    expect(getComponent(store, 'tag')).toBeUndefined();
+    expect(store.components.has('tag')).toBe(false);
+    expect(getComponent(store, 'stats')?.columns.map(c => c.name)).toEqual([
+      'hp'
+    ]);
+
+    savepoint(store, 's');
+    define(store, component('tag', []));
+    rollbackTo(store, 's');
+    expect(getComponent(store, 'tag')).toBeUndefined();
+    expect(store.components.has('tag')).toBe(false);
   });
 });

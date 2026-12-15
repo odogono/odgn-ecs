@@ -15,14 +15,15 @@ defmodule OdgnEcs do
 
   alias OdgnEcs.{Component, Error, Format}
 
-  defstruct backend: nil, state: nil, components: %{}
+  defstruct backend: nil, state: nil, components: %{}, cache: nil
 
   @type eid :: pos_integer()
   @type data :: %{String.t() => term()}
   @type t :: %__MODULE__{
           backend: module(),
           state: OdgnEcs.Store.state(),
-          components: %{String.t() => Component.t()}
+          components: %{String.t() => Component.t()},
+          cache: :ets.tid() | nil
         }
 
   # -- Opening ----------------------------------------------------------------
@@ -48,8 +49,15 @@ defmodule OdgnEcs do
     backend = Keyword.get(opts, :backend, OdgnEcs.SQLite)
 
     with {:ok, state} <- backend.open(path, Keyword.delete(opts, :backend)) do
-      components = Map.new(backend.definitions(state), &{&1.name, &1})
-      {:ok, %__MODULE__{backend: backend, state: state, components: components}}
+      defs = backend.definitions(state)
+      # Shared across copies of the same open World, including NorthTalk callbacks
+      # running in Task processes that read definitions or roll back Segments.
+      # If the opener process exits and ETS reaps the table, lookups fall back to
+      # the backend so the World remains usable without leaking processes or tables.
+      cache = :ets.new(:odgn_ecs_definitions, [:set, :public, read_concurrency: true])
+      sync_cache(cache, defs)
+      components = Map.new(defs, &{&1.name, &1})
+      {:ok, %__MODULE__{backend: backend, state: state, components: components, cache: cache}}
     end
   end
 
@@ -63,7 +71,17 @@ defmodule OdgnEcs do
 
   @doc "Closes the World. Changes not yet committed are lost."
   @spec close(t()) :: :ok
-  def close(%__MODULE__{backend: backend, state: state}), do: backend.close(state)
+  def close(%__MODULE__{backend: backend, state: state, cache: cache}) do
+    if cache do
+      try do
+        :ets.delete(cache)
+      rescue
+        ArgumentError -> :ok
+      end
+    end
+
+    backend.close(state)
+  end
 
   # -- Components -------------------------------------------------------------
 
@@ -74,11 +92,13 @@ defmodule OdgnEcs do
   `OdgnEcs.Component.changes/2`).
   """
   @spec define(t(), Component.t()) :: {:ok, t()} | {:error, Error.t()}
-  def define(%__MODULE__{backend: backend, state: state} = world, %Component{name: name} = c) do
+  def define(
+        %__MODULE__{backend: backend, state: state, cache: cache} = world,
+        %Component{name: name} = c
+      ) do
     with :ok <- Component.validate(c) do
       # A definition another copy of this World struct stored is read back
-      previous =
-        Map.get_lazy(world.components, name, fn -> backend.definition(state, name) end)
+      previous = component(world, name) || backend.definition(state, name)
 
       same? = previous != nil and Component.to_json(previous) == Component.to_json(c)
 
@@ -86,7 +106,8 @@ defmodule OdgnEcs do
            :ok <- check_defaults(c, changes),
            :ok <- backend.define(state, previous, c, changes) do
         held = if same?, do: previous, else: c
-        {:ok, %{world | components: Map.put(world.components, name, held)}}
+        put_cache(cache, name, held)
+        {:ok, %{world | components: Map.put(definitions(world), name, held)}}
       end
     end
   end
@@ -116,9 +137,40 @@ defmodule OdgnEcs do
     end
   end
 
-  @doc "The component definition called `name`, or `nil`."
+  @doc """
+  The component definition called `name`, or `nil`.
+
+  Reads the open World's current definitions (shared across copies of the same
+  open World, including after a `rollback/1` or `rollback_to/2`).
+  """
   @spec component(t(), String.t()) :: Component.t() | nil
-  def component(%__MODULE__{components: components}, name), do: Map.get(components, name)
+  def component(%__MODULE__{cache: nil, components: components}, name),
+    do: Map.get(components, name)
+
+  def component(%__MODULE__{backend: backend, state: state, cache: cache}, name) do
+    case :ets.lookup(cache, name) do
+      [{^name, c}] -> c
+      [] -> nil
+    end
+  rescue
+    ArgumentError -> backend.definition(state, name)
+  end
+
+  @doc """
+  The component definitions the World currently holds, by name.
+
+  Unlike `world.components`, which is a compatibility snapshot from when the
+  struct was produced, `definitions/1` reflects subsequent `define/2` and
+  rollback calls on any copy of the same open World.
+  """
+  @spec definitions(t()) :: %{String.t() => Component.t()}
+  def definitions(%__MODULE__{cache: nil, components: components}), do: components
+
+  def definitions(%__MODULE__{backend: backend, state: state, cache: cache}) do
+    Map.new(:ets.tab2list(cache))
+  rescue
+    ArgumentError -> Map.new(backend.definitions(state), &{&1.name, &1})
+  end
 
   # -- Entities ---------------------------------------------------------------
 
@@ -146,7 +198,7 @@ defmodule OdgnEcs do
 
   # What holds a `:restrict` Reference to an entity, for an error message
   defp referrers(world, eid) do
-    for {name, c} <- world.components,
+    for {name, c} <- definitions(world),
         %{type: :eid, on_delete: :restrict} = col <- c.columns,
         holders = query(world, where: [{name, col.name, eid}]),
         holders != [] do
@@ -225,7 +277,7 @@ defmodule OdgnEcs do
   @doc "Every component an entity has, by name."
   @spec components(t(), eid()) :: %{String.t() => data()}
   def components(%__MODULE__{} = world, eid) do
-    case select(world, Map.keys(world.components), eids: [eid]) do
+    case select(world, Map.keys(definitions(world)), eids: [eid]) do
       [{^eid, data}] -> data
       [] -> %{}
     end
@@ -376,7 +428,11 @@ defmodule OdgnEcs do
   def commit(%__MODULE__{backend: backend, state: state}), do: backend.commit(state)
 
   @doc "Rolls back the transaction."
-  def rollback(%__MODULE__{backend: backend, state: state}), do: backend.rollback(state)
+  def rollback(%__MODULE__{backend: backend, state: state} = world) do
+    with :ok <- backend.rollback(state) do
+      refresh_definitions(world)
+    end
+  end
 
   @doc """
   Opens a savepoint. Outside a transaction, a savepoint starts one, and
@@ -390,8 +446,44 @@ defmodule OdgnEcs do
     do: backend.release(state, name)
 
   @doc "Undoes the changes since the savepoint, and closes it."
-  def rollback_to(%__MODULE__{backend: backend, state: state}, name),
-    do: backend.rollback_to(state, name)
+  def rollback_to(%__MODULE__{backend: backend, state: state} = world, name) do
+    with :ok <- backend.rollback_to(state, name) do
+      refresh_definitions(world)
+    end
+  end
+
+  defp refresh_definitions(%__MODULE__{cache: nil}), do: :ok
+
+  defp refresh_definitions(%__MODULE__{backend: backend, state: state, cache: cache}) do
+    sync_cache(cache, backend.definitions(state))
+  end
+
+  defp put_cache(nil, _name, _c), do: :ok
+
+  defp put_cache(cache, name, c) do
+    :ets.insert(cache, {name, c})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  # Updates surviving entries in one insert before deleting removed names, so
+  # concurrent readers never observe an empty cache during a refresh.
+  defp sync_cache(cache, defs) do
+    entries = Enum.map(defs, &{&1.name, &1})
+    keep = MapSet.new(defs, & &1.name)
+    existing = for {name, _} <- :ets.tab2list(cache), do: name
+
+    if entries != [], do: :ets.insert(cache, entries)
+
+    for name <- existing, not MapSet.member?(keep, name) do
+      :ets.delete(cache, name)
+    end
+
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
 
   @doc """
   Runs `fun` inside a savepoint: released if it returns `:ok` or `{:ok, _}`,

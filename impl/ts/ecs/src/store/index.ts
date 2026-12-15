@@ -77,10 +77,20 @@ export const closeStore = (store: Store) => store.backend.close();
 
 // -- Transactions -------------------------------------------------------------
 
+const refreshDefinitions = (store: Store) => {
+  store.components.clear();
+  for (const c of store.backend.definitions()) {
+    store.components.set(c.name, c);
+  }
+};
+
 /** Begins a transaction (spec/store.md#transactions) */
 export const begin = (store: Store) => store.backend.begin();
 export const commit = (store: Store) => store.backend.commit();
-export const rollback = (store: Store) => store.backend.rollback();
+export const rollback = (store: Store) => {
+  store.backend.rollback();
+  refreshDefinitions(store);
+};
 /** Opens a savepoint, which starts a transaction if none is open */
 export const savepoint = (store: Store, name: string) =>
   store.backend.savepoint(name);
@@ -88,26 +98,23 @@ export const savepoint = (store: Store, name: string) =>
 export const release = (store: Store, name: string) =>
   store.backend.release(name);
 /** Undoes everything since the savepoint opened, and ends it */
-export const rollbackTo = (store: Store, name: string) =>
+export const rollbackTo = (store: Store, name: string) => {
   store.backend.rollbackTo(name);
+  refreshDefinitions(store);
+};
 
 /**
  * Runs `fn` inside a savepoint: released if it returns, rolled back if it
  * throws, with the Store's definitions as they were.
  */
 export const inSavepoint = <T>(store: Store, name: string, fn: () => T): T => {
-  store.backend.savepoint(name);
-  const before = new Map(store.components);
+  savepoint(store, name);
   try {
     const result = fn();
-    store.backend.release(name);
+    release(store, name);
     return result;
   } catch (error) {
-    store.backend.rollbackTo(name);
-    store.components.clear();
-    for (const [k, v] of before) {
-      store.components.set(k, v);
-    }
+    rollbackTo(store, name);
     throw error;
   }
 };
