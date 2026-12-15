@@ -82,7 +82,7 @@ export const createVectors = (capacity: number, height: number) => {
       }
     }
   };
-  return { finish, line, model };
+  return { finish, line, model, visit: forEachWrappedPosition };
 };
 export type Vectors = ReturnType<typeof createVectors>;
 
@@ -131,7 +131,7 @@ export const drawShipEffects = (
   const tail = 67;
   // Match the projected width of the engine ports as the hull rolls.
   const spacing = 1.6 * Math.cos(bank);
-  forEachWrappedPosition(x, y, thrust ? tail + 10 : 29, (px, py) => {
+  vectors.visit(x, y, thrust ? tail + 10 : 29, (px, py) => {
     const cx = px - WIDTH / 2,
       cy = py - HEIGHT / 2;
     const stroke = (
@@ -180,17 +180,22 @@ export const drawShipEffects = (
 export const drawCharge = (
   vectors: Vectors,
   angle: number,
-  progress: number
+  progress: number,
+  cx = 0,
+  cy = 0
 ) => {
   const dx = Math.cos(angle),
     dy = Math.sin(angle);
-  const reach = Math.min(WIDTH / 2 / Math.abs(dx), HEIGHT / 2 / Math.abs(dy));
+  const reach =
+    cx || cy
+      ? 1000
+      : Math.min(WIDTH / 2 / Math.abs(dx), HEIGHT / 2 / Math.abs(dy));
   for (let r = CORE_RADIUS + progress * 24; r < reach; r += 24) {
     vectors.line(
-      dx * r,
-      dy * r,
-      dx * (r + 10),
-      dy * (r + 10),
+      cx + dx * r,
+      cy + dy * r,
+      cx + dx * (r + 10),
+      cy + dy * (r + 10),
       0xff_14_23,
       2,
       0.35 + progress * 0.6
@@ -200,10 +205,10 @@ export const drawCharge = (
     const r = CORE_RADIUS + 42 * (1 - progress) + i * 14;
     for (const side of [-1, 1]) {
       vectors.line(
-        dx * r,
-        dy * r,
-        dx * (r - 11) - dy * side * 12,
-        dy * (r - 11) + dx * side * 12,
+        cx + dx * r,
+        cy + dy * r,
+        cx + dx * (r - 11) - dy * side * 12,
+        cy + dy * (r - 11) + dx * side * 12,
         0xff_20_33,
         3
       );
@@ -223,7 +228,7 @@ export const drawSentry = (
 ) => {
   const dx = Math.cos(rotation) * scale;
   const dy = Math.sin(rotation) * scale;
-  forEachWrappedPosition(x, y, charge ? 190 : 26, (px, py) => {
+  vectors.visit(x, y, charge ? 190 : 26, (px, py) => {
     const cx = px - WIDTH / 2;
     const cy = py - HEIGHT / 2;
     const stroke = (
@@ -281,7 +286,7 @@ export const drawMine = (
   const reach = radius * (homing ? 1.35 : 1);
   const body = radius * 0.68;
   const eye = homing ? 0xff_18_65 : 0xbb_ff_48;
-  forEachWrappedPosition(x, y, reach + 3, (px, py) => {
+  vectors.visit(x, y, reach + 3, (px, py) => {
     const cx = px - WIDTH / 2;
     const cy = py - HEIGHT / 2;
     for (let i = 0; i < 8; i++) {
@@ -324,7 +329,7 @@ export const drawBolt = (
 ) => {
   const dx = Math.cos(angle),
     dy = Math.sin(angle);
-  forEachWrappedPosition(x, y, 48, (px, py) => {
+  vectors.visit(x, y, 48, (px, py) => {
     const cx = px - WIDTH / 2,
       cy = py - HEIGHT / 2;
     vectors.line(cx, cy, cx - 44 * dx, cy - 44 * dy, 0xff_03_19, 5, 0.7);
@@ -354,7 +359,7 @@ export const drawBullet = (
 ) => {
   const dx = Math.cos(angle),
     dy = Math.sin(angle);
-  forEachWrappedPosition(x, y, 24, (px, py) => {
+  vectors.visit(x, y, 24, (px, py) => {
     const cx = px - WIDTH / 2,
       cy = py - HEIGHT / 2;
     vectors.line(cx, cy, cx - 22 * dx, cy - 22 * dy, 0xff_55_09, 3.5);
@@ -385,7 +390,7 @@ export const drawPickup = (
 ) => {
   const color = POWER_COLORS[power];
   const r = 19 + 1.5 * Math.sin(phase * 5);
-  forEachWrappedPosition(x, y, 26, (px, py) => {
+  vectors.visit(x, y, 26, (px, py) => {
     const cx = px - WIDTH / 2,
       cy = py - HEIGHT / 2;
     const stroke = (a: number, b: number, u: number, v: number) =>

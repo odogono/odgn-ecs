@@ -1,7 +1,14 @@
 import { runEvents, scheduleEvent } from '@odgn/ecs/events';
 import type { FrameSystem } from '@odgn/ecs/loop';
 
-import { HEIGHT, WIDTH, wrappedDelta } from './arena';
+import {
+  HEIGHT,
+  WIDTH,
+  displacement,
+  wrappedDelta,
+  type Arena,
+  type Position
+} from './arena';
 import type { ArcadeWorld } from './components';
 import type { Rng } from './rng';
 import type { SimOptions } from './sim';
@@ -15,7 +22,13 @@ const BOLT_LAUNCH_SPEED = 900;
 const BOLT_CRUISE_SPEED = 150;
 export const BOLT_RADIUS = 5;
 export const CASTLE = { x: WIDTH / 2, y: HEIGHT / 2 };
-export const LAUNCH = { x: CASTLE.x - 350, y: CASTLE.y };
+// Keep fixed defences and their patrols clear of the world seams.
+export const OUTPOST = { x: 2250, y: 1540 };
+export const launchPoint = (origin: Position) => ({
+  x: origin.x - 350,
+  y: origin.y
+});
+export const LAUNCH = launchPoint(CASTLE);
 export const LAUNCH_SPEED = 100;
 export const TAU = 2 * Math.PI;
 
@@ -43,7 +56,12 @@ export type RingState = {
   spin: number;
 };
 
-export const spawnCastle = (world: ArcadeWorld, rng: Rng, wave: number) => {
+export const spawnCastle = (
+  world: ArcadeWorld,
+  rng: Rng,
+  wave: number,
+  origin = CASTLE
+) => {
   const plan = wavePlan(wave);
   const launchAt = world.time + INTRO_MS;
   const core = world.create({
@@ -52,7 +70,8 @@ export const spawnCastle = (world: ArcadeWorld, rng: Rng, wave: number) => {
       fireAt: launchAt + 1000,
       fireInterval: plan.fireMs,
       launchAt,
-      points: plan.points
+      points: plan.points,
+      variant: wave
     },
     collider: { radius: CORE_RADIUS },
     health: { current: 1, max: 1 },
@@ -62,13 +81,13 @@ export const spawnCastle = (world: ArcadeWorld, rng: Rng, wave: number) => {
       nextAt: launchAt + 650,
       side: 1
     },
-    transform: { ...CASTLE, rotation: 0 }
+    transform: { ...origin, rotation: 0 }
   });
   RINGS.forEach(({ segments }, index) => {
     const hp = plan.armour[index]!;
     const ring = world.create({
       ring: { castle: core.id, index },
-      transform: { ...CASTLE, rotation: rng() * TAU },
+      transform: { ...origin, rotation: rng() * TAU },
       velocity: { spin: plan.spin[index]!, x: 0, y: 0 }
     });
     for (let i = 0; i < segments; i++) {
@@ -79,7 +98,7 @@ export const spawnCastle = (world: ArcadeWorld, rng: Rng, wave: number) => {
       });
     }
   });
-  return { launchAt, sentries: plan.sentries };
+  return { id: core.id, launchAt, sentries: plan.sentries, transform: origin };
 };
 
 const ringsOf = (world: ArcadeWorld, castle: number) =>
@@ -117,13 +136,16 @@ export const snapshotRings = (
 export const halfArc = (ring: Ring) =>
   Math.PI / ring.segments - 1.8 / ring.radius;
 
-type Position = { x: number; y: number };
 export type Contact = { depth: number; nx: number; ny: number };
 
 // Cross short-lived gaps quickly, then give the player room to dodge.
 // A wrapped bolt keeps cruising even if it comes back through the rings.
-export const slowBolt = (position: Position, velocity: Position) => {
-  const distance = Math.hypot(position.x - CASTLE.x, position.y - CASTLE.y);
+export const slowBolt = (
+  position: Position,
+  velocity: Position,
+  origin: Position
+) => {
+  const distance = Math.hypot(position.x - origin.x, position.y - origin.y);
   const speed = Math.hypot(velocity.x, velocity.y);
   if (
     distance >= RINGS.at(-1)!.radius &&
@@ -271,13 +293,14 @@ const blocksFire = (
 export const launchBolt = (
   world: ArcadeWorld,
   { rotation, x, y }: Position & { rotation: number },
+  source: number,
   offset: number,
   speed = BOLT_CRUISE_SPEED
 ) => {
   const ux = Math.cos(rotation);
   const uy = Math.sin(rotation);
   world.create({
-    bullet: { hostile: true, ttl: 4800 },
+    bullet: { hostile: true, source, ttl: 4800 },
     collider: { radius: BOLT_RADIUS },
     transform: { rotation, x: x + ux * offset, y: y + uy * offset },
     velocity: { spin: 0, x: ux * speed, y: uy * speed }
@@ -286,129 +309,157 @@ export const launchBolt = (
 
 // Run after repairs so a plate that regenerates on the launch Frame blocks fire.
 export const createCastleFire = (
-  onCue: SimOptions['onCue']
+  onCue: SimOptions['onCue'],
+  arena: Arena
 ): FrameSystem<ArcadeWorld> => ({
   name: 'castleFire',
   run: world => {
-    const core = world.query({ with: ['castle', 'transform'] });
-    if (!core || world.time < core.castle.fireAt - CHARGE_MS) {
-      return;
-    }
     const player = world.query({ with: ['ship', 'transform'] });
-    if (!player || player.ship.lives <= 0 || player.ship.destroyedAt) {
-      core.castle.charging = false;
-      return;
-    }
-    const { castle, transform } = core;
-    const dx = player.transform.x - transform.x;
-    const dy = player.transform.y - transform.y;
-    const distance = Math.hypot(dx, dy);
-    const aim = castle.charging ? transform.rotation : Math.atan2(dy, dx);
-    if (
-      ringsOf(world, core.id).some(ring =>
-        blocksFire(world, ring, aim, distance)
-      )
-    ) {
-      if (castle.charging) {
-        castle.charging = false;
+    for (const core of world.queryAll({ with: ['castle', 'transform'] })) {
+      const { castle, transform } = core;
+      if (world.time < castle.fireAt - CHARGE_MS) {
+        continue;
       }
-      return;
+      if (!player || player.ship.lives <= 0 || player.ship.destroyedAt) {
+        castle.charging = false;
+        continue;
+      }
+      const { x: dx, y: dy } = displacement(transform, player.transform, arena);
+      const distance = Math.hypot(dx, dy);
+      const aim = castle.charging ? transform.rotation : Math.atan2(dy, dx);
+      if (
+        distance > arena.range ||
+        ringsOf(world, core.id).some(ring =>
+          blocksFire(world, ring, aim, distance)
+        )
+      ) {
+        if (castle.charging) {
+          castle.charging = false;
+        }
+        continue;
+      }
+      if (!castle.charging) {
+        transform.rotation = aim;
+        castle.charging = true;
+        onCue?.({ kind: 'charge', time: world.time, x: transform.x });
+        castle.fireAt = world.time + CHARGE_MS;
+        continue;
+      }
+      if (world.time < castle.fireAt) {
+        continue;
+      }
+      launchBolt(world, transform, core.id, CORE_RADIUS, BOLT_LAUNCH_SPEED);
+      onCue?.({ kind: 'bolt', time: world.time, x: transform.x });
+      castle.charging = false;
+      castle.fireAt = world.time + castle.fireInterval;
     }
-    if (!castle.charging) {
-      transform.rotation = aim;
-      castle.charging = true;
-      onCue?.({ kind: 'charge', time: world.time, x: transform.x });
-      castle.fireAt = world.time + CHARGE_MS;
-      return;
-    }
-    if (world.time < castle.fireAt) {
-      return;
-    }
-    launchBolt(world, transform, CORE_RADIUS, BOLT_LAUNCH_SPEED);
-    onCue?.({ kind: 'bolt', time: world.time, x: transform.x });
-    castle.charging = false;
-    castle.fireAt = world.time + castle.fireInterval;
   }
 });
 
-export const getCastle = (world: ArcadeWorld) => {
-  const core = world.query({
-    with: ['castle', 'health', 'collider', 'transform']
-  });
-  if (!core) {
-    return;
-  }
-  const rings = ringsOf(world, core.id);
-  const hit = (position: Position, radius: number, previous?: Position) => {
-    const distance = Math.hypot(
-      position.x - core.transform.x,
-      position.y - core.transform.y
-    );
-    if (distance < core.collider.radius + radius) {
-      return { core };
-    }
-    for (const ring of rings) {
-      const arc = ringContact(ring, position, radius, previous);
-      if (!arc) {
-        continue;
-      }
-      let first: { contact: Contact; plate: Plate } | undefined;
-      for (const plate of platesOf(world, ring.id)) {
-        if (plate.health.current <= 0) {
-          continue;
+export const getCastle = (world: ArcadeWorld) => getCastles(world)[0];
+export const getCastles = (world: ArcadeWorld) =>
+  world
+    .queryAll({
+      with: ['castle', 'health', 'collider', 'transform']
+    })
+    .map(core => {
+      const rings = ringsOf(world, core.id);
+      const hit = (position: Position, radius: number, previous?: Position) => {
+        const distance = Math.hypot(
+          position.x - core.transform.x,
+          position.y - core.transform.y
+        );
+        if (distance < core.collider.radius + radius) {
+          return { core };
         }
-        const contact = arc.at(plate.shieldPlate.index);
-        if (!contact) {
-          continue;
+        for (const ring of rings) {
+          const arc = ringContact(ring, position, radius, previous);
+          if (!arc) {
+            continue;
+          }
+          let first: { contact: Contact; plate: Plate } | undefined;
+          for (const plate of platesOf(world, ring.id)) {
+            if (plate.health.current <= 0) {
+              continue;
+            }
+            const contact = arc.at(plate.shieldPlate.index);
+            if (!contact) {
+              continue;
+            }
+            // A ship spanning an intact seam should leave both plates together.
+            if (first) {
+              return { contact: arc.face, plate: first.plate, ring };
+            }
+            first = { contact, plate };
+          }
+          if (first) {
+            return { ...first, ring };
+          }
         }
-        // A ship spanning an intact seam should leave both plates together.
-        if (first) {
-          return { contact: arc.face, plate: first.plate, ring };
-        }
-        first = { contact, plate };
-      }
-      if (first) {
-        return { ...first, ring };
-      }
-    }
-  };
+      };
 
-  // New Events only become queryable at flush. Keep their handles in case
-  // another shot destroys the core in this same Frame.
-  const newRepairs: { id: number }[] = [];
-  const damagePlate = (plate: Plate) => {
-    const { health, regeneration: timer } = plate;
-    health.current--;
-    const pending = timer.nextAt > 0;
-    timer.nextAt = world.time + timer.interval;
-    if (!pending) {
-      newRepairs.push(
-        scheduleEvent(world, 'shield:repair', { plate: plate.id }, timer.nextAt)
-      );
-    }
-  };
+      // New Events only become queryable at flush. Keep their handles in case
+      // another shot destroys the core in this same Frame.
+      const newRepairs: { id: number }[] = [];
+      const damagePlate = (plate: Plate) => {
+        const { health, regeneration: timer } = plate;
+        health.current--;
+        const pending = timer.nextAt > 0;
+        timer.nextAt = world.time + timer.interval;
+        if (!pending) {
+          newRepairs.push(
+            scheduleEvent(
+              world,
+              'shield:repair',
+              { castle: core.id, plate: plate.id },
+              timer.nextAt
+            )
+          );
+        }
+      };
 
-  const destroy = () => {
-    // Remove children first, including any that moved or took damage this Frame.
-    for (const ring of rings) {
-      for (const plate of platesOf(world, ring.id)) {
-        world.delete(plate);
-      }
-      world.delete(ring);
-    }
-    world.delete(core);
-    for (const event of newRepairs) {
-      world.delete(event);
-    }
-    for (const event of world.queryAll({
-      where: [['event', 'type', 'shield:repair']],
-      with: ['event']
-    })) {
-      world.delete(event);
-    }
-  };
-  return { castle: core.castle, damagePlate, destroy, hit };
-};
+      const destroy = () => {
+        // Remove children first, including any that moved or took damage this Frame.
+        for (const ring of rings) {
+          for (const plate of platesOf(world, ring.id)) {
+            world.delete(plate);
+          }
+          world.delete(ring);
+        }
+        for (const mine of world.queryAll({
+          where: [['mine', 'castle', core.id]],
+          with: ['mine']
+        })) {
+          world.delete(mine);
+        }
+        for (const guard of world.queryAll({
+          where: [['patrol', 'castle', core.id]],
+          with: ['patrol']
+        })) {
+          world.delete(guard);
+        }
+        world.delete(core);
+        for (const event of newRepairs) {
+          world.delete(event);
+        }
+        for (const event of world.queryAll({
+          where: [['event', 'type', 'shield:repair']],
+          with: ['event']
+        })) {
+          if ((event.event.payload as { castle: number }).castle === core.id) {
+            world.delete(event);
+          }
+        }
+      };
+      return {
+        castle: core.castle,
+        damagePlate,
+        destroy,
+        hit,
+        id: core.id,
+        transform: core.transform
+      };
+    });
 
 const shipInOpening = (plate: Plate) => {
   const { shieldPlate, world } = plate;

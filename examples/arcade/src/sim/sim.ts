@@ -5,19 +5,26 @@ import { createFrameLoop, type FrameSystem } from '@odgn/ecs/loop';
 import { createWorld } from '@odgn/ecs/world';
 
 import {
+  CLASSIC,
   HEIGHT,
+  SECTOR,
   WIDTH,
+  distanceTo,
   forEachWrappedPosition,
   wrap,
-  wrappedDelta
+  wrappedDelta,
+  type Position
 } from './arena';
 import {
+  CASTLE,
   FLIGHT_MS,
   INTRO_MS,
   LAUNCH,
   LAUNCH_SPEED,
+  OUTPOST,
   createCastleFire,
-  getCastle,
+  getCastles,
+  launchPoint,
   rebound,
   regeneration,
   slowBolt,
@@ -87,7 +94,7 @@ export type SimOptions = {
   onImpact?: (impact: ArcadeImpact) => void;
   /** A database file; in memory without one */
   path?: string;
-  scenario?: 'castle' | 'asteroids';
+  scenario?: 'castle' | 'asteroids' | 'sector';
   seed?: number;
   /**
    * Benchmark only: hold the asteroid count at this, so a long run measures
@@ -114,7 +121,17 @@ export type SnapshotEntry = {
   y: number;
 };
 
+export type CastleState = Position & {
+  charge?: { angle: number; fireAt: number };
+  explosionAt?: number;
+  id: number;
+
+  rings: RingState[];
+  variant: number;
+};
+
 export type Snapshot = {
+  castles?: CastleState[];
   charge?: { angle: number; fireAt: number };
   combo?: Combo;
   corePoints?: number;
@@ -124,28 +141,14 @@ export type Snapshot = {
   launchAt?: number;
   lives: number;
   powerUp?: PowerUp;
+  respawn?: Position;
   rings?: RingState[];
   score: number;
   time: number;
+  velocity?: Position;
   wave: number;
   wreck?: { rotation: number; time: number; x: number; y: number };
 };
-
-type Position = { x: number; y: number };
-
-const overlaps = (
-  {
-    collider,
-    transform
-  }: { collider: { radius: number }; transform: Position },
-  position: Position,
-  radius: number
-) =>
-  Math.hypot(
-    wrappedDelta(transform.x, position.x, WIDTH),
-    wrappedDelta(transform.y, position.y, HEIGHT)
-  ) <
-  collider.radius + radius;
 
 const cellKey = (gx: number, gy: number) => gy * 1024 + gx;
 
@@ -162,7 +165,18 @@ export const createSim = async (options: SimOptions = {}) => {
     wrapCollisions = true
   } = options;
   const rng = createRng(seed);
-  const castle = scenario === 'castle';
+  const castle = scenario !== 'asteroids';
+  const sector = scenario === 'sector';
+  const arena = sector ? SECTOR : CLASSIC;
+  const sites = sector ? [CASTLE, OUTPOST] : [CASTLE];
+  const overlaps = (
+    {
+      collider,
+      transform
+    }: { collider: { radius: number }; transform: Position },
+    position: Position,
+    radius: number
+  ) => distanceTo(transform, position, arena) < collider.radius + radius;
   const spawn = castle ? LAUNCH : { x: WIDTH / 2, y: HEIGHT / 2 };
 
   const world = await createWorld(arcadeComponents, {
@@ -228,6 +242,14 @@ export const createSim = async (options: SimOptions = {}) => {
         v.x += Math.cos(t.rotation) * THRUST * dt;
         v.y += Math.sin(t.rotation) * THRUST * dt;
       }
+      // Bound sector travel speed without adding drag while coasting.
+      if (sector && input.thrust) {
+        const speed = Math.hypot(v.x, v.y);
+        if (speed > 480) {
+          v.x *= 480 / speed;
+          v.y *= 480 / speed;
+        }
+      }
       // Preserve the recorded asteroid benchmark's original drag.
       if (!castle) {
         v.x *= 0.995;
@@ -275,8 +297,8 @@ export const createSim = async (options: SimOptions = {}) => {
       for (const { transform: t, velocity: v } of w.queryAll({
         with: ['transform', 'velocity']
       })) {
-        t.x = wrap(t.x + v.x * dt, WIDTH);
-        t.y = wrap(t.y + v.y * dt, HEIGHT);
+        t.x = wrap(t.x + v.x * dt, arena.width);
+        t.y = wrap(t.y + v.y * dt, arena.height);
         if (v.spin !== 0) {
           t.rotation += v.spin * dt;
         }
@@ -310,6 +332,10 @@ export const createSim = async (options: SimOptions = {}) => {
 
   const respawn = (s: Player) => {
     resetShip(s);
+    if (sector) {
+      s.transform.x = s.ship.respawnX;
+      s.transform.y = s.ship.respawnY;
+    }
     s.ship.invulnerable = true;
     scheduleEvent(world, 'ship:vulnerable', {}, world.time + INVULNERABLE_MS);
   };
@@ -329,6 +355,18 @@ export const createSim = async (options: SimOptions = {}) => {
     // Keep moving the invisible ship so its debris inherits its momentum.
     s.ship.destroyedAt = world.time;
     if (s.ship.lives > 0) {
+      if (sector) {
+        const nearest = world
+          .queryAll({ with: ['castle', 'transform'] })
+          .sort(
+            (a, b) =>
+              distanceTo(s.transform, a.transform, arena) -
+              distanceTo(s.transform, b.transform, arena)
+          )[0]!;
+        const home = launchPoint(nearest.transform);
+        s.ship.respawnX = home.x;
+        s.ship.respawnY = home.y;
+      }
       scheduleEvent(world, 'ship:respawn', {}, world.time + RESPAWN_MS);
     }
     onImpact?.({
@@ -360,11 +398,17 @@ export const createSim = async (options: SimOptions = {}) => {
   const siege: FrameSystem<W> = {
     name: 'siege',
     run: (w, dtMs) => {
-      const target = getCastle(w);
+      const targets = getCastles(w);
+      const nearest = (p: Position) =>
+        targets.reduce((a, b) =>
+          distanceTo(p, b.transform, arena) < distanceTo(p, a.transform, arena)
+            ? b
+            : a
+        );
       const s = getShip();
       if (
-        !target ||
-        w.time < target.castle.launchAt ||
+        !targets.length ||
+        w.time < targets[0]!.castle.launchAt ||
         !s ||
         s.ship.lives <= 0
       ) {
@@ -389,13 +433,21 @@ export const createSim = async (options: SimOptions = {}) => {
       };
       const protectedShip =
         godMode || s.ship.invulnerable || s.powerUp?.kind === 'shield';
-      // Defer drops until all shots resolve. A core hit clears the entire field.
-      const drops: { kind: Power; position: Position; spin: number }[] = [];
+      // Defer drops until all shots resolve. The last core clears the field.
+      const drops: {
+        kind: Power;
+        origin: Position;
+        position: Position;
+        spin: number;
+      }[] = [];
       const shots = w.queryAll({
         with: ['bullet', 'collider', 'transform', 'velocity']
       });
       type Shot = (typeof shots)[number];
-      const shotHit = ({ collider, transform, velocity }: Shot) =>
+      const shotHit = (
+        { collider, transform, velocity }: Shot,
+        target: (typeof targets)[number]
+      ) =>
         target.hit(transform, collider.radius, {
           x: transform.x - (velocity.x * dtMs) / 1000,
           y: transform.y - (velocity.y * dtMs) / 1000
@@ -419,8 +471,8 @@ export const createSim = async (options: SimOptions = {}) => {
         });
       };
       const bolts: typeof shots = [];
-      const guards = sentries(w);
-      const activeMines = w.queryAll({
+      let guards = sentries(w);
+      let activeMines = w.queryAll({
         with: ['mine', 'transform', 'collider']
       });
       for (const b of shots) {
@@ -428,7 +480,8 @@ export const createSim = async (options: SimOptions = {}) => {
           bolts.push(b);
           continue;
         }
-        const hit = shotHit(b);
+        const target = nearest(b.transform);
+        const hit = shotHit(b, target);
         if (!hit) {
           const guard = guards.find(
             g =>
@@ -477,10 +530,14 @@ export const createSim = async (options: SimOptions = {}) => {
           );
           if (hit.plate.health.current === 0) {
             award(10);
-            const kind = dropFor(s.ship.wave, ++target.castle.platesBroken);
+            const kind = dropFor(
+              target.castle.variant,
+              ++target.castle.platesBroken
+            );
             if (kind) {
               drops.push({
                 kind,
+                origin: target.transform,
                 position: b.transform,
                 spin: hit.ring.velocity.spin
               });
@@ -494,6 +551,31 @@ export const createSim = async (options: SimOptions = {}) => {
           if (s.combo) {
             removeComponent(s, 'combo');
           }
+          const { x, y } = target.transform;
+          const variant = target.castle.variant;
+          const last = targets.length === 1;
+          const blast = scheduleEvent(
+            w,
+            last ? 'wave:start' : 'blast:end',
+            {},
+            w.time + WAVE_DELAY_MS
+          );
+          blast.explosion = {
+            points,
+            source: target.id,
+            startedAt: w.time,
+            variant,
+            x,
+            y
+          };
+          target.destroy();
+          if (!last) {
+            targets.splice(targets.indexOf(target), 1);
+            // The other fortress, its repair queue and player momentum survive.
+            guards = guards.filter(g => g.patrol.castle !== target.id);
+            activeMines = activeMines.filter(m => m.mine.castle !== target.id);
+            continue;
+          }
           // Keep the remaining boost time for the next playable Frame.
           if (s.powerUp) {
             s.powerUp.expiresAt += WAVE_DELAY_MS + INTRO_MS;
@@ -501,25 +583,18 @@ export const createSim = async (options: SimOptions = {}) => {
           for (const item of pickups(w)) {
             w.delete(item);
           }
-          target.destroy();
           s.velocity.x = 0;
           s.velocity.y = 0;
           for (const shot of w.queryAll({ with: ['bullet'] })) {
             w.delete(shot);
           }
-          const nextWave = scheduleEvent(
-            w,
-            'wave:start',
-            {},
-            w.time + WAVE_DELAY_MS
-          );
-          nextWave.explosion = { points, startedAt: w.time };
+
           return;
         }
       }
       const impact = s.ship.destroyedAt
         ? undefined
-        : target.hit(s.transform, SHIP_RADIUS);
+        : nearest(s.transform).hit(s.transform, SHIP_RADIUS);
       if (impact?.plate) {
         rebound(s.transform, s.velocity, impact.ring, impact.contact);
         onImpact?.({
@@ -555,13 +630,20 @@ export const createSim = async (options: SimOptions = {}) => {
       };
       for (const b of bolts) {
         // A moving or repaired plate can close the gap after launch.
-        const hit = shotHit(b);
+        const target =
+          targets.find(c => c.id === b.bullet.source) ??
+          (!b.bullet.source ? nearest(b.transform) : undefined);
+        if (!target) {
+          w.delete(b);
+          continue;
+        }
+        const hit = shotHit(b, nearest(b.transform));
         if (hit?.plate) {
           plateSparks(b, hit.contact, 'hit');
           w.delete(b);
           continue;
         }
-        slowBolt(b.transform, b.velocity);
+        slowBolt(b.transform, b.velocity, target.transform);
         checkContact(b);
       }
       for (const mine of activeMines) {
@@ -573,8 +655,8 @@ export const createSim = async (options: SimOptions = {}) => {
         }
       }
       if (s.ship.lives > 0) {
-        for (const { kind, position, spin } of drops) {
-          spawnPickup(w, kind, position, spin);
+        for (const { kind, origin, position, spin } of drops) {
+          spawnPickup(w, kind, position, spin, origin);
         }
       } else {
         for (const item of pickups(w)) {
@@ -725,8 +807,11 @@ export const createSim = async (options: SimOptions = {}) => {
     run: (w, dtMs) =>
       runEvents(
         w,
-        ['wave:start', 'ship:respawn', 'ship:vulnerable'],
+        ['wave:start', 'ship:respawn', 'ship:vulnerable', 'blast:end'],
         ({ type }) => {
+          if (type === 'blast:end') {
+            return;
+          }
           const s = getShip();
           if (!s) {
             return;
@@ -743,8 +828,10 @@ export const createSim = async (options: SimOptions = {}) => {
           } else {
             s.ship.wave += 1;
             if (castle) {
-              const wave = spawnCastle(w, rng, s.ship.wave);
-              spawnSentries(w, wave.sentries, wave.launchAt);
+              for (const [index, origin] of sites.entries()) {
+                const core = spawnCastle(w, rng, s.ship.wave + index, origin);
+                spawnSentries(w, core.sentries, core.launchAt, core);
+              }
               s.ship.destroyedAt = 0;
               resetShip(s);
               // Coast through the entrance and arrive at LAUNCH at full speed.
@@ -765,9 +852,9 @@ export const createSim = async (options: SimOptions = {}) => {
   };
 
   // Mine timing must not change the starting angles of later waves.
-  const castleFire = createCastleFire(onCue);
-  const sentryFire = createSentryFire(onCue);
-  const mines = createMines(createRng(seed + 1), onCue);
+  const castleFire = createCastleFire(onCue, arena);
+  const sentryFire = createSentryFire(onCue, arena);
+  const mines = createMines(createRng(seed + 1), onCue, arena);
   const loop = createFrameLoop(
     world,
     [
@@ -860,18 +947,48 @@ export const createSim = async (options: SimOptions = {}) => {
     if (s && s.ship.lives > 0 && !s.ship.destroyedAt) {
       push('ship', { ...s, collider: { radius: SHIP_RADIUS } });
     }
-    const core = castle && world.query({ with: ['castle', 'transform'] });
-    const blast = castle && !core && world.query({ with: ['explosion'] });
+    const cores = castle
+      ? world.queryAll({ with: ['castle', 'transform'] })
+      : [];
+    const castles: CastleState[] = cores.map(
+      ({ castle: state, id, transform }) => ({
+        id,
+        rings: snapshotRings(world, id),
+        variant: state.variant,
+        x: transform.x,
+        y: transform.y,
+        ...(state.charging &&
+          s &&
+          s.ship.lives > 0 && {
+            charge: { angle: transform.rotation, fireAt: state.fireAt }
+          })
+      })
+    );
+    const core = cores[0];
+    const blasts = castle ? world.queryAll({ with: ['explosion'] }) : [];
+    for (const { explosion } of blasts) {
+      const { source, startedAt, variant, x, y } = explosion;
+      castles.push({
+        explosionAt: startedAt,
+        id: source,
+        rings: [],
+        variant,
+        x,
+        y
+      });
+    }
+    const blast = blasts.at(-1);
     return {
-      ...(core &&
-        core.castle.charging &&
-        s &&
-        s.ship.lives > 0 && {
-          charge: { angle: core.transform.rotation, fireAt: core.castle.fireAt }
+      ...(castle && { castles }),
+      ...(sector &&
+        s && {
+          respawn: { x: s.ship.respawnX, y: s.ship.respawnY },
+          velocity: { x: s.velocity.x, y: s.velocity.y }
         }),
+      ...(castles[0]?.charge && { charge: castles[0].charge }),
       ...(castle && {
         invulnerable: s?.ship.invulnerable ?? false,
-        rings: core ? snapshotRings(world, core.id) : []
+        rings: castles[0]?.rings ?? []
       }),
       ...(castle &&
         s &&
@@ -888,7 +1005,7 @@ export const createSim = async (options: SimOptions = {}) => {
       ...(s?.powerUp && { powerUp: { ...s.powerUp } }),
       ...(blast && {
         corePoints: blast.explosion.points,
-        explosionAt: blast.explosion.startedAt
+        ...(!core && { explosionAt: blast.explosion.startedAt })
       }),
       entities,
       lives: s?.ship.lives ?? 0,

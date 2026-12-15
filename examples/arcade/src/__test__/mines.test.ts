@@ -26,7 +26,7 @@ const shoot = (sim: Sim, x: number, y: number) => {
 const chaser = (sim: Sim) => {
   const mine = sim.world.create({
     collider: { radius: 14 },
-    mine: { homing: true },
+    mine: { castle: sim.world.query({ with: ['castle'] })!.id, homing: true },
     transform: { rotation: 0, ...LAUNCH },
     velocity: { spin: 0, x: 0, y: 0 }
   });

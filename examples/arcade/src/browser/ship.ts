@@ -139,7 +139,8 @@ export const createShip = (cameraHeight: number, playHeight: number) => {
     y: number,
     heading: number,
     untilLaunch: number,
-    spread = 0
+    spread = 0,
+    visit = forEachWrappedPosition
   ) => {
     model.visible = untilLaunch <= FLIGHT_MS;
     if (!model.visible) {
@@ -166,7 +167,7 @@ export const createShip = (cameraHeight: number, playHeight: number) => {
       const approach = HEIGHT / 2 + 20 - (LAUNCH_SPEED * FLIGHT_MS) / 1000;
       place(x, y + approach * t * t);
     } else {
-      forEachWrappedPosition(x, y, 22 + 185 * spread, place);
+      visit(x, y, 22 + 185 * spread, place);
     }
     copies.forEach((copy, i) => {
       copy.visible = i < count;
@@ -201,13 +202,21 @@ export const createShip = (cameraHeight: number, playHeight: number) => {
     state: NonNullable<Snapshot['wreck']>,
     age: number,
     rebuilding: boolean,
-    vectors: Vectors
+    vectors: Vectors,
+    home = LAUNCH
   ) => {
     model.visible = false;
     lastTime = undefined;
     if (age < BREAKUP_MS) {
       const progress = age / BREAKUP_MS;
-      placeHull(state.x, state.y, state.rotation, 0, 1 - (1 - progress) ** 2);
+      placeHull(
+        state.x,
+        state.y,
+        state.rotation,
+        0,
+        1 - (1 - progress) ** 2,
+        vectors.visit
+      );
       return;
     }
     if (!rebuilding) {
@@ -216,12 +225,12 @@ export const createShip = (cameraHeight: number, playHeight: number) => {
     const remaining = Math.max(0, 1 - (age - BREAKUP_MS) / REBUILD_MS);
     const spread = remaining ** 2;
     bank = 0;
-    placeHull(LAUNCH.x, LAUNCH.y, 0, 0, spread);
+    placeHull(home.x, home.y, 0, 0, spread, vectors.visit);
     // Draw the new hull together inside the contracting protection ring.
     drawProtection(
       vectors,
-      LAUNCH.x - WIDTH / 2,
-      LAUNCH.y - HEIGHT / 2,
+      home.x - WIDTH / 2,
+      home.y - HEIGHT / 2,
       (state.time + age) / 500 - 2 * remaining,
       27 + 175 * spread,
       1 - remaining

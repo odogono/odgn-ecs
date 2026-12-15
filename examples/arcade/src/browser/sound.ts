@@ -1,9 +1,9 @@
 /// <reference lib="dom" />
-import { WIDTH } from '../sim/arena';
-import { CASTLE, INTRO_MS, LAUNCH, RINGS, SHIELD_WIDTH } from '../sim/castle';
+import { SECTOR, WIDTH, wrappedDelta } from '../sim/arena';
+import { INTRO_MS, LAUNCH, RINGS, SHIELD_WIDTH } from '../sim/castle';
 import { BREAKUP_MS } from '../sim/sim';
 import { SAMPLE_RATE, renderEffect, type Effect } from './effects';
-import type { FromWorker } from './protocol';
+import { KIND, STRIDE, type FromWorker } from './protocol';
 
 type Frame = Extract<FromWorker, { type: 'frame' }>;
 
@@ -79,6 +79,20 @@ const createMixer = (context: AudioContext) => {
     thrust: boolean
   ) => {
     const { explosionAt, launchAt, lives, time } = current;
+    const pilot = current.entities.findIndex(
+      (kind, i) => i % STRIDE === 0 && kind === KIND.ship
+    );
+    const px =
+      pilot >= 0
+        ? current.entities[pilot + 2]!
+        : (current.wreck?.x ?? LAUNCH.x);
+    const pan = (x: number) =>
+      current.velocity
+        ? Math.max(
+            0,
+            Math.min(WIDTH, WIDTH / 2 + wrappedDelta(px, x, SECTOR.width))
+          )
+        : x;
     if (launchAt !== null && time < launchAt && launchAt !== intro) {
       // Unlocking halfway through a wave entrance should join it in progress.
       play('intro', {
@@ -105,7 +119,7 @@ const createMixer = (context: AudioContext) => {
       current.impacts[0]?.time ?? time
     );
     for (const cue of current.cues) {
-      play(cue.kind, { delay: (cue.time - first) / 1000, x: cue.x });
+      play(cue.kind, { delay: (cue.time - first) / 1000, x: pan(cue.x) });
     }
     for (const hit of current.impacts) {
       if (hit.kind === 'rebound') {
@@ -117,22 +131,31 @@ const createMixer = (context: AudioContext) => {
       let rate = 1;
       if (hit.kind === 'hit' || hit.kind === 'break') {
         // A rising major triad as the player breaches deeper rings.
-        const radius = Math.hypot(hit.x - CASTLE.x, hit.y - CASTLE.y);
+        const radius = Math.min(
+          ...current.castles.map(c => Math.hypot(hit.x - c.x, hit.y - c.y))
+        );
         const ring = RINGS.findIndex(
           shape => radius <= shape.radius + SHIELD_WIDTH / 2 + 0.01
         );
         rate = [1.5, 1.25, 1][ring] ?? 1;
       }
-      play(hit.kind, { delay: (hit.time - first) / 1000, rate, x: hit.x });
+      play(hit.kind, { delay: (hit.time - first) / 1000, rate, x: pan(hit.x) });
     }
-    if (explosionAt !== null && previous?.explosionAt !== explosionAt) {
-      play('castle');
+    for (const core of current.castles) {
+      if (
+        core.explosionAt !== undefined &&
+        !previous?.castles.some(
+          c => c.explosionAt === core.explosionAt && c.id === core.id
+        )
+      ) {
+        play('castle', { x: pan(core.x) });
+      }
     }
     if (current.wreck && explosionAt === null) {
       const end = current.wreck.time + BREAKUP_MS;
       if (time >= end && previous && previous.time < end) {
         if (lives > 0) {
-          play('respawn', { x: LAUNCH.x });
+          play('respawn', { x: current.velocity ? WIDTH / 2 : LAUNCH.x });
         } else {
           play('gameOver');
         }

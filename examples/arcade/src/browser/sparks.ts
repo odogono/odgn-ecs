@@ -1,4 +1,10 @@
-import { HEIGHT, WIDTH } from '../sim/arena';
+import {
+  HEIGHT,
+  SECTOR,
+  WIDTH,
+  displacement,
+  type Position
+} from '../sim/arena';
 import { TAU } from '../sim/castle';
 import { createRng } from '../sim/rng';
 import type { ArcadeImpact } from '../sim/sim';
@@ -48,8 +54,8 @@ export const createSparks = () => {
       normal: 'normal' in impact ? impact.normal : undefined,
       particles,
       time,
-      x: x - WIDTH / 2,
-      y: y - HEIGHT / 2
+      x,
+      y
     };
   };
   let bursts: ReturnType<typeof burst>[] = [];
@@ -71,10 +77,14 @@ export const createSparks = () => {
     model.count = 0;
   };
 
-  const update = (now: number) => {
+  const update = (now: number, focus?: Position) => {
     model.count = 0;
     bursts = bursts.filter(({ time }) => now - time < 860);
-    for (const { normal, particles, time, x, y } of bursts) {
+    for (const burst of bursts) {
+      const { normal, particles, time } = burst;
+      const { x, y } = focus
+        ? displacement(focus, burst, SECTOR)
+        : { x: burst.x - WIDTH / 2, y: burst.y - HEIGHT / 2 };
       const age = Math.max(0, (now - time) / 1000);
       const head = distance(age),
         tail = distance(Math.max(age * 0.39, age - 0.065));

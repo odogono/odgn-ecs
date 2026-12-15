@@ -149,3 +149,41 @@ test('a completed run saves initials and score across reloads', async () => {
   ).toEqual(['01', 'MRD', '01', score!]);
   await page.close();
 }, 90_000);
+
+test('Sector patrol keeps flying after the first core falls and restarts in the same mode', async () => {
+  const page = await browser.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(server.url.href);
+  await page.getByRole('button', { name: /Sector patrol/ }).click();
+  await page.locator('#radar').waitFor();
+  await page.waitForFunction(
+    () => document.querySelector('#shields')!.textContent === '84'
+  );
+  expect(await page.textContent('#stage-label')).toBe('SECTOR');
+  expect(await page.textContent('#castle-name')).toBe('2 castles');
+  await page.locator('[aria-label="2 lives"]').waitFor({ timeout: 45_000 });
+  await page.keyboard.down('Space');
+  await page.waitForFunction(() =>
+    document.querySelector('#castle-name')!.textContent!.includes('1 left')
+  );
+  await page.keyboard.up('Space');
+  expect(await page.textContent('#wave')).toBe('01');
+  expect(await page.textContent('#shields')).toBe('42');
+  expect(await page.textContent('#castle-name')).toContain('Vortex');
+  await page.keyboard.press('r');
+  await page.waitForFunction(
+    () => document.querySelector('#shields')!.textContent === '84'
+  );
+  await page.keyboard.press('Escape');
+  expect(await page.locator('#radar').isVisible()).toBe(false);
+  await page.keyboard.press('h');
+  await page.keyboard.press('h');
+  expect(await page.textContent('#board h2')).toBe('Sector scores');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('s');
+  await page.locator('#radar').waitFor();
+  expect(await page.textContent('#castle-name')).toBe('2 castles');
+  expect(errors).toEqual([]);
+  await page.close();
+}, 100_000);

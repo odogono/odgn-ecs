@@ -1,4 +1,4 @@
-import { CASTLE } from './castle';
+import type { Position } from './arena';
 import type { ArcadeWorld } from './components';
 
 export const CHAIN_MS = 2500;
@@ -28,10 +28,11 @@ export const spawnPickup = (
   world: ArcadeWorld,
   kind: Power,
   { x, y }: { x: number; y: number },
-  spin: number
+  spin: number,
+  origin: Position
 ) => {
   // Outward drift plus a little momentum from the spinning ring.
-  const angle = Math.atan2(y - CASTLE.y, x - CASTLE.x) + spin * 1.45;
+  const angle = Math.atan2(y - origin.y, x - origin.x) + spin * 1.45;
   world.create({
     collider: { radius: 17 },
     powerUp: { expiresAt: world.time + PICKUP_MS, kind },

@@ -23,7 +23,8 @@ export const castleComponent = defineComponent({
     fireInterval: s.float(),
     launchAt: s.float(),
     platesBroken: s.int().default(0),
-    points: s.int()
+    points: s.int(),
+    variant: s.int()
   }
 });
 
@@ -31,6 +32,7 @@ export const patrolComponent = defineComponent({
   id: 'patrol' as const,
   schema: {
     angle: s.float(),
+    castle: s.entityId().required(),
     radius: s.float(),
     spin: s.float(),
     startsAt: s.float()
@@ -55,16 +57,25 @@ export const mineSpawnerComponent = defineComponent({
 export const mineComponent = defineComponent({
   id: 'mine' as const,
   schema: {
+    castle: s.entityId().required(),
     homing: s.boolean(),
     leaveAt: s.float().default(0),
     level: s.int().default(0)
   }
 });
 
-/** Lives on the Event that starts the next castle wave. */
+/** Lives on a blast expiry or wave start Event. */
 export const explosionComponent = defineComponent({
   id: 'explosion' as const,
-  schema: { points: s.int(), startedAt: s.float() }
+  schema: {
+    points: s.int(),
+    // The old core no longer exists. Keep its numeric id to animate its final snapshot.
+    source: s.int(),
+    startedAt: s.float(),
+    variant: s.int(),
+    x: s.float(),
+    y: s.float()
+  }
 });
 
 export const ringComponent = defineComponent({
@@ -111,7 +122,11 @@ export const asteroidComponent = defineComponent({
 /** `ttl` in milliseconds of World time */
 export const bulletComponent = defineComponent({
   id: 'bullet' as const,
-  schema: { hostile: s.boolean().default(false), ttl: s.float() }
+  schema: {
+    hostile: s.boolean().default(false),
+    source: s.int().default(0),
+    ttl: s.float()
+  }
 });
 
 export const shipComponent = defineComponent({
@@ -121,6 +136,8 @@ export const shipComponent = defineComponent({
     destroyedAt: s.float().default(0),
     invulnerable: s.boolean(),
     lives: s.int(),
+    respawnX: s.float().default(0),
+    respawnY: s.float().default(0),
     score: s.int(),
     wave: s.int()
   }

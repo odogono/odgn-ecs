@@ -182,10 +182,17 @@
     <div id="arena">
       <div id="field">
         <canvas id="game"></canvas>
+        <canvas
+          id="radar"
+          width="384"
+          height="384"
+          aria-label="Sector radar"
+          hidden
+        ></canvas>
         <header id="hud">
           <div>SCORE <span id="score"></span></div>
           <div id="stage">
-            WAVE <span id="wave"></span>
+            <span id="stage-label">WAVE</span> <span id="wave"></span>
             <div id="castle-name"></div>
           </div>
           <div id="lives" role="img"></div>
@@ -220,7 +227,7 @@
                 <tr>
                   <th>Rank</th>
                   <th>Pilot</th>
-                  <th>Wave</th>
+                  <th id="round">Wave</th>
                   <th>Score</th>
                 </tr>
               </thead>
@@ -231,11 +238,17 @@
             Press space to start
           </button>
           <nav>
+            <button id="sector" aria-keyshortcuts="S">
+              <kbd>S</kbd> Sector patrol
+            </button>
             <button id="show-scores" aria-keyshortcuts="H">
               <kbd>H</kbd> High scores
             </button>
             <button id="watch" aria-keyshortcuts="D">
               <kbd>D</kbd> Watch demo
+            </button>
+            <button id="switch-table" aria-keyshortcuts="H">
+              <kbd>H</kbd> <span id="other-scores">Sector scores</span>
             </button>
             <button id="back" aria-keyshortcuts="Escape">
               <kbd>Esc</kbd> Title screen

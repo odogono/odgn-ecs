@@ -198,8 +198,10 @@ tr.latest td {
 .loading :is(#hud, #trait),
 [data-mode='play'] #cabinet,
 body:not([data-mode='play'], [data-mode='demo']) :is(#hud, #stats, #trait),
-body:not([data-mode='title']) :is(h1, #top-score, #watch, #show-scores),
-body:not([data-mode='scores'], [data-mode='over']) :is(#back, #board),
+body:not([data-mode='title'])
+  :is(h1, #top-score, #watch, #show-scores, #sector),
+body:not([data-mode='scores'], [data-mode='over'])
+  :is(#back, #board, #switch-table),
 body:not([data-mode='entry'], [data-mode='over']) #result,
 body:not([data-mode='entry']) #entry,
 body:not([data-mode='play']) #run-keys,
@@ -209,4 +211,20 @@ body:not([data-mode='demo']) #demo-label,
 :is([data-mode='play'], [data-mode='demo']) #credit,
 [data-mode='demo'] #trait {
   display: none;
+}
+
+#stage-label {
+  color: inherit;
+  text-shadow: inherit;
+}
+#cabinet #sector {
+  color: #75ffeb;
+  text-shadow: 0 0 0.6em #00aec7;
+}
+#radar {
+  position: absolute;
+  bottom: 4%;
+  left: 2.5%;
+  width: 12cqw;
+  pointer-events: none;
 }

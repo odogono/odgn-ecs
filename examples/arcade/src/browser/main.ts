@@ -6,8 +6,15 @@
  */
 import { Color, Scene, WebGLRenderer } from 'three';
 
-import { HEIGHT, WIDTH, wrappedLerp } from '../sim/arena';
-import { CHARGE_MS, FLIGHT_MS, INTRO_MS } from '../sim/castle';
+import {
+  CLASSIC,
+  HEIGHT,
+  SECTOR,
+  WIDTH,
+  forEachWrappedPosition,
+  wrappedLerp
+} from '../sim/arena';
+import { CHARGE_MS, FLIGHT_MS, INTRO_MS, LAUNCH } from '../sim/castle';
 import { CHAIN_MS, POWERS, POWER_MS, type Power } from '../sim/rewards';
 import { LOCK_MS } from '../sim/sentries';
 import { BREAKUP_MS, FRAME_MS, type InputState } from '../sim/sim';
@@ -19,6 +26,7 @@ import { DEMO_MS } from './demo';
 import { createGlow } from './glow';
 import { styles } from './keep';
 import { KIND, STRIDE, type FromWorker, type ToWorker } from './protocol';
+import { bearing, createRadar, follow, screenPosition } from './sector';
 import { createShip } from './ship';
 import { createSky } from './sky';
 import { createSound } from './sound';
@@ -46,7 +54,13 @@ const render = createGlow(renderer);
 const scene = new Scene();
 scene.background = new Color(0x01_00_08);
 const camera = createCamera();
-const castle = createCastle();
+// Keep each model paired with its core through the explosion, even when
+// the first core disappears from the next snapshot.
+const castles = [createCastle(), createCastle()];
+const slots = new Map<number, number>();
+const radar = createRadar(document.querySelector<HTMLCanvasElement>('#radar')!);
+const stageLabel = document.querySelector('#stage-label')!;
+let sector = false;
 const showcase = createShowcase();
 const sky = createSky();
 const sparks = createSparks();
@@ -55,7 +69,7 @@ const ship = createShip(camera.position.y, actors.model.position.y);
 scene.add(
   sky.model,
   showcase.model,
-  castle.model,
+  ...castles.map(c => c.model),
   sparks.model,
   ship.model,
   actors.model
@@ -81,7 +95,7 @@ const soundButton = document.querySelector<HTMLButtonElement>('#sound')!;
 const sound = createSound(soundButton);
 canvas.addEventListener('pointerdown', sound.unlock);
 
-// Keep the entire arena in view, including both ends of each wrap.
+// Fit the fixed 16:9 viewport inside the window.
 const field = document.querySelector<HTMLElement>('#field')!;
 const resize = new ResizeObserver(([entry]) => {
   const { height, width } = entry!.contentRect;
@@ -145,7 +159,14 @@ const controls = new Set([
 const held = new Set<string>();
 const thrustHeld = () => held.has('ArrowUp') || held.has('KeyW');
 let sent = '';
-const cabinet = createCabinet(mode => {
+const cabinet = createCabinet((mode, useSector) => {
+  sector = useSector;
+  radar.canvas.hidden = true;
+  shownWave = 0;
+  slots.clear();
+  actors.visit = sector
+    ? (x, y, _r, visit) => visit(x, y)
+    : forEachWrappedPosition;
   worker?.terminate();
   worker = undefined;
   held.clear();
@@ -173,6 +194,7 @@ const cabinet = createCabinet(mode => {
   });
   worker.postMessage({
     demo: mode === 'demo',
+    sector,
     type: 'start'
   } satisfies ToWorker);
 });
@@ -265,7 +287,9 @@ const draw = () => {
       showcase.update(seconds);
     }
     trait.style.opacity = '0';
-    castle.model.visible = false;
+    for (const castle of castles) {
+      castle.model.visible = false;
+    }
     ship.model.visible = false;
     actors.model.count = 0;
     banner.textContent = error ?? '';
@@ -280,64 +304,119 @@ const draw = () => {
   // How far we are into the next Frame: draw that far from the previous
   // snapshot towards the current one.
   const t = Math.min(1, (performance.now() - currentAt) / FRAME_MS);
-  const { entities } = current;
+  const { entities, lives: lifeCount, wave: waveNumber } = current;
   const old = previous?.entities;
   const now = current.time - (1 - t) * FRAME_MS;
   const seconds = now / 1000;
-  sky.update(seconds, tunnel);
-  sparks.update(now);
+  const arena = sector ? SECTOR : CLASSIC;
   const blastAge =
     current.explosionAt === null
       ? null
       : Math.max(0, now - current.explosionAt) / 1000;
   const untilLaunch =
     current.launchAt === null ? 0 : Math.max(0, current.launchAt - now);
-  const shields = castle.update(
-    current.rings,
-    previous?.rings,
-    t,
-    seconds,
-    blastAge,
-    current.wave,
-    Math.max(0, INTRO_MS - untilLaunch)
-  );
-  ship.model.visible = false;
-  actors.model.count = 0;
-  const wreckAge = current.wreck
-    ? Math.max(0, now - current.wreck.time)
-    : Infinity;
-  if (current.wreck) {
-    const wreck = { ...current.wreck };
-    const last = previous?.wreck;
-    if (last && last.time === wreck.time && wreckAge < BREAKUP_MS) {
-      wreck.x = wrappedLerp(last.x, wreck.x, t, WIDTH);
-      wreck.y = wrappedLerp(last.y, wreck.y, t, HEIGHT);
-    }
-    ship.wreck(wreck, wreckAge, current.lives > 0 && blastAge === null, actors);
+  const wreck = current.wreck ? { ...current.wreck } : undefined;
+  const wreckAge = wreck ? Math.max(0, now - wreck.time) : Infinity;
+  const last = previous?.wreck;
+  if (wreck && last && last.time === wreck.time) {
+    wreck.x = wrappedLerp(last.x, wreck.x, t, arena.width);
+    wreck.y = wrappedLerp(last.y, wreck.y, t, arena.height);
   }
-  if (current.charge) {
-    const { angle, fireAt } = current.charge;
-    drawCharge(actors, angle, Math.max(0, 1 - (fireAt - now) / CHARGE_MS));
-  }
-  for (let i = 0; i < entities.length; i += STRIDE) {
+  const entityAt = (i: number) => {
     const kind = entities[i]!;
-    const id = entities[i + 1]!;
-    let x = entities[i + 2]!;
-    let y = entities[i + 3]!;
-    let rotation = entities[i + 4]!;
-
-    const j = index.get(id);
-    const reset =
-      kind === KIND.ship &&
-      (current.lives !== previous?.lives || current.wave !== previous?.wave);
-    if (!reset && old && j !== undefined) {
-      x = wrappedLerp(old[j + 2]!, x, t, WIDTH);
-      y = wrappedLerp(old[j + 3]!, y, t, HEIGHT);
-      // A sentry snaps to its firing heading when it locks.
+    let x = entities[i + 2]!,
+      y = entities[i + 3]!,
+      rotation = entities[i + 4]!;
+    const j = index.get(entities[i + 1]!);
+    const reset = kind === KIND.ship && lifeCount !== previous?.lives;
+    if (!reset && old && j !== undefined && previous?.wave === waveNumber) {
+      x = wrappedLerp(old[j + 2]!, x, t, arena.width);
+      y = wrappedLerp(old[j + 3]!, y, t, arena.height);
       if (kind !== KIND.sentry) {
         rotation = old[j + 4]! + (rotation - old[j + 4]!) * t;
       }
     }
+    return { rotation, x, y };
+  };
+  const shipIndex = entities.findIndex(
+    (kind, i) => i % STRIDE === 0 && kind === KIND.ship
+  );
+  const pilot =
+    shipIndex >= 0
+      ? entityAt(shipIndex)
+      : (wreck ?? { ...LAUNCH, rotation: 0 });
+  const focus = sector ? follow(pilot, current, now) : undefined;
+  sky.update(seconds, tunnel, focus);
+  sparks.update(now, focus);
+  ship.model.visible = false;
+  actors.model.count = 0;
+  for (const castle of castles) {
+    castle.model.visible = false;
+  }
+  let shields = 0;
+  const remaining = current.castles.filter(c => c.explosionAt === undefined);
+  if (shownWave !== waveNumber) {
+    slots.clear();
+  }
+  for (const state of current.castles) {
+    if (!slots.has(state.id)) {
+      slots.set(state.id, slots.size);
+    }
+    const castle = castles[slots.get(state.id)!]!;
+    const point = screenPosition(state, focus);
+    const x = point.x - WIDTH / 2,
+      y = point.y - HEIGHT / 2;
+    castle.model.position.set(x, 0, y);
+    const prior =
+      previous?.wave === waveNumber
+        ? previous.castles.find(c => c.id === state.id)
+        : undefined;
+    const age =
+      state.explosionAt === undefined
+        ? null
+        : Math.max(0, now - state.explosionAt) / 1000;
+    shields += castle.update(
+      state.rings,
+      prior?.rings,
+      t,
+      seconds,
+      age,
+      state.variant,
+      Math.max(0, INTRO_MS - untilLaunch)
+    );
+    if (state.charge) {
+      const { angle, fireAt } = state.charge;
+      drawCharge(
+        actors,
+        angle,
+        Math.max(0, 1 - (fireAt - now) / CHARGE_MS),
+        x,
+        y
+      );
+    }
+    if (sector && age === null && untilLaunch === 0) {
+      bearing(actors, state, x, y);
+    }
+  }
+  if (wreck) {
+    const home = screenPosition(current.respawn ?? LAUNCH, focus);
+    ship.wreck(
+      { ...wreck, ...screenPosition(wreck, focus) },
+      wreckAge,
+      current.lives > 0 && blastAge === null,
+      actors,
+      home
+    );
+  }
+  radar.canvas.hidden = !sector || untilLaunch > FLIGHT_MS;
+  if (!radar.canvas.hidden) {
+    radar.draw(current, wreck ? focus! : pilot, pilot.rotation);
+  }
+  for (let i = 0; i < entities.length; i += STRIDE) {
+    const kind = entities[i]!;
+    const point = i === shipIndex ? pilot : entityAt(i);
+    const { x, y } = screenPosition(point, focus);
+    const { rotation } = point;
     if (kind === KIND.ship) {
       const bank = ship.update(x, y, rotation, untilLaunch, now);
       if (untilLaunch > 0) {
@@ -415,12 +494,21 @@ const draw = () => {
     const { name } = castleForWave(shownWave);
     const style = styles[name];
     wave.textContent = String(shownWave).padStart(2, '0');
+    stageLabel.textContent = sector ? 'SECTOR' : 'WAVE';
     castleName.textContent = name;
-    trait.textContent = style.trait;
+    trait.textContent = sector ? 'Find and destroy both castles' : style.trait;
     document.documentElement.style.setProperty(
       '--accent',
       `hsl(${style.hues[2]} 100% 73%)`
     );
+  }
+  if (sector) {
+    castleName.textContent =
+      remaining.length === 2
+        ? '2 castles'
+        : remaining.length === 1
+          ? castleForWave(remaining[0]!.variant).name + ' · 1 left'
+          : 'Clear';
   }
   trait.style.opacity = String(
     Math.min(1, (INTRO_MS - untilLaunch) / 300, untilLaunch / 500)
@@ -430,7 +518,12 @@ const draw = () => {
   shieldCount.textContent = String(shields);
   timing.textContent = current.frameMs.toFixed(2);
   banner.textContent =
-    error ?? (blastAge !== null && blastAge >= 0.9 ? 'Castle destroyed' : '');
+    error ??
+    (blastAge !== null && blastAge >= 0.9
+      ? sector
+        ? 'Sector clear'
+        : 'Castle destroyed'
+      : '');
   render(scene, camera, glowLevels[glowIndex]!);
 };
 

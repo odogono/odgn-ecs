@@ -1,6 +1,6 @@
 import type { FrameSystem } from '@odgn/ecs/loop';
 
-import { HEIGHT, WIDTH, wrappedDelta } from './arena';
+import { displacement, type Arena } from './arena';
 import { RINGS, SHIELD_WIDTH, plateSpinAt } from './castle';
 import type { ArcadeWorld } from './components';
 import type { Rng } from './rng';
@@ -77,24 +77,30 @@ const climb = (
 // Run after siege. The usual movement System handles both phases and wrapping.
 export const createMines = (
   random: Rng,
-  onCue: SimOptions['onCue']
+  onCue: SimOptions['onCue'],
+  arena: Arena
 ): FrameSystem<ArcadeWorld> => ({
   name: 'mines',
   run: (world, dtMs) => {
-    const core = world.query({ with: ['mineSpawner', 'transform'] });
+    const cores = world.queryAll({ with: ['mineSpawner', 'transform'] });
     const player = world.query({ with: ['ship', 'transform'] });
     const active = activeMines(world);
-    if (!core || !player || player.ship.lives <= 0) {
+    if (!player || player.ship.lives <= 0) {
       for (const mine of active) {
         world.delete(mine);
       }
       return;
     }
     const ship = player.transform;
-    const { mineSpawner, transform: origin } = core;
+
     const turn = 1 - Math.exp(-dtMs / 160);
     for (const enemy of active) {
       const { mine, transform, velocity } = enemy;
+      const core = cores.find(c => c.id === mine.castle);
+      if (!core) {
+        world.delete(enemy);
+        continue;
+      }
       if (!mine.homing) {
         climb(world, core, enemy, dtMs / 1000, random);
         if (!mine.homing) {
@@ -106,8 +112,7 @@ export const createMines = (
       if (player.ship.destroyedAt) {
         continue;
       }
-      const dx = wrappedDelta(transform.x, ship.x, WIDTH);
-      const dy = wrappedDelta(transform.y, ship.y, HEIGHT);
+      const { x: dx, y: dy } = displacement(transform, ship, arena);
       const distance = Math.hypot(dx, dy);
       if (distance > 0) {
         // Ease into turns so a quick dodge can send the mine past the ship.
@@ -115,30 +120,35 @@ export const createMines = (
         velocity.y += ((CHASE_SPEED * dy) / distance - velocity.y) * turn;
       }
     }
-    if (
-      player.ship.destroyedAt ||
-      active.length >= mineSpawner.limit ||
-      world.time < mineSpawner.nextAt
-    ) {
-      return;
-    }
-
-    // Alternate sides so the mines approach from different directions.
-    const angle =
-      Math.atan2(ship.y - origin.y, ship.x - origin.x) +
-      (mineSpawner.side * Math.PI) / 3;
-    world.create({
-      collider: { radius: 14 },
-      mine: { homing: false },
-      transform: { rotation: angle, x: origin.x, y: origin.y },
-      velocity: {
-        spin: mineSpawner.side * 1.6,
-        x: OUTBOUND_SPEED * Math.cos(angle),
-        y: OUTBOUND_SPEED * Math.sin(angle)
+    for (const core of cores) {
+      const { mineSpawner, transform: origin } = core;
+      const delta = displacement(origin, ship, arena);
+      if (
+        player.ship.destroyedAt ||
+        Math.hypot(delta.x, delta.y) > arena.range ||
+        active.filter(m => m.mine.castle === core.id).length >=
+          mineSpawner.limit ||
+        world.time < mineSpawner.nextAt
+      ) {
+        continue;
       }
-    });
-    onCue?.({ kind: 'mineLaunch', time: world.time, x: origin.x });
-    mineSpawner.side *= -1;
-    mineSpawner.nextAt = world.time + mineSpawner.interval;
+
+      // Alternate sides so the mines approach from different directions.
+      const angle =
+        Math.atan2(delta.y, delta.x) + (mineSpawner.side * Math.PI) / 3;
+      world.create({
+        collider: { radius: 14 },
+        mine: { castle: core.id, homing: false },
+        transform: { rotation: angle, x: origin.x, y: origin.y },
+        velocity: {
+          spin: mineSpawner.side * 1.6,
+          x: OUTBOUND_SPEED * Math.cos(angle),
+          y: OUTBOUND_SPEED * Math.sin(angle)
+        }
+      });
+      onCue?.({ kind: 'mineLaunch', time: world.time, x: origin.x });
+      mineSpawner.side *= -1;
+      mineSpawner.nextAt = world.time + mineSpawner.interval;
+    }
   }
 });

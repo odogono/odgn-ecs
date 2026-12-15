@@ -12,18 +12,29 @@ type Mode = 'title' | 'demo' | 'play' | 'scores' | 'entry' | 'over';
 const number = (value: number, digits = 5) =>
   String(value).padStart(digits, '0');
 
-export const createCabinet = (change: (mode: Mode) => void) => {
+export const createCabinet = (
+  change: (mode: Mode, sector: boolean) => void
+) => {
+  const switchTable = document.querySelector('#switch-table')!;
   const best = document.querySelector('#best')!;
   const table = document.querySelector('#records')!;
   const summary = document.querySelector('#summary')!;
   const initials = document.querySelector<HTMLInputElement>('#initials')!;
   const form = document.querySelector<HTMLFormElement>('#entry')!;
+  let sector = false;
   let scores = loadScores();
   let latest: Score | undefined;
   let mode: Mode = 'title';
   let timer: number | undefined;
 
   const drawTable = () => {
+    document.querySelector('#board h2')!.textContent = sector
+      ? 'Sector scores'
+      : 'High scores';
+    document.querySelector('#round')!.textContent = sector ? 'Sector' : 'Wave';
+    document.querySelector('#other-scores')!.textContent = sector
+      ? 'Classic scores'
+      : 'Sector scores';
     table.replaceChildren();
     for (let i = 0; i < SCORE_LIMIT; i++) {
       const row = document.createElement('tr');
@@ -43,11 +54,17 @@ export const createCabinet = (change: (mode: Mode) => void) => {
     }
   };
 
-  const show = (next: Mode) => {
+  const show = (next: Mode, playSector = sector) => {
+    const useSector = next !== 'demo' && next !== 'title' && playSector;
+    if (sector !== useSector) {
+      sector = useSector;
+      scores = loadScores(sector);
+      latest = undefined;
+    }
     window.clearTimeout(timer);
     mode = next;
     document.body.dataset['mode'] = mode;
-    change(mode);
+    change(mode, sector);
     if (mode === 'title') {
       best.textContent = number(scores[0]?.score ?? 0);
       timer = window.setTimeout(() => show('demo'), 12_000);
@@ -66,7 +83,7 @@ export const createCabinet = (change: (mode: Mode) => void) => {
       return;
     }
     latest.initials = initialsFor(initials.value) || 'YOU';
-    storeScores(scores);
+    storeScores(scores, sector);
     show('scores');
   };
   initials.addEventListener('input', () => {
@@ -87,19 +104,25 @@ export const createCabinet = (change: (mode: Mode) => void) => {
     if (mode !== 'play') {
       return;
     }
-    summary.textContent = `Score ${number(score)}   ·   Wave ${number(wave, 2)}`;
+    summary.textContent = `Score ${number(score)}   ·   ${sector ? 'Sector' : 'Wave'} ${number(wave, 2)}`;
     latest = { initials: 'YOU', score, wave };
     scores = rankScores([...scores, latest]);
     if (scores.includes(latest)) {
       // Keep a qualifying run even if the page closes during name entry.
-      storeScores(scores);
+      storeScores(scores, sector);
       show('entry');
     } else {
       show('over');
     }
   };
 
+  const toggleScores = () =>
+    show('scores', mode === 'scores' || mode === 'over' ? !sector : sector);
+  switchTable.addEventListener('click', toggleScores);
   const start = () => show('play');
+  document
+    .querySelector('#sector')!
+    .addEventListener('click', () => show('play', true));
   const title = () => show('title');
   document.querySelector('#start')!.addEventListener('click', start);
   document
@@ -142,9 +165,19 @@ export const createCabinet = (change: (mode: Mode) => void) => {
       }
       return true;
     }
+    if (mode !== 'play' && code === 'KeyS') {
+      if (!repeat) {
+        show('play', true);
+      }
+      return true;
+    }
     if (mode !== 'play' && (code === 'KeyH' || code === 'KeyD')) {
       if (!repeat) {
-        show(code === 'KeyH' ? 'scores' : 'demo');
+        if (code === 'KeyH') {
+          toggleScores();
+        } else {
+          show('demo');
+        }
       }
       return true;
     }

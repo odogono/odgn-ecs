@@ -22,7 +22,12 @@ const setup = async (angle = Math.PI, spin = 0) => {
   const { world } = sim;
   world.query({ with: ['mineSpawner'] })!.mineSpawner.nextAt =
     world.time + 10_000;
-  spawnSentries(world, 1, world.time);
+  spawnSentries(
+    world,
+    1,
+    world.time,
+    world.query({ with: ['castle', 'transform'] })!
+  );
   world.flush();
   const guard = sentries(world)[0]!;
   guard.patrol.angle = angle;

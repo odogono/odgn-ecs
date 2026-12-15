@@ -24,6 +24,7 @@ const send = (message: FromWorker, transfer: Transferable[] = []) =>
 
 let sim: Sim | undefined;
 let demo = false;
+let sector = false;
 let frame = 0;
 let input: InputState = { fire: false, thrust: false, turn: 0 };
 let last = performance.now();
@@ -37,6 +38,7 @@ const start = async () => {
     dbType: 'wasm',
     onCue: cue => cues.push(cue),
     onImpact: impact => impacts.push(impact),
+    scenario: sector ? 'sector' : 'castle',
     seed: demo ? DEMO_SEED : Date.now() % 100_000
   });
   last = performance.now();
@@ -64,7 +66,7 @@ const post = (current: Sim) => {
   const sorted = [...recent].sort((a, b) => a - b);
   send(
     {
-      charge: snap.charge,
+      castles: snap.castles ?? [],
       combo: snap.combo,
       corePoints: snap.corePoints,
       cues: cues.splice(0),
@@ -76,11 +78,13 @@ const post = (current: Sim) => {
       launchAt: snap.launchAt ?? null,
       lives: snap.lives,
       powerUp: snap.powerUp,
-      rings: snap.rings ?? [],
+      respawn: snap.respawn,
       score: snap.score,
+
       thrust: input.thrust,
       time: snap.time,
       type: 'frame',
+      velocity: snap.velocity,
       wave: snap.wave,
       wreck: snap.wreck
     },
@@ -125,6 +129,7 @@ scope.addEventListener('message', (event: MessageEvent<ToWorker>) => {
     ({ input } = message);
   } else {
     demo = message.demo;
+    sector = message.sector;
     void start().catch(report);
   }
 });

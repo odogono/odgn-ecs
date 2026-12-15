@@ -23,20 +23,21 @@ export const initialsFor = (value: string) =>
     .replaceAll(/[^\dA-Z]/g, '')
     .slice(0, 3);
 
-const key = 'afterglow-scores';
+const key = (sector: boolean) =>
+  sector ? 'afterglow-sector-scores' : 'afterglow-scores';
 
-export const loadScores = (): Score[] => {
+export const loadScores = (sector = false): Score[] => {
   try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? '[]');
+    const saved = JSON.parse(localStorage.getItem(key(sector)) ?? '[]');
     return Array.isArray(saved) ? rankScores(saved) : [];
   } catch {
     return [];
   }
 };
 
-export const storeScores = (scores: Score[]) => {
+export const storeScores = (scores: Score[], sector = false) => {
   try {
-    localStorage.setItem(key, JSON.stringify(scores));
+    localStorage.setItem(key(sector), JSON.stringify(scores));
   } catch {
     // The current tab still has the table when storage is unavailable.
   }

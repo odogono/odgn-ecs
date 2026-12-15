@@ -1,4 +1,3 @@
-import type { RingState } from '../sim/castle';
 import type { ArcadeCue, ArcadeImpact, InputState, Snapshot } from '../sim/sim';
 
 /** Floats per entity in a Frame message: kind, id, x, y, rotation, radius, hp, fireAt */
@@ -19,12 +18,13 @@ export const KIND = {
 
 /** What the page posts to the Worker */
 export type ToWorker =
-  { input: InputState; type: 'input' } | { demo: boolean; type: 'start' };
+  | { input: InputState; type: 'input' }
+  | { demo: boolean; sector: boolean; type: 'start' };
 
 /** What the Worker posts after each batch of Frames */
 export type FromWorker =
   | {
-      charge: Snapshot['charge'];
+      castles: NonNullable<Snapshot['castles']>;
       combo: Snapshot['combo'];
       corePoints: Snapshot['corePoints'];
       cues: ArcadeCue[];
@@ -38,12 +38,14 @@ export type FromWorker =
       launchAt: number | null;
       lives: number;
       powerUp: Snapshot['powerUp'];
-      rings: RingState[];
+      respawn: Snapshot['respawn'];
       score: number;
+
       thrust: boolean;
       /** World time of this Frame, ms */
       time: number;
       type: 'frame';
+      velocity: Snapshot['velocity'];
       wave: number;
       wreck: Snapshot['wreck'];
     }

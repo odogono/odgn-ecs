@@ -30,7 +30,7 @@ const mineHit = (sim: Sim) => {
   const pos = { x: 200, y: 100 };
   sim.world.create({
     collider: { radius: 14 },
-    mine: { homing: true },
+    mine: { castle: sim.world.query({ with: ['castle'] })!.id, homing: true },
     transform: { ...pos, rotation: 0 },
     velocity: { ...still }
   });
