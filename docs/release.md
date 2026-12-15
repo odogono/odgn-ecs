@@ -38,7 +38,7 @@ npm tarballs are reproducible: the same commit packs the same bytes on macOS and
 These need someone with the accounts. Confirm each before tagging:
 
 - [ ] **The names are free, or ours.** On 2026-12-14 no one held `@odgn/ecs`, `@odgn/ecs-talk` or `@odgn/ecs-engine` on npm, or `odgn_ecs`, `odgn_edl`, `odgn_ecs_talk` or `odgn_ecs_engine` on Hex. Every rehearsal looks each name up again and reports who holds it, if anyone. It fails only if the release's version is already published, so read its report to check a held name is ours.
-- [ ] **npm:** the packages are published under the `@odgn` scope, which we own. The account needs publish rights in the `@odgn` organisation, with 2FA. Store an npm granular access token, with read and write access to `@odgn`'s packages, as the `NPM_TOKEN` secret of the GitHub environment `release`. The packed manifests say `publishConfig.access: public`, as a scoped package is private otherwise. Trusted publishing can't create a package. After the first release, set each package's trusted publisher to this repository's `publish.yml`, then delete the token.
+- [ ] **npm:** the packages are published under the `@odgn` scope, which we own. The account needs publish rights in the `@odgn` organisation, with 2FA. Store an npm granular access token, with read and write access to `@odgn`'s packages and **Bypass two-factor authentication** ticked, as the `NPM_TOKEN` secret of the GitHub environment `release`. Without the bypass, publishing from CI stops with `EOTP`, as it did for 0.1.0's first attempt. npm is restricting such tokens, which is another reason to move to trusted publishing. The packed manifests say `publishConfig.access: public`, as a scoped package is private otherwise. Trusted publishing can't create a package. After the first release, set each package's trusted publisher to this repository's `publish.yml`, then delete the token.
 - [ ] **Hex:** an account that will own `odgn_ecs` and `odgn_edl`. Generate a key on hex.pm, under Dashboard → Keys, with only the API write permission, and store it as the `HEX_API_KEY` secret of `release`. Hex 2 dropped `mix hex.user key`, so the key can't be made from Mix.
 - [ ] **GitHub:** create the environment `release`, with its two secrets. Make a maintainer a required reviewer, and allow only `v*` tags to deploy to it.
 - [ ] **A rehearsal** of the candidate commit has passed, in CI and on a maintainer's machine.
@@ -55,7 +55,7 @@ These need someone with the accounts. Confirm each before tagging:
 3. **Publish:** run **Publish**, choosing the tag `v<version>` under "Use workflow from". The `release` environment accepts only `v*` tags, so a run from `main` is refused. Give the tag twice, as `tag` and `confirm`, and approve the environment. Its jobs:
    - **`verify`:** rehearses the tag again, and uploads the artifacts;
    - **`npm`:** publishes `@odgn/ecs`, then `@odgn/ecs-talk`, then `@odgn/ecs-engine`, with provenance;
-   - **`hex`:** publishes `odgn_ecs`, then `odgn_edl`;
+   - **`hex`:** publishes `odgn_ecs`, then `odgn_edl`. Hex stages each new release until a package owner approves it, so approve each at the link the job gives (hex.pm, Dashboard → Staged releases). The job waits up to an hour for each to go live, and EDL is published only once the store is;
    - **`published`:** packs the three packages from npm and compares their SHA-256 with the checked tarballs. It installs and uses them outside the workspace, then installs the Elixir release from hex.pm and the tag (`PUBLIC=1 sh tools/elixir/rehearse.sh`).
 4. **Release notes:** a GitHub release for the tag, with its `CHANGELOG.md` section, the commit, the NorthTalk pairing (`@northtalk/ts` and the `north_talk` commit) and the storage format (format 1, [ADR 0002](adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md)).
 
@@ -66,8 +66,8 @@ npm and Hex never accept a version twice, so recovery is either finishing the re
 | What happened | What to do |
 | --- | --- |
 | `verify` failed | Nothing is published. Fix it on `main`, delete the tag (`git push origin :refs/tags/v<version>`), and start again from the release PR. |
-| Some npm packages are published, and one failed for a passing reason, such as the network or a token | Set the repository variable `SKIP_PUBLISHED_CHECK=1`, which lets the rehearsal pass over what is published, and run Publish again. Remove the variable afterwards. |
-| Hex failed after npm published | Run Publish again, with `SKIP_PUBLISHED_CHECK=1`. Hex publishes `odgn_ecs` before `odgn_edl`, which requires it. |
+| `npm` or `hex` failed for a passing reason, such as the network, a token or a release left unapproved | Fix the cause, then **Re-run failed jobs** on the same run, and approve `release` again. The rerun uses `verify`'s checked artifacts, skips what is published, and runs `published` after. This finished 0.1.0, whose `npm` job first failed on a token without the 2FA bypass. |
+| A new Publish run is needed after some packages are published | Set the repository variable `SKIP_PUBLISHED_CHECK=1`, which lets the rehearsal pass over what is published, and run Publish again. Remove the variable afterwards. |
 | A published package is broken | Never reuse the version. Within 72 hours npm can unpublish a version that nothing depends on. Within Hex's revert window, an hour, or a day for a package's first release, Hex can revert one (`mix hex.publish --revert <version>` in that project). Otherwise deprecate it (`npm deprecate`, `mix hex.retire`). Then release a patch version through all of the steps above. |
 | `published` failed | Find out what a stranger can't install, before announcing the release. Fix it with a patch version. |
 
@@ -82,3 +82,35 @@ The Git-released libraries live only in the tag. Never move or delete a tag once
 | 2026-12-14 | `rename/odgn-scope` at `615102d`, the `@odgn` names | macOS arm64 | passed. `@odgn/ecs`, `@odgn/ecs-talk` and `@odgn/ecs-engine` are free on npm. |
 
 The release's own candidate is rehearsed again in [#8](https://github.com/odogono/odgn-ecs/issues/8).
+| 2026-12-15 | `v0.1.0` at `66bee85`, after publishing (`PUBLIC=1`) | macOS arm64: Bun 1.4.5, Elixir 1.20.5 | passed |
+
+## Releases
+
+### 0.1.0 (2026-12-15)
+
+The tag `v0.1.0` is at [`66bee85`](https://github.com/odogono/odgn-ecs/commit/66bee85829d445072f10b540579de55d6b0062fe). It pairs with NorthTalk `@northtalk/ts` 0.7.0 and `north_talk` `5bae9a9938925d7609476726b4cc8b5acd33277e`, and stores Worlds in format 1.
+
+| Library | From | Checked |
+| --- | --- | --- |
+| `@odgn/ecs` | npm, with provenance | SHA-256 `1c4e3f537264809864f152f7ab594cce253b56e881dc5f20591ed8c0561fb2db`, the rehearsed tarball |
+| `@odgn/ecs-talk` | npm, with provenance | SHA-256 `031993fef128e73046aae338635ce2fe4efd20cf03d59d8246465e31744093f1` |
+| `@odgn/ecs-engine` | npm, with provenance | SHA-256 `65883541e9a47c747a7853d2d3cac89bc0e15a8fe8683999addbf82f521070c3` |
+| `odgn_ecs`, `odgn_edl` | Hex | installed alone, without NorthTalk |
+| `odgn_ecs_talk`, `odgn_ecs_engine` | Git, the tag, `subdir: "impl/elixir/<app>"` | both locked at `66bee85` |
+
+Publish's `published` job checked all of it from the public sources on Linux, and the same checks passed again on macOS arm64: `bun tools/pack/verify.ts` on the tarballs npm serves (25 checks: exports, a Step with a timer, types, one store, a Chromium Worker on sqlite-wasm in memory and OPFS, the store alone), and `PUBLIC=1 sh tools/elixir/rehearse.sh`.
+
+[Hero World](https://github.com/odogono/hero-world) switched to it in [hero-world#344](https://github.com/odogono/hero-world/pull/344), declaring:
+
+```jsonc
+// package.json
+"@odgn/ecs": "0.1.0", "@odgn/ecs-talk": "0.1.0", "@odgn/ecs-engine": "0.1.0"
+```
+
+```elixir
+# mix.exs
+{:odgn_ecs, "~> 0.1.0"},
+{:odgn_edl, "~> 0.1.0"},
+{:odgn_ecs_talk, git: "https://github.com/odogono/odgn-ecs.git", tag: "v0.1.0", subdir: "impl/elixir/odgn_ecs_talk"},
+{:odgn_ecs_engine, git: "https://github.com/odogono/odgn-ecs.git", tag: "v0.1.0", subdir: "impl/elixir/odgn_ecs_engine"}
+```
