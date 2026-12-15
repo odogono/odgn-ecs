@@ -6,22 +6,24 @@ defmodule OdgnEcsEngine.StepsTest do
   alias OdgnEcs.{Column, Component, SQL}
   alias OdgnEcsEngine.Delivery
 
-  for {file, label, spec} <- OdgnEcsEngine.Corpus.suite!("steps") do
+  for {file, label, spec} <- OdgnEcsEngine.Corpus.suite!("steps"),
+      backend <- [:sqlite, :portable] do
     @external_resource file
 
-    describe label do
+    describe "#{backend} #{label}" do
       for c <- spec["cases"] do
         test c["name"] do
-          run_case(unquote(Macro.escape(spec)), unquote(Macro.escape(c)))
+          run_case(unquote(Macro.escape(spec)), unquote(Macro.escape(c)), unquote(backend))
         end
       end
     end
   end
 
   # The case's Steps, each checked as it runs
-  defp run_case(spec, c) do
-    engine = engine(spec)
+  defp run_case(spec, c, backend) do
+    engine = engine(spec, backend)
     Enum.reduce(c["steps"], engine, &run_step/2)
+    OdgnEcs.close(engine.world)
   end
 
   defp run_step(%{"step" => input} = s, engine) do
@@ -50,8 +52,12 @@ defmodule OdgnEcsEngine.StepsTest do
 
   # -- Building ---------------------------------------------------------------
 
-  defp engine(spec) do
-    {:ok, world} = OdgnEcs.open(":memory:")
+  defp engine(spec, backend) do
+    {:ok, world} =
+      case backend do
+        :sqlite -> OdgnEcs.open(":memory:")
+        :portable -> OdgnEcs.open(":memory:", backend: OdgnEcsTalk.PortableBackend)
+      end
 
     world =
       Enum.reduce(
@@ -61,24 +67,43 @@ defmodule OdgnEcsEngine.StepsTest do
       )
 
     {:ok, world, _} = OdgnEdl.load(world, spec["edl"])
-    # Output goes to a table in the World's transaction, as a Host's outbox
-    # would, so a Segment or Step that rolls back sends nothing
-    SQL.exec!(
-      OdgnEcs.SQLite.conn!(world),
-      "CREATE TABLE step_output (id INTEGER PRIMARY KEY, actor INTEGER, text TEXT)"
-    )
 
-    take_shown = fn ->
-      rows =
-        SQL.all!(OdgnEcs.SQLite.conn!(world), "SELECT actor, text FROM step_output ORDER BY id")
+    # Output goes to a SQLite table (sqlite) or the portable wrapper's
+    # transactional outbox, so a Segment or Step that rolls back sends nothing.
+    {on_show, take_shown} =
+      case backend do
+        :sqlite ->
+          SQL.exec!(
+            OdgnEcs.SQLite.conn!(world),
+            "CREATE TABLE step_output (id INTEGER PRIMARY KEY, actor INTEGER, text TEXT)"
+          )
 
-      SQL.exec!(OdgnEcs.SQLite.conn!(world), "DELETE FROM step_output")
-      rows
-    end
+          {fn eid, text ->
+             SQL.run!(
+               OdgnEcs.SQLite.conn!(world),
+               "INSERT INTO step_output (actor, text) VALUES (?1, ?2)",
+               [eid, text]
+             )
+           end,
+           fn ->
+             rows =
+               SQL.all!(
+                 OdgnEcs.SQLite.conn!(world),
+                 "SELECT actor, text FROM step_output ORDER BY id"
+               )
+
+             SQL.exec!(OdgnEcs.SQLite.conn!(world), "DELETE FROM step_output")
+             rows
+           end}
+
+        :portable ->
+          {fn eid, text -> OdgnEcsTalk.PortableBackend.push_outbox(world, [eid, text]) end,
+           fn -> OdgnEcsTalk.PortableBackend.take_outbox(world) end}
+      end
 
     Process.put(:steps, [])
 
-    talk = start_adapter(world, spec["scripts"])
+    talk = start_adapter(world, spec["scripts"], on_show)
     systems = Enum.map(spec["systems"] || [], &system/1)
     :ok = OdgnEcs.System.arm(world, systems, 0)
 
@@ -92,21 +117,12 @@ defmodule OdgnEcsEngine.StepsTest do
     )
   end
 
-  defp start_adapter(_world, nil), do: nil
+  defp start_adapter(_world, nil, _on_show), do: nil
 
-  defp start_adapter(world, scripts) do
+  defp start_adapter(world, scripts, on_show) do
     {:ok, talk} =
       OdgnEcsTalk.start(world,
-        on_show: fn eid, text ->
-          SQL.run!(
-            OdgnEcs.SQLite.conn!(world),
-            "INSERT INTO step_output (actor, text) VALUES (?1, ?2)",
-            [
-              eid,
-              text
-            ]
-          )
-        end,
+        on_show: on_show,
         limits: [fuel_per_run: 5_000],
         capabilities: [&OdgnEcsTalk.Timers.capability/1]
       )

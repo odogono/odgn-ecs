@@ -167,7 +167,7 @@ defmodule OdgnEcs do
   def definitions(%__MODULE__{cache: nil, components: components}), do: components
 
   def definitions(%__MODULE__{backend: backend, state: state, cache: cache}) do
-    Map.new(:ets.tab2list(cache))
+    for {name, c} <- :ets.tab2list(cache), is_binary(name), into: %{}, do: {name, c}
   rescue
     ArgumentError -> Map.new(backend.definitions(state), &{&1.name, &1})
   end
@@ -176,7 +176,25 @@ defmodule OdgnEcs do
 
   @doc "Makes an entity with no components."
   @spec create(t()) :: {:ok, eid()}
-  def create(%__MODULE__{backend: backend, state: state}), do: backend.create(state)
+  def create(%__MODULE__{backend: backend, state: state, cache: cache}) do
+    with {:ok, eid} <- backend.create(state) do
+      bump_generation(cache, eid)
+      {:ok, eid}
+    end
+  end
+
+  @doc false
+  @spec entity_generation(t(), eid()) :: {:ok, non_neg_integer()} | :error
+  def entity_generation(%__MODULE__{cache: nil}, _eid), do: :error
+
+  def entity_generation(%__MODULE__{cache: cache}, eid) do
+    case :ets.lookup(cache, {:gen, eid}) do
+      [{{:gen, ^eid}, g}] -> {:ok, g}
+      [] -> {:ok, 0}
+    end
+  rescue
+    ArgumentError -> :error
+  end
 
   @doc """
   Deletes an entity and its components. Entities holding a `:cascade`
@@ -429,14 +447,25 @@ defmodule OdgnEcs do
   # -- Transactions -----------------------------------------------------------
 
   @doc "Starts a transaction."
-  def begin(%__MODULE__{backend: backend, state: state}), do: backend.begin(state)
+  def begin(%__MODULE__{backend: backend, state: state, cache: cache}) do
+    with :ok <- backend.begin(state) do
+      push_gen_frame(cache, {:tx, %{}})
+      :ok
+    end
+  end
 
   @doc "Commits the transaction."
-  def commit(%__MODULE__{backend: backend, state: state}), do: backend.commit(state)
+  def commit(%__MODULE__{backend: backend, state: state, cache: cache}) do
+    with :ok <- backend.commit(state) do
+      commit_gen_frame(cache)
+      :ok
+    end
+  end
 
   @doc "Rolls back the transaction."
-  def rollback(%__MODULE__{backend: backend, state: state} = world) do
+  def rollback(%__MODULE__{backend: backend, state: state, cache: cache} = world) do
     with :ok <- backend.rollback(state) do
+      rollback_gen_frame(cache)
       refresh_definitions(world)
     end
   end
@@ -445,16 +474,25 @@ defmodule OdgnEcs do
   Opens a savepoint. Outside a transaction, a savepoint starts one, and
   releasing it commits.
   """
-  def savepoint(%__MODULE__{backend: backend, state: state}, name),
-    do: backend.savepoint(state, name)
+  def savepoint(%__MODULE__{backend: backend, state: state, cache: cache}, name) do
+    with :ok <- backend.savepoint(state, name) do
+      push_gen_frame(cache, {:savepoint, name, %{}})
+      :ok
+    end
+  end
 
   @doc "Keeps the changes since the savepoint, and closes it."
-  def release(%__MODULE__{backend: backend, state: state}, name),
-    do: backend.release(state, name)
+  def release(%__MODULE__{backend: backend, state: state, cache: cache}, name) do
+    with :ok <- backend.release(state, name) do
+      release_gen_frame(cache, name)
+      :ok
+    end
+  end
 
   @doc "Undoes the changes since the savepoint, and closes it."
-  def rollback_to(%__MODULE__{backend: backend, state: state} = world, name) do
+  def rollback_to(%__MODULE__{backend: backend, state: state, cache: cache} = world, name) do
     with :ok <- backend.rollback_to(state, name) do
+      rollback_gen_to(cache, name)
       refresh_definitions(world)
     end
   end
@@ -479,12 +517,143 @@ defmodule OdgnEcs do
   defp sync_cache(cache, defs) do
     entries = Enum.map(defs, &{&1.name, &1})
     keep = MapSet.new(defs, & &1.name)
-    existing = for {name, _} <- :ets.tab2list(cache), do: name
+    existing = for {name, _} <- :ets.tab2list(cache), is_binary(name), do: name
 
     if entries != [], do: :ets.insert(cache, entries)
 
     for name <- existing, not MapSet.member?(keep, name) do
       :ets.delete(cache, name)
+    end
+
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp get_gen_stack(cache) do
+    case :ets.lookup(cache, :__gen_stack__) do
+      [{:__gen_stack__, stack}] -> stack
+      [] -> []
+    end
+  rescue
+    ArgumentError -> []
+  end
+
+  defp put_gen_stack(cache, stack) do
+    :ets.insert(cache, {:__gen_stack__, stack})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp bump_generation(nil, _eid), do: :ok
+
+  defp bump_generation(cache, eid) do
+    prev =
+      case :ets.lookup(cache, {:gen, eid}) do
+        [{{:gen, ^eid}, g}] -> g
+        [] -> 0
+      end
+
+    case get_gen_stack(cache) do
+      [{:tx, saved} | rest] ->
+        put_gen_stack(cache, [{:tx, Map.put_new(saved, eid, prev)} | rest])
+
+      [{:savepoint, name, saved} | rest] ->
+        put_gen_stack(cache, [{:savepoint, name, Map.put_new(saved, eid, prev)} | rest])
+
+      [] ->
+        :ok
+    end
+
+    # Draw from a monotonic counter that survives rollback so a rolled-back
+    # creation's token is never handed out to a later entity reusing `eid`.
+    token = :ets.update_counter(cache, :__next_gen__, {2, 1}, {:__next_gen__, 0})
+    :ets.insert(cache, {{:gen, eid}, token})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp push_gen_frame(nil, _frame), do: :ok
+  defp push_gen_frame(cache, frame), do: put_gen_stack(cache, [frame | get_gen_stack(cache)])
+
+  defp commit_gen_frame(nil), do: :ok
+
+  defp commit_gen_frame(cache) do
+    case Enum.split_while(get_gen_stack(cache), fn f -> elem(f, 0) != :tx end) do
+      {_, [{:tx, _} | rest]} -> put_gen_stack(cache, rest)
+      _ -> :ok
+    end
+  end
+
+  defp release_gen_frame(nil, _name), do: :ok
+
+  defp release_gen_frame(cache, name) do
+    case Enum.split_while(get_gen_stack(cache), &(!match?({:savepoint, ^name, _}, &1))) do
+      {inner, [{:savepoint, ^name, saved} | rest]} ->
+        # Process oldest-to-newest (released savepoint `saved` first, then
+        # inner frames oldest-to-newest) keeping the earliest saved value per eid.
+        frames_oldest_first = [saved | Enum.reverse(Enum.map(inner, &frame_saved/1))]
+
+        merged_saved =
+          Enum.reduce(frames_oldest_first, %{}, fn m, acc ->
+            Map.merge(m, acc)
+          end)
+
+        new_rest =
+          case rest do
+            [{:tx, enc} | tail] ->
+              [{:tx, Map.merge(merged_saved, enc)} | tail]
+
+            [{:savepoint, n, enc} | tail] ->
+              [{:savepoint, n, Map.merge(merged_saved, enc)} | tail]
+
+            [] ->
+              []
+          end
+
+        put_gen_stack(cache, new_rest)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp rollback_gen_frame(nil), do: :ok
+
+  defp rollback_gen_frame(cache) do
+    case Enum.split_while(get_gen_stack(cache), fn f -> elem(f, 0) != :tx end) do
+      {inner, [{:tx, saved} | rest]} ->
+        restore_gens(cache, inner ++ [{:tx, saved}])
+        put_gen_stack(cache, rest)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp rollback_gen_to(nil, _name), do: :ok
+
+  defp rollback_gen_to(cache, name) do
+    case Enum.split_while(get_gen_stack(cache), &(!match?({:savepoint, ^name, _}, &1))) do
+      {inner, [{:savepoint, ^name, saved} | rest]} ->
+        restore_gens(cache, inner ++ [{:savepoint, name, saved}])
+        put_gen_stack(cache, rest)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp frame_saved({:tx, saved}), do: saved
+  defp frame_saved({:savepoint, _, saved}), do: saved
+
+  defp restore_gens(cache, frames) do
+    for frame <- frames, {eid, prev} <- frame_saved(frame) do
+      if prev == 0,
+        do: :ets.delete(cache, {:gen, eid}),
+        else: :ets.insert(cache, {{:gen, eid}, prev})
     end
 
     :ok

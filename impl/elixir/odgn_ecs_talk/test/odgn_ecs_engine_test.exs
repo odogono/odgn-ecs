@@ -439,6 +439,222 @@ defmodule OdgnEcsEngineTest do
     end
   end
 
+  describe "exclusive pumping and Fuel Slices" do
+    test "disables Fuel Slices while retaining per-Run fuel limits" do
+      {:ok, world} = OdgnEcs.open(":memory:")
+
+      world =
+        Enum.reduce(OdgnEcsTalk.components() ++ @defs, world, fn c, w ->
+          elem(OdgnEcs.define(w, c), 1)
+        end)
+
+      {:ok, world, _} = OdgnEdl.load(world, "atom worker {}\nentity bot: worker {}\n")
+      bot = OdgnEdl.entity_named(world, "bot")
+
+      source = """
+      on work
+        put 0 into i
+        repeat 3000 times
+          put i + 1 into i
+        end repeat
+        return i
+      end work
+      """
+
+      {:ok, talk} = OdgnEcsTalk.start(world, limits: [fuel_per_run: 100_000])
+      :ok = OdgnEcsTalk.load_atom_script(talk, "worker", source)
+      now = ~U[2000-01-01 00:00:00Z]
+
+      {:ok, p} = OdgnEcsTalk.request(talk, bot, "work", [], now)
+      {:ok, res} = OdgnEcsTalk.pump(talk, now)
+      assert res.state == "idle"
+      assert {:replied, 3000} = OdgnEcsTalk.outcome(p)
+
+      # Per-Run limit is still enforced
+      {:ok, limited} = OdgnEcsTalk.start(world, limits: [fuel_per_run: 500])
+      :ok = OdgnEcsTalk.load_atom_script(limited, "worker", source)
+      {:ok, p2} = OdgnEcsTalk.request(limited, bot, "work", [], now)
+      {:ok, _} = OdgnEcsTalk.pump(limited, now)
+      assert {:failed, _} = OdgnEcsTalk.outcome(p2)
+
+      :ok = OdgnEcs.close(world)
+    end
+  end
+
+  describe "entity ID reuse safety" do
+    test "prevents an existing Script Group from seeing a replacement across resolve, Elements, find, properties, and dispatch" do
+      {:ok, world} = OdgnEcs.open(":memory:")
+
+      world =
+        Enum.reduce(OdgnEcsTalk.components() ++ @defs, world, fn c, w ->
+          elem(OdgnEcs.define(w, c), 1)
+        end)
+
+      {:ok, world, _} =
+        OdgnEdl.load(
+          world,
+          """
+          atom loud {}
+          entity hall { meta { props: { id: "hall" } } }
+          entity bell: loud { meta { props: { id: "bell" } } location { in: $hall } }
+          """
+        )
+
+      hall = OdgnEdl.entity_named(world, "hall")
+      bell = OdgnEdl.entity_named(world, "bell")
+      now = ~U[2000-01-01 00:00:00Z]
+
+      check_script = """
+      on check eid
+        ask world to resolve eid
+        if it is nothing then
+          return "gone"
+        end if
+        return "alive"
+      end check
+
+      on count_elements
+        return the number of elements of the target
+      end count_elements
+
+      on find_meta
+        ask world to find the target, "meta"
+        return the length of it
+      end find_meta
+
+      on try_change thing
+        change thing, "meta", { props: { id: "mutated" } }
+        return "changed"
+      end try_change
+
+      on read_id eid
+        ask world to resolve eid
+        if it is nothing then
+          return "gone"
+        end if
+        put the meta of it into m
+        put the props of m into p
+        return the id of p
+      end read_id
+      """
+
+      {:ok, talk} = OdgnEcsTalk.start(world)
+      :ok = OdgnEcsTalk.load_atom_script(talk, "loud", check_script)
+      :ok = OdgnEcsTalk.load_entity_script(talk, hall, check_script)
+      engine = OdgnEcsEngine.new(world, talk)
+      old_bell_handle = OdgnEcsTalk.handle(talk, bell)
+
+      # Step 1: delete bell and reuse its ID (placed back inside hall) inside an open Step that rolls back
+      {{:error, %RuntimeError{message: "rollback reuse"}}, engine} =
+        OdgnEcsEngine.step(engine, fn step ->
+          :ok = OdgnEcs.delete(step.world, bell)
+          {:ok, ^bell} = OdgnEcs.create(step.world)
+          :ok = OdgnEcs.put(step.world, bell, "meta", %{"props" => %{"id" => "replacement"}})
+          :ok = OdgnEcs.put(step.world, bell, "location", %{"in" => hall})
+
+          {:ok, p_resolve} = OdgnEcsTalk.request(talk, hall, "check", [bell], now)
+          {:ok, p_count} = OdgnEcsTalk.request(talk, hall, "count_elements", [], now)
+          {:ok, p_find} = OdgnEcsTalk.request(talk, hall, "find_meta", [], now)
+          {:ok, p_change} = OdgnEcsTalk.request(talk, hall, "try_change", [old_bell_handle], now)
+          {:ok, _} = OdgnEcsTalk.pump(talk, now)
+
+          assert {:replied, "gone"} = OdgnEcsTalk.outcome(p_resolve)
+          assert {:replied, 0} = OdgnEcsTalk.outcome(p_count)
+          assert {:replied, 0} = OdgnEcsTalk.outcome(p_find)
+          assert {:failed, _} = OdgnEcsTalk.outcome(p_change)
+          assert_raise ArgumentError, ~r/was replaced/, fn -> OdgnEcsTalk.handle(talk, bell) end
+          raise "rollback reuse"
+        end)
+
+      # After rollback, original bell is alive again on the existing Group
+      {{:ok, %{result: [{:replied, "bell"}, {:replied, 1}]}}, engine} =
+        OdgnEcsEngine.step(engine, fn _step ->
+          {:ok, p_id} = OdgnEcsTalk.request(talk, hall, "read_id", [bell], now)
+          {:ok, p_count} = OdgnEcsTalk.request(talk, hall, "count_elements", [], now)
+          {:ok, _} = OdgnEcsTalk.pump(talk, now)
+          [OdgnEcsTalk.outcome(p_id), OdgnEcsTalk.outcome(p_count)]
+        end)
+
+      # Step 2: commit deletion + replacement reusing bell's ID
+      {{:ok, _}, _engine} =
+        OdgnEcsEngine.step(engine, fn step ->
+          :ok = OdgnEcs.delete(step.world, bell)
+          {:ok, ^bell} = OdgnEcs.create(step.world)
+          :ok = OdgnEcs.put(step.world, bell, "meta", %{"props" => %{"id" => "replacement"}})
+          :ok = OdgnEcs.put(step.world, bell, "location", %{"in" => hall})
+        end)
+
+      assert_raise ArgumentError, ~r/was replaced/, fn -> OdgnEcsTalk.handle(talk, bell) end
+
+      # A fresh adapter opened against committed state sees the replacement's own data
+      {:ok, fresh} = OdgnEcsTalk.start(world)
+      :ok = OdgnEcsTalk.load_entity_script(fresh, hall, check_script)
+      {:ok, p_fresh} = OdgnEcsTalk.request(fresh, hall, "read_id", [bell], now)
+      {:ok, _} = OdgnEcsTalk.pump(fresh, now)
+      assert {:replied, "replacement"} = OdgnEcsTalk.outcome(p_fresh)
+
+      :ok = OdgnEcs.close(world)
+    end
+
+    test "a Handle taken during a rolled-back creation never matches a later entity reusing that ID" do
+      {:ok, world} = OdgnEcs.open(":memory:")
+      {:ok, talk} = OdgnEcsTalk.start(world)
+      engine = OdgnEcsEngine.new(world, talk)
+      {:ok, ref} = Agent.start_link(fn -> nil end)
+
+      {{:error, %RuntimeError{message: "abort creation"}}, _engine} =
+        OdgnEcsEngine.step(engine, fn step ->
+          {:ok, eid} = OdgnEcs.create(step.world)
+          Agent.update(ref, fn _ -> eid end)
+          _ = OdgnEcsTalk.handle(talk, eid)
+          raise "abort creation"
+        end)
+
+      rolled_back_id = Agent.get(ref, & &1)
+      {:ok, ^rolled_back_id} = OdgnEcs.create(world)
+
+      assert_raise ArgumentError, ~r/was replaced/, fn ->
+        OdgnEcsTalk.handle(talk, rolled_back_id)
+      end
+
+      :ok = OdgnEcs.close(world)
+    end
+
+    test "releasing an outer savepoint with an inner savepoint open preserves the earliest generation on rollback" do
+      {:ok, world} = OdgnEcs.open(":memory:")
+      {:ok, eid} = OdgnEcs.create(world)
+      {:ok, orig_gen} = OdgnEcs.entity_generation(world, eid)
+
+      :ok = OdgnEcs.begin(world)
+      :ok = OdgnEcs.savepoint(world, "a")
+      :ok = OdgnEcs.delete(world, eid)
+      {:ok, ^eid} = OdgnEcs.create(world)
+
+      :ok = OdgnEcs.savepoint(world, "b")
+      :ok = OdgnEcs.delete(world, eid)
+      {:ok, ^eid} = OdgnEcs.create(world)
+
+      :ok = OdgnEcs.release(world, "a")
+      :ok = OdgnEcs.rollback(world)
+
+      assert {:ok, ^orig_gen} = OdgnEcs.entity_generation(world, eid)
+      :ok = OdgnEcs.close(world)
+    end
+
+    test "fails closed when World generation state is lost after opener exits" do
+      world = Task.async(fn -> elem(OdgnEcs.open(":memory:"), 1) end) |> Task.await()
+      assert :error = OdgnEcs.entity_generation(world, 1)
+
+      {:ok, talk} = OdgnEcsTalk.start(world)
+
+      assert_raise ArgumentError, ~r/generation state is unavailable/, fn ->
+        OdgnEcsTalk.handle(talk, 1)
+      end
+
+      :ok = OdgnEcs.close(world)
+    end
+  end
+
   defp waiting_rows(engine) do
     for [actor, input] <-
           SQL.all!(
