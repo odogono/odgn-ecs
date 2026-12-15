@@ -114,6 +114,15 @@ export class ChangeScope<TComponents extends Components = Components> {
     const { world } = this;
     this.snapshots.set(eid, snapshotOf(world, eid, created));
     world.changeHolders.set(eid, this as unknown as ChangeScope<TComponents>);
+    world.noteScopeEntry(this as unknown as ChangeScope<TComponents>, eid);
+  }
+
+  /** @internal Undoes a scope registration added inside a rolled-back transaction */
+  undoNote(eid: number) {
+    this.snapshots.delete(eid);
+    if (this.world.changeHolders.get(eid) === this) {
+      this.world.changeHolders.delete(eid);
+    }
   }
 }
 
@@ -140,6 +149,11 @@ export class TxFrame<TComponents extends Components = Components> {
   readonly kind: 'savepoint' | 'tx';
   readonly name: string | undefined;
   readonly priorDirty = new Map<number, EntitySnapshot>();
+  readonly removedData = new Map<
+    number,
+    Map<string, Record<string, unknown>>
+  >();
+  readonly scopeEntries: [ChangeScope<TComponents>, number][] = [];
   readonly time: number;
 
   constructor(
@@ -166,6 +180,28 @@ export class TxFrame<TComponents extends Components = Components> {
 
   noteCreated(eid: number) {
     this.created.add(eid);
+  }
+
+  noteScopeEntry(scope: ChangeScope<TComponents>, eid: number) {
+    this.scopeEntries.push([scope, eid]);
+  }
+
+  noteRemovedComponent(
+    eid: number,
+    componentName: string,
+    data: Record<string, unknown>
+  ) {
+    if (this.created.has(eid) || this.priorDirty.has(eid)) {
+      return;
+    }
+    let map = this.removedData.get(eid);
+    if (!map) {
+      map = new Map();
+      this.removedData.set(eid, map);
+    }
+    if (!map.has(componentName)) {
+      map.set(componentName, data);
+    }
   }
 
   noteDeleted(world: World<TComponents>, eid: number) {
@@ -223,6 +259,24 @@ export class TxFrame<TComponents extends Components = Components> {
     for (const set of inner.flushedDeleted) {
       this.flushedDeleted.push(set);
     }
+    for (const [eid, comps] of inner.removedData) {
+      if (this.created.has(eid) || this.priorDirty.has(eid)) {
+        continue;
+      }
+      let target = this.removedData.get(eid);
+      if (!target) {
+        target = new Map();
+        this.removedData.set(eid, target);
+      }
+      for (const [name, data] of comps) {
+        if (!target.has(name)) {
+          target.set(name, data);
+        }
+      }
+    }
+    for (const entry of inner.scopeEntries) {
+      this.scopeEntries.push(entry);
+    }
   }
 
   /** Restores World memory to match the rolled-back Store */
@@ -238,6 +292,10 @@ export class TxFrame<TComponents extends Components = Components> {
       world.entityCache.delete(eid);
       world.dirtyEntities.delete(eid);
       world.entitiesToDelete.delete(eid);
+    }
+
+    for (const [scope, eid] of this.scopeEntries) {
+      scope.undoNote(eid);
     }
 
     // Collect every clean entity touched (still dirty, queued for delete,
@@ -318,19 +376,19 @@ export class TxFrame<TComponents extends Components = Components> {
         if (stored !== undefined) {
           if (cache) {
             const entry = cache[name];
-            if (
-              entry &&
-              entry.data !== null &&
-              typeof entry.data === 'object'
-            ) {
-              const target = entry.data as Record<string, unknown>;
-              for (const key of Object.keys(target)) {
+            const stashedData = this.removedData.get(eid)?.get(name);
+            const targetObj =
+              entry && entry.data !== null && typeof entry.data === 'object'
+                ? (entry.data as Record<string, unknown>)
+                : stashedData;
+            if (targetObj) {
+              for (const key of Object.keys(targetObj)) {
                 if (!(key in stored)) {
-                  delete target[key];
+                  delete targetObj[key];
                 }
               }
-              Object.assign(target, stored);
-              entry.exists = true;
+              Object.assign(targetObj, stored);
+              cache[name] = { data: targetObj, exists: true };
             } else {
               cache[name] = { data: stored, exists: true };
             }

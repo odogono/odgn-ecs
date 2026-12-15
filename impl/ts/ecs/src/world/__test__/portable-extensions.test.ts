@@ -310,6 +310,157 @@ for (const backend of backends) {
       ).toThrow(/Invalid entity format/);
       expect(world.get(40)).toBeNull();
 
+      // Invalid explicit IDs (0, negative, float, unsafe int) roll back atomically in both shapes
+      for (const badId of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+        expect(() =>
+          world.loadFromJSON([
+            { id: 41, pos: { x: 1, y: 1 } },
+            { id: badId, pos: { x: 2, y: 2 } }
+          ])
+        ).toThrow(/positive safe integer/);
+        expect(world.get(41)).toBeNull();
+
+        expect(() =>
+          world.loadFromJSON(
+            [
+              { eid: 42, label: 'ok', type: 'tag' },
+              { eid: badId, label: 'bad', type: 'tag' }
+            ],
+            { asComponents: true }
+          )
+        ).toThrow(/positive safe integer/);
+        expect(world.get(42)).toBeNull();
+      }
+
+      await world.close();
+    });
+
+    test('preserves held component proxy identity across remove + flush + rollback', async () => {
+      const world = await createWorld([pos], await backend.worldOptions());
+      const e = world.create({ pos: { x: 1, y: 2 } });
+      world.flush();
+
+      const p = e.pos;
+      expect(() =>
+        world.inSavepoint('remove_proxy', () => {
+          p.x = 2;
+          (e as unknown as { pos: unknown }).pos = null;
+          world.flush();
+          throw new Error('rollback remove');
+        })
+      ).toThrow('rollback remove');
+
+      expect(p.x).toBe(1);
+      expect(p.y).toBe(2);
+      expect(getFromStore(world.store, e.id, 'pos')).toEqual({ x: 1, y: 2 });
+
+      // Subsequent writes through the held proxy `p` still persist on flush
+      p.x = 3;
+      world.flush();
+      expect(getFromStore(world.store, e.id, 'pos')).toEqual({ x: 3, y: 2 });
+
+      await world.close();
+    });
+
+    test('undoes ChangeScope registrations added inside a rolled-back savepoint while keeping earlier entries', async () => {
+      const world = await createWorld([pos], await backend.worldOptions());
+      const earlier = world.create({ pos: { x: 1, y: 1 } });
+      world.flush();
+
+      const scope = world.openChanges();
+      scope.run(() => {
+        earlier.pos.x = 10;
+      });
+
+      expect(() =>
+        world.inSavepoint('scope_create', () => {
+          scope.run(() => {
+            world.create({ pos: { x: 2, y: 2 } });
+          });
+          throw new Error('rollback scope create');
+        })
+      ).toThrow('rollback scope create');
+
+      // Reusing the rolled-back entity ID must not throw ChangeConflictError
+      const fresh = world.create({ pos: { x: 9, y: 9 } });
+      expect(fresh.pos.x).toBe(9);
+      // Earlier entry in the open scope is still retained
+      expect(scope.entities).toEqual([earlier.id]);
+      expect(earlier.pos.x).toBe(10);
+      scope.commit();
+
+      await world.close();
+    });
+
+    test('rolls back FrameSystem lastRun schedule when an enclosing savepoint aborts after frame() returns', async () => {
+      const world = await createWorld([pos], await backend.worldOptions());
+      let runs = 0;
+      const loop = createFrameLoop(
+        world,
+        [
+          {
+            every: 1,
+            name: 'tick',
+            run: () => {
+              runs += 1;
+            }
+          }
+        ],
+        { frameMs: 1 }
+      );
+
+      // t = 1: arms the system
+      loop.frame();
+      expect(world.time).toBe(1);
+      expect(runs).toBe(0);
+
+      // t = 2 inside an enclosing savepoint that aborts after frame() succeeds
+      expect(() =>
+        world.inSavepoint('outer_frame', () => {
+          loop.frame();
+          expect(world.time).toBe(2);
+          expect(runs).toBe(1);
+          throw new Error('abort outer');
+        })
+      ).toThrow('abort outer');
+
+      expect(world.time).toBe(1);
+
+      // Next frame reaches t = 2 again and MUST run the due system
+      loop.frame();
+      expect(world.time).toBe(2);
+      expect(runs).toBe(2);
+
+      await world.close();
+    });
+
+    test('wildcard Event matching uses stored types, ASCII case folding, Unicode code-point ?, and case-sensitive literals', async () => {
+      const world = await createWorld(
+        [eventComponent],
+        await backend.worldOptions()
+      );
+      const ev = scheduleEvent(world, 'old:type', { n: 1 }, 0);
+      scheduleEvent(world, 'Move:😀', { n: 2 }, 0);
+      scheduleEvent(world, 'Boss', { n: 3 }, 0);
+      scheduleEvent(world, 'boss', { n: 4 }, 0);
+      world.flush();
+
+      // Mutate event.type without flushing: wildcard queries must match stored 'old:type', not pending 'new:type'
+      ev.event.type = 'new:type';
+      expect(getEvents(world, 'old:type')).toHaveLength(1);
+      expect(getEvents(world, 'old:*')).toHaveLength(1);
+      expect(getEvents(world, 'new:*')).toEqual([]);
+
+      // SQLite LIKE semantics: ASCII case folding + Unicode code-point '?'
+      expect(getEvents(world, 'move:*').map(e => e.type)).toEqual(['Move:😀']);
+      expect(getEvents(world, 'Move:?').map(e => e.type)).toEqual(['Move:😀']);
+
+      // Literal entries remain case-sensitive even when mixed with wildcards
+      expect(getEvents(world, ['move:*', 'Boss']).map(e => e.type)).toEqual([
+        'Move:😀',
+        'Boss'
+      ]);
+
       await world.close();
     });
   });

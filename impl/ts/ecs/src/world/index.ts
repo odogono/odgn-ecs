@@ -368,6 +368,24 @@ export class World<TComponents extends Components> {
     }
   }
 
+  /** @internal Records a ChangeScope registration made inside an open transaction */
+  noteScopeEntry(scope: ChangeScope<TComponents>, eid: number) {
+    if (this.txStack.length > 0) {
+      this.txStack.at(-1)!.noteScopeEntry(scope, eid);
+    }
+  }
+
+  /** @internal Preserves a removed component's data object ref for proxy-preserving rollback */
+  noteRemovedComponent(
+    eid: number,
+    componentName: string,
+    data: Record<string, unknown>
+  ) {
+    if (this.txStack.length > 0) {
+      this.txStack.at(-1)!.noteRemovedComponent(eid, componentName, data);
+    }
+  }
+
   /**
    * Runs `fn` in a savepoint, and returns what it returns. If `fn` throws, or
    * `keep` is false, the savepoint is rolled back, and the World's memory

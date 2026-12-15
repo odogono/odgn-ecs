@@ -1,4 +1,4 @@
-import { discardChanges, inSavepoint } from '../store';
+import { discardChanges, inSavepoint, onStoreTransaction } from '../store';
 import type { Components } from '../types';
 import type { World } from '../world';
 
@@ -62,6 +62,77 @@ export const createFrameLoop = <
   const lastRun = new Map<string, number>();
   let frames = 0;
 
+  // Track `lastRun` across both `frame()`'s own savepoint and any enclosing
+  // Store transaction/savepoint so an outer rollback restores the schedule too.
+  const scheduleStack: {
+    kind: 'savepoint' | 'tx';
+    name?: string;
+    snapshot: Map<string, number>;
+  }[] = [];
+
+  const restoreSchedule = (snapshot: Map<string, number>) => {
+    lastRun.clear();
+    for (const [k, v] of snapshot) {
+      lastRun.set(k, v);
+    }
+  };
+
+  onStoreTransaction(world.store, {
+    onBegin: () => {
+      scheduleStack.push({ kind: 'tx', snapshot: new Map(lastRun) });
+    },
+    onCommit: () => {
+      for (let i = scheduleStack.length - 1; i >= 0; i--) {
+        if (scheduleStack[i]!.kind === 'tx') {
+          scheduleStack.length = i;
+          return;
+        }
+      }
+      scheduleStack.length = 0;
+    },
+    onRelease: name => {
+      for (let i = scheduleStack.length - 1; i >= 0; i--) {
+        if (
+          scheduleStack[i]!.kind === 'savepoint' &&
+          scheduleStack[i]!.name === name
+        ) {
+          scheduleStack.length = i;
+          return;
+        }
+      }
+    },
+    onRollback: () => {
+      for (let i = scheduleStack.length - 1; i >= 0; i--) {
+        if (scheduleStack[i]!.kind === 'tx') {
+          const { snapshot } = scheduleStack[i]!;
+          scheduleStack.length = i;
+          restoreSchedule(snapshot);
+          return;
+        }
+      }
+    },
+    onRollbackTo: name => {
+      for (let i = scheduleStack.length - 1; i >= 0; i--) {
+        if (
+          scheduleStack[i]!.kind === 'savepoint' &&
+          scheduleStack[i]!.name === name
+        ) {
+          const { snapshot } = scheduleStack[i]!;
+          scheduleStack.length = i;
+          restoreSchedule(snapshot);
+          return;
+        }
+      }
+    },
+    onSavepoint: name => {
+      scheduleStack.push({
+        kind: 'savepoint',
+        name,
+        snapshot: new Map(lastRun)
+      });
+    }
+  });
+
   const due = (system: FrameSystem<W>, now: number) => {
     if (system.every === undefined) {
       return true;
@@ -81,33 +152,24 @@ export const createFrameLoop = <
 
   const frame = (): FrameTiming => {
     const start = performance.now();
-    const savedLastRun = new Map(lastRun);
     const timing: FrameTiming = { flush: 0, systems: {}, total: 0 };
 
-    try {
-      inSavepoint(world.store, 'ecs_frame', () => {
-        world.advanceTime(frameMs);
-        const now = world.time;
+    inSavepoint(world.store, 'ecs_frame', () => {
+      world.advanceTime(frameMs);
+      const now = world.time;
 
-        for (const system of systems) {
-          if (due(system, now)) {
-            const t0 = performance.now();
-            system.run(world, frameMs);
-            timing.systems[system.name] = performance.now() - t0;
-          }
+      for (const system of systems) {
+        if (due(system, now)) {
+          const t0 = performance.now();
+          system.run(world, frameMs);
+          timing.systems[system.name] = performance.now() - t0;
         }
-
-        const t1 = performance.now();
-        world.flush();
-        timing.flush = performance.now() - t1;
-      });
-    } catch (error) {
-      lastRun.clear();
-      for (const [k, v] of savedLastRun) {
-        lastRun.set(k, v);
       }
-      throw error;
-    }
+
+      const t1 = performance.now();
+      world.flush();
+      timing.flush = performance.now() - t1;
+    });
 
     frames += 1;
     if (changes === 'discard' && frames % discardEvery === 0) {

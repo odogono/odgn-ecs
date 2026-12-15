@@ -1,5 +1,5 @@
 import { defineComponent, s, type InferComponentType } from '../component';
-import type { Condition } from '../store';
+import { get as getFromStore, type Condition } from '../store';
 import type { Components, EntityWithComponents } from '../types';
 import type { World } from '../world';
 
@@ -33,10 +33,40 @@ type EventWorld = World<Components & { event: EventComponent }>;
 const isWildcard = (pattern: string) =>
   pattern.includes('*') || pattern.includes('?') || pattern === '%';
 
-const compilePattern = (pattern: string): RegExp => {
-  const escaped = pattern.replaceAll(/[$()+.[\\\]^{|}]/g, String.raw`\$&`);
+const asciiLower = (s: string) =>
+  s.replaceAll(/[A-Z]/g, ch => ch.toLowerCase());
+
+/**
+ * Matches an event type against a pattern:
+ * - Wildcard patterns (`*` / `?`) preserve SQLite LIKE's ASCII case folding
+ *   and match `?` by Unicode code point (`/su`).
+ * - Literal entries stay case-sensitive, even when mixed with wildcards.
+ */
+const compileMatcher = (pattern: string): ((value: string) => boolean) => {
+  if (!isWildcard(pattern)) {
+    return value => value === pattern;
+  }
+  const escaped = asciiLower(pattern).replaceAll(
+    /[$()+.[\\\]^{|}]/g,
+    String.raw`\$&`
+  );
   const source = escaped.replaceAll('*', '.*').replaceAll('?', '.');
-  return new RegExp(`^${source}$`, 's');
+  const re = new RegExp(`^${source}$`, 'su');
+  return value => re.test(asciiLower(value));
+};
+
+const storedEventType = (
+  world: EventWorld,
+  eid: number,
+  fallback: string
+): string => {
+  if (!world.dirtyEntities.get(eid)?.has('event')) {
+    return fallback;
+  }
+  return (
+    (getFromStore(world.store, eid, 'event')?.type as string | undefined) ??
+    fallback
+  );
 };
 
 const queryEvents = (
@@ -78,8 +108,11 @@ const queryEvents = (
     return results;
   }
 
-  const matchers = types.map(compilePattern);
-  return results.filter(e => matchers.some(re => re.test(e.event.type)));
+  const matchers = types.map(compileMatcher);
+  return results.filter(e => {
+    const storedType = storedEventType(world, e.id, e.event.type);
+    return matchers.some(match => match(storedType));
+  });
 };
 
 /** Events of `type` whose time has come, earliest first */

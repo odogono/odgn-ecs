@@ -219,8 +219,15 @@ const fetchComponent = (store: Store, name: string) => {
 export const createEntity = (store: Store): Eid => store.backend.createEntity();
 
 /** @internal Ensures entity `eid` exists (for JSON import preserving IDs) */
-export const ensureEntity = (store: Store, eid: Eid): void =>
+export const ensureEntity = (store: Store, eid: Eid): void => {
+  if (!Number.isSafeInteger(eid) || eid < 1) {
+    throw new StoreError(
+      'invalid_value',
+      `Entity ID must be a positive safe integer, got ${String(eid)}.`
+    );
+  }
   store.backend.ensureEntity(eid);
+};
 
 /** TypeScript-only fractional Frame loop clock (0 if unset) */
 export const frameTime = (store: Store): number => store.backend.frameTime();
