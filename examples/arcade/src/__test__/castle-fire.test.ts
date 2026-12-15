@@ -1,0 +1,275 @@
+import { expect, test } from 'bun:test';
+
+import { HEIGHT, WIDTH } from '../sim/arena';
+import {
+  BOLT_RADIUS,
+  CASTLE,
+  CHARGE_MS,
+  CORE_RADIUS,
+  LAUNCH,
+  RINGS,
+  getCastle
+} from '../sim/castle';
+import { FRAME_MS, createSim, type Sim } from '../sim/sim';
+
+const advance = (sim: Sim, ms: number) => {
+  for (let i = 0; i < Math.round(ms / FRAME_MS); i++) {
+    sim.frame();
+  }
+  return sim.snapshot();
+};
+
+const placeShot = (
+  sim: Sim,
+  position: { x: number; y: number },
+  hostile: boolean
+) => {
+  sim.world.create({
+    bullet: { hostile, ttl: 1000 },
+    collider: { radius: hostile ? BOLT_RADIUS : 2 },
+    transform: { ...position, rotation: 0 },
+    velocity: { spin: 0, x: 0, y: 0 }
+  });
+};
+
+const ringAt = (sim: Sim, index: number) =>
+  sim.world.query({
+    where: [['ring', 'index', index]],
+    with: ['ring', 'transform', 'velocity']
+  })!;
+
+const firstPlate = (sim: Sim, index: number) =>
+  sim.world.query({
+    where: [
+      ['shieldPlate', 'ring', ringAt(sim, index).id],
+      ['shieldPlate', 'index', 0]
+    ],
+    with: ['shieldPlate', 'health', 'regeneration']
+  })!;
+
+const openLane = (sim: Sim) => {
+  sim.frame();
+  for (const i of RINGS.keys()) {
+    const ring = ringAt(sim, i);
+    ring.transform.rotation = Math.PI / 2;
+    ring.velocity.spin = 0;
+    firstPlate(sim, i).health.current = 0;
+  }
+  sim.world.flush();
+};
+
+const firstWarning = (sim: Sim) => {
+  for (let i = 0; i < 60; i++) {
+    sim.frame();
+    const state = sim.snapshot();
+    if (state.charge) {
+      return state;
+    }
+  }
+  throw new Error('Expected the castle to charge in the first second');
+};
+
+test('the castle can return fire during a brief breach under sustained fire', async () => {
+  const sim = await createSim({ seed: 7 });
+  sim.frame();
+  let fired = false;
+  for (let i = 0; i < 150; i++) {
+    sim.frame({ fire: true, thrust: false, turn: 0 });
+    const state = sim.snapshot();
+    const bolt = state.entities.find(e => e.kind === 'bolt');
+    if (bolt) {
+      expect(bolt.y - CASTLE.y).toBeCloseTo(CORE_RADIUS);
+      fired = true;
+      break;
+    }
+    if (!state.rings!.length) {
+      break;
+    }
+  }
+  expect(fired).toBe(true);
+  sim.world.db.close();
+});
+
+test('a sustained opening allows a second shot within a second and a half', async () => {
+  const sim = await createSim();
+  openLane(sim);
+  const first = advance(sim, 1100);
+  expect(first.entities.filter(e => e.kind === 'bolt')).toHaveLength(1);
+  expect(advance(sim, 1100).entities.some(e => e.kind === 'bolt')).toBe(false);
+  expect(
+    advance(sim, 300).entities.filter(e => e.kind === 'bolt')
+  ).toHaveLength(1);
+  sim.world.db.close();
+});
+
+test('the ship can dodge from rest by turning and thrusting after the warning', async () => {
+  const sim = await createSim();
+  openLane(sim);
+  firstWarning(sim);
+  // Allow a quarter second to react, then turn through a right angle.
+  expect(advance(sim, 250).entities.some(e => e.kind === 'bolt')).toBe(true);
+  for (let i = 0; i < 60; i++) {
+    sim.frame({ fire: false, thrust: true, turn: i < 24 ? 1 : 0 });
+  }
+  expect(sim.snapshot().lives).toBe(3);
+  sim.world.db.close();
+});
+
+test('solid shields, misaligned gaps and a plate with one hit left all block fire', async () => {
+  const sim = await createSim();
+  const idle = advance(sim, 3200);
+  expect(idle.lives).toBe(3);
+  expect(idle.charge).toBeUndefined();
+  expect(idle.entities.map(e => e.kind)).toEqual(['ship']);
+  openLane(sim);
+  ringAt(sim, 1).transform.rotation += Math.PI;
+  expect(advance(sim, 500).charge).toBeUndefined();
+  // The centre line is in the gap but the edge of the bolt would clip a plate.
+  ringAt(sim, 1).transform.rotation =
+    Math.PI / 2 + Math.PI / RINGS[1].segments - 0.01;
+  expect(advance(sim, 500).charge).toBeUndefined();
+  ringAt(sim, 1).transform.rotation = Math.PI / 2;
+  firstPlate(sim, 1).health.current = 1;
+  const blocked = advance(sim, 500);
+  expect(blocked.charge).toBeUndefined();
+  expect(blocked.entities.map(e => e.kind)).toEqual(['ship']);
+  firstPlate(sim, 1).health.current = 0;
+  const clear = advance(sim, FRAME_MS);
+  expect(clear.charge!.fireAt - clear.time).toBeCloseTo(CHARGE_MS);
+  sim.world.db.close();
+});
+
+test('a rotating plate cancels the warning and reopening requires a full charge', async () => {
+  const sim = await createSim();
+  openLane(sim);
+  const warning = firstWarning(sim);
+  expect(warning.charge).toBeDefined();
+  ringAt(sim, 2).transform.rotation += Math.PI;
+  const closed = advance(sim, 400);
+  expect(closed.charge).toBeUndefined();
+  expect(closed.entities.map(e => e.kind)).toEqual(['ship']);
+  ringAt(sim, 2).transform.rotation = Math.PI / 2;
+  const reopened = advance(sim, FRAME_MS);
+  expect(reopened.charge!.fireAt - reopened.time).toBeCloseTo(CHARGE_MS);
+  sim.world.db.close();
+});
+
+test('a repair on the launch Frame stops the shot', async () => {
+  const sim = await createSim();
+  openLane(sim);
+  const warning = firstWarning(sim);
+  const plate = firstPlate(sim, 1);
+  plate.health.current = 1;
+  plate.regeneration.interval = warning.charge!.fireAt - warning.time;
+  getCastle(sim.world)!.damagePlate(plate);
+  sim.world.flush();
+  const closed = advance(sim, CHARGE_MS + FRAME_MS);
+  expect(closed.rings![1]!.plates[0]!.hp).toBe(1);
+  expect(closed.charge).toBeUndefined();
+  expect(closed.entities.map(e => e.kind)).toEqual(['ship']);
+  sim.world.db.close();
+});
+
+test('a plate closing after launch absorbs the bolt without taking damage', async () => {
+  const sim = await createSim();
+  openLane(sim);
+  expect(advance(sim, 1100).entities.some(e => e.kind === 'bolt')).toBe(true);
+  firstPlate(sim, 1).health.current = 1;
+  const stopped = advance(sim, 700);
+  expect(stopped.entities.map(e => e.kind)).toEqual(['ship']);
+  expect(stopped.rings![1]!.plates[0]!.hp).toBe(1);
+  expect(stopped.score).toBe(0);
+  sim.world.db.close();
+});
+
+test('a single missing plate on each moving ring can give the castle a shot', async () => {
+  const sim = await createSim();
+  openLane(sim);
+  // The openings align with the ship one second into the wave.
+  for (const [i, shape] of RINGS.entries()) {
+    const ring = ringAt(sim, i);
+    ring.velocity.spin = shape.spin;
+    ring.transform.rotation -= shape.spin;
+  }
+  expect(advance(sim, 1900).lives).toBe(2);
+  sim.world.db.close();
+});
+
+test('the charge locks in a dodgeable direction and the bolt wraps without damaging plates', async () => {
+  const sim = await createSim();
+  openLane(sim);
+  const start = sim.snapshot();
+  expect(start.charge).toBeUndefined();
+  const warning = firstWarning(sim);
+  const { angle, fireAt } = warning.charge!;
+  expect(angle).toBeCloseTo(Math.PI / 2);
+  expect(fireAt - warning.time).toBeCloseTo(CHARGE_MS);
+  expect(warning.entities.map(e => e.kind)).toEqual(['ship']);
+
+  const ship = sim.world.query({ with: ['ship', 'transform'] })!;
+  ship.transform.x += 200;
+  expect(advance(sim, CHARGE_MS / 2).charge).toEqual(warning.charge);
+  const fired = advance(sim, CHARGE_MS);
+  const bolt = fired.entities.find(e => e.kind === 'bolt')!;
+  expect(fired.charge).toBeUndefined();
+  expect(bolt.rotation).toBeCloseTo(angle);
+  expect(bolt.y).toBeGreaterThan(CASTLE.y);
+
+  const missed = advance(sim, 1600);
+  const wrapped = missed.entities.find(e => e.id === bolt.id)!;
+  expect(wrapped.x).toBeCloseTo(CASTLE.x);
+  expect(wrapped.y).toBeLessThan(100);
+  expect(missed.lives).toBe(3);
+  expect(missed.score).toBe(0);
+  expect(missed.rings).toEqual(start.rings);
+  const next = advance(sim, 1400);
+  expect(next.charge).toBeUndefined();
+  expect(next.entities.some(e => e.id === bolt.id)).toBe(false);
+  sim.world.db.close();
+});
+
+test('castle fire costs one life and respects respawn protection', async () => {
+  const sim = await createSim();
+  openLane(sim);
+  const hit = advance(sim, 1900);
+  expect(hit.lives).toBe(2);
+  expect(hit.invulnerable).toBe(true);
+  expect(hit.entities).toMatchObject([{ kind: 'ship', ...LAUNCH }]);
+  placeShot(sim, LAUNCH, true);
+  sim.world.flush();
+  sim.frame();
+  expect(sim.snapshot().lives).toBe(2);
+  expect(sim.snapshot().entities).toHaveLength(1);
+  expect(advance(sim, 2100).invulnerable).toBe(false);
+  expect(advance(sim, 800).lives).toBe(1);
+  sim.world.db.close();
+});
+
+test('a hostile bolt can hit across a corner', async () => {
+  const sim = await createSim();
+  sim.frame();
+  const ship = sim.world.query({ with: ['ship', 'transform'] })!;
+  ship.transform.x = 3;
+  ship.transform.y = 4;
+  placeShot(sim, { x: WIDTH - 5, y: HEIGHT - 5 }, true);
+  sim.world.flush();
+  sim.frame();
+  expect(sim.snapshot().lives).toBe(2);
+  sim.world.db.close();
+});
+
+test('destroying the core cancels a charge and takes priority over a simultaneous bolt hit', async () => {
+  const sim = await createSim();
+  openLane(sim);
+  expect(firstWarning(sim).charge).toBeDefined();
+  placeShot(sim, LAUNCH, true);
+  placeShot(sim, CASTLE, false);
+  sim.world.flush();
+  sim.frame();
+  const blast = sim.snapshot();
+  expect(blast.charge).toBeUndefined();
+  expect(blast.score).toBe(500);
+  expect(blast.lives).toBe(3);
+  expect(advance(sim, 1000).entities.map(e => e.kind)).toEqual(['ship']);
+  sim.world.db.close();
+});

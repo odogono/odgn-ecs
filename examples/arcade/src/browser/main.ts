@@ -7,6 +7,7 @@
 import { Color, Scene, WebGLRenderer } from 'three';
 
 import { HEIGHT, WIDTH, wrappedLerp } from '../sim/arena';
+import { CHARGE_MS } from '../sim/castle';
 import { FRAME_MS, type InputState } from '../sim/sim';
 import { createCamera } from './camera';
 import { createCastle } from './castle';
@@ -14,7 +15,13 @@ import { createGlow } from './glow';
 import { KIND, STRIDE, type FromWorker, type ToWorker } from './protocol';
 import { createSky } from './sky';
 import { createSparks } from './sparks';
-import { createVectors, drawBullet, drawShip } from './vectors';
+import {
+  createVectors,
+  drawBolt,
+  drawBullet,
+  drawCharge,
+  drawShip
+} from './vectors';
 
 type FrameMessage = Extract<FromWorker, { type: 'frame' }>;
 
@@ -176,6 +183,10 @@ const draw = () => {
     current.wave
   );
   actors.model.count = 0;
+  if (current.charge) {
+    const { angle, fireAt } = current.charge;
+    drawCharge(actors, angle, Math.max(0, 1 - (fireAt - now) / CHARGE_MS));
+  }
   for (let i = 0; i < entities.length; i += STRIDE) {
     const kind = entities[i]!;
     const id = entities[i + 1]!;
@@ -199,10 +210,13 @@ const draw = () => {
         y,
         rotation,
         seconds,
-        blastAge === null && thrustHeld()
+        blastAge === null && thrustHeld(),
+        current.invulnerable
       );
     } else if (kind === KIND.bullet) {
       drawBullet(actors, x, y, rotation);
+    } else if (kind === KIND.bolt) {
+      drawBolt(actors, x, y, rotation, entities[i + 5]!);
     }
   }
   actors.finish();

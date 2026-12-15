@@ -1,7 +1,7 @@
 import { HEIGHT, WIDTH } from '../sim/arena';
 import { TAU } from '../sim/castle';
 import { createRng } from '../sim/rng';
-import type { ShieldImpact } from '../sim/sim';
+import type { ArcadeImpact } from '../sim/sim';
 import { SPECTRUM, createVectors } from './vectors';
 
 const distance = (age: number) => (1 - Math.exp(-1.6 * age)) / 0.9;
@@ -9,8 +9,8 @@ const distance = (age: number) => (1 - Math.exp(-1.6 * age)) / 0.9;
 export const createSparks = () => {
   const random = createRng(61);
   const { finish, line, model } = createVectors(1024, 100);
-  const burst = ({ kind, time, x, y }: ShieldImpact) => {
-    const count = kind === 'break' ? 84 : kind === 'hit' ? 40 : 18;
+  const burst = ({ kind, time, x, y }: ArcadeImpact) => {
+    const count = { break: 84, hit: 40, rebound: 18, ship: 100 }[kind];
     const particles = Array.from({ length: count }, () => {
       const a = random() * TAU;
       const speed = (0.24 + random() ** 2) * (kind === 'break' ? 460 : 305);
@@ -29,7 +29,7 @@ export const createSparks = () => {
   };
   let bursts: ReturnType<typeof burst>[] = [];
   let lastBounce = -Infinity;
-  const add = (impacts: ShieldImpact[]) => {
+  const add = (impacts: ArcadeImpact[]) => {
     for (const impact of impacts) {
       if (impact.kind === 'rebound') {
         if (impact.time - lastBounce < 100) {

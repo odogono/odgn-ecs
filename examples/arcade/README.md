@@ -4,6 +4,10 @@ A top-down space game running on the ECS at 60 Frames a second. Shoot through th
 
 Each shield plate takes three hits to break. Its lights show how many hits remain. Breaking a plate earns 10 points and leaves a rotating opening. A hit on the core earns 500 points and starts a new wave after 1.5 seconds. The ship bounces off solid plates without taking or dealing damage. Hitting the core still costs a life.
 
+The castle can only fire through aligned gaps in the rings between you and the core. A dotted red line shows where the bolt will go. If a plate blocks the line during the 80 ms warning, the charge stops. A plate that catches a bolt in flight absorbs it without taking damage.
+
+The castle can fire one second into a wave and every 1.4 seconds after that if the path stays clear. Bolts launch from the rim of the core and slow at the outer ring, giving you time to dodge sideways. They wrap around the arena and expire after 4.8 seconds. A hit costs a life. The blue ring around the ship shows two seconds of protection after respawning.
+
 A plate recovers one hit point every four seconds without damage. A broken plate becomes solid again on its first repair, waiting if the ship is in the opening.
 
 The simulation (`src/sim/`) is 2D, seeded and deterministic. A Frame (`@odgn/ecs/loop`) advances World time, runs every due System through the World, and commits once. Events on World time start waves, repair plates and end the ship's invulnerability.
@@ -29,22 +33,22 @@ The World holds the game state. Each Frame runs the Systems in order and commits
 
 ### Components (`src/sim/components.ts`)
 
-| Component      | Fields                                               | Meaning                                                        |
-| -------------- | ---------------------------------------------------- | -------------------------------------------------------------- |
-| `transform`    | `x`, `y`, `rotation`                                 | where it is and which way it faces                             |
-| `velocity`     | `x`, `y`, `spin`                                     | how it moves and turns each second                             |
-| `collider`     | `radius`                                             | a circle for hit tests                                         |
-| `explosion`    | `startedAt`                                          | World time of the hit that destroyed the castle                |
-| `castle`       | `points`                                             | score for destroying the core                                  |
-| `ring`         | `castle`, `index`                                    | Reference to the core and position in the ring layout          |
-| `shieldPlate`  | `ring`, `index`                                      | Reference to the ring and slot around its circumference        |
-| `health`       | `current`, `max`                                     | hit points of a plate or the core                              |
-| `regeneration` | `interval`, `nextAt`                                 | repair interval in ms and deadline in World time (0 when full) |
-| `asteroid`     | `size` (3 large, 2 medium, 1 small)                  | marks an asteroid and its size                                 |
-| `bullet`       | `ttl` (ms of World time left)                        | marks a bullet and how long it lives                           |
-| `ship`         | `lives`, `score`, `wave`, `cooldown`, `invulnerable` | the player's state                                             |
-| `input`        | `thrust`, `turn`, `fire`                             | this Frame's controls                                          |
-| `event`        | `type`, `at`, `payload`                              | the ECS's Event component, for one-off moments                 |
+| Component      | Fields                                               | Meaning                                                              |
+| -------------- | ---------------------------------------------------- | -------------------------------------------------------------------- |
+| `transform`    | `x`, `y`, `rotation`                                 | where it is and which way it faces                                   |
+| `velocity`     | `x`, `y`, `spin`                                     | how it moves and turns each second                                   |
+| `collider`     | `radius`                                             | a circle for hit tests                                               |
+| `explosion`    | `startedAt`                                          | World time of the hit that destroyed the castle                      |
+| `castle`       | `points`, `charging`, `fireAt`                       | score, charge state and next launch time in World time               |
+| `ring`         | `castle`, `index`                                    | Reference to the core and position in the ring layout                |
+| `shieldPlate`  | `ring`, `index`                                      | Reference to the ring and slot around its circumference              |
+| `health`       | `current`, `max`                                     | hit points of a plate or the core                                    |
+| `regeneration` | `interval`, `nextAt`                                 | repair interval in ms and deadline in World time (0 when full)       |
+| `asteroid`     | `size` (3 large, 2 medium, 1 small)                  | marks an asteroid and its size                                       |
+| `bullet`       | `hostile`, `ttl` (ms of World time left)             | distinguishes castle bolts from ship shots and limits their lifetime |
+| `ship`         | `lives`, `score`, `wave`, `cooldown`, `invulnerable` | the player's state                                                   |
+| `input`        | `thrust`, `turn`, `fire`                             | this Frame's controls                                                |
+| `event`        | `type`, `at`, `payload`                              | the ECS's Event component, for one-off moments                       |
 
 ### Entities
 
@@ -90,10 +94,11 @@ if (outer) {
 2. **control** turns and thrusts the ship and creates bullets from the current input.
 3. **movement** spins the rings using `velocity.spin` and wraps the ship and bullets around the playfield.
 4. **bullets** counts down each bullet's lifetime and deletes expired bullets.
-5. **siege** reflects the ship’s velocity relative to the rotating plate at contact. It preserves the ship’s heading and motion along the surface. The first bullet hit on a plate schedules a `shield:repair` Event. Further hits move that plate's repair deadline back. When the core falls, the System removes the plates, rings, core and pending repairs, then schedules the next wave.
+5. **siege** reflects the ship’s velocity relative to the rotating plate at contact. It preserves the ship’s heading and motion along the surface. The first player hit on a plate schedules a `shield:repair` Event. Further hits move that plate's repair deadline back. When the core falls, the System clears all shots, removes the plates, rings, core and pending repairs, then schedules the next wave. Otherwise it checks hostile bullets against the shields and the ship.
 6. **regeneration** runs due repair Events. It checks the deadline and waits for the ship to clear a gap before restoring a plate. It reuses the Event until the plate reaches full health.
+7. **castleFire** checks that the bolt fits through every intervening ring after repairs. The castle locks its direction in `transform.rotation` when the charge starts. It creates a bullet entity with `hostile` set to true only if the opening stays clear until launch.
 
-The benchmark selects `scenario: 'asteroids'` and runs the grid-based **collision** and **waves** Systems in place of **siege** and **regeneration**. It uses `godMode` and `steadyAsteroids` to hold the load steady and `wrapCollisions: false` to preserve the original collision grid and recorded results.
+The benchmark selects `scenario: 'asteroids'` and runs the grid-based **collision** and **waves** Systems in place of **siege**, **regeneration** and **castleFire**. It uses `godMode` and `steadyAsteroids` to hold the load steady and `wrapCollisions: false` to preserve the original collision grid and recorded results.
 
 ## In the browser
 
@@ -101,7 +106,7 @@ In the browser the World runs in a Web Worker on in-memory sqlite-wasm. Each fra
 
 A fixed orthographic camera looks straight down on the 3D scene. The entire 1600 × 900 arena stays visible. Only the wireframe keep tilts, so the shield outlines follow their collision arcs. The Afterglow renderer batches vector strokes as instanced quads and adds glow from a blurred copy of the scene.
 
-The Worker sends shield contacts from every Frame in the batch, including hits that happen between snapshots. The page uses their positions and World times to draw sparks. Damage, repairs and gaps still come from each plate’s health.
+The Worker sends shield contacts and ship impacts from every Frame in the batch, including hits that happen between snapshots. The page uses their positions and World times to draw sparks. Damage, repairs and gaps still come from each plate’s health.
 
 The `wave:start` Event after a core hit also carries an `explosion` component. Its start time drives the flash and shockwave during the 1.5 seconds before the next wave. The renderer uses the last shield snapshot to scatter debris as the shockwave reaches each ring. Fragments have no colliders and use a separate random sequence from the simulation.
 

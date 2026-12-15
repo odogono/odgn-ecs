@@ -9,6 +9,12 @@ export const CORE_RADIUS = 72;
 export const SHIELD_WIDTH = 20;
 export const PLATE_HP = 3;
 export const REPAIR_MS = 4000;
+// A typical breach only stays aligned for a few Frames.
+export const CHARGE_MS = 80;
+const FIRE_INTERVAL_MS = 1400;
+const BOLT_LAUNCH_SPEED = 900;
+const BOLT_CRUISE_SPEED = 150;
+export const BOLT_RADIUS = 5;
 export const CASTLE = { x: WIDTH / 2, y: HEIGHT / 2 };
 export const LAUNCH = { x: WIDTH / 2, y: HEIGHT / 2 + 350 };
 export const TAU = 2 * Math.PI;
@@ -30,7 +36,7 @@ export type RingState = {
 
 export const spawnCastle = (world: ArcadeWorld, rng: Rng) => {
   const core = world.create({
-    castle: { points: 500 },
+    castle: { charging: false, fireAt: world.time + 1000, points: 500 },
     collider: { radius: CORE_RADIUS },
     health: { current: 1, max: 1 },
     transform: { ...CASTLE, rotation: 0 }
@@ -68,19 +74,17 @@ const platesOf = (world: ArcadeWorld, ring: number) =>
 type ShieldRing = ReturnType<typeof ringsOf>[number];
 type Plate = ReturnType<typeof platesOf>[number];
 
-export const snapshotRings = (world: ArcadeWorld): RingState[] => {
-  const core = world.query({ with: ['castle'] });
-  if (!core) {
-    return [];
-  }
-  return ringsOf(world, core.id).map(ring => ({
+export const snapshotRings = (
+  world: ArcadeWorld,
+  castleId: number
+): RingState[] =>
+  ringsOf(world, castleId).map(ring => ({
     angle: ring.transform.rotation,
     plates: platesOf(world, ring.id).map(({ health, regeneration }) => ({
       hp: health.current,
       repairAt: regeneration.nextAt
     }))
   }));
-};
 
 // Narrow seams separate adjacent plates. Shots fit through broken plates.
 export const halfArc = (ring: Ring) =>
@@ -88,6 +92,23 @@ export const halfArc = (ring: Ring) =>
 
 type Position = { x: number; y: number };
 type Contact = { depth: number; nx: number; ny: number };
+
+// Cross short-lived gaps quickly, then give the player room to dodge.
+// A wrapped bolt keeps cruising even if it comes back through the rings.
+export const slowBolt = (position: Position, velocity: Position) => {
+  const distance = Math.hypot(position.x - CASTLE.x, position.y - CASTLE.y);
+  const speed = Math.hypot(velocity.x, velocity.y);
+  if (
+    distance >= RINGS.at(-1)!.radius &&
+    Math.round(speed) > BOLT_CRUISE_SPEED
+  ) {
+    velocity.x *= BOLT_CRUISE_SPEED / speed;
+    velocity.y *= BOLT_CRUISE_SPEED / speed;
+  }
+};
+
+const localAngle = (ring: ShieldRing, angle: number) =>
+  (((angle - ring.transform.rotation) % TAU) + TAU) % TAU;
 
 const ringContact = (ring: ShieldRing, position: Position, radius: number) => {
   const shape = RINGS[ring.ring.index]!;
@@ -100,7 +121,7 @@ const ringContact = (ring: ShieldRing, position: Position, radius: number) => {
     return;
   }
   const theta = Math.atan2(dy, dx);
-  const angle = (((theta - ring.transform.rotation) % TAU) + TAU) % TAU;
+  const angle = localAngle(ring, theta);
   const half = halfArc(shape);
   const side = radial < 0 ? -1 : 1;
   const face = {
@@ -154,6 +175,85 @@ export const rebound = (
   // Clear the overlap even if the ship is already moving away.
   position.x += (depth + 0.01) * nx;
   position.y += (depth + 0.01) * ny;
+};
+
+const blocksFire = (
+  world: ArcadeWorld,
+  ring: ShieldRing,
+  aim: number,
+  distance: number
+) => {
+  const shape = RINGS[ring.ring.index]!;
+  const inner = shape.radius - SHIELD_WIDTH / 2;
+  if (distance < inner) {
+    return false;
+  }
+  // The bolt needs the most angular clearance at the inner rim. This
+  // also rules out the narrow seams between two intact plates.
+  const clearance = halfArc(shape) + Math.asin(BOLT_RADIUS / inner);
+  const angle = localAngle(ring, aim);
+  return platesOf(world, ring.id).some(({ health, shieldPlate }) => {
+    const centre = (shieldPlate.index * TAU) / shape.segments;
+    return (
+      health.current > 0 &&
+      Math.abs(wrappedDelta(centre, angle, TAU)) <= clearance
+    );
+  });
+};
+
+// Run after repairs so a plate that regenerates on the launch Frame blocks fire.
+export const castleFire: FrameSystem<ArcadeWorld> = {
+  name: 'castleFire',
+  run: world => {
+    const core = world.query({ with: ['castle', 'transform'] });
+    if (!core || world.time < core.castle.fireAt - CHARGE_MS) {
+      return;
+    }
+    const player = world.query({ with: ['ship', 'transform'] });
+    if (!player || player.ship.lives <= 0) {
+      return;
+    }
+    const { castle, transform } = core;
+    const dx = player.transform.x - transform.x;
+    const dy = player.transform.y - transform.y;
+    const distance = Math.hypot(dx, dy);
+    const aim = castle.charging ? transform.rotation : Math.atan2(dy, dx);
+    if (
+      ringsOf(world, core.id).some(ring =>
+        blocksFire(world, ring, aim, distance)
+      )
+    ) {
+      if (castle.charging) {
+        castle.charging = false;
+      }
+      return;
+    }
+    if (!castle.charging) {
+      transform.rotation = aim;
+      castle.charging = true;
+      castle.fireAt = world.time + CHARGE_MS;
+      return;
+    }
+    if (world.time < castle.fireAt) {
+      return;
+    }
+    const { rotation, x, y } = transform;
+    // Start at the chevrons on the rim so the bolt is visible immediately.
+    const ux = Math.cos(rotation);
+    const uy = Math.sin(rotation);
+    world.create({
+      bullet: { hostile: true, ttl: 4800 },
+      collider: { radius: BOLT_RADIUS },
+      transform: { rotation, x: x + ux * CORE_RADIUS, y: y + uy * CORE_RADIUS },
+      velocity: {
+        spin: 0,
+        x: ux * BOLT_LAUNCH_SPEED,
+        y: uy * BOLT_LAUNCH_SPEED
+      }
+    });
+    castle.charging = false;
+    castle.fireAt = world.time + FIRE_INTERVAL_MS;
+  }
 };
 
 export const getCastle = (world: ArcadeWorld) => {

@@ -11,7 +11,7 @@ import {
   getCastle,
   halfArc
 } from '../sim/castle';
-import { FRAME_MS, createSim, type ShieldImpact } from '../sim/sim';
+import { FRAME_MS, createSim, type ArcadeImpact } from '../sim/sim';
 
 const input = (i: number) => ({
   fire: true,
@@ -154,7 +154,7 @@ describe('castle', () => {
   });
 
   test('three hits break the same moving plate and only the last scores', async () => {
-    const impacts: ShieldImpact[] = [];
+    const impacts: ArcadeImpact[] = [];
     const sim = await createSim({ onImpact: impact => impacts.push(impact) });
     sim.frame();
     const inner = () => sim.snapshot().rings![0]!;
@@ -303,6 +303,7 @@ describe('castle', () => {
       sim.frame(fire);
       state = sim.snapshot();
     }
+    expect(state.lives).toBe(3);
     expect(state.rings).toEqual([]);
     const destroyedAt = state.time;
     expect(state.explosionAt).toBe(destroyedAt);
@@ -338,7 +339,7 @@ describe('castle', () => {
   });
 
   test('thrusting into the outer shield rebounds without losing a life or damaging a plate', async () => {
-    const impacts: ShieldImpact[] = [];
+    const impacts: ArcadeImpact[] = [];
     const sim = await createSim({ onImpact: impact => impacts.push(impact) });
     sim.frame();
     const ship = () =>

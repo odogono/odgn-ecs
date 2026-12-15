@@ -12,9 +12,11 @@ import {
 } from './arena';
 import {
   LAUNCH,
+  castleFire,
   getCastle,
   rebound,
   regeneration,
+  slowBolt,
   snapshotRings,
   spawnCastle,
   type RingState
@@ -40,8 +42,8 @@ const CELL = 64;
 
 export type InputState = { fire: boolean; thrust: boolean; turn: number };
 
-export type ShieldImpact = {
-  kind: 'hit' | 'break' | 'rebound';
+export type ArcadeImpact = {
+  kind: 'hit' | 'break' | 'rebound' | 'ship';
   time: number;
   x: number;
   y: number;
@@ -51,7 +53,7 @@ export type SimOptions = {
   dbType?: DatabaseType;
   /** Benchmark only: the ship never loses a life */
   godMode?: boolean;
-  onImpact?: (impact: ShieldImpact) => void;
+  onImpact?: (impact: ArcadeImpact) => void;
   /** A database file; in memory without one */
   path?: string;
   scenario?: 'castle' | 'asteroids';
@@ -66,7 +68,7 @@ export type SimOptions = {
   wrapCollisions?: boolean;
 };
 
-export type EntityKind = 'asteroid' | 'bullet' | 'ship';
+export type EntityKind = 'asteroid' | 'bolt' | 'bullet' | 'ship';
 
 export type SnapshotEntry = {
   id: number;
@@ -78,8 +80,10 @@ export type SnapshotEntry = {
 };
 
 export type Snapshot = {
+  charge?: { angle: number; fireAt: number };
   entities: SnapshotEntry[];
   explosionAt?: number;
+  invulnerable?: boolean;
   lives: number;
   rings?: RingState[];
   score: number;
@@ -227,6 +231,14 @@ export const createSim = async (options: SimOptions = {}) => {
   };
 
   const loseLife = (s: Player) => {
+    if (castle) {
+      onImpact?.({
+        kind: 'ship',
+        time: world.time,
+        x: s.transform.x,
+        y: s.transform.y
+      });
+    }
     s.ship.lives -= 1;
     s.ship.invulnerable = true;
     resetShip(s);
@@ -241,8 +253,15 @@ export const createSim = async (options: SimOptions = {}) => {
       if (!target || !s || s.ship.lives <= 0) {
         return;
       }
-      const shots = w.queryAll({ with: ['bullet', 'collider', 'transform'] });
+      const shots = w.queryAll({
+        with: ['bullet', 'collider', 'transform', 'velocity']
+      });
+      const bolts: typeof shots = [];
       for (const b of shots) {
+        if (b.bullet.hostile) {
+          bolts.push(b);
+          continue;
+        }
         const hit = target.hit(b.transform, b.collider.radius);
         if (!hit) {
           continue;
@@ -293,6 +312,30 @@ export const createSim = async (options: SimOptions = {}) => {
         });
       } else if (impact?.core && !godMode && !s.ship.invulnerable) {
         loseLife(s);
+      }
+      // Resolve castle fire last so a core hit clears even a bolt that
+      // would reach the player in this same Frame.
+      for (const b of bolts) {
+        // A moving or repaired plate can close the gap after launch.
+        if (target.hit(b.transform, b.collider.radius)?.plate) {
+          onImpact?.({
+            kind: 'hit',
+            time: w.time,
+            x: b.transform.x,
+            y: b.transform.y
+          });
+          w.delete(b);
+          continue;
+        }
+        slowBolt(b.transform, b.velocity);
+        const dx = wrappedDelta(b.transform.x, s.transform.x, WIDTH);
+        const dy = wrappedDelta(b.transform.y, s.transform.y, HEIGHT);
+        if (Math.hypot(dx, dy) < SHIP_RADIUS + b.collider.radius) {
+          w.delete(b);
+          if (!godMode && !s.ship.invulnerable) {
+            loseLife(s);
+          }
+        }
       }
     }
   };
@@ -470,7 +513,7 @@ export const createSim = async (options: SimOptions = {}) => {
       control,
       movement,
       bullets,
-      ...(castle ? [siege, regeneration] : [collision, waves])
+      ...(castle ? [siege, regeneration, castleFire] : [collision, waves])
     ],
     { frameMs: FRAME_MS }
   );
@@ -528,16 +571,25 @@ export const createSim = async (options: SimOptions = {}) => {
     for (const e of world.queryAll({
       with: ['bullet', 'collider', 'transform']
     })) {
-      push('bullet', e);
+      push(e.bullet.hostile ? 'bolt' : 'bullet', e);
     }
     const s = getShip();
     if (s && s.ship.lives > 0) {
       push('ship', { ...s, collider: { radius: SHIP_RADIUS } });
     }
-    const rings = castle ? snapshotRings(world) : undefined;
-    const blast = rings?.length === 0 && world.query({ with: ['explosion'] });
+    const core = castle && world.query({ with: ['castle', 'transform'] });
+    const blast = castle && !core && world.query({ with: ['explosion'] });
     return {
-      ...(rings && { rings }),
+      ...(core &&
+        core.castle.charging &&
+        s &&
+        s.ship.lives > 0 && {
+          charge: { angle: core.transform.rotation, fireAt: core.castle.fireAt }
+        }),
+      ...(castle && {
+        invulnerable: s?.ship.invulnerable ?? false,
+        rings: core ? snapshotRings(world, core.id) : []
+      }),
       ...(blast && { explosionAt: blast.explosion.startedAt }),
       entities,
       lives: s?.ship.lives ?? 0,

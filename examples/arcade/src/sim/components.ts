@@ -5,7 +5,7 @@ import type { World } from '@odgn/ecs/world';
 
 export const castleComponent = defineComponent({
   id: 'castle' as const,
-  schema: { points: s.int() }
+  schema: { charging: s.boolean(), fireAt: s.float(), points: s.int() }
 });
 
 /** Lives on the Event that starts the next castle wave. */
@@ -58,7 +58,7 @@ export const asteroidComponent = defineComponent({
 /** `ttl` in milliseconds of World time */
 export const bulletComponent = defineComponent({
   id: 'bullet' as const,
-  schema: { ttl: s.float() }
+  schema: { hostile: s.boolean().default(false), ttl: s.float() }
 });
 
 export const shipComponent = defineComponent({

@@ -1,10 +1,10 @@
 import type { RingState } from '../sim/castle';
-import type { InputState, ShieldImpact } from '../sim/sim';
+import type { ArcadeImpact, InputState, Snapshot } from '../sim/sim';
 
 /** Floats per entity in a Frame message: kind, id, x, y, rotation, radius */
 export const STRIDE = 6;
 
-export const KIND = { asteroid: 0, bullet: 1, ship: 2 } as const;
+export const KIND = { asteroid: 0, bolt: 3, bullet: 1, ship: 2 } as const;
 
 /** What the page posts to the Worker */
 export type ToWorker =
@@ -13,12 +13,14 @@ export type ToWorker =
 /** What the Worker posts after each batch of Frames */
 export type FromWorker =
   | {
+      charge: Snapshot['charge'];
       /** STRIDE floats per entity */
       entities: Float32Array;
       explosionAt: number | null;
       /** Median ms of the last 60 Frames, measured in the Worker */
       frameMs: number;
-      impacts: ShieldImpact[];
+      impacts: ArcadeImpact[];
+      invulnerable: boolean;
       lives: number;
       rings: RingState[];
       score: number;

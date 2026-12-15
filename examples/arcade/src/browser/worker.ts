@@ -7,8 +7,8 @@
 import {
   FRAME_MS,
   createSim,
+  type ArcadeImpact,
   type InputState,
-  type ShieldImpact,
   type Sim
 } from '../sim/sim';
 import { KIND, STRIDE, type FromWorker, type ToWorker } from './protocol';
@@ -25,7 +25,7 @@ let input: InputState = { fire: false, thrust: false, turn: 0 };
 let last = performance.now();
 let owed = 0;
 const recent: number[] = [];
-const impacts: ShieldImpact[] = [];
+const impacts: ArcadeImpact[] = [];
 
 const start = async (seed: number) => {
   const old = sim;
@@ -53,10 +53,12 @@ const post = (current: Sim) => {
   const sorted = [...recent].sort((a, b) => a - b);
   send(
     {
+      charge: snap.charge,
       entities,
       explosionAt: snap.explosionAt ?? null,
       frameMs: sorted[Math.floor(sorted.length / 2)] ?? 0,
       impacts: impacts.splice(0),
+      invulnerable: !!snap.invulnerable,
       lives: snap.lives,
       rings: snap.rings ?? [],
       score: snap.score,

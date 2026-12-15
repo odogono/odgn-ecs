@@ -10,6 +10,7 @@ import {
 } from 'three';
 
 import { HEIGHT, WIDTH, forEachWrappedPosition } from '../sim/arena';
+import { CORE_RADIUS, TAU } from '../sim/castle';
 
 export const SPECTRUM = [
   0xff_22_88, 0xff_68_2a, 0xff_ed_54, 0x45_ff_92, 0x13_ea_ff, 0x67_70_ff,
@@ -93,12 +94,13 @@ export const drawShip = (
   y: number,
   angle: number,
   time: number,
-  thrust: boolean
+  thrust: boolean,
+  invulnerable = false
 ) => {
   const dx = Math.cos(angle),
     dy = Math.sin(angle);
   const tail = 67;
-  forEachWrappedPosition(x, y, thrust ? tail + 10 : 23, (px, py) => {
+  forEachWrappedPosition(x, y, thrust ? tail + 10 : 29, (px, py) => {
     const cx = px - WIDTH / 2,
       cy = py - HEIGHT / 2;
     const stroke = (
@@ -123,6 +125,19 @@ export const drawShip = (
       stroke(-14, side * 15, 4, 0, 0x35_ea_ff, 1.8);
     }
     stroke(21, 0, -6, 0, 0xff_ff_ff, 2);
+    if (invulnerable) {
+      for (let i = 0; i < 16; i++) {
+        const a = time * 2 + (i * TAU) / 16;
+        stroke(
+          27 * Math.cos(a),
+          27 * Math.sin(a),
+          27 * Math.cos(a + 0.24),
+          27 * Math.sin(a + 0.24),
+          0x56_c7_ff,
+          2
+        );
+      }
+    }
     if (!thrust) {
       return;
     }
@@ -140,6 +155,73 @@ export const drawShip = (
         b = v;
       }
     });
+  });
+};
+
+// A dotted warning shows the locked direction. The chevrons draw in towards
+// the core while the ship has time to move out of the lane.
+export const drawCharge = (
+  vectors: Vectors,
+  angle: number,
+  progress: number
+) => {
+  const dx = Math.cos(angle),
+    dy = Math.sin(angle);
+  const reach = Math.min(WIDTH / 2 / Math.abs(dx), HEIGHT / 2 / Math.abs(dy));
+  for (let r = CORE_RADIUS + progress * 24; r < reach; r += 24) {
+    vectors.line(
+      dx * r,
+      dy * r,
+      dx * (r + 10),
+      dy * (r + 10),
+      0xff_14_23,
+      2,
+      0.35 + progress * 0.6
+    );
+  }
+  for (let i = 0; i < 2; i++) {
+    const r = CORE_RADIUS + 42 * (1 - progress) + i * 14;
+    for (const side of [-1, 1]) {
+      vectors.line(
+        dx * r,
+        dy * r,
+        dx * (r - 11) - dy * side * 12,
+        dy * (r - 11) + dx * side * 12,
+        0xff_20_33,
+        3
+      );
+    }
+  }
+};
+
+export const drawBolt = (
+  vectors: Vectors,
+  x: number,
+  y: number,
+  angle: number,
+  radius: number
+) => {
+  const dx = Math.cos(angle),
+    dy = Math.sin(angle);
+  forEachWrappedPosition(x, y, 48, (px, py) => {
+    const cx = px - WIDTH / 2,
+      cy = py - HEIGHT / 2;
+    vectors.line(cx, cy, cx - 44 * dx, cy - 44 * dy, 0xff_03_19, 5, 0.7);
+    for (const side of [-1, 1]) {
+      const u = cx - dy * side * radius,
+        v = cy + dx * side * radius;
+      vectors.line(cx + dx * radius, cy + dy * radius, u, v, 0xff_16_29, 4);
+      vectors.line(u, v, cx - dx * radius, cy - dy * radius, 0xff_16_29, 4);
+      vectors.line(u, v, u - 24 * dx, v - 24 * dy, 0xff_09_31, 2);
+    }
+    vectors.line(
+      cx + 4 * dx,
+      cy + 4 * dy,
+      cx - 4 * dx,
+      cy - 4 * dy,
+      0xff_e1_c7,
+      7
+    );
   });
 };
 
