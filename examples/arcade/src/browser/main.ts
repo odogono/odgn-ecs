@@ -150,9 +150,6 @@ const receive = (event: MessageEvent<FromWorker>) => {
     cabinet.finish(message.score, message.wave);
     return;
   }
-  if (!current) {
-    field.classList.remove('loading');
-  }
   sparks.add(message.impacts);
   previous = current;
   current = message;
@@ -365,7 +362,8 @@ const draw = () => {
     shipIndex >= 0
       ? entityAt(shipIndex)
       : (wreck ?? { ...LAUNCH, rotation: 0 });
-  const focus = sector ? follow(pilot, current, now) : undefined;
+  const view = sector ? follow(pilot, current, now) : undefined;
+  const focus = view?.focus;
   sky.update(seconds, tunnel, focus);
   if (focus) {
     links.update(
@@ -454,8 +452,8 @@ const draw = () => {
     );
   }
   radar.canvas.hidden = !sector || untilLaunch > FLIGHT_MS;
-  if (!radar.canvas.hidden) {
-    radar.draw(current, wreck ? focus! : pilot, pilot.rotation);
+  if (view && !radar.canvas.hidden) {
+    radar.draw(current, view.radar, pilot.rotation);
   }
   for (let i = 0; i < entities.length; i += STRIDE) {
     const kind = entities[i]!;
@@ -535,6 +533,8 @@ const draw = () => {
     );
   }
   if (shownWave !== current.wave) {
+    // Reveal the HUD in the same draw that replaces the previous mode’s labels.
+    field.classList.remove('loading');
     shownWave = current.wave;
     const { name } = castleForWave(shownWave);
     const style = styles[name];

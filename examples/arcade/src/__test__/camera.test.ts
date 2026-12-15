@@ -3,9 +3,11 @@ import { Vector3, type LineSegments } from 'three';
 
 import { createCamera } from '../browser/camera';
 import { createKeep } from '../browser/keep';
+import { follow, screenPosition } from '../browser/sector';
 import { createShip } from '../browser/ship';
 import { createVectors } from '../browser/vectors';
-import { FLIGHT_MS, LAUNCH } from '../sim/castle';
+import { SECTOR, displacement } from '../sim/arena';
+import { CASTLE, FLIGHT_MS, LAUNCH, outerRadius } from '../sim/castle';
 import { BREAKUP_MS, HEIGHT, RESPAWN_MS, WIDTH } from '../sim/sim';
 
 test('the top of the castle projects above its base throughout the tilt', () => {
@@ -171,4 +173,74 @@ test('the actual hull breaks apart across corners and reassembles at the launch 
   ship.update(LAUNCH.x, LAUNCH.y, 0, 0, state.time + RESPAWN_MS);
   expect(hull.rotation.z).toBe(0);
   expect(Array.from(vertices.array)).toEqual(original);
+});
+
+const sectorFrame = {
+  castles: [
+    { ...CASTLE, id: 1, rings: [], role: 'standard' as const, variant: 1 }
+  ],
+  explosionAt: null,
+  launchAt: 1000,
+  lives: 2,
+  respawn: LAUNCH,
+  velocity: { x: 0, y: 0 },
+  wreck: undefined
+};
+
+test('sector framing reveals the far ring while the ship drifts away and turns', () => {
+  const pilot = { ...CASTLE, rotation: -Math.PI / 2, y: CASTLE.y + 350 };
+  const frame = { ...sectorFrame, velocity: { x: 0, y: 480 } };
+  const { focus, radar } = follow(pilot, frame, 2000);
+  expect(screenPosition(CASTLE, focus).y).toBeGreaterThan(
+    outerRadius('standard')
+  );
+  expect(screenPosition(pilot, focus).y).toBeLessThanOrEqual((2 * HEIGHT) / 3);
+  expect(radar).toEqual(pilot);
+  expect(follow({ ...pilot, rotation: 0 }, frame, 2000).focus).toEqual(focus);
+  const far = { ...pilot, y: CASTLE.y + SECTOR.range };
+  expect(follow(far, frame, 2000).focus.y).toBeCloseTo(far.y + 480 * 0.16);
+});
+
+test('aim between satellites favours either side without snapping at the midpoint', () => {
+  const frame = {
+    ...sectorFrame,
+    castles: [-435, 435].map((dy, id) => ({
+      ...sectorFrame.castles[0]!,
+      id,
+      role: 'satellite' as const,
+      y: CASTLE.y + dy
+    }))
+  };
+  const look = (rotation: number, y = CASTLE.y) =>
+    follow({ ...CASTLE, rotation, y }, frame, 2000).focus.y;
+  expect(look(-Math.PI / 2)).toBeLessThan(CASTLE.y);
+  expect(look(Math.PI / 2)).toBeGreaterThan(CASTLE.y);
+  expect(look(0)).toBeCloseTo(CASTLE.y);
+  expect(look(0, CASTLE.y + 1) - look(0, CASTLE.y - 1)).toBeCloseTo(2);
+});
+
+test('the view takes the short path across a seam and releases a destroyed core gradually', () => {
+  const pilot = { ...CASTLE, rotation: Math.PI / 2, y: SECTOR.height - 50 };
+  const blast = { ...sectorFrame.castles[0]!, explosionAt: 2000 };
+  const frame = { ...sectorFrame, castles: [blast] };
+  const offset = (time: number) =>
+    displacement(pilot, follow(pilot, frame, time).focus, SECTOR).y;
+  expect(offset(2000)).toBeGreaterThan(0);
+  expect(offset(2750)).toBeGreaterThan(0);
+  expect(offset(2750)).toBeLessThan(offset(2000));
+  expect(offset(3200)).toBeCloseTo(0);
+});
+
+test('camera eases in after launch and lands on the rebuilt ship’s framing', () => {
+  const pilot = { ...LAUNCH, rotation: 0 };
+  const at = (time: number) => follow(pilot, sectorFrame, time).focus;
+  expect(at(999)).toEqual(LAUNCH);
+  expect(at(1000)).toEqual(LAUNCH);
+  expect(at(1300).x).toBeGreaterThan(LAUNCH.x);
+  expect(at(1300).x).toBeLessThan(at(1600).x);
+  const wreck = { ...pilot, time: 2000, x: SECTOR.width - 100 };
+  const frame = { ...sectorFrame, wreck };
+  const rebuilt = follow(wreck, frame, wreck.time + BREAKUP_MS);
+  expect(rebuilt.focus).toEqual(at(4000));
+  expect(rebuilt.radar).toEqual(LAUNCH);
 });

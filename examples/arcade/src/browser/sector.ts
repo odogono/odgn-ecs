@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { Color } from 'three';
+import { Color, MathUtils } from 'three';
 
 import {
   HEIGHT,
@@ -29,28 +29,79 @@ export const screenPosition = (point: Position, focus?: Position) => {
   return { x: x + WIDTH / 2, y: y + HEIGHT / 2 };
 };
 
-export const follow = (pilot: Position, frame: Frame, now: number) => {
-  if (frame.launchAt !== null && frame.launchAt > now) {
-    return LAUNCH;
-  }
-  if (frame.wreck) {
-    const { respawn } = frame;
-    if (!respawn || !frame.lives || frame.explosionAt !== null) {
-      return pilot;
+type Pilot = Position & { rotation: number };
+type CameraFrame = Pick<
+  Frame,
+  | 'castles'
+  | 'explosionAt'
+  | 'launchAt'
+  | 'lives'
+  | 'respawn'
+  | 'velocity'
+  | 'wreck'
+>;
+
+// Blend the nearby cores instead of switching targets at the halfway point.
+// Aim only changes their relative weights, so turning around a single castle
+// never swings the camera. Keep the ship in the middle third of the view.
+const focusOn = (
+  pilot: Pilot,
+  frame: CameraFrame,
+  now: number,
+  velocity: Position
+) => {
+  let x = 0,
+    y = 0,
+    total = 0,
+    pull = 0;
+  const dx = Math.cos(pilot.rotation),
+    dy = Math.sin(pilot.rotation);
+  for (const core of frame.castles) {
+    const delta = displacement(pilot, core, SECTOR);
+    const distance = Math.max(1, Math.hypot(delta.x, delta.y));
+    if (distance >= SECTOR.range) {
+      continue;
     }
-    const t = Math.max(0, Math.min(1, (now - frame.wreck.time) / BREAKUP_MS));
-    const ease = t * t * (3 - 2 * t);
-    return {
-      x: wrappedLerp(pilot.x, respawn.x, ease, SECTOR.width),
-      y: wrappedLerp(pilot.y, respawn.y, ease, SECTOR.height)
-    };
+    // Let a blast play out before returning to the travel view.
+    const fade =
+      core.explosionAt === undefined
+        ? 1
+        : 1 - MathUtils.smoothstep(now - core.explosionAt, 300, 1200);
+    const near = fade * (1 - MathUtils.smoothstep(distance, 500, SECTOR.range));
+    const aim = Math.max(0, (delta.x * dx + delta.y * dy) / distance);
+    const weight = near * (1 + 4 * aim * aim);
+    const scale = Math.min(0.45, HEIGHT / 6 / distance);
+    x += delta.x * scale * weight;
+    y += delta.y * scale * weight;
+    total += weight;
+    pull = Math.max(pull, near);
   }
-  const v = frame.velocity!;
-  const lead = 0.16 * Math.min(1, (now - (frame.launchAt ?? 0)) / 500);
+  const launch = MathUtils.smoothstep(now - (frame.launchAt ?? 0), 0, 600);
+  const lead = 0.16 * (1 - pull);
+  const bias = total ? pull / total : 0;
   return {
-    x: wrap(pilot.x + lead * v.x, SECTOR.width),
-    y: wrap(pilot.y + lead * v.y, SECTOR.height)
+    x: wrap(pilot.x + launch * (lead * velocity.x + bias * x), SECTOR.width),
+    y: wrap(pilot.y + launch * (lead * velocity.y + bias * y), SECTOR.height)
   };
+};
+
+export const follow = (pilot: Pilot, frame: CameraFrame, now: number) => {
+  if (frame.launchAt !== null && frame.launchAt > now) {
+    return { focus: LAUNCH, radar: pilot };
+  }
+  const focus = focusOn(pilot, frame, now, frame.velocity!);
+  const { respawn, wreck } = frame;
+  if (!wreck || !respawn || !frame.lives || frame.explosionAt !== null) {
+    return { focus, radar: pilot };
+  }
+  // Arrive at the same framing the rebuilt ship will have at rest.
+  const home = focusOn({ ...respawn, rotation: 0 }, frame, now, { x: 0, y: 0 });
+  const ease = MathUtils.smoothstep(now - wreck.time, 0, BREAKUP_MS);
+  const pan = (from: Position, to: Position) => ({
+    x: wrappedLerp(from.x, to.x, ease, SECTOR.width),
+    y: wrappedLerp(from.y, to.y, ease, SECTOR.height)
+  });
+  return { focus: pan(focus, home), radar: pan(pilot, respawn) };
 };
 
 const tint = new Color();
