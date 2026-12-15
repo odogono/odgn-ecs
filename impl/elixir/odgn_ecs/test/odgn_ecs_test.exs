@@ -614,6 +614,51 @@ defmodule OdgnEcsTest do
 
       assert OdgnEcs.get(w, eid, "stats") == %{"health" => 2}
     end
+
+    test "copies of the same open World share definitions across define and rollback" do
+      {:ok, w1} = OdgnEcs.open(":memory:")
+      {:ok, w2} = OdgnEcs.define(w1, @stats)
+
+      # Both copies see @stats through component/2 and definitions/1
+      assert OdgnEcs.component(w1, "stats") == @stats
+      assert OdgnEcs.definitions(w1) == %{"stats" => @stats}
+      assert Map.has_key?(w2.components, "stats")
+      refute Map.has_key?(w1.components, "stats")
+
+      tag = %Component{name: "tag", columns: []}
+      :ok = OdgnEcs.begin(w2)
+      {:ok, w3} = OdgnEcs.define(w2, tag)
+      assert OdgnEcs.component(w1, "tag") == tag
+      assert Map.has_key?(OdgnEcs.definitions(w3), "tag")
+
+      :ok = OdgnEcs.rollback(w3)
+      assert OdgnEcs.component(w1, "tag") == nil
+      assert OdgnEcs.component(w3, "tag") == nil
+      assert OdgnEcs.definitions(w3) == %{"stats" => @stats}
+
+      {:ok, eid} = OdgnEcs.create(w3)
+      assert {:error, %Error{kind: :unknown_component}} = OdgnEcs.put(w3, eid, "tag", %{})
+      assert :ok = OdgnEcs.close(w3)
+      assert :ets.info(w3.cache) == :undefined
+    end
+
+    test "another process holding a copy sees definitions and can roll back a savepoint" do
+      w = world([@stats])
+      tag = %Component{name: "tag", columns: []}
+      :ok = OdgnEcs.savepoint(w, "s")
+      {:ok, w2} = OdgnEcs.define(w, tag)
+
+      # A Task (like a NorthTalk callback) sees the definition and rolls back
+      assert Task.async(fn ->
+               assert OdgnEcs.component(w, "tag") == tag
+               assert :ok = OdgnEcs.rollback_to(w, "s")
+               OdgnEcs.component(w, "tag")
+             end)
+             |> Task.await() == nil
+
+      assert OdgnEcs.component(w2, "tag") == nil
+      assert OdgnEcs.definitions(w2) == %{"stats" => @stats}
+    end
   end
 
   describe "a World on disk" do

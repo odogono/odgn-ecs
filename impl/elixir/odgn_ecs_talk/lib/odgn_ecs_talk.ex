@@ -727,7 +727,7 @@ defmodule OdgnEcsTalk do
     world = talk.world
 
     props =
-      for {name, component} <- world.components, into: %{} do
+      for {name, component} <- OdgnEcs.definitions(world), into: %{} do
         {name,
          [
            get_cost: 1,

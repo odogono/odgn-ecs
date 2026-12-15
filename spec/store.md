@@ -125,8 +125,6 @@ Every change the Store makes takes part in transactions: entities, components, d
 
 A released savepoint's work is still undone if anything enclosing it rolls back. Once a savepoint ends, its name can be used again.
 
-**(gap)** A definition made inside a transaction or savepoint that then rolls back is still known to the Store after the rollback, although the World no longer has it. A later write to that component fails as a backend error, not as `unknown_component`.
-
 The Store never begins or ends a transaction of its own accord, apart from making a single operation atomic (a redefinition, a write of many, a delete). An operation that fails leaves the work before it in the transaction as it was.
 
 ## Change sets
