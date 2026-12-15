@@ -135,6 +135,48 @@
    }
   }
  },
+ "host": {
+  "collections": {
+   "host_notes": "string",
+   "host_seq": "int"
+  },
+  "missing": true,
+  "notes": [
+   [
+    "a",
+    {
+     "tag": "first"
+    }
+   ],
+   [
+    "b",
+    null
+   ],
+   [
+    "",
+    "pua"
+   ],
+   [
+    "😀",
+    "emoji"
+   ]
+  ],
+  "null_value": null,
+  "seq": [
+   [
+    -2,
+    "neg"
+   ],
+   [
+    2,
+    "two"
+   ],
+   [
+    10,
+    "ten"
+   ]
+  ]
+ },
  "names": {
   "garden": 11,
   "gate": 4,

@@ -31,7 +31,9 @@ defmodule OdgnEcs.Memory do
               edl_values: %{},
               engine_world_time: 0,
               engine_timers: [],
-              engine_waiting: []
+              engine_waiting: [],
+              host_collections: %{},
+              host_items: %{}
   end
 
   # -- Opening and closing ----------------------------------------------------
@@ -916,6 +918,75 @@ defmodule OdgnEcs.Memory do
 
     put_state!(table, %{data | engine_waiting: []})
     rows
+  end
+
+  # -- Host collections -------------------------------------------------------
+
+  @impl true
+  def host_collections(%__MODULE__{table: table}), do: get_state!(table).host_collections
+
+  @impl true
+  def host_define_collection(%__MODULE__{table: table}, name, key_type) do
+    data = get_state!(table)
+
+    next_data = %{
+      data
+      | host_collections: Map.put(data.host_collections, name, key_type),
+        host_items: Map.put_new(data.host_items, name, %{})
+    }
+
+    put_state!(table, next_data)
+    :ok
+  end
+
+  @impl true
+  def host_get(%__MODULE__{table: table}, collection, _key_type, key) do
+    data = get_state!(table)
+
+    case data.host_items |> Map.get(collection, %{}) |> Map.fetch(key) do
+      {:ok, value} -> {:ok, value}
+      :error -> :not_found
+    end
+  end
+
+  @impl true
+  def host_put(%__MODULE__{table: table}, collection, _key_type, key, value) do
+    data = get_state!(table)
+    entries = data.host_items |> Map.get(collection, %{}) |> Map.put(key, value)
+    put_state!(table, %{data | host_items: Map.put(data.host_items, collection, entries)})
+    :ok
+  end
+
+  @impl true
+  def host_delete(%__MODULE__{table: table}, collection, _key_type, key) do
+    data = get_state!(table)
+    entries = data.host_items |> Map.get(collection, %{}) |> Map.delete(key)
+    put_state!(table, %{data | host_items: Map.put(data.host_items, collection, entries)})
+    :ok
+  end
+
+  @impl true
+  def host_scan(%__MODULE__{table: table}, collection, _key_type, opts) do
+    data = get_state!(table)
+    entries = Map.get(data.host_items, collection, %{})
+    from_key = Keyword.get(opts, :from)
+    to_key = Keyword.get(opts, :to)
+    order = Keyword.get(opts, :order, :asc)
+    limit = Keyword.get(opts, :limit)
+
+    filtered =
+      entries
+      |> Enum.filter(fn {k, _v} ->
+        (from_key == nil or k >= from_key) and (to_key == nil or k <= to_key)
+      end)
+      |> Enum.sort_by(&elem(&1, 0), order)
+
+    if limit == nil, do: filtered, else: Enum.take(filtered, limit)
+  end
+
+  @impl true
+  def host_count(%__MODULE__{table: table}, collection, _key_type) do
+    get_state!(table).host_items |> Map.get(collection, %{}) |> map_size()
   end
 
   # -- Helpers ----------------------------------------------------------------

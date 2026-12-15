@@ -134,6 +134,209 @@ defmodule OdgnEcs do
   @spec world_id(t()) :: String.t()
   def world_id(%__MODULE__{backend: backend, state: state}), do: backend.world_id(state)
 
+  # -- Host collections -------------------------------------------------------
+
+  @collection_name ~r/^[a-z][a-z0-9_]*$/
+  @max_safe_int 9_007_199_254_740_991
+  @min_safe_int -9_007_199_254_740_991
+
+  @doc """
+  Declares a transactional Host collection with one key type (`:string` or
+  `:int`). Redeclaring with the same key type is a no-op; redeclaring with
+  a different key type returns `{:error, %OdgnEcs.Error{kind: :incompatible_change}}`.
+  """
+  @spec define_collection(t(), String.t(), OdgnEcs.Store.host_key_type()) ::
+          :ok | {:error, Error.t()}
+  def define_collection(%__MODULE__{backend: backend, state: state}, name, key_type) do
+    cond do
+      not is_binary(name) or not Regex.match?(@collection_name, name) ->
+        {:error,
+         Error.new(:invalid_value, "Collection name #{inspect(name)} is not an identifier.")}
+
+      key_type not in [:string, :int] ->
+        {:error,
+         Error.new(
+           :invalid_value,
+           "Collection '#{name}' has unknown key type #{inspect(key_type)}."
+         )}
+
+      true ->
+        case Map.get(backend.host_collections(state), name) do
+          nil ->
+            backend.host_define_collection(state, name, key_type)
+
+          ^key_type ->
+            :ok
+
+          existing ->
+            {:error,
+             Error.new(
+               :incompatible_change,
+               "Collection '#{name}' is already declared with key type #{inspect(existing)}, not #{inspect(key_type)}."
+             )}
+        end
+    end
+  end
+
+  @doc "Declared Host collections and their key types."
+  @spec host_collections(t()) :: %{String.t() => OdgnEcs.Store.host_key_type()}
+  def host_collections(%__MODULE__{backend: backend, state: state}),
+    do: backend.host_collections(state)
+
+  @doc """
+  Reads `key` from Host collection `name`. Returns `{:ok, value}` when present
+  (including `{:ok, nil}` for stored JSON `null`), `:not_found` when missing,
+  or `{:error, error}` if the collection is undefined or the key is invalid.
+  """
+  @spec host_get(t(), String.t(), OdgnEcs.Store.host_key()) ::
+          {:ok, term()} | :not_found | {:error, Error.t()}
+  def host_get(%__MODULE__{backend: backend, state: state} = world, name, key) do
+    with {:ok, key_type} <- require_collection(world, name),
+         :ok <- check_host_key(name, key_type, key) do
+      backend.host_get(state, name, key_type, key)
+    end
+  end
+
+  @doc "Stores JSON-compatible `value` under `key` in Host collection `name`."
+  @spec host_put(t(), String.t(), OdgnEcs.Store.host_key(), term()) :: :ok | {:error, Error.t()}
+  def host_put(%__MODULE__{backend: backend, state: state} = world, name, key, value) do
+    with {:ok, key_type} <- require_collection(world, name),
+         :ok <- check_host_key(name, key_type, key),
+         :ok <- check_json_value(value) do
+      backend.host_put(state, name, key_type, key, value)
+    end
+  end
+
+  @doc "Removes `key` from Host collection `name`, if present."
+  @spec host_delete(t(), String.t(), OdgnEcs.Store.host_key()) :: :ok | {:error, Error.t()}
+  def host_delete(%__MODULE__{backend: backend, state: state} = world, name, key) do
+    with {:ok, key_type} <- require_collection(world, name),
+         :ok <- check_host_key(name, key_type, key) do
+      backend.host_delete(state, name, key_type, key)
+    end
+  end
+
+  @doc "Scans entries in Host collection `name` in key order."
+  @spec host_scan(t(), String.t(), [OdgnEcs.Store.host_scan_opt()]) ::
+          {:ok, [{OdgnEcs.Store.host_key(), term()}]} | {:error, Error.t()}
+  def host_scan(%__MODULE__{backend: backend, state: state} = world, name, opts \\ []) do
+    with {:ok, key_type} <- require_collection(world, name),
+         :ok <- check_scan_opts(name, key_type, opts) do
+      {:ok, backend.host_scan(state, name, key_type, opts)}
+    end
+  end
+
+  @doc "Number of entries in Host collection `name`."
+  @spec host_count(t(), String.t()) :: {:ok, non_neg_integer()} | {:error, Error.t()}
+  def host_count(%__MODULE__{backend: backend, state: state} = world, name) do
+    with {:ok, key_type} <- require_collection(world, name) do
+      {:ok, backend.host_count(state, name, key_type)}
+    end
+  end
+
+  defp require_collection(%__MODULE__{backend: backend, state: state}, name) do
+    case Map.get(backend.host_collections(state), name) do
+      nil -> {:error, Error.new(:unknown_collection, "Host collection '#{name}' is not defined.")}
+      key_type -> {:ok, key_type}
+    end
+  end
+
+  defp check_host_key(name, :string, key) when is_binary(key) do
+    if String.valid?(key) do
+      :ok
+    else
+      {:error,
+       Error.new(:invalid_value, "Collection '#{name}' expects a valid UTF-8 string key.")}
+    end
+  end
+
+  defp check_host_key(name, :string, _key),
+    do:
+      {:error,
+       Error.new(:invalid_value, "Collection '#{name}' expects a valid UTF-8 string key.")}
+
+  defp check_host_key(_name, :int, key)
+       when is_integer(key) and key >= @min_safe_int and key <= @max_safe_int,
+       do: :ok
+
+  defp check_host_key(name, :int, _key),
+    do:
+      {:error,
+       Error.new(
+         :invalid_value,
+         "Collection '#{name}' expects a safe integer key in ±(2^53 - 1)."
+       )}
+
+  defp check_json_value(v) when is_nil(v) or is_boolean(v) or is_number(v),
+    do: :ok
+
+  defp check_json_value(v) when is_binary(v) do
+    if String.valid?(v) do
+      :ok
+    else
+      {:error, Error.new(:invalid_value, "Host collection string values must be valid UTF-8.")}
+    end
+  end
+
+  defp check_json_value(list) when is_list(list) do
+    Enum.reduce_while(list, :ok, fn item, :ok ->
+      case check_json_value(item) do
+        :ok -> {:cont, :ok}
+        err -> {:halt, err}
+      end
+    end)
+  end
+
+  defp check_json_value(map) when is_map(map) and not is_struct(map) do
+    Enum.reduce_while(map, :ok, fn {k, v}, :ok ->
+      cond do
+        not is_binary(k) or not String.valid?(k) ->
+          {:halt,
+           {:error,
+            Error.new(:invalid_value, "Host collection map keys must be valid UTF-8 strings.")}}
+
+        true ->
+          case check_json_value(v) do
+            :ok -> {:cont, :ok}
+            err -> {:halt, err}
+          end
+      end
+    end)
+  end
+
+  defp check_json_value(other),
+    do:
+      {:error,
+       Error.new(
+         :invalid_value,
+         "Host collection values must be JSON-compatible (got #{inspect(other)})."
+       )}
+
+  defp check_scan_opts(name, key_type, opts) do
+    Enum.reduce_while(opts, :ok, fn
+      {bound, k}, :ok when bound in [:from, :to] ->
+        case check_host_key(name, key_type, k) do
+          :ok -> {:cont, :ok}
+          err -> {:halt, err}
+        end
+
+      {:limit, n}, :ok when is_integer(n) and n >= 0 ->
+        {:cont, :ok}
+
+      {:limit, _}, :ok ->
+        {:halt, {:error, Error.new(:invalid_value, "Scan limit must be a non-negative integer.")}}
+
+      {:order, dir}, :ok when dir in [:asc, :desc] ->
+        {:cont, :ok}
+
+      {:order, _}, :ok ->
+        {:halt, {:error, Error.new(:invalid_value, "Scan order must be :asc or :desc.")}}
+
+      {opt, _}, :ok ->
+        {:halt, {:error, Error.new(:invalid_value, "Unknown scan option #{inspect(opt)}.")}}
+    end)
+  end
+
   # -- Components -------------------------------------------------------------
 
   @doc """

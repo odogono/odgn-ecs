@@ -9,11 +9,16 @@ import type {
   ChangeNote,
   Data,
   Eid,
+  HostGetResult,
+  HostKey,
+  HostKeyType,
+  HostScanOptions,
   ScriptOwner,
   StoreBackend,
   StoreCondition,
   StoreEdlBackend,
   StoreEngineBackend,
+  StoreHostBackend,
   StoreQuery,
   StoredTimer,
   StoredWaiting
@@ -1010,6 +1015,90 @@ export const sqliteBackend = (
     }
   };
 
+  const host: StoreHostBackend = {
+    collections: () => {
+      if (!tableExists('ecs_host_collections')) {
+        return new Map();
+      }
+      return new Map(
+        all<{ key_type: HostKeyType; name: string }>(
+          db,
+          'SELECT name, key_type FROM ecs_host_collections ORDER BY name'
+        ).map(r => [r.name, r.key_type])
+      );
+    },
+    count: (collection, keyType) => {
+      const table = hostTableName(keyType);
+      const row = all<{ n: number }>(
+        db,
+        `SELECT count(*) AS n FROM ${table} WHERE collection = ?1`,
+        [collection]
+      )[0];
+      return Number(row?.n ?? 0);
+    },
+    define: (collection, keyType) => {
+      db.exec(
+        'INSERT OR IGNORE INTO ecs_host_collections (name, key_type) VALUES (?1, ?2)',
+        [collection, keyType]
+      );
+    },
+    delete: (collection, keyType, key) => {
+      const table = hostTableName(keyType);
+      db.exec(`DELETE FROM ${table} WHERE collection = ?1 AND key = ?2`, [
+        collection,
+        key
+      ]);
+    },
+    get: (collection, keyType, key): HostGetResult => {
+      const table = hostTableName(keyType);
+      const row = all<{ value: string }>(
+        db,
+        `SELECT value FROM ${table} WHERE collection = ?1 AND key = ?2`,
+        [collection, key]
+      )[0];
+      if (!row) {
+        return { found: false };
+      }
+      return { found: true, value: JSON.parse(row.value) };
+    },
+    put: (collection, keyType, key, value) => {
+      const table = hostTableName(keyType);
+      db.exec(
+        `INSERT INTO ${table} (collection, key, value) VALUES (?1, ?2, ?3) ` +
+          'ON CONFLICT(collection, key) DO UPDATE SET value = excluded.value',
+        [collection, key, JSON.stringify(value)]
+      );
+    },
+    scan: (collection, keyType, options: HostScanOptions = {}) => {
+      const table = hostTableName(keyType);
+      const conds = ['collection = ?1'];
+      const args: unknown[] = [collection];
+      if (options.from !== undefined) {
+        args.push(options.from);
+        conds.push(`key >= ?${args.length}`);
+      }
+      if (options.to !== undefined) {
+        args.push(options.to);
+        conds.push(`key <= ?${args.length}`);
+      }
+      const dir = options.order === 'desc' ? 'DESC' : 'ASC';
+      let limitSql = '';
+      if (options.limit !== undefined) {
+        args.push(options.limit);
+        limitSql = ` LIMIT ?${args.length}`;
+      }
+      const rows = all<{ key: HostKey; value: string }>(
+        db,
+        `SELECT key, value FROM ${table} WHERE ${conds.join(' AND ')} ORDER BY key ${dir}${limitSql}`,
+        args
+      );
+      return rows.map(r => [
+        keyType === 'int' ? Number(r.key) : String(r.key),
+        JSON.parse(r.value)
+      ]);
+    }
+  };
+
   return {
     begin: () => txn('BEGIN IMMEDIATE'),
     close: () => db.close(),
@@ -1059,6 +1148,7 @@ export const sqliteBackend = (
       )[0];
       return row ? (JSON.parse(row.value) as number) : 0;
     },
+    host,
     name: 'sqlite',
     recordSystemRun: (name, at) => {
       db.exec(SYSTEMS_SCHEMA);
@@ -1156,3 +1246,6 @@ export const sqliteBackend = (
     }
   };
 };
+
+const hostTableName = (keyType: HostKeyType): string =>
+  keyType === 'int' ? 'ecs_host_items_int' : 'ecs_host_items_string';

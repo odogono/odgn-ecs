@@ -10,12 +10,17 @@ import type {
   ChangeNote,
   Data,
   Eid,
+  HostGetResult,
+  HostKey,
+  HostKeyType,
+  HostScanOptions,
   NewStoredTimer,
   ScriptOwner,
   StoreBackend,
   StoreCondition,
   StoreEdlBackend,
   StoreEngineBackend,
+  StoreHostBackend,
   StoreOrder,
   StoreQuery,
   StoredTimer,
@@ -59,6 +64,11 @@ type EngineState = {
   worldTime: number;
 };
 
+type HostState = {
+  collections: Map<string, HostKeyType>;
+  items: Map<string, Map<HostKey, unknown>>;
+};
+
 type MemoryState = {
   changeNotes: Map<string, ChangeNote>;
   definitions: Map<string, Component>;
@@ -66,6 +76,7 @@ type MemoryState = {
   engine: EngineState;
   entities: Set<Eid>;
   frameTime: number;
+  host: HostState;
   systemRuns: Map<string, number>;
   tables: Map<string, Map<Eid, Data>>;
 };
@@ -113,6 +124,14 @@ const cloneState = (s: MemoryState): MemoryState => {
   for (const [eid, record] of s.edl.values) {
     values.set(eid, clone(record));
   }
+  const hostItems = new Map<string, Map<HostKey, unknown>>();
+  for (const [col, entries] of s.host.items) {
+    const copy = new Map<HostKey, unknown>();
+    for (const [k, v] of entries) {
+      copy.set(k, clone(v));
+    }
+    hostItems.set(col, copy);
+  }
   return {
     changeNotes,
     definitions,
@@ -136,6 +155,10 @@ const cloneState = (s: MemoryState): MemoryState => {
     },
     entities: new Set(s.entities),
     frameTime: s.frameTime,
+    host: {
+      collections: new Map(s.host.collections),
+      items: hostItems
+    },
     systemRuns: new Map(s.systemRuns),
     tables
   };
@@ -160,6 +183,10 @@ const emptyState = (): MemoryState => ({
   },
   entities: new Set(),
   frameTime: 0,
+  host: {
+    collections: new Map(),
+    items: new Map()
+  },
   systemRuns: new Map(),
   tables: new Map()
 });
@@ -567,6 +594,78 @@ export const memoryBackend = (
     }
   };
 
+  const host: StoreHostBackend = {
+    collections: () => {
+      ensureOpen();
+      return new Map(state.host.collections);
+    },
+    count: collection => {
+      ensureOpen();
+      return state.host.items.get(collection)?.size ?? 0;
+    },
+    define: (collection, keyType) => {
+      ensureOpen();
+      state.host.collections.set(collection, keyType);
+      if (!state.host.items.has(collection)) {
+        state.host.items.set(collection, new Map());
+      }
+    },
+    delete: (collection, _keyType, key) => {
+      ensureOpen();
+      state.host.items.get(collection)?.delete(key);
+    },
+    get: (collection, _keyType, key): HostGetResult => {
+      ensureOpen();
+      const map = state.host.items.get(collection);
+      if (!map || !map.has(key)) {
+        return { found: false };
+      }
+      return { found: true, value: clone(map.get(key)) };
+    },
+    put: (collection, _keyType, key, value) => {
+      ensureOpen();
+      let map = state.host.items.get(collection);
+      if (!map) {
+        map = new Map();
+        state.host.items.set(collection, map);
+      }
+      // Round-trip through JSON so memory matches SQLite (e.g. -0 becomes 0)
+      const encoded = JSON.stringify(value);
+      map.set(key, JSON.parse(encoded));
+    },
+    scan: (collection, keyType, options: HostScanOptions = {}) => {
+      ensureOpen();
+      const map = state.host.items.get(collection);
+      if (!map || map.size === 0) {
+        return [];
+      }
+      const cmp = (a: HostKey, b: HostKey) =>
+        keyType === 'int'
+          ? (a as number) < (b as number)
+            ? -1
+            : (a as number) > (b as number)
+              ? 1
+              : 0
+          : compareCodePoints(a as string, b as string);
+
+      let entries = [...map.entries()];
+      if (options.from !== undefined) {
+        const from = options.from;
+        entries = entries.filter(([k]) => cmp(k, from) >= 0);
+      }
+      if (options.to !== undefined) {
+        const to = options.to;
+        entries = entries.filter(([k]) => cmp(k, to) <= 0);
+      }
+      const dir = options.order === 'desc' ? -1 : 1;
+      entries.sort(([a], [b]) => cmp(a, b) * dir);
+      if (options.limit !== undefined) {
+        entries = entries.slice(0, options.limit);
+      }
+      return entries.map(([k, v]) => [k, clone(v)]);
+    }
+  };
+
   return {
     begin: () => {
       ensureOpen();
@@ -818,6 +917,7 @@ export const memoryBackend = (
       ensureOpen();
       return state.frameTime;
     },
+    host,
     name: 'memory',
     recordSystemRun: (name, at) => {
       ensureOpen();

@@ -1204,6 +1204,103 @@ defmodule OdgnEcs.SQLite do
     end
   end
 
+  # -- Host collections -------------------------------------------------------
+
+  defp host_table(:string), do: "ecs_host_items_string"
+  defp host_table(:int), do: "ecs_host_items_int"
+
+  @impl true
+  def host_collections(%__MODULE__{conn: conn}) do
+    for [name, key_type] <-
+          SQL.all!(conn, "SELECT name, key_type FROM ecs_host_collections ORDER BY name"),
+        into: %{} do
+      {name, if(key_type == "int", do: :int, else: :string)}
+    end
+  end
+
+  @impl true
+  def host_define_collection(%__MODULE__{conn: conn}, name, key_type) do
+    SQL.run!(
+      conn,
+      "INSERT OR IGNORE INTO ecs_host_collections (name, key_type) VALUES (?1, ?2)",
+      [name, Atom.to_string(key_type)]
+    )
+  end
+
+  @impl true
+  def host_get(%__MODULE__{conn: conn}, collection, key_type, key) do
+    case SQL.one!(
+           conn,
+           "SELECT value FROM #{host_table(key_type)} WHERE collection = ?1 AND key = ?2",
+           [collection, key]
+         ) do
+      [raw] -> {:ok, JSON.decode!(raw)}
+      nil -> :not_found
+    end
+  end
+
+  @impl true
+  def host_put(%__MODULE__{conn: conn}, collection, key_type, key, value) do
+    SQL.run!(
+      conn,
+      "INSERT INTO #{host_table(key_type)} (collection, key, value) VALUES (?1, ?2, ?3) " <>
+        "ON CONFLICT(collection, key) DO UPDATE SET value = excluded.value",
+      [collection, key, Component.stable_json(value)]
+    )
+  end
+
+  @impl true
+  def host_delete(%__MODULE__{conn: conn}, collection, key_type, key) do
+    SQL.run!(
+      conn,
+      "DELETE FROM #{host_table(key_type)} WHERE collection = ?1 AND key = ?2",
+      [collection, key]
+    )
+  end
+
+  @impl true
+  def host_scan(%__MODULE__{conn: conn}, collection, key_type, opts) do
+    {conds, params} = {["collection = ?1"], [collection]}
+
+    {conds, params} =
+      case Keyword.fetch(opts, :from) do
+        {:ok, from} -> {conds ++ ["key >= ?#{length(params) + 1}"], params ++ [from]}
+        :error -> {conds, params}
+      end
+
+    {conds, params} =
+      case Keyword.fetch(opts, :to) do
+        {:ok, to} -> {conds ++ ["key <= ?#{length(params) + 1}"], params ++ [to]}
+        :error -> {conds, params}
+      end
+
+    {limit_sql, params} =
+      case Keyword.fetch(opts, :limit) do
+        {:ok, limit} -> {" LIMIT ?#{length(params) + 1}", params ++ [limit]}
+        :error -> {"", params}
+      end
+
+    order = if Keyword.get(opts, :order) == :desc, do: "DESC", else: "ASC"
+    where = Enum.join(conds, " AND ")
+
+    sql =
+      "SELECT key, value FROM #{host_table(key_type)} WHERE #{where} ORDER BY key #{order}#{limit_sql}"
+
+    for [key, raw] <- SQL.all!(conn, sql, params), do: {key, JSON.decode!(raw)}
+  end
+
+  @impl true
+  def host_count(%__MODULE__{conn: conn}, collection, key_type) do
+    [count] =
+      SQL.one!(
+        conn,
+        "SELECT COUNT(*) FROM #{host_table(key_type)} WHERE collection = ?1",
+        [collection]
+      )
+
+    count
+  end
+
   # -- Values -----------------------------------------------------------------
 
   # A value as SQLite stores it

@@ -263,4 +263,43 @@ defmodule OdgnEcs.Store do
 
   @doc "Takes all Waiting inputs in insertion order and clears them."
   @callback engine_take_waiting(state()) :: [stored_waiting()]
+
+  # -- Host collections -------------------------------------------------------
+
+  @typedoc "Key type for a transactional Host collection."
+  @type host_key_type :: :string | :int
+
+  @typedoc "A Host collection key: UTF-8 string or safe integer in ±(2^53 - 1)."
+  @type host_key :: String.t() | integer()
+
+  @typedoc "Options for `host_scan/4`."
+  @type host_scan_opt ::
+          {:from, host_key()}
+          | {:to, host_key()}
+          | {:limit, non_neg_integer()}
+          | {:order, :asc | :desc}
+
+  @doc "Declared Host collections and their key types."
+  @callback host_collections(state()) :: %{String.t() => host_key_type()}
+
+  @doc "Declares a Host collection with `key_type`."
+  @callback host_define_collection(state(), name :: String.t(), host_key_type()) :: :ok
+
+  @doc "Reads `key` from `collection`, distinguishing stored `nil` (`{:ok, nil}`) from `:not_found`."
+  @callback host_get(state(), collection :: String.t(), host_key_type(), host_key()) ::
+              {:ok, term()} | :not_found
+
+  @doc "Stores JSON-compatible `value` under `key` in `collection`."
+  @callback host_put(state(), collection :: String.t(), host_key_type(), host_key(), term()) ::
+              :ok
+
+  @doc "Removes `key` from `collection`, if present."
+  @callback host_delete(state(), collection :: String.t(), host_key_type(), host_key()) :: :ok
+
+  @doc "Scans entries in `collection`, ordered numerically (`:int`) or by UTF-8 bytes (`:string`)."
+  @callback host_scan(state(), collection :: String.t(), host_key_type(), [host_scan_opt()]) ::
+              [{host_key(), term()}]
+
+  @doc "Number of entries in `collection`."
+  @callback host_count(state(), collection :: String.t(), host_key_type()) :: non_neg_integer()
 end

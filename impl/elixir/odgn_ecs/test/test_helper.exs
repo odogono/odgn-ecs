@@ -150,6 +150,21 @@ defmodule OdgnEcs.PortableBackend do
   def engine_delete_waiting(%{sqlite: s}, id), do: SQLite.engine_delete_waiting(s, id)
   @impl true
   def engine_take_waiting(%{sqlite: s}), do: SQLite.engine_take_waiting(s)
+
+  @impl true
+  def host_collections(%{sqlite: s}), do: SQLite.host_collections(s)
+  @impl true
+  def host_define_collection(%{sqlite: s}, n, kt), do: SQLite.host_define_collection(s, n, kt)
+  @impl true
+  def host_get(%{sqlite: s}, c, kt, k), do: SQLite.host_get(s, c, kt, k)
+  @impl true
+  def host_put(%{sqlite: s}, c, kt, k, v), do: SQLite.host_put(s, c, kt, k, v)
+  @impl true
+  def host_delete(%{sqlite: s}, c, kt, k), do: SQLite.host_delete(s, c, kt, k)
+  @impl true
+  def host_scan(%{sqlite: s}, c, kt, o), do: SQLite.host_scan(s, c, kt, o)
+  @impl true
+  def host_count(%{sqlite: s}, c, kt), do: SQLite.host_count(s, c, kt)
 end
 
 defmodule OdgnEcs.CorpusBackends do

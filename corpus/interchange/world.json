@@ -333,7 +333,16 @@
     "name",
     "key_type"
    ],
-   "rows": []
+   "rows": [
+    [
+     "host_notes",
+     "string"
+    ],
+    [
+     "host_seq",
+     "int"
+    ]
+   ]
   },
   "ecs_host_items_int": {
    "columns": [
@@ -341,7 +350,23 @@
     "key",
     "value"
    ],
-   "rows": []
+   "rows": [
+    [
+     "host_seq",
+     -2,
+     "\"neg\""
+    ],
+    [
+     "host_seq",
+     2,
+     "\"two\""
+    ],
+    [
+     "host_seq",
+     10,
+     "\"ten\""
+    ]
+   ]
   },
   "ecs_host_items_string": {
    "columns": [
@@ -349,7 +374,28 @@
     "key",
     "value"
    ],
-   "rows": []
+   "rows": [
+    [
+     "host_notes",
+     "a",
+     "{\"tag\":\"first\"}"
+    ],
+    [
+     "host_notes",
+     "b",
+     "null"
+    ],
+    [
+     "host_notes",
+     "",
+     "\"pua\""
+    ],
+    [
+     "host_notes",
+     "😀",
+     "\"emoji\""
+    ]
+   ]
   },
   "ecs_systems": {
    "columns": [

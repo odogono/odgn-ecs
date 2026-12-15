@@ -9,6 +9,7 @@ Language-neutral cases that every implementation runs. A case states its input a
 | [`references/`](references)   | Reference actions on delete                                            | the same                                                 | the same                                         |
 | [`definitions/`](definitions) | Component Definitions and redefinition                                 | the same                                                 | the same                                         |
 | [`values/`](values)           | writing and reading values, defaults and their errors                  | the same                                                 | the same                                         |
+| [`host/`](host)               | transactional Host collections                                         | the same                                                 | the same                                         |
 | [`systems/`](systems)         | System schedules and runs                                              | the same                                                 | the same                                         |
 | [`steps/`](steps)             | the engine's Steps                                                     | `impl/ts/ecs-talk/src/__test__/steps.test.ts`            | `impl/elixir/odgn_ecs_talk/test/steps_test.exs`  |
 | [`steps/`](steps)             | Steps without an adapter, also run in the core                         | `impl/ts/ecs/src/engine/__test__/steps.test.ts`          | `impl/elixir/odgn_ecs/test/steps_test.exs`       |
@@ -50,7 +51,7 @@ Each file builds one World and runs cases against it:
   - `limit`: a number.
 - **`select`** (optional): component names to read with each result. `expect` is then a list of `[label, {component: data}]`, holding only the selected components the entity has. Without `select`, `expect` lists labels in order.
 
-## Store-op cases (`changes/`, `references/`, `definitions/`, `values/`)
+## Store-op cases (`changes/`, `references/`, `definitions/`, `values/`, `host/`)
 
 Each case builds the World from `components` and `entities`, as the query cases do, and takes its change set. It then runs `ops` in order, takes the change set again, and compares it with `expect`.
 
@@ -63,12 +64,17 @@ Each case builds the World from `components` and `entities`, as the query cases 
   - `["delete", label]`
   - `["begin"]`, `["commit"]` and `["rollback"]`
   - `["savepoint", name]`, `["release", name]` and `["rollback_to", name]`. `rollback_to` also ends the savepoint.
+  - `["host_define", name, key_type]`, `["host_put", collection, key, value]`, `["host_delete", collection, key]`
 - **`ops`**, which check it:
   - `["fails", kind, op]` runs `op` and expects it to fail with that error kind, such as `unknown_entity` or `constraint` ([the codes](../spec/store.md#errors)).
   - `["get", label, component, data]`: the entity's component, or `null` when it hasn't one.
   - `["exists", label, true | false]`
   - `["entities", [label, …]]`: every entity in the World, in ascending id order.
   - `["changes", [[label, component, kind, data], …]]`: takes the change set now, as `expect` below describes, which starts the next one.
+  - `["host_collections", {name: key_type, …}]`: the declared Host collections and their key types.
+  - `["host_get", collection, key, "missing" | {"value": data}]`: missing key vs stored JSON value (including `null`).
+  - `["host_scan", collection, options, [[key, value], …]]`: ordered scan with optional `from`, `to`, `limit`, and `order`.
+  - `["host_count", collection, n]`: number of items in the collection.
 - **`expect`** (optional): `[label, component, kind, data]` in entity then component order. `kind` is `added`, `changed` or `removed`. `data` is the component's data now, or `null` when removed. Without `expect`, the change set isn't checked.
 
 ## System cases (`systems/*.json`)

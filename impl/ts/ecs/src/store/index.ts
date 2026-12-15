@@ -14,6 +14,9 @@ import type { Database } from '../db';
 import type {
   Data,
   Eid,
+  HostKey,
+  HostKeyType,
+  HostScanOptions,
   Op,
   StoreBackend,
   StoreCondition,
@@ -39,7 +42,14 @@ export * from './format';
 export { memoryBackend } from './memory';
 export * from './sqlite/sql';
 export { SCHEMA, type RawSql } from './sqlite';
-export type { Data, Eid, Op } from './backend';
+export type {
+  Data,
+  Eid,
+  HostKey,
+  HostKeyType,
+  HostScanOptions,
+  Op
+} from './backend';
 
 /** @internal Transaction lifecycle hooks for layers above the Store (e.g. World) */
 export type StoreTxListener = {
@@ -646,6 +656,218 @@ export const select = (
     .map(n => store.components.get(n))
     .filter((c): c is Component => c !== undefined);
   return run(store, q, selected, opts.sql);
+};
+
+// -- Host collections ---------------------------------------------------------
+
+const COLLECTION_NAME = /^[a-z][\d_a-z]*$/;
+
+const checkHostKey = (
+  collection: string,
+  keyType: HostKeyType,
+  key: unknown
+): HostKey => {
+  if (keyType === 'string') {
+    if (typeof key !== 'string' || !key.isWellFormed()) {
+      throw new StoreError(
+        'invalid_value',
+        `Collection '${collection}' expects a valid UTF-8 string key.`
+      );
+    }
+    return key;
+  }
+  if (typeof key !== 'number' || !Number.isSafeInteger(key)) {
+    throw new StoreError(
+      'invalid_value',
+      `Collection '${collection}' expects a safe integer key in ±(2^53 - 1).`
+    );
+  }
+  return key === 0 ? 0 : key;
+};
+
+const checkJsonValue = (value: unknown, seen = new Set<unknown>()): void => {
+  if (value === null || typeof value === 'boolean') {
+    return;
+  }
+  if (typeof value === 'string') {
+    if (!value.isWellFormed()) {
+      throw new StoreError(
+        'invalid_value',
+        'Host collection string values must be valid UTF-8.'
+      );
+    }
+    return;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new StoreError(
+        'invalid_value',
+        'Host collection values must be JSON-compatible (finite numbers only).'
+      );
+    }
+    return;
+  }
+  if (typeof value !== 'object') {
+    throw new StoreError(
+      'invalid_value',
+      `Host collection values must be JSON-compatible (got ${typeof value}).`
+    );
+  }
+  if (seen.has(value)) {
+    throw new StoreError(
+      'invalid_value',
+      'Host collection values must not contain circular references.'
+    );
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        checkJsonValue(item, seen);
+      }
+      return;
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new StoreError(
+        'invalid_value',
+        'Host collection values must be plain JSON objects.'
+      );
+    }
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (!k.isWellFormed()) {
+        throw new StoreError(
+          'invalid_value',
+          'Host collection object keys must be valid UTF-8.'
+        );
+      }
+      checkJsonValue(v, seen);
+    }
+  } finally {
+    seen.delete(value);
+  }
+};
+
+const requireCollection = (store: Store, name: string): HostKeyType => {
+  const keyType = store.backend.host.collections().get(name);
+  if (!keyType) {
+    throw new StoreError(
+      'unknown_collection',
+      `Host collection '${name}' is not defined.`
+    );
+  }
+  return keyType;
+};
+
+/**
+ * Declares a transactional Host collection with one key type (`'string'` or
+ * `'int'`). Redeclaring with the same key type is a no-op; redeclaring with
+ * a different key type throws `incompatible_change`.
+ */
+export const defineCollection = (
+  store: Store,
+  name: string,
+  keyType: HostKeyType
+): void => {
+  if (typeof name !== 'string' || !COLLECTION_NAME.test(name)) {
+    throw new StoreError(
+      'invalid_value',
+      `Collection name '${String(name)}' is not an identifier.`
+    );
+  }
+  if (keyType !== 'string' && keyType !== 'int') {
+    throw new StoreError(
+      'invalid_value',
+      `Collection '${name}' has unknown key type '${String(keyType)}'.`
+    );
+  }
+  const existing = store.backend.host.collections().get(name);
+  if (existing !== undefined) {
+    if (existing !== keyType) {
+      throw new StoreError(
+        'incompatible_change',
+        `Collection '${name}' is already declared with key type '${existing}', not '${keyType}'.`
+      );
+    }
+    return;
+  }
+  store.backend.host.define(name, keyType);
+};
+
+/** Declared Host collections and their key types */
+export const hostCollections = (store: Store): Map<string, HostKeyType> =>
+  store.backend.host.collections();
+
+/**
+ * Reads `key` from Host collection `name`. Returns `undefined` when missing,
+ * and `null` when JSON `null` was stored.
+ */
+export const hostGet = (store: Store, name: string, key: HostKey): unknown => {
+  const keyType = requireCollection(store, name);
+  const validKey = checkHostKey(name, keyType, key);
+  const res = store.backend.host.get(name, keyType, validKey);
+  return res.found ? res.value : undefined;
+};
+
+/** Stores JSON-compatible `value` under `key` in Host collection `name` */
+export const hostPut = (
+  store: Store,
+  name: string,
+  key: HostKey,
+  value: unknown
+): void => {
+  const keyType = requireCollection(store, name);
+  const validKey = checkHostKey(name, keyType, key);
+  checkJsonValue(value);
+  store.backend.host.put(name, keyType, validKey, value);
+};
+
+/** Removes `key` from Host collection `name`, if present */
+export const hostDelete = (store: Store, name: string, key: HostKey): void => {
+  const keyType = requireCollection(store, name);
+  const validKey = checkHostKey(name, keyType, key);
+  store.backend.host.delete(name, keyType, validKey);
+};
+
+/** Scans entries in Host collection `name` in key order */
+export const hostScan = (
+  store: Store,
+  name: string,
+  options: HostScanOptions = {}
+): [HostKey, unknown][] => {
+  const keyType = requireCollection(store, name);
+  if (options.from !== undefined) {
+    checkHostKey(name, keyType, options.from);
+  }
+  if (options.to !== undefined) {
+    checkHostKey(name, keyType, options.to);
+  }
+  if (
+    options.limit !== undefined &&
+    (!Number.isInteger(options.limit) || options.limit < 0)
+  ) {
+    throw new StoreError(
+      'invalid_value',
+      'Scan limit must be a non-negative integer.'
+    );
+  }
+  if (
+    options.order !== undefined &&
+    options.order !== 'asc' &&
+    options.order !== 'desc'
+  ) {
+    throw new StoreError(
+      'invalid_value',
+      "Scan order must be 'asc' or 'desc'."
+    );
+  }
+  return store.backend.host.scan(name, keyType, options);
+};
+
+/** Number of entries in Host collection `name` */
+export const hostCount = (store: Store, name: string): number => {
+  const keyType = requireCollection(store, name);
+  return store.backend.host.count(name, keyType);
 };
 
 export { elements, type ElementsOptions } from './elements';

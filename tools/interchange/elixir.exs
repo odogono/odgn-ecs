@@ -219,6 +219,17 @@ defmodule Interchange do
     shadow = id.("shadow")
     :ok = OdgnEcs.delete(world, guard)
 
+    # transactional Host collections survive reopen and cross-language interchange
+    :ok = OdgnEcs.define_collection(world, "host_notes", :string)
+    :ok = OdgnEcs.host_put(world, "host_notes", "b", nil)
+    :ok = OdgnEcs.host_put(world, "host_notes", "a", %{"tag" => "first"})
+    :ok = OdgnEcs.host_put(world, "host_notes", "\uE000", "pua")
+    :ok = OdgnEcs.host_put(world, "host_notes", "😀", "emoji")
+    :ok = OdgnEcs.define_collection(world, "host_seq", :int)
+    :ok = OdgnEcs.host_put(world, "host_seq", 10, "ten")
+    :ok = OdgnEcs.host_put(world, "host_seq", -2, "neg")
+    :ok = OdgnEcs.host_put(world, "host_seq", 2, "two")
+
     # at 6500 the timer fires with its arguments, and the System catches up
     {engine, talk} = start(world)
     _engine = OdgnEcsEngine.advance(engine, 6500)
@@ -253,8 +264,20 @@ defmodule Interchange do
     # the System was last run at 6500, so it is next due at 7500
     _engine = OdgnEcsEngine.advance(engine, 7500)
 
+    {:ok, host_notes} = OdgnEcs.host_scan(world, "host_notes")
+    {:ok, host_seq} = OdgnEcs.host_scan(world, "host_seq")
+    {:ok, null_value} = OdgnEcs.host_get(world, "host_notes", "b")
+
     report = %{
       "entities" => entities,
+      "host" => %{
+        "collections" =>
+          Map.new(OdgnEcs.host_collections(world), fn {k, v} -> {k, Atom.to_string(v)} end),
+        "missing" => OdgnEcs.host_get(world, "host_notes", "missing") == :not_found,
+        "notes" => Enum.map(host_notes, fn {k, v} -> [k, v] end),
+        "null_value" => null_value,
+        "seq" => Enum.map(host_seq, fn {k, v} -> [k, v] end)
+      },
       "names" => names,
       "opened" => opened,
       "steps" => steps(),

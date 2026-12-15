@@ -16,15 +16,15 @@ import {
   type Input,
   type StepResult
 } from '@odgn/ecs/engine';
-import {
-  memoryBackend,
-  sqliteBackend,
-  type StoreBackend
-} from '@odgn/ecs/experimental/store';
+import { sqliteBackend, type StoreBackend } from '@odgn/ecs/experimental/store';
 import {
   armSystems,
   closeStore,
+  defineCollection,
   get,
+  hostDelete,
+  hostPut,
+  hostScan,
   query,
   type Eid,
   type Store
@@ -131,133 +131,81 @@ const written = (o: Outcome) => {
   }
 };
 
-type OutboxRow = [Eid, string];
-
 /**
  * Wraps `inner` behind only the portable `StoreBackend` contract (no `db`,
- * `isSqlite` is false) and attaches a transactional test outbox that honours
- * nested savepoints and rollbacks.
+ * `isSqlite` is false), proving the adapter and Step corpus never reach into
+ * SQLite.
  */
-const portableWithOutbox = (inner: StoreBackend) => {
-  let rows: OutboxRow[] = [];
-  const stack: {
-    kind: 'savepoint' | 'tx';
-    name?: string;
-    snapshot: OutboxRow[];
-  }[] = [];
-
-  const backend: StoreBackend = {
-    begin: () => {
-      inner.begin();
-      stack.push({ kind: 'tx', snapshot: [...rows] });
-    },
-    close: () => inner.close(),
-    commit: () => {
-      inner.commit();
-      for (let i = stack.length - 1; i >= 0; i--) {
-        if (stack[i]!.kind === 'tx') {
-          stack.length = i;
-          return;
-        }
-      }
-      stack.length = 0;
-    },
-    createEntity: () => inner.createEntity(),
-    define: (p, n, c) => inner.define(p, n, c),
-    definition: name => inner.definition(name),
-    definitions: () => inner.definitions(),
-    deleteEntity: eid => inner.deleteEntity(eid),
-    edl: {
-      atomLineage: name => inner.edl.atomLineage(name),
-      atomNames: () => inner.edl.atomNames(),
-      deleteDeletedName: name => inner.edl.deleteDeletedName(name),
-      deletedNames: () => inner.edl.deletedNames(),
-      ensure: () => inner.edl.ensure(),
-      entityLineage: eid => inner.edl.entityLineage(eid),
-      hash: () => inner.edl.hash(),
-      putDeletedName: (name, eid) => inner.edl.putDeletedName(name, eid),
-      replaceAtoms: atoms => inner.edl.replaceAtoms(atoms),
-      scriptOwners: () => inner.edl.scriptOwners(),
-      setEntityLineage: (eid, bases) => inner.edl.setEntityLineage(eid, bases),
-      setHash: hash => inner.edl.setHash(hash),
-      setValues: (eid, values) => inner.edl.setValues(eid, values),
-      syncEntityScripts: entries => inner.edl.syncEntityScripts(entries),
-      values: eid => inner.edl.values(eid)
-    },
-    engine: {
-      cancelTimer: (owner, script, name) =>
-        inner.engine.cancelTimer(owner, script, name),
-      deleteWaiting: id => inner.engine.deleteWaiting(id),
-      ensure: () => inner.engine.ensure(),
-      insertWaiting: (actor, input) => inner.engine.insertWaiting(actor, input),
-      listTimers: filter => inner.engine.listTimers(filter),
-      nextTimerAt: () => inner.engine.nextTimerAt(),
-      removeTimer: id => inner.engine.removeTimer(id),
-      scheduleTimer: t => inner.engine.scheduleTimer(t),
-      setWorldTime: ms => inner.engine.setWorldTime(ms),
-      takeWaiting: () => inner.engine.takeWaiting(),
-      worldTime: () => inner.engine.worldTime()
-    },
-    ensureEntity: eid => inner.ensureEntity(eid),
-    entities: () => inner.entities(),
-    exists: eid => inner.exists(eid),
-    frameTime: () => inner.frameTime(),
-    name: 'portable',
-    recordSystemRun: (name, at) => inner.recordSystemRun(name, at),
-    release: name => {
-      inner.release(name);
-      for (let i = stack.length - 1; i >= 0; i--) {
-        if (stack[i]!.kind === 'savepoint' && stack[i]!.name === name) {
-          stack.length = i;
-          return;
-        }
-      }
-    },
-    remove: (c, eid) => inner.remove(c, eid),
-    rollback: () => {
-      inner.rollback();
-      for (let i = stack.length - 1; i >= 0; i--) {
-        if (stack[i]!.kind === 'tx') {
-          rows = [...stack[i]!.snapshot];
-          stack.length = i;
-          return;
-        }
-      }
-    },
-    rollbackTo: name => {
-      inner.rollbackTo(name);
-      for (let i = stack.length - 1; i >= 0; i--) {
-        if (stack[i]!.kind === 'savepoint' && stack[i]!.name === name) {
-          rows = [...stack[i]!.snapshot];
-          stack.length = i;
-          return;
-        }
-      }
-    },
-    savepoint: name => {
-      inner.savepoint(name);
-      stack.push({ kind: 'savepoint', name, snapshot: [...rows] });
-    },
-    select: (q, selected) => inner.select(q, selected),
-    setFrameTime: time => inner.setFrameTime(time),
-    systemRuns: () => inner.systemRuns(),
-    takeChanges: () => inner.takeChanges(),
-    worldId: () => inner.worldId(),
-    write: (c, r) => inner.write(c, r)
-  };
-
-  return {
-    backend,
-    push: (row: OutboxRow) => {
-      rows.push(row);
-    },
-    take: (): OutboxRow[] => {
-      const out = rows;
-      rows = [];
-      return out;
-    }
-  };
-};
+const portable = (inner: StoreBackend): StoreBackend => ({
+  begin: () => inner.begin(),
+  close: () => inner.close(),
+  commit: () => inner.commit(),
+  createEntity: () => inner.createEntity(),
+  define: (p, n, c) => inner.define(p, n, c),
+  definition: name => inner.definition(name),
+  definitions: () => inner.definitions(),
+  deleteEntity: eid => inner.deleteEntity(eid),
+  edl: {
+    atomLineage: name => inner.edl.atomLineage(name),
+    atomNames: () => inner.edl.atomNames(),
+    deleteDeletedName: name => inner.edl.deleteDeletedName(name),
+    deletedNames: () => inner.edl.deletedNames(),
+    ensure: () => inner.edl.ensure(),
+    entityLineage: eid => inner.edl.entityLineage(eid),
+    hash: () => inner.edl.hash(),
+    putDeletedName: (name, eid) => inner.edl.putDeletedName(name, eid),
+    replaceAtoms: atoms => inner.edl.replaceAtoms(atoms),
+    scriptOwners: () => inner.edl.scriptOwners(),
+    setEntityLineage: (eid, bases) => inner.edl.setEntityLineage(eid, bases),
+    setHash: hash => inner.edl.setHash(hash),
+    setValues: (eid, values) => inner.edl.setValues(eid, values),
+    syncEntityScripts: entries => inner.edl.syncEntityScripts(entries),
+    values: eid => inner.edl.values(eid)
+  },
+  engine: {
+    cancelTimer: (owner, script, name) =>
+      inner.engine.cancelTimer(owner, script, name),
+    deleteWaiting: id => inner.engine.deleteWaiting(id),
+    ensure: () => inner.engine.ensure(),
+    insertWaiting: (actor, input) => inner.engine.insertWaiting(actor, input),
+    listTimers: filter => inner.engine.listTimers(filter),
+    nextTimerAt: () => inner.engine.nextTimerAt(),
+    removeTimer: id => inner.engine.removeTimer(id),
+    scheduleTimer: t => inner.engine.scheduleTimer(t),
+    setWorldTime: ms => inner.engine.setWorldTime(ms),
+    takeWaiting: () => inner.engine.takeWaiting(),
+    worldTime: () => inner.engine.worldTime()
+  },
+  ensureEntity: eid => inner.ensureEntity(eid),
+  entities: () => inner.entities(),
+  exists: eid => inner.exists(eid),
+  frameTime: () => inner.frameTime(),
+  host: {
+    collections: () => inner.host.collections(),
+    count: (collection, keyType) => inner.host.count(collection, keyType),
+    define: (collection, keyType) => inner.host.define(collection, keyType),
+    delete: (collection, keyType, key) =>
+      inner.host.delete(collection, keyType, key),
+    get: (collection, keyType, key) => inner.host.get(collection, keyType, key),
+    put: (collection, keyType, key, value) =>
+      inner.host.put(collection, keyType, key, value),
+    scan: (collection, keyType, options) =>
+      inner.host.scan(collection, keyType, options)
+  },
+  name: 'portable',
+  recordSystemRun: (name, at) => inner.recordSystemRun(name, at),
+  release: name => inner.release(name),
+  remove: (c, eid) => inner.remove(c, eid),
+  rollback: () => inner.rollback(),
+  rollbackTo: name => inner.rollbackTo(name),
+  savepoint: name => inner.savepoint(name),
+  select: (q, selected) => inner.select(q, selected),
+  setFrameTime: time => inner.setFrameTime(time),
+  systemRuns: () => inner.systemRuns(),
+  takeChanges: () => inner.takeChanges(),
+  worldId: () => inner.worldId(),
+  write: (c, r) => inner.write(c, r)
+});
 
 const build = async (spec: Spec, kind: 'memory' | 'portable' | 'sqlite') => {
   const defs = spec.components.map(c =>
@@ -268,17 +216,17 @@ const build = async (spec: Spec, kind: 'memory' | 'portable' | 'sqlite') => {
       )
     })
   );
-  const outbox =
-    kind === 'memory'
-      ? portableWithOutbox(memoryBackend())
-      : kind === 'portable'
-        ? portableWithOutbox(
-            sqliteBackend(await createDatabase({ type: DatabaseType.BUN }))
-          )
-        : undefined;
   const world = await createWorld(
     [location, ...defs],
-    outbox ? { backend: outbox.backend } : { type: DatabaseType.BUN }
+    kind === 'memory'
+      ? undefined
+      : kind === 'portable'
+        ? {
+            backend: portable(
+              sqliteBackend(await createDatabase({ type: DatabaseType.BUN }))
+            )
+          }
+        : { type: DatabaseType.BUN }
   );
   world.executeEDL(spec.edl);
   world.flush();
@@ -292,30 +240,21 @@ const build = async (spec: Spec, kind: 'memory' | 'portable' | 'sqlite') => {
     return eid;
   };
 
-  // Output goes to a table in the World's transaction (SQLite) or to the
-  // portable wrapper's transactional outbox, so a Segment or Step rollback
-  // sends nothing.
-  if (!outbox) {
-    store.db.exec(
-      'CREATE TABLE step_output (id INTEGER PRIMARY KEY, actor INTEGER, text TEXT)'
-    );
-  }
-  const onShow = outbox
-    ? (eid: Eid, text: string) => outbox.push([eid, text])
-    : (eid: Eid, text: string) =>
-        store.db.exec('INSERT INTO step_output (actor, text) VALUES (?1, ?2)', [
-          eid,
-          text
-        ]);
-  const takeOutput = outbox
-    ? () => outbox.take()
-    : () => {
-        const rows = store.db.query(
-          'SELECT actor, text FROM step_output ORDER BY id'
-        ) as { actor: Eid; text: string }[];
-        store.db.exec('DELETE FROM step_output');
-        return rows.map(({ actor, text }) => [actor, text]);
-      };
+  // Output goes to a transactional Host collection in the World, so a Segment
+  // or Step rollback sends nothing across every backend.
+  defineCollection(store, 'step_output', 'int');
+  let nextSeq = 0;
+  const onShow = (eid: Eid, text: string) => {
+    nextSeq += 1;
+    hostPut(store, 'step_output', nextSeq, [eid, text]);
+  };
+  const takeOutput = () => {
+    const rows = hostScan(store, 'step_output');
+    for (const [key] of rows) {
+      hostDelete(store, 'step_output', key);
+    }
+    return rows.map(([, value]) => value as [Eid, string]);
+  };
 
   const start = (scripts: Json[]) => {
     const talk = createEcsTalk(world, {
