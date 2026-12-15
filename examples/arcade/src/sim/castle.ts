@@ -4,6 +4,7 @@ import type { FrameSystem } from '@odgn/ecs/loop';
 import { HEIGHT, WIDTH, wrappedDelta } from './arena';
 import type { ArcadeWorld } from './components';
 import type { Rng } from './rng';
+import type { SimOptions } from './sim';
 
 export const CORE_RADIUS = 72;
 export const SHIELD_WIDTH = 12;
@@ -251,7 +252,9 @@ const blocksFire = (
 };
 
 // Run after repairs so a plate that regenerates on the launch Frame blocks fire.
-export const castleFire: FrameSystem<ArcadeWorld> = {
+export const createCastleFire = (
+  onCue: SimOptions['onCue']
+): FrameSystem<ArcadeWorld> => ({
   name: 'castleFire',
   run: world => {
     const core = world.query({ with: ['castle', 'transform'] });
@@ -280,6 +283,7 @@ export const castleFire: FrameSystem<ArcadeWorld> = {
     if (!castle.charging) {
       transform.rotation = aim;
       castle.charging = true;
+      onCue?.({ kind: 'charge', time: world.time, x: transform.x });
       castle.fireAt = world.time + CHARGE_MS;
       return;
     }
@@ -300,10 +304,11 @@ export const castleFire: FrameSystem<ArcadeWorld> = {
         y: uy * BOLT_LAUNCH_SPEED
       }
     });
+    onCue?.({ kind: 'bolt', time: world.time, x });
     castle.charging = false;
     castle.fireAt = world.time + FIRE_INTERVAL_MS;
   }
-};
+});
 
 export const getCastle = (world: ArcadeWorld) => {
   const core = world.query({

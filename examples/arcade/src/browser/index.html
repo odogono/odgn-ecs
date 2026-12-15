@@ -73,6 +73,18 @@
         color: #8b9ac6;
         font-size: clamp(10px, 1.1vw, 13px);
       }
+      #sound {
+        background: none;
+        border: none;
+        padding: 0;
+        font: inherit;
+        cursor: pointer;
+        color: #9fefff;
+      }
+      #sound:hover,
+      #sound:focus-visible {
+        text-shadow: 0 0 6px #3ff4ff;
+      }
       #stats {
         white-space: nowrap;
       }
@@ -106,7 +118,10 @@
     <footer>
       <span
         >←/→ or A/D turn · ↑ or W thrust · space fire · G glow · T tunnel · R
-        restart</span
+        restart ·
+        <button type="button" id="sound" aria-keyshortcuts="M">
+          M enable sound
+        </button></span
       >
       <span id="stats"
         ><span id="shields"></span> shields ·

@@ -1,5 +1,5 @@
 import type { RingState } from '../sim/castle';
-import type { ArcadeImpact, InputState, Snapshot } from '../sim/sim';
+import type { ArcadeCue, ArcadeImpact, InputState, Snapshot } from '../sim/sim';
 
 /** Floats per entity in a Frame message: kind, id, x, y, rotation, radius */
 export const STRIDE = 6;
@@ -21,6 +21,7 @@ export type ToWorker =
 export type FromWorker =
   | {
       charge: Snapshot['charge'];
+      cues: ArcadeCue[];
       /** STRIDE floats per entity */
       entities: Float32Array;
       explosionAt: number | null;

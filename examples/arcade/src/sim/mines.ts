@@ -4,6 +4,7 @@ import { HEIGHT, WIDTH, wrappedDelta } from './arena';
 import { RINGS, SHIELD_WIDTH, plateSpinAt } from './castle';
 import type { ArcadeWorld } from './components';
 import type { Rng } from './rng';
+import type { SimOptions } from './sim';
 
 const MAX_MINES = 3;
 const INTERVAL_MS = 2500;
@@ -76,7 +77,10 @@ const climb = (
 };
 
 // Run after siege. The usual movement System handles both phases and wrapping.
-export const createMines = (random: Rng): FrameSystem<ArcadeWorld> => ({
+export const createMines = (
+  random: Rng,
+  onCue: SimOptions['onCue']
+): FrameSystem<ArcadeWorld> => ({
   name: 'mines',
   run: (world, dtMs) => {
     const core = world.query({ with: ['mineSpawner', 'transform'] });
@@ -98,6 +102,7 @@ export const createMines = (random: Rng): FrameSystem<ArcadeWorld> => ({
         if (!mine.homing) {
           continue;
         }
+        onCue?.({ kind: 'homing', time: world.time, x: transform.x });
       }
       const dx = wrappedDelta(transform.x, ship.x, WIDTH);
       const dy = wrappedDelta(transform.y, ship.y, HEIGHT);
@@ -126,6 +131,7 @@ export const createMines = (random: Rng): FrameSystem<ArcadeWorld> => ({
         y: OUTBOUND_SPEED * Math.sin(angle)
       }
     });
+    onCue?.({ kind: 'mineLaunch', time: world.time, x: origin.x });
     mineSpawner.side *= -1;
     mineSpawner.nextAt = world.time + INTERVAL_MS;
   }

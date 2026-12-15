@@ -42,11 +42,13 @@ const chaser = (sim: Sim) => {
 };
 
 test('a mine rides each rotating plate in turn before homing outside the shields', async () => {
-  const sim = await createBattle();
+  const cues: string[] = [];
+  const sim = await createBattle({ onCue: cue => cues.push(cue.kind) });
   for (let i = 0; i < 60 && !mines(sim).length; i++) {
     sim.frame();
   }
   const first = mines(sim)[0]!;
+  expect(cues).toEqual(['mineLaunch']);
   expect(first.transform).toMatchObject(CASTLE);
   const outside =
     RINGS.at(-1)!.radius + SHIELD_WIDTH / 2 + first.collider.radius;
@@ -81,6 +83,7 @@ test('a mine rides each rotating plate in turn before homing outside the shields
   expect(rides.every(frames => frames > 20)).toBe(true);
   advance(sim, 25);
   const chasing = mines(sim).find(e => e.id === first.id)!;
+  expect(cues.filter(cue => cue === 'homing')).toHaveLength(1);
   expect(chasing.velocity.x).toBeLessThan(0);
   const state = sim.snapshot();
   expect(state.entities.find(e => e.id === first.id)).toMatchObject({

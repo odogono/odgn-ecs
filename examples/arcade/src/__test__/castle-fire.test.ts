@@ -144,7 +144,8 @@ test('solid shields, misaligned gaps and a plate with one hit left all block fir
 });
 
 test('a rotating plate cancels the warning and reopening requires a full charge', async () => {
-  const sim = await createBattle();
+  const cues: string[] = [];
+  const sim = await createBattle({ onCue: cue => cues.push(cue.kind) });
   openLane(sim);
   const warning = firstWarning(sim);
   expect(warning.charge).toBeDefined();
@@ -155,6 +156,9 @@ test('a rotating plate cancels the warning and reopening requires a full charge'
   ringAt(sim, 2).transform.rotation = Math.PI;
   const reopened = advance(sim, FRAME_MS);
   expect(reopened.charge!.fireAt - reopened.time).toBeCloseTo(CHARGE_MS);
+  expect(cues).toEqual(['charge', 'charge']);
+  advance(sim, CHARGE_MS + FRAME_MS);
+  expect(cues).toEqual(['charge', 'charge', 'bolt']);
   sim.world.db.close();
 });
 

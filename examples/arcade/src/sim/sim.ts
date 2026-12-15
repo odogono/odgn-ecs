@@ -14,7 +14,7 @@ import {
   INTRO_MS,
   LAUNCH,
   LAUNCH_SPEED,
-  castleFire,
+  createCastleFire,
   getCastle,
   rebound,
   regeneration,
@@ -55,10 +55,18 @@ export type ArcadeImpact = {
   | { kind: 'rebound' | 'ship' | 'mine' }
 );
 
+/** Transient actions that can start and finish between Worker snapshots. */
+export type ArcadeCue = {
+  kind: 'shot' | 'charge' | 'bolt' | 'mineLaunch' | 'homing';
+  time: number;
+  x: number;
+};
+
 export type SimOptions = {
   dbType?: DatabaseType;
   /** Benchmark only: the ship never loses a life */
   godMode?: boolean;
+  onCue?: (cue: ArcadeCue) => void;
   onImpact?: (impact: ArcadeImpact) => void;
   /** A database file; in memory without one */
   path?: string;
@@ -121,6 +129,7 @@ export const createSim = async (options: SimOptions = {}) => {
   const {
     dbType,
     godMode = false,
+    onCue,
     onImpact,
     path,
     scenario = 'castle',
@@ -202,6 +211,7 @@ export const createSim = async (options: SimOptions = {}) => {
       s.cooldown = Math.max(0, s.cooldown - dtMs);
       if (input.fire && s.cooldown === 0) {
         s.cooldown = FIRE_COOLDOWN;
+        onCue?.({ kind: 'shot', time: w.time, x: t.x });
         w.create({
           bullet: { ttl: BULLET_TTL },
           collider: { radius: BULLET_RADIUS },
@@ -581,7 +591,8 @@ export const createSim = async (options: SimOptions = {}) => {
   };
 
   // Mine timing must not change the starting angles of later waves.
-  const mines = createMines(createRng(seed + 1));
+  const castleFire = createCastleFire(onCue);
+  const mines = createMines(createRng(seed + 1), onCue);
   const loop = createFrameLoop(
     world,
     [

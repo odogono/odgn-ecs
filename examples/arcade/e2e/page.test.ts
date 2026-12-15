@@ -57,6 +57,13 @@ test('the ship breaches the shields and destroys the castle in the Worker', asyn
   await page.waitForFunction(
     () => document.querySelector('#shields')!.textContent === '42'
   );
+  const sound = page.locator('#sound');
+  await sound.click();
+  expect(await sound.textContent()).toBe('M mute');
+  await page.keyboard.press('m');
+  expect(await sound.textContent()).toBe('M unmute');
+  await page.keyboard.press('m');
+  expect(await sound.textContent()).toBe('M mute');
   expect(await page.textContent('#score')).toBe('00000');
   expect(await page.getAttribute('#lives', 'aria-label')).toBe('3 lives');
   // The fly-in heads up the left side. Let the first mine hit so the

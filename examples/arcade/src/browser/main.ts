@@ -15,6 +15,7 @@ import { createGlow } from './glow';
 import { KIND, STRIDE, type FromWorker, type ToWorker } from './protocol';
 import { createShip } from './ship';
 import { createSky } from './sky';
+import { createSound } from './sound';
 import { createSparks } from './sparks';
 import {
   createVectors,
@@ -50,6 +51,9 @@ const wave = document.querySelector('#wave')!;
 const lives = document.querySelector<HTMLElement>('#lives')!;
 const shieldCount = document.querySelector('#shields')!;
 const timing = document.querySelector('#timing')!;
+const soundButton = document.querySelector<HTMLButtonElement>('#sound')!;
+const sound = createSound(soundButton);
+canvas.addEventListener('pointerdown', sound.unlock);
 
 // Keep the entire arena in view, including both ends of each wrap.
 const resize = new ResizeObserver(([entry]) => {
@@ -72,20 +76,35 @@ let error: string | undefined;
 worker.addEventListener('message', (event: MessageEvent<FromWorker>) => {
   const message = event.data;
   if (message.type === 'error') {
+    sound.reset();
     ({ message: error } = message);
     return;
   }
+  sound.frame(message, current, thrustHeld());
   sparks.add(message.impacts);
   previous = current;
   current = message;
   currentAt = performance.now();
 });
 worker.addEventListener('error', event => {
+  sound.reset();
   error = event.message;
 });
 
 // --- input ---
 
+const controls = new Set([
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'KeyA',
+  'KeyD',
+  'KeyW',
+  'KeyR',
+  'KeyT',
+  'KeyG',
+  'Space'
+]);
 const held = new Set<string>();
 const thrustHeld = () => held.has('ArrowUp') || held.has('KeyW');
 let sent = '';
@@ -104,6 +123,27 @@ const sendInput = () => {
   }
 };
 window.addEventListener('keydown', event => {
+  if (event.ctrlKey || event.metaKey || event.altKey) {
+    return;
+  }
+  if (event.code === 'KeyM') {
+    if (!event.repeat) {
+      sound.toggle();
+    }
+    return;
+  }
+  if (
+    event.target === soundButton &&
+    (event.code === 'Space' || event.code === 'Enter')
+  ) {
+    return;
+  }
+  if (!controls.has(event.code)) {
+    return;
+  }
+  if (!event.repeat) {
+    sound.unlock();
+  }
   if (event.code === 'KeyG' && !event.repeat) {
     glowIndex = (glowIndex + 1) % glowLevels.length;
     return;
@@ -113,6 +153,10 @@ window.addEventListener('keydown', event => {
     return;
   }
   if (event.code === 'KeyR') {
+    if (event.repeat) {
+      return;
+    }
+    sound.reset();
     sparks.clear();
     previous = undefined;
     current = undefined;
@@ -130,6 +174,7 @@ window.addEventListener('keyup', event => {
   sendInput();
 });
 window.addEventListener('blur', () => {
+  sound.reset();
   held.clear();
   sendInput();
 });

@@ -64,7 +64,8 @@ describe('arcade sim', () => {
 
 describe('castle', () => {
   test('the ship flies up the left side and combat waits for landing', async () => {
-    const sim = await createSim();
+    const cues: string[] = [];
+    const sim = await createSim({ onCue: cue => cues.push(cue.kind) });
     const held = { fire: true, thrust: true, turn: 1 };
     sim.frame(held);
     const { launchAt, time } = sim.snapshot();
@@ -80,6 +81,7 @@ describe('castle', () => {
       x: LAUNCH.x
     });
     expect(before.charge).toBeUndefined();
+    expect(cues).toEqual([]);
     expect(before.score).toBe(0);
     sim.frame({ fire: false, thrust: false, turn: 0 });
     const ship = sim.world.query({ with: ['ship', 'transform', 'velocity'] })!;
@@ -98,6 +100,8 @@ describe('castle', () => {
     expect(coasting.x).toBeCloseTo(LAUNCH.x);
     expect(coasting.y).toBeCloseTo(landingY - LAUNCH_SPEED);
     sim.frame(held);
+    sim.frame(held);
+    expect(cues.filter(cue => cue === 'shot')).toHaveLength(1);
     expect(sim.snapshot().entities.some(e => e.kind === 'bullet')).toBe(true);
     sim.world.db.close();
   });

@@ -118,6 +118,8 @@ The Worker sends shield contacts and ship impacts from every Frame in the batch,
 
 The `wave:start` Event after a core hit also carries an `explosion` component. Its start time drives the flash and shockwave during the 1.5 seconds before the next wave. The renderer uses the last shield snapshot to scatter debris as the shockwave reaches each ring. Fragments have no colliders and use a separate random sequence from the simulation.
 
+The page synthesises sound effects with Web Audio and caches each sample on first use. The Worker sends launches and mine transitions from every Frame alongside the impacts. Shield hits rise in pitch from the outer ring to the core, and a two-note chirp warns when a mine starts chasing. The engine loop fades out when you release thrust.
+
 The ship, mines and bullets straddle opposite edges as they cross. At a corner, parts of one object can appear in all four corners.
 
-Controls: ←/→ or A/D turn, ↑ or W thrust, space fire, R restart. G cycles normal, bright and no glow. T toggles the tunnel, which starts off if the browser requests reduced motion.
+Controls: ←/→ or A/D turn, ↑ or W thrust, space fire, R restart. Click the playfield or press a game key to enable sound. M toggles sound and remembers your mute setting. G cycles normal, bright and no glow. T toggles the tunnel, which starts off if the browser requests reduced motion.

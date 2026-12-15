@@ -7,6 +7,7 @@
 import {
   FRAME_MS,
   createSim,
+  type ArcadeCue,
   type ArcadeImpact,
   type InputState,
   type Sim
@@ -25,15 +26,18 @@ let input: InputState = { fire: false, thrust: false, turn: 0 };
 let last = performance.now();
 let owed = 0;
 const recent: number[] = [];
+const cues: ArcadeCue[] = [];
 const impacts: ArcadeImpact[] = [];
 
 const start = async (seed: number) => {
   const old = sim;
   sim = undefined;
   old?.world.db.close();
+  cues.length = 0;
   impacts.length = 0;
   sim = await createSim({
     dbType: 'wasm',
+    onCue: cue => cues.push(cue),
     onImpact: impact => impacts.push(impact),
     seed
   });
@@ -61,6 +65,7 @@ const post = (current: Sim) => {
   send(
     {
       charge: snap.charge,
+      cues: cues.splice(0),
       entities,
       explosionAt: snap.explosionAt ?? null,
       frameMs: sorted[Math.floor(sorted.length / 2)] ?? 0,
