@@ -55,6 +55,8 @@ export const wavePlan = (wave: number) => {
     mineMs: castle.mineMs - cycle * 100,
     points: 500 + 100 * (wave - 1),
     repairMs: castle.repairMs - cycle * 150,
+    // Start with a clear perimeter, then introduce a second guard on Bastion.
+    sentries: wave === 1 ? 0 : wave >= 6 || castle.name === 'Bastion' ? 2 : 1,
     spin: castle.spin.map(speed => speed * (1 + cycle * 0.02))
   };
 };

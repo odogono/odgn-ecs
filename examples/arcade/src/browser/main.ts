@@ -7,8 +7,9 @@
 import { Color, Scene, WebGLRenderer } from 'three';
 
 import { HEIGHT, WIDTH, wrappedLerp } from '../sim/arena';
-import { CHARGE_MS, INTRO_MS } from '../sim/castle';
+import { CHARGE_MS, FLIGHT_MS, INTRO_MS } from '../sim/castle';
 import { CHAIN_MS, POWERS, POWER_MS, type Power } from '../sim/rewards';
+import { LOCK_MS } from '../sim/sentries';
 import { BREAKUP_MS, FRAME_MS, type InputState } from '../sim/sim';
 import { castleForWave } from '../sim/waves';
 import { createCabinet } from './cabinet';
@@ -30,6 +31,7 @@ import {
   drawCharge,
   drawMine,
   drawPickup,
+  drawSentry,
   drawShipEffects
 } from './vectors';
 
@@ -331,7 +333,10 @@ const draw = () => {
     if (!reset && old && j !== undefined) {
       x = wrappedLerp(old[j + 2]!, x, t, WIDTH);
       y = wrappedLerp(old[j + 3]!, y, t, HEIGHT);
-      rotation = old[j + 4]! + (rotation - old[j + 4]!) * t;
+      // A sentry snaps to its firing heading when it locks.
+      if (kind !== KIND.sentry) {
+        rotation = old[j + 4]! + (rotation - old[j + 4]!) * t;
+      }
     }
     if (kind === KIND.ship) {
       const bank = ship.update(x, y, rotation, untilLaunch, now);
@@ -349,6 +354,17 @@ const draw = () => {
         current.invulnerable,
         bank,
         current.powerUp?.kind === 'shield' && blastAge === null
+      );
+    } else if (kind === KIND.sentry) {
+      const fireAt = entities[i + 7]!;
+      drawSentry(
+        actors,
+        x,
+        y,
+        rotation,
+        entities[i + 6]!,
+        fireAt ? Math.max(0, Math.min(1, 1 - (fireAt - now) / LOCK_MS)) : 0,
+        Math.min(1, Math.max(0, (FLIGHT_MS - untilLaunch) / 400))
       );
     } else if (kind === KIND.bullet) {
       drawBullet(actors, x, y, rotation);

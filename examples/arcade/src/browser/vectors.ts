@@ -211,6 +211,64 @@ export const drawCharge = (
   }
 };
 
+// Each wing carries one armour light. The eye brightens during lock-on.
+export const drawSentry = (
+  vectors: Vectors,
+  x: number,
+  y: number,
+  rotation: number,
+  hp: number,
+  charge: number,
+  scale: number
+) => {
+  const dx = Math.cos(rotation) * scale;
+  const dy = Math.sin(rotation) * scale;
+  forEachWrappedPosition(x, y, charge ? 190 : 26, (px, py) => {
+    const cx = px - WIDTH / 2;
+    const cy = py - HEIGHT / 2;
+    const stroke = (
+      a: number,
+      b: number,
+      u: number,
+      v: number,
+      color: number,
+      width = 2.5,
+      brightness = 1
+    ) =>
+      vectors.line(
+        cx + a * dx - b * dy,
+        cy + a * dy + b * dx,
+        cx + u * dx - v * dy,
+        cy + u * dy + v * dx,
+        color,
+        width,
+        brightness
+      );
+    for (const side of [-1, 1]) {
+      const wing = hp === 2 || side === 1;
+      const glow = wing ? 0xff_62_0c : 0xa5_1a_23;
+      stroke(-12, 0, -6, side * 15, glow);
+      stroke(-6, side * 15, 14, side * 18, glow);
+      stroke(14, side * 18, 1, side * 6, 0xff_24_28);
+      stroke(1, side * 6, -7, 0, 0xff_24_28);
+      if (wing) {
+        stroke(-3, side * 11, 3, side * 12, 0xff_e1_70, 3);
+      }
+      stroke(1, side * 6, 10, 0, 0xff_93_15);
+      if (charge) {
+        const tip = 28 + 24 * (1 - charge);
+        stroke(tip - 8, side * 7, tip, 0, 0xff_3d_10);
+      }
+    }
+    stroke(0, 0, 6, 0, charge ? 0xff_ef_92 : 0xff_3d_10, 4 + charge * 4);
+    if (charge) {
+      for (let r = 24 + charge * 16; r < 180; r += 16) {
+        stroke(r, 0, r + 6, 0, 0xff_36_14, 2, 0.45 + charge * 0.55);
+      }
+    }
+  });
+};
+
 // The spines unfold and the eye turns hot pink when the mine starts chasing.
 export const drawMine = (
   vectors: Vectors,

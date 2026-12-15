@@ -12,6 +12,7 @@ import {
   wrappedDelta
 } from './arena';
 import {
+  FLIGHT_MS,
   INTRO_MS,
   LAUNCH,
   LAUNCH_SPEED,
@@ -38,6 +39,7 @@ import {
   type PowerUp
 } from './rewards';
 import { createRng } from './rng';
+import { createSentryFire, patrol, sentries, spawnSentries } from './sentries';
 
 export const FRAME_MS = 1000 / 60;
 export { HEIGHT, WIDTH } from './arena';
@@ -66,12 +68,13 @@ export type ArcadeImpact = {
   y: number;
 } & (
   | { deflection: number; kind: 'hit' | 'break'; normal: number }
-  | { kind: 'rebound' | 'ship' | 'mine' }
+  | { kind: 'rebound' | 'ship' | 'mine' | 'sentry' | 'sentryHit' }
 );
 
 /** Transient actions that can start and finish between Worker snapshots. */
 export type ArcadeCue = {
-  kind: 'shot' | 'charge' | 'bolt' | 'mineLaunch' | 'homing' | 'pickup';
+  kind:
+    'shot' | 'charge' | 'bolt' | 'mineLaunch' | 'homing' | 'pickup' | 'lock';
   time: number;
   x: number;
 };
@@ -97,10 +100,12 @@ export type SimOptions = {
 };
 
 export type EntityKind =
-  Power | 'asteroid' | 'bolt' | 'bullet' | 'mine' | 'ship';
+  Power | 'asteroid' | 'bolt' | 'bullet' | 'mine' | 'sentry' | 'ship';
 
 export type SnapshotEntry = {
+  fireAt?: number;
   homing?: boolean;
+  hp?: number;
   id: number;
   kind: EntityKind;
   radius: number;
@@ -414,6 +419,7 @@ export const createSim = async (options: SimOptions = {}) => {
         });
       };
       const bolts: typeof shots = [];
+      const guards = sentries(w);
       const activeMines = w.queryAll({
         with: ['mine', 'transform', 'collider']
       });
@@ -424,6 +430,26 @@ export const createSim = async (options: SimOptions = {}) => {
         }
         const hit = shotHit(b);
         if (!hit) {
+          const guard = guards.find(
+            g =>
+              g.health.current > 0 &&
+              overlaps(g, b.transform, b.collider.radius)
+          );
+          if (guard) {
+            const destroyed = --guard.health.current === 0;
+            onImpact?.({
+              kind: destroyed ? 'sentry' : 'sentryHit',
+              time: w.time,
+              x: guard.transform.x,
+              y: guard.transform.y
+            });
+            if (destroyed) {
+              award(50);
+              w.delete(guard);
+            }
+            w.delete(b);
+            continue;
+          }
           const index = activeMines.findIndex(m =>
             overlaps(m, b.transform, b.collider.radius)
           );
@@ -505,11 +531,22 @@ export const createSim = async (options: SimOptions = {}) => {
       } else if (impact?.core && !protectedShip) {
         loseLife(s);
       }
-      // A core hit takes priority over a simultaneous bolt or mine hit.
+      // A core hit takes priority over simultaneous enemy contacts.
       const checkContact = (
-        enemy: (typeof bolts)[number] | (typeof activeMines)[number]
+        enemy:
+          | (typeof bolts)[number]
+          | (typeof activeMines)[number]
+          | (typeof guards)[number]
       ) => {
         if (!s.ship.destroyedAt && overlaps(enemy, s.transform, SHIP_RADIUS)) {
+          if ('patrol' in enemy) {
+            onImpact?.({
+              kind: 'sentry',
+              time: w.time,
+              x: enemy.transform.x,
+              y: enemy.transform.y
+            });
+          }
           w.delete(enemy);
           if (!protectedShip) {
             loseLife(s);
@@ -529,6 +566,11 @@ export const createSim = async (options: SimOptions = {}) => {
       }
       for (const mine of activeMines) {
         checkContact(mine);
+      }
+      for (const guard of guards) {
+        if (guard.health.current > 0) {
+          checkContact(guard);
+        }
       }
       if (s.ship.lives > 0) {
         for (const { kind, position, spin } of drops) {
@@ -701,7 +743,8 @@ export const createSim = async (options: SimOptions = {}) => {
           } else {
             s.ship.wave += 1;
             if (castle) {
-              spawnCastle(w, rng, s.ship.wave);
+              const wave = spawnCastle(w, rng, s.ship.wave);
+              spawnSentries(w, wave.sentries, wave.launchAt);
               s.ship.destroyedAt = 0;
               resetShip(s);
               // Coast through the entrance and arrive at LAUNCH at full speed.
@@ -723,6 +766,7 @@ export const createSim = async (options: SimOptions = {}) => {
 
   // Mine timing must not change the starting angles of later waves.
   const castleFire = createCastleFire(onCue);
+  const sentryFire = createSentryFire(onCue);
   const mines = createMines(createRng(seed + 1), onCue);
   const loop = createFrameLoop(
     world,
@@ -732,7 +776,7 @@ export const createSim = async (options: SimOptions = {}) => {
       movement,
       bullets,
       ...(castle
-        ? [siege, regeneration, castleFire, mines]
+        ? [patrol, siege, regeneration, castleFire, sentryFire, mines]
         : [collision, waves])
     ],
     { frameMs: FRAME_MS }
@@ -772,10 +816,10 @@ export const createSim = async (options: SimOptions = {}) => {
         id: number;
         transform: { rotation: number; x: number; y: number };
       },
-      homing?: boolean
+      extra?: Pick<SnapshotEntry, 'homing' | 'fireAt' | 'hp'>
     ) =>
       entities.push({
-        ...(homing !== undefined && { homing }),
+        ...extra,
         id: e.id,
         kind,
         radius: e.collider.radius,
@@ -790,7 +834,15 @@ export const createSim = async (options: SimOptions = {}) => {
       for (const e of world.queryAll({
         with: ['mine', 'collider', 'transform']
       })) {
-        push('mine', e, e.mine.homing);
+        push('mine', e, { homing: e.mine.homing });
+      }
+      for (const guard of sentries(world)) {
+        if (world.time >= guard.patrol.startsAt - FLIGHT_MS) {
+          push('sentry', guard, {
+            hp: guard.health.current,
+            ...(guard.targeting.locked && { fireAt: guard.targeting.fireAt })
+          });
+        }
       }
     } else {
       for (const e of world.queryAll({

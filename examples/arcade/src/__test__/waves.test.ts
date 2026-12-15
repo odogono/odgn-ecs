@@ -19,6 +19,9 @@ test('every castle can be breached and the next cycle keeps the score', async ()
     expect(state.score).toBe(score);
     const plan = wavePlan(state.wave);
     expect(plan.name).toBe(name);
+    expect(
+      world.queryAll({ with: ['patrol', 'targeting', 'health'] })
+    ).toHaveLength([0, 1, 1, 2, 1][index]!);
     const core = world.query({ with: ['castle', 'mineSpawner'] })!;
     expect(core.castle.points).toBe(500 + 100 * index);
     expect(core.castle.fireInterval).toBe(plan.fireMs);
@@ -47,6 +50,7 @@ test('every castle can be breached and the next cycle keeps the score', async ()
     }
     const cleared = sim.snapshot();
     expect(cleared.explosionAt).toBeDefined();
+    expect(world.queryAll({ with: ['patrol'] })).toHaveLength(0);
     expect(cleared.score).toBeGreaterThanOrEqual(score + plan.points);
     score = cleared.score;
   }

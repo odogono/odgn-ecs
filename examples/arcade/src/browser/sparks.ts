@@ -20,7 +20,15 @@ export const createSparks = () => {
         impact.normal + Math.max(-Math.PI / 2, impact.deflection - spread);
       end = impact.normal + Math.min(Math.PI / 2, impact.deflection + spread);
     }
-    const count = { break: 50, hit: 22, mine: 58, rebound: 18, ship: 48 }[kind];
+    const count = {
+      break: 50,
+      hit: 22,
+      mine: 58,
+      rebound: 18,
+      sentry: 52,
+      sentryHit: 12,
+      ship: 48
+    }[kind];
     const speedScale = kind === 'break' ? 300 : kind === 'hit' ? 215 : 305;
     const particles = Array.from({ length: count }, () => {
       const a = start + random() * (end - start);

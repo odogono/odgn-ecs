@@ -8,6 +8,7 @@ import {
   TAU
 } from '../sim/castle';
 import { createRng } from '../sim/rng';
+import { LOCK_MS } from '../sim/sentries';
 import { REBUILD_MS, type ArcadeCue, type ArcadeImpact } from '../sim/sim';
 import { impactTime } from './explosion';
 
@@ -29,11 +30,14 @@ export const durations = {
   hit: 0.19,
   homing: 0.32,
   intro: INTRO_MS / 1000,
+  lock: LOCK_MS / 1000,
   mine: 0.35,
   mineLaunch: 0.25,
   pickup: 0.52,
   rebound: 0.29,
   respawn: REBUILD_MS / 1000,
+  sentry: 0.4,
+  sentryHit: 0.16,
   ship: 0.76,
   shot: 0.13
 } satisfies Record<Effect, number>;
@@ -126,6 +130,20 @@ export const renderEffect = (effect: Effect) => {
       tone(0, duration, 392, 48, 0.32, 0.42);
       tone(0.012, 0.25, 415, 73, 0.18);
       noise(0, 0.14, 0.22, 0.45);
+      break;
+    case 'lock':
+      [660, 880, 1320].forEach((hz, i) =>
+        tone((i * duration) / 3, duration / 3, hz, hz * 1.04, 0.17, 0.2)
+      );
+      break;
+    case 'sentryHit':
+      tone(0, duration, 1430, 790, 0.22, 0.33);
+      noise(0, 0.07, 0.13, 0.88);
+      break;
+    case 'sentry':
+      noise(0, duration, 0.48, 0.6);
+      tone(0, duration, 490, 55, 0.29, 0.36);
+      tone(0.07, 0.27, 238, 43, 0.21);
       break;
     case 'mineLaunch':
       tone(0, duration, 140, 390, 0.15, 0.4);

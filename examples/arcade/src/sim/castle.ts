@@ -79,6 +79,7 @@ export const spawnCastle = (world: ArcadeWorld, rng: Rng, wave: number) => {
       });
     }
   });
+  return { launchAt, sentries: plan.sentries };
 };
 
 const ringsOf = (world: ArcadeWorld, castle: number) =>
@@ -265,6 +266,24 @@ const blocksFire = (
   });
 };
 
+// Core bolts get a burst of speed through the rings. Sentry bolts start
+// outside the shields and travel at cruising speed from the outset.
+export const launchBolt = (
+  world: ArcadeWorld,
+  { rotation, x, y }: Position & { rotation: number },
+  offset: number,
+  speed = BOLT_CRUISE_SPEED
+) => {
+  const ux = Math.cos(rotation);
+  const uy = Math.sin(rotation);
+  world.create({
+    bullet: { hostile: true, ttl: 4800 },
+    collider: { radius: BOLT_RADIUS },
+    transform: { rotation, x: x + ux * offset, y: y + uy * offset },
+    velocity: { spin: 0, x: ux * speed, y: uy * speed }
+  });
+};
+
 // Run after repairs so a plate that regenerates on the launch Frame blocks fire.
 export const createCastleFire = (
   onCue: SimOptions['onCue']
@@ -305,21 +324,8 @@ export const createCastleFire = (
     if (world.time < castle.fireAt) {
       return;
     }
-    const { rotation, x, y } = transform;
-    // Start at the chevrons on the rim so the bolt is visible immediately.
-    const ux = Math.cos(rotation);
-    const uy = Math.sin(rotation);
-    world.create({
-      bullet: { hostile: true, ttl: 4800 },
-      collider: { radius: BOLT_RADIUS },
-      transform: { rotation, x: x + ux * CORE_RADIUS, y: y + uy * CORE_RADIUS },
-      velocity: {
-        spin: 0,
-        x: ux * BOLT_LAUNCH_SPEED,
-        y: uy * BOLT_LAUNCH_SPEED
-      }
-    });
-    onCue?.({ kind: 'bolt', time: world.time, x });
+    launchBolt(world, transform, CORE_RADIUS, BOLT_LAUNCH_SPEED);
+    onCue?.({ kind: 'bolt', time: world.time, x: transform.x });
     castle.charging = false;
     castle.fireAt = world.time + castle.fireInterval;
   }

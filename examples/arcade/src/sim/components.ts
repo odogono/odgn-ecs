@@ -27,6 +27,21 @@ export const castleComponent = defineComponent({
   }
 });
 
+export const patrolComponent = defineComponent({
+  id: 'patrol' as const,
+  schema: {
+    angle: s.float(),
+    radius: s.float(),
+    spin: s.float(),
+    startsAt: s.float()
+  }
+});
+
+export const targetingComponent = defineComponent({
+  id: 'targeting' as const,
+  schema: { fireAt: s.float(), interval: s.float(), locked: s.boolean() }
+});
+
 export const mineSpawnerComponent = defineComponent({
   id: 'mineSpawner' as const,
   schema: {
@@ -129,6 +144,8 @@ export const arcadeComponents = [
   castleComponent,
   comboComponent,
   powerUpComponent,
+  patrolComponent,
+  targetingComponent,
   mineSpawnerComponent,
   mineComponent,
   explosionComponent,

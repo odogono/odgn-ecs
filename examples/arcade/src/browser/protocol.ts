@@ -1,8 +1,8 @@
 import type { RingState } from '../sim/castle';
 import type { ArcadeCue, ArcadeImpact, InputState, Snapshot } from '../sim/sim';
 
-/** Floats per entity in a Frame message: kind, id, x, y, rotation, radius */
-export const STRIDE = 6;
+/** Floats per entity in a Frame message: kind, id, x, y, rotation, radius, hp, fireAt */
+export const STRIDE = 8;
 
 export const KIND = {
   asteroid: 0,
@@ -11,6 +11,7 @@ export const KIND = {
   homingMine: 5,
   mine: 4,
   rapid: 7,
+  sentry: 9,
   shield: 8,
   ship: 2,
   twin: 6
