@@ -144,8 +144,9 @@
           0 0 10px #ff168c;
       }
     </style>
+    <link rel="stylesheet" href="./cabinet.css" />
   </head>
-  <body>
+  <body data-mode="title">
     <div id="arena">
       <div id="field">
         <canvas id="game"></canvas>
@@ -158,17 +159,67 @@
           <div id="lives" role="img"></div>
         </header>
         <div id="trait"></div>
+        <div id="cabinet">
+          <div id="top-score">High score <strong id="best"></strong></div>
+          <h1><img src="./afterglow.svg" alt="Afterglow" /></h1>
+          <div id="demo-label">Demo</div>
+          <div id="result">
+            <h2>Game over</h2>
+            <div id="summary"></div>
+          </div>
+          <form id="entry">
+            <label for="initials">New high score · Enter initials</label>
+            <input
+              id="initials"
+              maxlength="3"
+              placeholder="YOU"
+              autocomplete="off"
+              spellcheck="false"
+              autocapitalize="characters"
+            />
+            <button>Save score ↵</button>
+          </form>
+          <section id="board">
+            <h2>High scores</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th>Rank</th>
+                  <th>Pilot</th>
+                  <th>Wave</th>
+                  <th>Score</th>
+                </tr>
+              </thead>
+              <tbody id="records"></tbody>
+            </table>
+          </section>
+          <button id="start" aria-keyshortcuts="Space Enter">
+            Press space to start
+          </button>
+          <nav>
+            <button id="show-scores" aria-keyshortcuts="H">
+              <kbd>H</kbd> High scores
+            </button>
+            <button id="watch" aria-keyshortcuts="D">
+              <kbd>D</kbd> Watch demo
+            </button>
+            <button id="back" aria-keyshortcuts="Escape">
+              <kbd>Esc</kbd> Title screen
+            </button>
+          </nav>
+        </div>
         <div id="banner"></div>
       </div>
     </div>
     <footer>
       <span
-        >←/→ or A/D turn · ↑ or W thrust · space fire · G glow · T tunnel · R
-        restart ·
+        >←/→ or A/D turn · ↑ or W thrust · space fire · G glow · T tunnel
+        <span id="run-keys">· R restart · Esc title</span> ·
         <button type="button" id="sound" aria-keyshortcuts="M">
           M enable sound
         </button></span
       >
+      <span id="credit">ODGN ECS / ARCADE</span>
       <span id="stats"
         ><span id="shields"></span> shields ·
         <span id="timing"></span> ms/frame</span

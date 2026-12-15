@@ -50,6 +50,16 @@ test('the ship breaches the shields and destroys the castle in the Worker', asyn
   });
 
   await page.goto(server.url.href);
+  expect(
+    await page.getByRole('heading', { name: 'Afterglow' }).isVisible()
+  ).toBe(true);
+  await page.keyboard.press('d');
+  await page.locator('#demo-label').waitFor();
+  await page.waitForFunction(
+    () => Number(document.querySelector('#score')!.textContent) > 0
+  );
+  await page.keyboard.press('Space');
+  await page.locator('body[data-mode="play"]').waitFor();
   await page.waitForFunction(() => {
     const plates = Number(document.querySelector('#shields')!.textContent);
     return plates > 0 && plates < 42;
@@ -59,9 +69,8 @@ test('the ship breaches the shields and destroys the castle in the Worker', asyn
   );
   expect(await page.textContent('#castle-name')).toBe('Citadel');
   const sound = page.locator('#sound');
-  await sound.click();
   expect(await sound.textContent()).toBe('M mute');
-  await page.keyboard.press('m');
+  await sound.click();
   expect(await sound.textContent()).toBe('M unmute');
   await page.keyboard.press('m');
   expect(await sound.textContent()).toBe('M mute');
@@ -100,4 +109,36 @@ test('the ship breaches the shields and destroys the castle in the Worker', asyn
   if (process.env.ARCADE_SCREENSHOT) {
     await page.screenshot({ path: process.env.ARCADE_SCREENSHOT });
   }
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('h');
+  expect(
+    await page.locator('#records tr:first-child td:last-child').textContent()
+  ).toBe('-----');
+  await page.close();
+}, 90_000);
+
+test('a completed run saves initials and score across reloads', async () => {
+  const page = await browser.newPage();
+  await page.goto(server.url.href);
+  await page.locator('#start').click();
+  await page.locator('[aria-label="2 lives"]').waitFor();
+  // Score on the first respawn, then let the remaining mines catch the ship.
+  await page.keyboard.down('Space');
+  await page.waitForFunction(
+    () => Number(document.querySelector('#score')!.textContent) > 0
+  );
+  await page.keyboard.up('Space');
+  await page.locator('#initials').waitFor({ timeout: 60_000 });
+  const score = await page.textContent('#score');
+  // These letters are also controls. They should go to the form.
+  await page.keyboard.type('mrd');
+  await page.keyboard.press('Enter');
+  await page.locator('#records .latest').waitFor();
+  await page.reload();
+  expect(await page.textContent('#best')).toBe(score);
+  await page.keyboard.press('h');
+  expect(
+    await page.locator('#records tr:first-child td').allTextContents()
+  ).toEqual(['01', 'MRD', '01', score!]);
+  await page.close();
 }, 90_000);

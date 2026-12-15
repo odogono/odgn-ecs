@@ -212,3 +212,39 @@ export const createCastle = () => {
   };
   return { model, update };
 };
+
+// The title uses the same hull and plate strokes as play, seen at a low angle.
+export const createShowcase = () => {
+  const model = new Group();
+  const keep = createKeep();
+  model.add(keep.model);
+  model.scale.setScalar(1.52);
+  model.position.z = 16;
+  const { armour, spin } = castleForWave(1);
+  const rings = RINGS.map((ring, i) => {
+    const shield = makeRing(ring);
+    const hp = armour[i]!;
+    const state = {
+      angle: 0,
+      plates: Array.from({ length: ring.segments }, () => ({
+        hp,
+        max: hp,
+        repairAt: 0
+      })),
+      spin: spin[i]!
+    };
+    model.add(shield.model);
+    return (time: number) => {
+      shield.model.rotation.x = 1.16 + 0.06 * Math.sin(time * 0.7 + i * 0.4);
+      shield.update(state.spin * time, state, styles.Citadel.hues[i]!, time);
+    };
+  });
+  const update = (time: number) => {
+    model.rotation.y = 0.085 * Math.sin(time * 0.5);
+    keep.update(time);
+    for (const rotate of rings) {
+      rotate(time);
+    }
+  };
+  return { model, update };
+};

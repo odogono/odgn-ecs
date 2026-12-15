@@ -12,6 +12,7 @@ import {
   type InputState,
   type Sim
 } from '../sim/sim';
+import { DEMO_SEED, demoInput } from './demo';
 import { KIND, STRIDE, type FromWorker, type ToWorker } from './protocol';
 
 /** Never run more than this many Frames to catch up, so a stall can't spiral */
@@ -22,6 +23,8 @@ const send = (message: FromWorker, transfer: Transferable[] = []) =>
   scope.postMessage(message, transfer);
 
 let sim: Sim | undefined;
+let demo = false;
+let frame = 0;
 let input: InputState = { fire: false, thrust: false, turn: 0 };
 let last = performance.now();
 let owed = 0;
@@ -29,17 +32,12 @@ const recent: number[] = [];
 const cues: ArcadeCue[] = [];
 const impacts: ArcadeImpact[] = [];
 
-const start = async (seed: number) => {
-  const old = sim;
-  sim = undefined;
-  old?.world.db.close();
-  cues.length = 0;
-  impacts.length = 0;
+const start = async () => {
   sim = await createSim({
     dbType: 'wasm',
     onCue: cue => cues.push(cue),
     onImpact: impact => impacts.push(impact),
-    seed
+    seed: demo ? DEMO_SEED : Date.now() % 100_000
   });
   last = performance.now();
   owed = 0;
@@ -75,6 +73,7 @@ const post = (current: Sim) => {
       lives: snap.lives,
       rings: snap.rings ?? [],
       score: snap.score,
+      thrust: input.thrust,
       time: snap.time,
       type: 'frame',
       wave: snap.wave,
@@ -98,6 +97,9 @@ const pump = () => {
   try {
     while (owed >= FRAME_MS) {
       owed -= FRAME_MS;
+      if (demo) {
+        input = demoInput(frame++);
+      }
       recent.push(current.frame(input).total);
       if (recent.length > 60) {
         recent.shift();
@@ -117,7 +119,8 @@ scope.addEventListener('message', (event: MessageEvent<ToWorker>) => {
   if (message.type === 'input') {
     ({ input } = message);
   } else {
-    void start(message.seed).catch(report);
+    demo = message.demo;
+    void start().catch(report);
   }
 });
 
@@ -127,9 +130,3 @@ const report = (error: unknown) =>
     message: error instanceof Error ? error.message : String(error),
     type: 'error'
   });
-
-try {
-  await start(Date.now() % 100_000);
-} catch (error) {
-  report(error);
-}

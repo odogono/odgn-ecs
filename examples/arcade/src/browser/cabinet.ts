@@ -1,0 +1,162 @@
+/// <reference lib="dom" />
+import {
+  SCORE_LIMIT,
+  initialsFor,
+  loadScores,
+  rankScores,
+  storeScores,
+  type Score
+} from './scores';
+
+type Mode = 'title' | 'demo' | 'play' | 'scores' | 'entry' | 'over';
+const number = (value: number, digits = 5) =>
+  String(value).padStart(digits, '0');
+
+export const createCabinet = (change: (mode: Mode) => void) => {
+  const best = document.querySelector('#best')!;
+  const table = document.querySelector('#records')!;
+  const summary = document.querySelector('#summary')!;
+  const initials = document.querySelector<HTMLInputElement>('#initials')!;
+  const form = document.querySelector<HTMLFormElement>('#entry')!;
+  let scores = loadScores();
+  let latest: Score | undefined;
+  let mode: Mode = 'title';
+  let timer: number | undefined;
+
+  const drawTable = () => {
+    table.replaceChildren();
+    for (let i = 0; i < SCORE_LIMIT; i++) {
+      const row = document.createElement('tr');
+      const entry = scores[i];
+      if (entry && entry === latest) {
+        row.className = 'latest';
+      }
+      for (const value of [
+        number(i + 1, 2),
+        entry?.initials ?? '---',
+        entry ? number(entry.wave, 2) : '--',
+        entry ? number(entry.score) : '-----'
+      ]) {
+        row.insertCell().textContent = value;
+      }
+      table.append(row);
+    }
+  };
+
+  const show = (next: Mode) => {
+    window.clearTimeout(timer);
+    mode = next;
+    document.body.dataset['mode'] = mode;
+    change(mode);
+    if (mode === 'title') {
+      best.textContent = number(scores[0]?.score ?? 0);
+      timer = window.setTimeout(() => show('demo'), 12_000);
+    } else if (mode === 'scores' || mode === 'over') {
+      drawTable();
+      timer = window.setTimeout(() => show('title'), 10_000);
+    } else if (mode === 'entry') {
+      initials.value = '';
+      initials.focus();
+      timer = window.setTimeout(save, 25_000);
+    }
+  };
+
+  const save = () => {
+    if (mode !== 'entry' || !latest) {
+      return;
+    }
+    latest.initials = initialsFor(initials.value) || 'YOU';
+    storeScores(scores);
+    show('scores');
+  };
+  initials.addEventListener('input', () => {
+    initials.value = initialsFor(initials.value);
+    window.clearTimeout(timer);
+    timer = window.setTimeout(save, 25_000);
+  });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    save();
+  });
+
+  const finish = (score: number, wave: number) => {
+    if (mode === 'demo') {
+      show(scores.length ? 'scores' : 'title');
+      return;
+    }
+    if (mode !== 'play') {
+      return;
+    }
+    summary.textContent = `Score ${number(score)}   ·   Wave ${number(wave, 2)}`;
+    latest = { initials: 'YOU', score, wave };
+    scores = rankScores([...scores, latest]);
+    if (scores.includes(latest)) {
+      // Keep a qualifying run even if the page closes during name entry.
+      storeScores(scores);
+      show('entry');
+    } else {
+      show('over');
+    }
+  };
+
+  const start = () => show('play');
+  const title = () => show('title');
+  document.querySelector('#start')!.addEventListener('click', start);
+  document
+    .querySelector('#show-scores')!
+    .addEventListener('click', () => show('scores'));
+  document
+    .querySelector('#watch')!
+    .addEventListener('click', () => show('demo'));
+  document.querySelector('#back')!.addEventListener('click', title);
+
+  const key = (event: KeyboardEvent) => {
+    const { code, repeat } = event;
+    if (mode === 'entry') {
+      if (repeat || code === 'Space') {
+        event.preventDefault();
+      } else if (code === 'Escape') {
+        save();
+      }
+      return true;
+    }
+    if (
+      document.activeElement?.tagName === 'BUTTON' &&
+      (code === 'Space' || code === 'Enter')
+    ) {
+      return true;
+    }
+    if (code === 'Escape') {
+      if (!repeat) {
+        title();
+      }
+      return true;
+    }
+    if (
+      code === 'KeyR' ||
+      (mode !== 'play' && (code === 'Space' || code === 'Enter'))
+    ) {
+      event.preventDefault();
+      if (!repeat) {
+        start();
+      }
+      return true;
+    }
+    if (mode !== 'play' && (code === 'KeyH' || code === 'KeyD')) {
+      if (!repeat) {
+        show(code === 'KeyH' ? 'scores' : 'demo');
+      }
+      return true;
+    }
+    return false;
+  };
+
+  show('title');
+  return {
+    finish,
+    key,
+    get mode() {
+      return mode;
+    }
+  };
+};

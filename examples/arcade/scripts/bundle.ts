@@ -33,10 +33,9 @@ export const bundle = async (outdir: string, dev = false) => {
   for (const file of ['sqlite3.wasm', 'sqlite3-opfs-async-proxy.js']) {
     copyFileSync(join(dist, file), join(outdir, file));
   }
-  copyFileSync(
-    join(ROOT, 'src/browser/index.html'),
-    join(outdir, 'index.html')
-  );
+  for (const file of ['index.html', 'afterglow.svg', 'cabinet.css']) {
+    copyFileSync(join(ROOT, 'src/browser', file), join(outdir, file));
+  }
 };
 
 if (import.meta.main) {

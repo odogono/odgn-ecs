@@ -2,6 +2,10 @@
 
 A top-down space game running on the ECS at 60 Frames a second. Shoot through three rotating shield rings to destroy the castle in the centre. The wave number and castle name appear at the top of the arena. Watch for a hint about its defences during the entrance.
 
+Press **Space** or **Enter** to start, **H** for high scores or **D** for a demo. After 12 seconds on the title screen, a silent 20-second demo plays automatically. It replays ordinary controls against a fixed seed in its own Worker. Start at any point to play a fresh game. During play, **Esc** returns to the title and **R** restarts.
+
+The five best positive scores from completed games stay in this browser. Higher waves break ties, then earlier runs take priority. Enter up to three letters or digits and press **Enter** to save. A blank name defaults to **YOU**. If browser storage is disabled, the table lasts until you close or reload the page. Demos and abandoned runs never qualify.
+
 Each wave opens with the castle expanding and the plates lighting up one at a time, starting with the inner ring. The ship enters from the bottom of the screen, seen from behind. The same wireframe ship pitches up throughout the descent, levelling out as you take control. It coasts up the left side of the castle at 100 units per second. Turning changes your heading, and thrust changes your velocity. To slow down, turn against your direction of travel and thrust.
 
 Four castles repeat in order. These are their defences on the first pass.
@@ -15,7 +19,7 @@ Four castles repeat in order. These are their defences on the first pass.
 
 Each new cycle adds 2% of the original ring speed and shortens the bolt, mine and repair intervals by 60, 100 and 150 ms respectively. The pace stops increasing after four increases, starting with wave 17. The first core earns 500 points. Each successive core is worth 100 more.
 
-Most shield plates take three hits to break. Its lights show how many hits remain. Breaking a plate earns 10 points and leaves a rotating opening. A hit on the core starts a new wave after 1.5 seconds. The ship bounces off solid plates without taking or dealing damage. Hitting the core still costs a life.
+Most shield plates take three hits to break. Each plate’s lights show how many hits remain. Breaking a plate earns 10 points and leaves a rotating opening. A hit on the core starts a new wave after 1.5 seconds. The ship bounces off solid plates without taking or dealing damage. Hitting the core still costs a life.
 
 The castle can only fire through aligned gaps in the rings between you and the core. A dotted red line shows where the bolt will go. If a plate blocks the line during the 80 ms warning, the charge stops. A plate that catches a bolt in flight absorbs it without taking damage.
 

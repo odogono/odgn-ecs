@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 175" role="img" aria-label="Afterglow">
+  <defs>
+    <linearGradient id="chrome" x2="0" y2="1">
+      <stop stop-color="#f2ffff"/>
+      <stop offset=".1" stop-color="#5bf7ff"/>
+      <stop offset=".43" stop-color="#4865ff"/>
+      <stop offset=".5" stop-color="#181254"/>
+      <stop offset=".53" stop-color="#ffdcff"/>
+      <stop offset=".59" stop-color="#ff6ad9"/>
+      <stop offset=".9" stop-color="#bb167e"/>
+      <stop offset="1" stop-color="#ff8ad6"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="white"/>
+      <stop offset=".49" stop-color="#72efff"/>
+      <stop offset=".52" stop-color="white"/>
+      <stop offset="1" stop-color="#ff9ce8"/>
+    </linearGradient>
+    <g id="letters" stroke-linejoin="bevel" fill-rule="evenodd">
+      <path d="M0 100 36 0H80L97 100H68L65 80H38L31 100ZM46 59H62L57 22Z"/>
+      <path transform="translate(103)" d="M0 100V0H86V22H28V41H75V63H28V100Z"/>
+      <path transform="translate(197)" d="M0 0H92V23H60V100H32V23H0Z"/>
+      <path transform="translate(297)" d="M0 0H85V22H28V39H77V60H28V78H85V100H0Z"/>
+      <path transform="translate(394)" d="M0 0H76L91 15V49L75 64 97 100H65L46 66H28V100H0ZM28 22V44H60L64 40V26L60 22Z"/>
+      <path transform="translate(498)" d="M19 0H94V22H33L28 27V73L33 78H67V62H46V41H94V100H18L0 82V19Z"/>
+      <path transform="translate(605)" d="M0 0H28V77H79V100H0Z"/>
+      <path transform="translate(692)" d="M18 0H79L97 18V82L79 100H18L0 82V18ZM33 22 28 27V73L33 78H64L69 73V27L64 22Z"/>
+      <path transform="translate(797)" d="M0 0H29L38 64 53 0H80L93 64 106 0H135L110 100H78L66 45 53 100H20Z"/>
+    </g>
+    <path id="star" d="M-44 0 -5 -2 0 -21 3 -3 42 0 4 2 0 22 -3 2Z" fill="white"/>
+  </defs>
+  <g transform="translate(48 27) skewX(-12)">
+    <g fill="#130930" stroke="#eb288e" stroke-width="1.4">
+      <use href="#letters" y="17" opacity=".45"/>
+      <use href="#letters" y="12" opacity=".72"/>
+      <use href="#letters" y="7"/>
+    </g>
+    <use href="#letters" fill="url(#chrome)" stroke="url(#edge)" stroke-width="2.2"/>
+  </g>
+  <use href="#star" x="127" y="27"/>
+  <use href="#star" x="705" y="126"/>
+  <use href="#star" x="914" y="27" transform="translate(457 13.5) scale(.5)"/>
+</svg>

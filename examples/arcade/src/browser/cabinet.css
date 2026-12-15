@@ -1,0 +1,212 @@
+#field {
+  container-type: inline-size;
+}
+#cabinet {
+  position: absolute;
+  inset: 0;
+  text-transform: uppercase;
+  text-align: center;
+  font:
+    500 1.15cqw/1.25 system-ui,
+    sans-serif;
+  letter-spacing: 0.24em;
+  color: #cfeaff;
+  text-shadow: 0 0 0.65em #5183ff;
+}
+#cabinet > * {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  margin: 0;
+}
+#cabinet button {
+  cursor: pointer;
+  padding: 0.5em;
+  font: inherit;
+  letter-spacing: inherit;
+  background: transparent;
+  text-transform: uppercase;
+  text-shadow: inherit;
+  border: 0;
+  color: inherit;
+}
+#cabinet button:hover,
+#cabinet button:focus-visible {
+  color: white;
+  text-shadow: 0 0 0.5em #38fffa;
+}
+#top-score {
+  top: 5%;
+  color: #ffcf79;
+  text-shadow: 0 0 0.8em #ff6c23;
+}
+#best {
+  margin-left: 0.55em;
+  color: #fff8d6;
+  font-variant-numeric: tabular-nums;
+}
+h1 {
+  top: 9%;
+  width: 72%;
+  filter: drop-shadow(0 0 0.28cqw #704bff) drop-shadow(0 0 1.35cqw #6631eb7a);
+}
+h1 img {
+  width: 100%;
+}
+#cabinet #start {
+  bottom: 15.5%;
+  font-size: 1.84cqw;
+  letter-spacing: 0.22em;
+  color: #edffff;
+  text-shadow:
+    0 0 0.28em #2fffff,
+    0 0 0.8em #088eff;
+}
+#start::before,
+#start::after {
+  display: inline-block;
+  content: '»';
+  color: #53fbff;
+  margin-inline: 0.8em;
+  animation: prompt 1.5s ease-in-out infinite alternate;
+}
+#start::after {
+  content: '«';
+}
+@keyframes prompt {
+  to {
+    opacity: 0.32;
+    transform: scale(0.8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #start::before,
+  #start::after {
+    animation: none;
+  }
+}
+nav {
+  bottom: 7.5%;
+  display: flex;
+  gap: 2.6em;
+  font-size: 1.05cqw;
+  color: #c0caff;
+}
+kbd {
+  font:
+    600 1.05em ui-monospace,
+    monospace;
+  letter-spacing: 0.06em;
+  color: #ff8ae3;
+  text-shadow: 0 0 0.55em #ff23c5;
+  margin-right: 0.3em;
+  border: 1px solid #ba68cd;
+  border-radius: 0.25em;
+  padding: 0.12em 0.42em;
+}
+#demo-label {
+  top: 12%;
+  color: #ffdd81;
+  text-shadow: 0 0 0.6em #ff7e26;
+}
+[data-mode='demo'] #cabinet #start {
+  bottom: 6%;
+  font-size: 1.3cqw;
+}
+#board {
+  top: 20%;
+}
+h2 {
+  font:
+    italic 800 3.7cqw/1 system-ui,
+    sans-serif;
+  letter-spacing: 0.13em;
+  margin: 0 0 0.7em;
+  color: #f6faff;
+  text-shadow:
+    0 0.06em #a134df,
+    0 0 0.45em #8e55fa;
+}
+table {
+  margin: 0 auto;
+  width: 42cqw;
+  font:
+    500 1.6cqw/1.9 ui-monospace,
+    monospace;
+  letter-spacing: 0.13em;
+  border-collapse: collapse;
+}
+th {
+  font:
+    500 1.05cqw/2 system-ui,
+    sans-serif;
+  color: #9aaaf4;
+  border-bottom: 1px solid #52479e;
+}
+td:last-child {
+  color: #68f8ff;
+}
+tr:first-child td {
+  color: #ffe594;
+  text-shadow: 0 0 0.5em #ff8327;
+}
+tr.latest td {
+  color: #ffadf7;
+  text-shadow: 0 0 0.55em #ff2ebd;
+}
+#result {
+  top: 24%;
+}
+#summary {
+  white-space: pre;
+  font-size: 1.4cqw;
+}
+#entry {
+  top: 49%;
+  color: #ffe594;
+}
+#initials {
+  display: block;
+  width: 4em;
+  margin: 0.45em auto;
+  text-transform: uppercase;
+  text-align: center;
+  padding: 0 0 0.15em 0.28em;
+  background: transparent;
+  color: #83ffff;
+  outline: none;
+  border: none;
+  border-bottom: 2px solid currentColor;
+  font:
+    600 3cqw ui-monospace,
+    monospace;
+  letter-spacing: 0.28em;
+}
+#initials::placeholder {
+  color: #a0add0;
+}
+[data-mode='over'] #result {
+  top: 12%;
+}
+[data-mode='over'] #board {
+  top: 30%;
+}
+[data-mode='over'] #board h2 {
+  font-size: 1.5cqw;
+}
+.loading :is(#hud, #trait),
+[data-mode='play'] #cabinet,
+body:not([data-mode='play'], [data-mode='demo']) :is(#hud, #stats, #trait),
+body:not([data-mode='title']) :is(h1, #top-score, #watch, #show-scores),
+body:not([data-mode='scores'], [data-mode='over']) :is(#back, #board),
+body:not([data-mode='entry'], [data-mode='over']) #result,
+body:not([data-mode='entry']) #entry,
+body:not([data-mode='play']) #run-keys,
+body:not([data-mode='demo']) #demo-label,
+:is([data-mode='entry'], [data-mode='demo']) nav,
+[data-mode='entry'] #start,
+:is([data-mode='play'], [data-mode='demo']) #credit,
+[data-mode='demo'] #trait {
+  display: none;
+}
