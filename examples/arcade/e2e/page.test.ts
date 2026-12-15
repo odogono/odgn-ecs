@@ -50,11 +50,21 @@ test('the ship breaches the shields and destroys the castle in the Worker', asyn
   });
 
   await page.goto(server.url.href);
+  await page.waitForFunction(() => {
+    const plates = Number(document.querySelector('#shields')!.textContent);
+    return plates > 0 && plates < 42;
+  });
   await page.waitForFunction(
     () => document.querySelector('#shields')!.textContent === '42'
   );
   expect(await page.textContent('#score')).toBe('00000');
   expect(await page.getAttribute('#lives', 'aria-label')).toBe('3 lives');
+  // The fly-in heads up the left side. Let the first mine hit so the
+  // ship respawns at rest facing the castle for the sustained-fire test.
+  await page.waitForFunction(
+    () =>
+      document.querySelector('#lives')!.getAttribute('aria-label') === '2 lives'
+  );
   await page.keyboard.down('Space');
   await page.waitForFunction(
     () => Number(document.querySelector('#score')!.textContent) > 0
@@ -71,7 +81,10 @@ test('the ship breaches the shields and destroys the castle in the Worker', asyn
     () => document.querySelector('#wave')!.textContent === '02'
   );
   expect(Number(await page.textContent('#score'))).toBeGreaterThanOrEqual(530);
-  expect(await page.textContent('#shields')).toBe('42');
+  expect(Number(await page.textContent('#shields'))).toBeLessThan(42);
+  await page.waitForFunction(
+    () => document.querySelector('#shields')!.textContent === '42'
+  );
   expect(await page.textContent('#banner')).toBe('');
   expect(errors).toEqual([]);
 

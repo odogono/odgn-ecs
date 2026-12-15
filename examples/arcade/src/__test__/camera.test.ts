@@ -3,6 +3,8 @@ import { Vector3 } from 'three';
 
 import { createCamera } from '../browser/camera';
 import { createKeep } from '../browser/keep';
+import { createShip } from '../browser/ship';
+import { FLIGHT_MS, LAUNCH } from '../sim/castle';
 import { HEIGHT, WIDTH } from '../sim/sim';
 
 test('the top of the castle projects above its base throughout the tilt', () => {
@@ -34,4 +36,73 @@ test('the floor and play plane share the same top-down screen bounds', () => {
       }
     }
   }
+});
+
+test('the incoming ship pitches from a rear view to screen up as it descends', () => {
+  const camera = createCamera();
+  const height = 110;
+  const ship = createShip(camera.position.y, height);
+  const model = ship.model.children[0]!;
+  const update = (remaining: number) =>
+    ship.update(LAUNCH.x, LAUNCH.y, -Math.PI / 2, remaining);
+  const { x, y } = LAUNCH;
+  update(FLIGHT_MS + 1);
+  expect(ship.model.visible).toBe(false);
+  update(FLIGHT_MS);
+  expect(ship.model.visible).toBe(true);
+  expect(model.position.y).toBeGreaterThan(height);
+  expect(model.scale.x).toBeGreaterThan(1);
+  const nose = () => new Vector3(0, 0, -1).applyQuaternion(model.quaternion);
+  expect(nose().y).toBeCloseTo(-1);
+  expect(nose().z).toBeCloseTo(0);
+  let previous = model.position.z;
+  let pitch = nose().z;
+  for (const remaining of [0.75, 0.5, 0.25]) {
+    update(FLIGHT_MS * remaining);
+    expect(model.position.x).toBeCloseTo(x - WIDTH / 2);
+    expect(model.position.z).toBeLessThan(previous);
+    expect(nose().z).toBeLessThan(pitch);
+    expect(nose().y).toBeLessThan(0);
+    previous = model.position.z;
+    pitch = nose().z;
+  }
+  // Still well above the plane with a quarter of the flight remaining.
+  expect(nose().y).toBeLessThan(-0.45);
+  update(0.01);
+  expect(nose().z).toBeCloseTo(-1);
+  expect(model.scale.x).toBeCloseTo(1);
+  expect(model.position.x).toBeCloseTo(x - WIDTH / 2);
+  expect(model.position.y).toBeCloseTo(height);
+  expect(model.position.z).toBeCloseTo(y - HEIGHT / 2);
+  expect(model.quaternion.w).toBeCloseTo(1);
+  update(0);
+  expect(ship.model.visible).toBe(true);
+  expect(model.visible).toBe(true);
+  expect(nose().z).toBeCloseTo(-1);
+});
+
+test('the playable hull follows the heading and straddles wrapped corners', () => {
+  const ship = createShip(createCamera().position.y, 110);
+  const model = ship.model.children[0]!;
+  const nose = () => new Vector3(0, 0, -1).applyQuaternion(model.quaternion);
+  const { x, y } = LAUNCH;
+  ship.update(x, y, 0, 0);
+  expect(nose().x).toBeCloseTo(1);
+  ship.update(2, 2, Math.PI / 2, 0);
+  expect(nose().z).toBeCloseTo(1);
+  const visible = ship.model.children.filter(copy => copy.visible);
+  expect(visible).toHaveLength(4);
+  const corners = visible.map(copy => [
+    copy.position.x - model.position.x,
+    copy.position.z - model.position.z
+  ]);
+  expect(corners).toEqual([
+    [0, 0],
+    [WIDTH, 0],
+    [0, HEIGHT],
+    [WIDTH, HEIGHT]
+  ]);
+  ship.update(x, y, Math.PI, 0);
+  expect(nose().x).toBeCloseTo(-1);
+  expect(ship.model.children.filter(copy => copy.visible)).toHaveLength(1);
 });

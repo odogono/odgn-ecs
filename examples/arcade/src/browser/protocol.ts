@@ -28,6 +28,7 @@ export type FromWorker =
       frameMs: number;
       impacts: ArcadeImpact[];
       invulnerable: boolean;
+      launchAt: number | null;
       lives: number;
       rings: RingState[];
       score: number;

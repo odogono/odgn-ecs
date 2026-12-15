@@ -11,7 +11,9 @@ import {
   wrappedDelta
 } from './arena';
 import {
+  INTRO_MS,
   LAUNCH,
+  LAUNCH_SPEED,
   castleFire,
   getCastle,
   rebound,
@@ -89,6 +91,7 @@ export type Snapshot = {
   entities: SnapshotEntry[];
   explosionAt?: number;
   invulnerable?: boolean;
+  launchAt?: number;
   lives: number;
   rings?: RingState[];
   score: number;
@@ -178,8 +181,11 @@ export const createSim = async (options: SimOptions = {}) => {
       if (!e || e.ship.lives <= 0) {
         return;
       }
-      if (castle && !w.query({ with: ['castle'] })) {
-        return;
+      if (castle) {
+        const core = w.query({ with: ['castle'] });
+        if (!core || w.time < core.castle.launchAt) {
+          return;
+        }
       }
       const dt = dtMs / 1000;
       const { input, ship: s, transform: t, velocity: v } = e;
@@ -188,8 +194,11 @@ export const createSim = async (options: SimOptions = {}) => {
         v.x += Math.cos(t.rotation) * THRUST * dt;
         v.y += Math.sin(t.rotation) * THRUST * dt;
       }
-      v.x *= 0.995;
-      v.y *= 0.995;
+      // Preserve the recorded asteroid benchmark's original drag.
+      if (!castle) {
+        v.x *= 0.995;
+        v.y *= 0.995;
+      }
       s.cooldown = Math.max(0, s.cooldown - dtMs);
       if (input.fire && s.cooldown === 0) {
         s.cooldown = FIRE_COOLDOWN;
@@ -247,7 +256,7 @@ export const createSim = async (options: SimOptions = {}) => {
     s.velocity.x = 0;
     s.velocity.y = 0;
     if (castle) {
-      s.transform.rotation = -Math.PI / 2;
+      s.transform.rotation = 0;
     }
   };
 
@@ -271,7 +280,7 @@ export const createSim = async (options: SimOptions = {}) => {
     run: (w, dtMs) => {
       const target = getCastle(w);
       const s = getShip();
-      if (!target || !s || s.ship.lives <= 0) {
+      if (!target || w.time < target.launchAt || !s || s.ship.lives <= 0) {
         return;
       }
       const shots = w.queryAll({
@@ -538,7 +547,7 @@ export const createSim = async (options: SimOptions = {}) => {
   // Events are for one-off moments; per-Frame work stays in the systems.
   const events: FrameSystem<W> = {
     name: 'events',
-    run: w =>
+    run: (w, dtMs) =>
       runEvents(
         w,
         ['wave:start', 'ship:vulnerable'],
@@ -554,6 +563,11 @@ export const createSim = async (options: SimOptions = {}) => {
             if (castle) {
               spawnCastle(w, rng);
               resetShip(s);
+              // Coast through the entrance and arrive at LAUNCH at full speed.
+              s.transform.rotation = -Math.PI / 2;
+              s.transform.y += (LAUNCH_SPEED * (INTRO_MS + dtMs)) / 1000;
+              s.velocity.y = -LAUNCH_SPEED;
+              s.ship.cooldown = 0;
             } else {
               for (let i = 0; i < 3 + s.ship.wave; i++) {
                 spawnAsteroid(3);
@@ -662,6 +676,7 @@ export const createSim = async (options: SimOptions = {}) => {
         invulnerable: s?.ship.invulnerable ?? false,
         rings: core ? snapshotRings(world, core.id) : []
       }),
+      ...(core && { launchAt: core.castle.launchAt }),
       ...(blast && { explosionAt: blast.explosion.startedAt }),
       entities,
       lives: s?.ship.lives ?? 0,

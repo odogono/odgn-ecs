@@ -5,7 +5,12 @@ import type { World } from '@odgn/ecs/world';
 
 export const castleComponent = defineComponent({
   id: 'castle' as const,
-  schema: { charging: s.boolean(), fireAt: s.float(), points: s.int() }
+  schema: {
+    charging: s.boolean(),
+    fireAt: s.float(),
+    launchAt: s.float(),
+    points: s.int()
+  }
 });
 
 export const mineSpawnerComponent = defineComponent({

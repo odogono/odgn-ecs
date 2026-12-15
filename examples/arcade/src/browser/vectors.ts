@@ -88,7 +88,7 @@ export type Vectors = ReturnType<typeof createVectors>;
 export const hue = (color: Color, degrees: number, lightness: number) =>
   color.setHSL(degrees / 360, 1, lightness, SRGBColorSpace);
 
-export const drawShip = (
+export const drawShipEffects = (
   vectors: Vectors,
   x: number,
   y: number,
@@ -97,6 +97,9 @@ export const drawShip = (
   thrust: boolean,
   invulnerable = false
 ) => {
+  if (!thrust && !invulnerable) {
+    return;
+  }
   const dx = Math.cos(angle),
     dy = Math.sin(angle);
   const tail = 67;
@@ -119,12 +122,6 @@ export const drawShip = (
         color,
         width
       );
-    for (const side of [-1, 1]) {
-      stroke(21, 0, -14, side * 15, 0xdf_ff_ff, 2.6);
-      stroke(-14, side * 15, -6, 0, 0xb0_ff_ff, 2.6);
-      stroke(-14, side * 15, 4, 0, 0x35_ea_ff, 1.8);
-    }
-    stroke(21, 0, -6, 0, 0xff_ff_ff, 2);
     if (invulnerable) {
       for (let i = 0; i < 16; i++) {
         const a = time * 2 + (i * TAU) / 16;

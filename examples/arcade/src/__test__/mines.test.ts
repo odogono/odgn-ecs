@@ -9,7 +9,8 @@ import {
   SHIELD_WIDTH,
   TAU
 } from '../sim/castle';
-import { FRAME_MS, createSim, type ArcadeImpact, type Sim } from '../sim/sim';
+import { FRAME_MS, type ArcadeImpact, type Sim } from '../sim/sim';
+import { createBattle } from './battle';
 
 const mines = (sim: Sim) =>
   sim.world.queryAll({ with: ['mine', 'transform', 'velocity', 'collider'] });
@@ -41,7 +42,7 @@ const chaser = (sim: Sim) => {
 };
 
 test('a mine rides each rotating plate in turn before homing outside the shields', async () => {
-  const sim = await createSim();
+  const sim = await createBattle();
   for (let i = 0; i < 60 && !mines(sim).length; i++) {
     sim.frame();
   }
@@ -80,7 +81,7 @@ test('a mine rides each rotating plate in turn before homing outside the shields
   expect(rides.every(frames => frames > 20)).toBe(true);
   advance(sim, 25);
   const chasing = mines(sim).find(e => e.id === first.id)!;
-  expect(chasing.velocity.x).toBeGreaterThan(0);
+  expect(chasing.velocity.x).toBeLessThan(0);
   const state = sim.snapshot();
   expect(state.entities.find(e => e.id === first.id)).toMatchObject({
     homing: true,
@@ -94,7 +95,7 @@ test('a mine rides each rotating plate in turn before homing outside the shields
 });
 
 test('breaking a plate releases its rider and a gap skips the next ride', async () => {
-  const sim = await createSim();
+  const sim = await createBattle();
   advance(sim, 65);
   const first = mines(sim)[0]!;
   expect(first.mine.leaveAt).toBeGreaterThan(sim.world.time);
@@ -142,7 +143,7 @@ test('breaking a plate releases its rider and a gap skips the next ride', async 
 });
 
 test('homing takes the shortest wrapped route and stays active inside the shields', async () => {
-  const sim = await createSim();
+  const sim = await createBattle();
   sim.frame();
   const mine = chaser(sim);
   const ship = sim.world.query({ with: ['ship', 'transform'] })!;
@@ -165,7 +166,7 @@ test('homing takes the shortest wrapped route and stays active inside the shield
 
 test('two shots across a corner destroy one mine and score once', async () => {
   const impacts: ArcadeImpact[] = [];
-  const sim = await createSim({ onImpact: impact => impacts.push(impact) });
+  const sim = await createBattle({ onImpact: impact => impacts.push(impact) });
   sim.frame();
   const mine = chaser(sim);
   mine.transform.x = 3;
@@ -183,7 +184,7 @@ test('two shots across a corner destroy one mine and score once', async () => {
 });
 
 test('contact across an edge consumes the mine and respects respawn protection', async () => {
-  const sim = await createSim();
+  const sim = await createBattle();
   sim.frame();
   const mine = chaser(sim);
   const ship = sim.world.query({ with: ['ship', 'transform'] })!;
@@ -201,7 +202,7 @@ test('contact across an edge consumes the mine and respects respawn protection',
 });
 
 test('the active mine count is capped and game over clears them', async () => {
-  const sim = await createSim();
+  const sim = await createBattle();
   sim.frame();
   for (let i = 0; i < 5; i++) {
     sim.world.query({ with: ['mineSpawner'] })!.mineSpawner.nextAt = 0;

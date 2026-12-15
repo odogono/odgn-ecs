@@ -66,6 +66,7 @@ const post = (current: Sim) => {
       frameMs: sorted[Math.floor(sorted.length / 2)] ?? 0,
       impacts: impacts.splice(0),
       invulnerable: !!snap.invulnerable,
+      launchAt: snap.launchAt ?? null,
       lives: snap.lives,
       rings: snap.rings ?? [],
       score: snap.score,

@@ -6,23 +6,18 @@ import {
   createVectors,
   drawBullet,
   drawMine,
-  drawShip
+  drawShipEffects
 } from '../browser/vectors';
 import { HEIGHT, WIDTH } from '../sim/arena';
 
-test('the exhaust disappears when thrust stops, leaving the hull visible', () => {
+test('the exhaust disappears when thrust stops', () => {
   const batch = createVectors(512, 0);
-  const extent = (thrust: boolean) => {
-    batch.model.count = 0;
-    drawShip(batch, WIDTH / 2, HEIGHT / 2, 0, 0, thrust);
-    batch.model.computeBoundingBox();
-    return batch.model.boundingBox!.clone();
-  };
-  const powered = extent(true);
-  const coasting = extent(false);
-  expect(powered.min.x).toBeLessThan(-50);
-  expect(coasting.min.x).toBeGreaterThan(-20);
-  expect(coasting.max.x).toBeCloseTo(powered.max.x);
+  drawShipEffects(batch, WIDTH / 2, HEIGHT / 2, 0, 0, true);
+  batch.model.computeBoundingBox();
+  expect(batch.model.boundingBox!.min.x).toBeLessThan(-50);
+  batch.model.count = 0;
+  drawShipEffects(batch, WIDTH / 2, HEIGHT / 2, 0, 0, false);
+  expect(batch.model.count).toBe(0);
 });
 
 test('exhaust and bullet trails wrap even while the nose is inside the arena', () => {
@@ -33,7 +28,7 @@ test('exhaust and bullet trails wrap even while the nose is inside the arena', (
     model.getMatrixAt(i, matrix);
     return matrix.elements[12]!;
   };
-  drawShip(batch, 50, HEIGHT / 2, 0, 0, true);
+  drawShipEffects(batch, 50, HEIGHT / 2, 0, 0, true);
   const half = model.count / 2;
   expect(half).toBeGreaterThan(0);
   for (let i = 0; i < half; i++) {

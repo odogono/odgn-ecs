@@ -2,13 +2,15 @@
 
 A top-down space game running on the ECS at 60 Frames a second. Shoot through three rotating shield rings to destroy the castle in the centre. The middle ring turns against the other two.
 
+Each wave opens with the castle expanding and the plates lighting up one at a time, starting with the inner ring. The ship enters from the bottom of the screen, seen from behind. The same wireframe ship pitches up throughout the descent, levelling out as you take control. It coasts up the left side of the castle at 100 units per second. Turning changes your heading, and thrust changes your velocity. To slow down, turn against your direction of travel and thrust.
+
 Each shield plate takes three hits to break. Its lights show how many hits remain. Breaking a plate earns 10 points and leaves a rotating opening. A hit on the core earns 500 points and starts a new wave after 1.5 seconds. The ship bounces off solid plates without taking or dealing damage. Hitting the core still costs a life.
 
 The castle can only fire through aligned gaps in the rings between you and the core. A dotted red line shows where the bolt will go. If a plate blocks the line during the 80 ms warning, the charge stops. A plate that catches a bolt in flight absorbs it without taking damage.
 
-The castle can fire one second into a wave and every 1.4 seconds after that if the path stays clear. Bolts launch from the rim of the core and slow at the outer ring, giving you time to dodge sideways. They wrap around the arena and expire after 4.8 seconds. A hit costs a life. The blue ring around the ship shows two seconds of protection after respawning.
+The castle can fire one second after the ship arrives and every 1.4 seconds after that if the path stays clear. Bolts launch from the rim of the core and slow at the outer ring, giving you time to dodge sideways. They wrap around the arena and expire after 4.8 seconds. A hit costs a life. The blue ring around the ship shows two seconds of protection after respawning.
 
-The core launches a green mine 0.65 seconds into each wave, then every 2.5 seconds while fewer than three are active. Mines ride the inside of each rotating plate for 0.45 to 1.15 seconds, reversing direction on the middle ring. They skip gaps, and breaking a plate releases its rider early. Once clear of the outer ring, mines extend their spines, turn their eyes pink and chase the ship across wrapped edges. Shoot one for 25 points or dodge it. Contact costs a life unless the ship is protected.
+The core launches a green mine 0.65 seconds after the ship arrives, then every 2.5 seconds while fewer than three are active. Mines ride the inside of each rotating plate for 0.45 to 1.15 seconds, reversing direction on the middle ring. They skip gaps, and breaking a plate releases its rider early. Once clear of the outer ring, mines extend their spines, turn their eyes pink and chase the ship across wrapped edges. Shoot one for 25 points or dodge it. Contact costs a life unless the ship is protected.
 
 A plate recovers one hit point every four seconds without damage. A broken plate becomes solid again on its first repair, waiting if the ship is in the opening.
 
@@ -41,7 +43,7 @@ The World holds the game state. Each Frame runs the Systems in order and commits
 | `velocity`     | `x`, `y`, `spin`                                     | how it moves and turns each second                                   |
 | `collider`     | `radius`                                             | a circle for hit tests                                               |
 | `explosion`    | `startedAt`                                          | World time of the hit that destroyed the castle                      |
-| `castle`       | `points`, `charging`, `fireAt`                       | score, charge state and next launch time in World time               |
+| `castle`       | `points`, `charging`, `fireAt`, `launchAt`           | score, charge state, next bolt time and end of the wave intro        |
 | `mineSpawner`  | `nextAt`, `side`                                     | earliest next launch in World time and which side to launch from     |
 | `mine`         | `level`, `leaveAt`, `homing`                         | next ring, departure time (0 in transit) and pursuit state           |
 | `ring`         | `castle`, `index`                                    | Reference to the core and position in the ring layout                |
@@ -95,7 +97,7 @@ if (outer) {
 
 ### Systems, in Frame order (`src/sim/sim.ts`)
 
-1. **events** runs due Events. `wave:start` creates the castle with fresh shields and positions the ship below it. `ship:vulnerable` ends the two seconds of protection after losing a life.
+1. **events** runs due Events. `wave:start` creates the castle with fresh shields and starts the ship coasting on the left. The renderer uses `castle.launchAt` to time the entrance. The same deadline delays controls, collisions and enemy attacks. `ship:vulnerable` ends the two seconds of protection after losing a life.
 2. **control** turns and thrusts the ship and creates bullets from the current input.
 3. **movement** spins the rings using `velocity.spin` and wraps the ship, mines and bullets around the playfield.
 4. **bullets** counts down each bullet's lifetime and deletes expired bullets.
@@ -104,7 +106,7 @@ if (outer) {
 7. **castleFire** checks that the bolt fits through every intervening ring after repairs. The castle locks its direction in `transform.rotation` when the charge starts. It creates a bullet entity with `hostile` set to true only if the opening stays clear until launch.
 8. **mines** launches mines on alternating sides of the line to the ship. During the climb, each mine matches the spin of the plate at its angle until its departure time or the plate breaks. Once a mine clears the outer ring, it steers towards the ship along the shortest wrapped route. The System clears mines when the core falls or the game ends.
 
-The benchmark selects `scenario: 'asteroids'` and runs the grid-based **collision** and **waves** Systems in place of **siege**, **regeneration**, **castleFire** and **mines**. It uses `godMode` and `steadyAsteroids` to hold the load steady and `wrapCollisions: false` to preserve the original collision grid and recorded results.
+Only the asteroid benchmark applies drag to the ship. The benchmark selects `scenario: 'asteroids'` and runs the grid-based **collision** and **waves** Systems in place of **siege**, **regeneration**, **castleFire** and **mines**. It uses `godMode` and `steadyAsteroids` to hold the load steady and `wrapCollisions: false` to preserve the original collision grid and recorded results.
 
 ## In the browser
 

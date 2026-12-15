@@ -16,7 +16,8 @@ const BOLT_LAUNCH_SPEED = 900;
 const BOLT_CRUISE_SPEED = 150;
 export const BOLT_RADIUS = 5;
 export const CASTLE = { x: WIDTH / 2, y: HEIGHT / 2 };
-export const LAUNCH = { x: WIDTH / 2, y: HEIGHT / 2 + 350 };
+export const LAUNCH = { x: CASTLE.x - 350, y: CASTLE.y };
+export const LAUNCH_SPEED = 100;
 export const TAU = 2 * Math.PI;
 
 // Angles increase clockwise on the playfield.
@@ -25,6 +26,14 @@ export const RINGS = [
   { radius: 184, segments: 14, spin: -0.34 },
   { radius: 246, segments: 18, spin: 0.23 }
 ] as const;
+
+export const KEEP_MS = 600;
+export const PLATE_STEP_MS = 30;
+export const PLATE_MS = 140;
+export const FLIGHT_MS = 1350;
+const plateCount = RINGS.reduce((total, ring) => total + ring.segments, 0);
+export const INTRO_MS =
+  KEEP_MS + (plateCount - 1) * PLATE_STEP_MS + PLATE_MS + FLIGHT_MS;
 
 type Ring = (typeof RINGS)[number];
 
@@ -35,11 +44,12 @@ export type RingState = {
 };
 
 export const spawnCastle = (world: ArcadeWorld, rng: Rng) => {
+  const launchAt = world.time + INTRO_MS;
   const core = world.create({
-    castle: { charging: false, fireAt: world.time + 1000, points: 500 },
+    castle: { charging: false, fireAt: launchAt + 1000, launchAt, points: 500 },
     collider: { radius: CORE_RADIUS },
     health: { current: 1, max: 1 },
-    mineSpawner: { nextAt: world.time + 650, side: 1 },
+    mineSpawner: { nextAt: launchAt + 650, side: 1 },
     transform: { ...CASTLE, rotation: 0 }
   });
   RINGS.forEach(({ segments, spin }, index) => {
@@ -371,7 +381,7 @@ export const getCastle = (world: ArcadeWorld) => {
       world.delete(event);
     }
   };
-  return { damagePlate, destroy, hit };
+  return { damagePlate, destroy, hit, launchAt: core.castle.launchAt };
 };
 
 const shipInOpening = (plate: Plate) => {

@@ -77,8 +77,11 @@ export const createKeep = () => {
   core.position.y = 36;
   core.scale.y = 1.3;
   model.add(keep, core);
-  model.scale.setScalar(CORE_RADIUS / 94);
-  const update = (time: number) => {
+  const update = (time: number, progress = 1) => {
+    // Expand from a point, with a small overshoot as the towers settle.
+    const remaining = 1 - progress;
+    const size = 1 + remaining * remaining * (1.5 - 2.5 * remaining);
+    model.scale.setScalar((size * CORE_RADIUS) / 94);
     // World +Z points down the screen, so raised tiers lean towards -Z.
     model.rotation.x = -(0.54 + 0.11 * Math.sin(time * 0.69));
     keep.rotation.y = -time * 0.35;

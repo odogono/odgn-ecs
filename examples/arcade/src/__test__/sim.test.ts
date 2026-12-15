@@ -3,7 +3,9 @@ import { describe, expect, test } from 'bun:test';
 import {
   BOLT_RADIUS,
   CASTLE,
+  INTRO_MS,
   LAUNCH,
+  LAUNCH_SPEED,
   PLATE_HP,
   REPAIR_MS,
   RINGS,
@@ -13,6 +15,7 @@ import {
   halfArc
 } from '../sim/castle';
 import { FRAME_MS, createSim, type ArcadeImpact } from '../sim/sim';
+import { createBattle } from './battle';
 
 const input = (i: number) => ({
   fire: true,
@@ -60,14 +63,70 @@ describe('arcade sim', () => {
 });
 
 describe('castle', () => {
-  test('the ship faces three full rings that spin independently', async () => {
+  test('the ship flies up the left side and combat waits for landing', async () => {
     const sim = await createSim();
+    const held = { fire: true, thrust: true, turn: 1 };
+    sim.frame(held);
+    const { launchAt, time } = sim.snapshot();
+    expect(launchAt).toBeCloseTo(time + INTRO_MS);
+    while (sim.world.time + FRAME_MS < launchAt!) {
+      sim.frame(held);
+    }
+    const before = sim.snapshot();
+    expect(before.entities).toHaveLength(1);
+    expect(before.entities[0]).toMatchObject({
+      kind: 'ship',
+      rotation: -Math.PI / 2,
+      x: LAUNCH.x
+    });
+    expect(before.charge).toBeUndefined();
+    expect(before.score).toBe(0);
+    sim.frame({ fire: false, thrust: false, turn: 0 });
+    const ship = sim.world.query({ with: ['ship', 'transform', 'velocity'] })!;
+    expect(ship.transform.x).toBeLessThan(CASTLE.x);
+    // The first active Frame can fall a fraction of a tick past launch.
+    const landingY =
+      LAUNCH.y - (LAUNCH_SPEED * (sim.world.time - launchAt!)) / 1000;
+    expect(ship.transform.y).toBeCloseTo(landingY);
+    expect(ship.velocity).toMatchObject({ x: 0, y: -LAUNCH_SPEED });
+    expect(ship.transform.y).toBeLessThan(before.entities[0]!.y);
+    for (let i = 0; i < 60; i++) {
+      sim.frame();
+    }
+    const coasting = sim.snapshot().entities.find(e => e.kind === 'ship')!;
+    expect(coasting.rotation).toBeCloseTo(-Math.PI / 2);
+    expect(coasting.x).toBeCloseTo(LAUNCH.x);
+    expect(coasting.y).toBeCloseTo(landingY - LAUNCH_SPEED);
+    sim.frame(held);
+    expect(sim.snapshot().entities.some(e => e.kind === 'bullet')).toBe(true);
+    sim.world.db.close();
+  });
+
+  test('turning and coasting across a wrap preserve both velocity components', async () => {
+    const sim = await createBattle();
+    const ship = sim.world.query({ with: ['ship', 'transform', 'velocity'] })!;
+    ship.transform.x = 20;
+    ship.transform.y = 50;
+    ship.velocity.x = -140;
+    ship.velocity.y = 30;
+    for (let i = 0; i < 120; i++) {
+      sim.frame({ fire: false, thrust: false, turn: 1 });
+    }
+    const after = sim.world.query({ with: ['ship', 'transform', 'velocity'] })!;
+    expect(after.velocity).toMatchObject({ x: -140, y: 30 });
+    expect(after.transform.x).toBeCloseTo(1340);
+    expect(after.transform.y).toBeCloseTo(110);
+    sim.world.db.close();
+  });
+
+  test('the ship faces three full rings that spin independently', async () => {
+    const sim = await createBattle();
     sim.frame();
     const start = sim.snapshot();
     expect(start.entities).toHaveLength(1);
     expect(start.entities[0]).toMatchObject({
       kind: 'ship',
-      rotation: -Math.PI / 2,
+      rotation: 0,
       ...LAUNCH
     });
     expect(start.rings).toHaveLength(3);
@@ -117,7 +176,7 @@ describe('castle', () => {
   });
 
   test('a destroyed plate leaves a rotating opening and the ends still collide', async () => {
-    const sim = await createSim();
+    const sim = await createBattle();
     sim.frame();
     const { world } = sim;
     const ring = world.query({
@@ -156,7 +215,9 @@ describe('castle', () => {
 
   test('shots crossing the plate midline reflect sparks from their entry faces', async () => {
     const impacts: ArcadeImpact[] = [];
-    const sim = await createSim({ onImpact: impact => impacts.push(impact) });
+    const sim = await createBattle({
+      onImpact: impact => impacts.push(impact)
+    });
     sim.frame();
     const ring = sim.world.query({
       where: [['ring', 'index', 0]],
@@ -197,7 +258,9 @@ describe('castle', () => {
 
   test('three hits break the same moving plate and only the last scores', async () => {
     const impacts: ArcadeImpact[] = [];
-    const sim = await createSim({ onImpact: impact => impacts.push(impact) });
+    const sim = await createBattle({
+      onImpact: impact => impacts.push(impact)
+    });
     sim.frame();
     const inner = () => sim.snapshot().rings![0]!;
     const { world } = sim;
@@ -274,7 +337,7 @@ describe('castle', () => {
   });
 
   test('repairs wait for the ship, recharge in place and stop at full health', async () => {
-    const sim = await createSim();
+    const sim = await createBattle();
     sim.frame();
     const { world } = sim;
     const ring = world.query({
@@ -302,7 +365,7 @@ describe('castle', () => {
     sim.frame();
     expect(sim.snapshot().lives).toBe(3);
     expect(sim.snapshot().rings![0]!.plates[0]!.hp).toBe(0);
-    world.query({ with: ['ship', 'transform'] })!.transform.y = LAUNCH.y;
+    world.query({ with: ['ship', 'transform'] })!.transform.x = LAUNCH.x;
     for (const hp of [1, 2, 3, 3]) {
       sim.frame();
       expect(
@@ -320,7 +383,7 @@ describe('castle', () => {
   });
 
   test('a plate hit and core hit in one Frame leave no repair Event behind', async () => {
-    const sim = await createSim();
+    const sim = await createBattle();
     sim.frame();
     for (const x of [CASTLE.x + RINGS[0].radius, CASTLE.x]) {
       sim.world.create({
@@ -339,7 +402,7 @@ describe('castle', () => {
   });
 
   test('shots break shields, clear the core and leave the next wave intact', async () => {
-    const sim = await createSim();
+    const sim = await createBattle();
     sim.frame();
     const fire = { fire: true, thrust: false, turn: 0 };
     let state = sim.snapshot();
@@ -375,6 +438,7 @@ describe('castle', () => {
       state = sim.snapshot();
     }
     expect(state.wave).toBe(2);
+    expect(state.launchAt).toBeCloseTo(state.time + INTRO_MS);
     expect(state.explosionAt).toBeUndefined();
     expect(sim.world.query({ with: ['explosion'] })).toBeNull();
     expect(state.rings!.flatMap(r => r.plates)).toEqual(
@@ -386,45 +450,47 @@ describe('castle', () => {
 
   test('thrusting into the outer shield rebounds without losing a life or damaging a plate', async () => {
     const impacts: ArcadeImpact[] = [];
-    const sim = await createSim({ onImpact: impact => impacts.push(impact) });
+    const sim = await createBattle({
+      onImpact: impact => impacts.push(impact)
+    });
     sim.frame();
     const ship = () =>
       sim.world.query({ with: ['ship', 'transform', 'velocity', 'collider'] })!;
     for (let i = 0; i < 80; i++) {
       sim.frame({ fire: false, thrust: true, turn: 0 });
-      if (ship().velocity.y > 0) {
+      if (ship().velocity.x < 0) {
         break;
       }
     }
     expect(impacts).toHaveLength(1);
     expect(impacts[0]).toMatchObject({ kind: 'rebound', time: sim.world.time });
-    expect(impacts[0]!.y).toBeCloseTo(
-      CASTLE.y + RINGS[2].radius + SHIELD_WIDTH / 2,
+    expect(impacts[0]!.x).toBeCloseTo(
+      CASTLE.x - RINGS[2].radius - SHIELD_WIDTH / 2,
       1
     );
     const bounced = ship();
-    const y = bounced.transform.y;
+    const x = bounced.transform.x;
     expect(bounced.ship.lives).toBe(3);
     expect(bounced.ship.invulnerable).toBe(false);
     expect(bounced.ship.score).toBe(0);
-    expect(bounced.transform.rotation).toBeCloseTo(-Math.PI / 2);
-    expect(bounced.velocity.x).toBeCloseTo(0);
-    expect(bounced.velocity.y).toBeGreaterThan(0);
-    expect(y).toBeGreaterThanOrEqual(
-      CASTLE.y + RINGS[2].radius + SHIELD_WIDTH / 2 + bounced.collider.radius
+    expect(bounced.transform.rotation).toBeCloseTo(0);
+    expect(bounced.velocity.y).toBeCloseTo(0);
+    expect(bounced.velocity.x).toBeLessThan(0);
+    expect(x).toBeLessThanOrEqual(
+      CASTLE.x - RINGS[2].radius - SHIELD_WIDTH / 2 - bounced.collider.radius
     );
-    expect(y).toBeLessThan(LAUNCH.y);
+    expect(x).toBeGreaterThan(LAUNCH.x);
     expect(
       sim.snapshot().rings!.every(r => r.plates.every(p => p.hp === PLATE_HP))
     ).toBe(true);
     expect(sim.world.queryAll({ with: ['event'] })).toHaveLength(0);
     sim.frame({ fire: false, thrust: false, turn: 0 });
-    expect(ship().transform.y).toBeGreaterThan(y);
+    expect(ship().transform.x).toBeLessThan(x);
     sim.world.db.close();
   });
 
   test('glancing off an inner face preserves tangential velocity', async () => {
-    const sim = await createSim();
+    const sim = await createBattle();
     sim.frame();
     const { world } = sim;
     const ring = world.query({
@@ -438,20 +504,20 @@ describe('castle', () => {
     const limit =
       CASTLE.x + RINGS[2].radius - SHIELD_WIDTH / 2 - ship.collider.radius;
     ship.transform.x = limit - 1;
-    ship.transform.y = CASTLE.y - (60 * 0.995 * FRAME_MS) / 1000;
+    ship.transform.y = CASTLE.y - (60 * FRAME_MS) / 1000;
     ship.velocity.x = 180;
     ship.velocity.y = 60;
     sim.frame();
     const after = world.query({ with: ['ship', 'transform', 'velocity'] })!;
     expect(after.velocity.x).toBeLessThan(0);
-    expect(after.velocity.y).toBeCloseTo(60 * 0.995);
+    expect(after.velocity.y).toBeCloseTo(60);
     expect(after.transform.x).toBeLessThanOrEqual(limit);
     expect(after.ship.lives).toBe(3);
     world.db.close();
   });
 
   test('a rotating plate end pushes a stationary ship into the gap', async () => {
-    const sim = await createSim();
+    const sim = await createBattle();
     sim.frame();
     const { world } = sim;
     const outer = RINGS[2];
@@ -483,7 +549,7 @@ describe('castle', () => {
   });
 
   test('colliding with the core still costs a life', async () => {
-    const sim = await createSim();
+    const sim = await createBattle();
     sim.frame();
     const ship = sim.world.query({ with: ['ship', 'transform'] })!;
     ship.transform.x = CASTLE.x;

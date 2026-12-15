@@ -2,7 +2,10 @@ import { Color, Group } from 'three';
 
 import {
   CORE_RADIUS,
+  KEEP_MS,
   PLATE_HP,
+  PLATE_MS,
+  PLATE_STEP_MS,
   RINGS,
   SHIELD_WIDTH,
   TAU,
@@ -47,7 +50,12 @@ const makeRing = (ring: (typeof RINGS)[number], baseHue: number) => {
   let lastTime = -Infinity;
   let last: RingState['plates'] = [];
   const changed = new Float64Array(segments).fill(-Infinity);
-  const update = (angle: number, plates: RingState['plates'], time: number) => {
+  const update = (
+    angle: number,
+    plates: RingState['plates'],
+    time: number,
+    assemblyMs = Infinity
+  ) => {
     if (time < lastTime) {
       // A restart resets World time, including the clock for repair flashes.
       last = [];
@@ -64,6 +72,15 @@ const makeRing = (ring: (typeof RINGS)[number], baseHue: number) => {
       if (!hp) {
         return;
       }
+      // Trace each ring in its direction of rotation. Each plate grows
+      // along its arc, with a short flash as the next plates appear.
+      const slot = ring.spin > 0 ? i : (segments - i) % segments;
+      const ageMs = assemblyMs - slot * PLATE_STEP_MS;
+      if (ageMs <= 0) {
+        return;
+      }
+      const progress = Math.min(1, ageMs / PLATE_MS);
+      const length = 1 - (1 - progress) ** 3;
       count++;
       const a = angle + (i * TAU) / segments;
       const cos = Math.cos(a),
@@ -76,10 +93,10 @@ const makeRing = (ring: (typeof RINGS)[number], baseHue: number) => {
         brightness: number
       ) => {
         line(
-          p.x * cos - p.y * sin,
-          p.x * sin + p.y * cos,
-          q.x * cos - q.y * sin,
-          q.x * sin + q.y * cos,
+          p.x * cos - p.y * length * sin,
+          p.x * sin + p.y * length * cos,
+          q.x * cos - q.y * length * sin,
+          q.x * sin + q.y * length * cos,
           color,
           width,
           brightness
@@ -91,7 +108,7 @@ const makeRing = (ring: (typeof RINGS)[number], baseHue: number) => {
         6 * Math.sin(a * 5 - time * 1.1);
       const strength = 0.2 + (0.8 * hp) / PLATE_HP;
       const age = time - changed[i]!;
-      const flash = Math.max(0, 1 - age * 9);
+      const flash = Math.max(1 - progress, 1 - age * 9);
       hue(tint, tone, 0.56 + flash * 0.4);
       hue(outer, tone, 0.68 + flash * 0.29);
       for (let k = 0; k < outline.length; k++) {
@@ -135,10 +152,11 @@ export const createCastle = () => {
     t: number,
     time: number,
     blastAge: number | null,
-    wave: number
+    wave: number,
+    introMs: number
   ) => {
     model.visible = states.length > 0 || blastAge !== null;
-    keep.update(time);
+    keep.update(time, Math.min(1, introMs / KEEP_MS));
     if (blastAge !== null) {
       if (!explosion.model.visible) {
         survivingRings = previous?.length ? previous : survivingRings;
@@ -159,10 +177,18 @@ export const createCastle = () => {
     survivingRings = states;
     explosion.model.visible = false;
     keep.model.visible = true;
+    let assemblyMs = introMs - KEEP_MS;
     return states.reduce((count, { angle, plates }, i) => {
       const old = previous?.[i]?.angle ?? angle;
       rings[i]!.model.visible = true;
-      return count + rings[i]!.update(old + (angle - old) * t, plates, time);
+      const visible = rings[i]!.update(
+        old + (angle - old) * t,
+        plates,
+        time,
+        assemblyMs
+      );
+      assemblyMs -= plates.length * PLATE_STEP_MS;
+      return count + visible;
     }, 0);
   };
   return { model, update };

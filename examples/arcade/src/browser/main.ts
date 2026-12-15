@@ -7,12 +7,13 @@
 import { Color, Scene, WebGLRenderer } from 'three';
 
 import { HEIGHT, WIDTH, wrappedLerp } from '../sim/arena';
-import { CHARGE_MS } from '../sim/castle';
+import { CHARGE_MS, INTRO_MS } from '../sim/castle';
 import { FRAME_MS, type InputState } from '../sim/sim';
 import { createCamera } from './camera';
 import { createCastle } from './castle';
 import { createGlow } from './glow';
 import { KIND, STRIDE, type FromWorker, type ToWorker } from './protocol';
+import { createShip } from './ship';
 import { createSky } from './sky';
 import { createSparks } from './sparks';
 import {
@@ -21,7 +22,7 @@ import {
   drawBullet,
   drawCharge,
   drawMine,
-  drawShip
+  drawShipEffects
 } from './vectors';
 
 type FrameMessage = Extract<FromWorker, { type: 'frame' }>;
@@ -39,7 +40,8 @@ const castle = createCastle();
 const sky = createSky();
 const sparks = createSparks();
 const actors = createVectors(1024, 110);
-scene.add(sky.model, castle.model, sparks.model, actors.model);
+const ship = createShip(camera.position.y, actors.model.position.y);
+scene.add(sky.model, castle.model, sparks.model, ship.model, actors.model);
 const glowLevels = [1.5, 2.5, 0];
 let glowIndex = 0;
 let tunnel = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -152,6 +154,7 @@ const draw = () => {
   requestAnimationFrame(draw);
   if (!current) {
     castle.model.visible = false;
+    ship.model.visible = false;
     actors.model.count = 0;
     banner.textContent = error ?? 'Starting the World…';
     render(scene, camera, glowLevels[glowIndex]!);
@@ -175,14 +178,18 @@ const draw = () => {
     current.explosionAt === null
       ? null
       : Math.max(0, now - current.explosionAt) / 1000;
+  const untilLaunch =
+    current.launchAt === null ? 0 : Math.max(0, current.launchAt - now);
   const shields = castle.update(
     current.rings,
     previous?.rings,
     t,
     seconds,
     blastAge,
-    current.wave
+    current.wave,
+    Math.max(0, INTRO_MS - untilLaunch)
   );
+  ship.model.visible = false;
   actors.model.count = 0;
   if (current.charge) {
     const { angle, fireAt } = current.charge;
@@ -205,7 +212,11 @@ const draw = () => {
       rotation = old[j + 4]! + (rotation - old[j + 4]!) * t;
     }
     if (kind === KIND.ship) {
-      drawShip(
+      ship.update(x, y, rotation, untilLaunch);
+      if (untilLaunch > 0) {
+        continue;
+      }
+      drawShipEffects(
         actors,
         x,
         y,
