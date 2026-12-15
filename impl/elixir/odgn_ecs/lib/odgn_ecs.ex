@@ -419,6 +419,13 @@ defmodule OdgnEcs do
   defp change(data, false), do: {:added, data}
   defp change(data, true), do: {:changed, data}
 
+  @doc "Starts a new change set without reading the components touched so far."
+  @spec discard_changes(t()) :: :ok
+  def discard_changes(%__MODULE__{backend: backend, state: state}) do
+    backend.take_changes(state)
+    :ok
+  end
+
   # -- Transactions -----------------------------------------------------------
 
   @doc "Starts a transaction."

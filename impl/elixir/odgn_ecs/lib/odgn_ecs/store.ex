@@ -193,4 +193,71 @@ defmodule OdgnEcs.Store do
 
   @doc "Replaces the normalised component values the EDL last set on an entity."
   @callback edl_replace_values(state(), eid(), %{String.t() => map()}) :: :ok
+
+  # -- Engine state -----------------------------------------------------------
+
+  @typedoc "A scheduled timer as the Store holds it."
+  @type stored_timer :: %{
+          required(String.t()) => term()
+        }
+
+  @typedoc "A timer to schedule, with already-encoded arguments."
+  @type new_timer :: %{
+          owner: eid(),
+          script: String.t(),
+          name: String.t(),
+          at: integer(),
+          message: String.t(),
+          args: String.t()
+        }
+
+  @typedoc "Filter options for `engine_list_timers/2`."
+  @type timer_filter :: [
+          {:due_at, integer()} | {:id, integer()} | {:owner, eid()} | {:script, String.t()}
+        ]
+
+  @typedoc "A Waiting input as a restart reports it."
+  @type stored_waiting :: %{actor: eid() | nil, input: String.t()}
+
+  @doc "Ensures engine storage is ready."
+  @callback engine_ensure(state()) :: :ok
+
+  @doc "Last committed integer World time in milliseconds (0 if unset)."
+  @callback engine_world_time(state()) :: integer()
+
+  @doc "Records integer World time in milliseconds."
+  @callback engine_put_world_time(state(), ms :: integer()) :: :ok
+
+  @doc """
+  Schedules a timer, atomically replacing any existing timer of the same
+  `{owner, script, name}`. Returns `{:ok, id}` with an id strictly higher than
+  any previously allocated id on this open backend.
+  """
+  @callback engine_schedule_timer(state(), new_timer()) :: {:ok, integer()}
+
+  @doc "Removes the timer of this owner, script and name, if any."
+  @callback engine_cancel_timer(state(), owner :: eid(), script :: String.t(), name :: String.t()) ::
+              :ok
+
+  @doc "Removes a timer by id."
+  @callback engine_remove_timer(state(), id :: integer()) :: :ok
+
+  @doc """
+  Lists timers matching `filter`. Ordered by `(at, id)` when `:due_at` is set,
+  and by `id` otherwise.
+  """
+  @callback engine_list_timers(state(), timer_filter()) :: [stored_timer()]
+
+  @doc "Earliest scheduled timer deadline in microseconds, or `nil`."
+  @callback engine_next_timer_at(state()) :: integer() | nil
+
+  @doc "Inserts a Waiting input and returns `{:ok, id}`."
+  @callback engine_insert_waiting(state(), actor :: eid() | nil, input :: String.t()) ::
+              {:ok, integer()}
+
+  @doc "Removes a Waiting input row by id."
+  @callback engine_delete_waiting(state(), id :: integer()) :: :ok
+
+  @doc "Takes all Waiting inputs in insertion order and clears them."
+  @callback engine_take_waiting(state()) :: [stored_waiting()]
 end

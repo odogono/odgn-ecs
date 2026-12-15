@@ -140,6 +140,21 @@ defmodule OdgnEcsEngine do
   @doc "World time, in milliseconds, as the Host last gave it."
   def world_time(%__MODULE__{world_time: ms}), do: ms
 
+  @doc "Whether the engine has stopped after an unrecoverable failure (ADR 0006)."
+  def stopped?(%__MODULE__{table: table}), do: :ets.lookup(table, :stopped) != []
+
+  defp ensure_running!(%__MODULE__{table: table}) do
+    case :ets.lookup(table, :stopped) do
+      [{:stopped, reason}] -> exit({:engine_stopped, reason})
+      [] -> :ok
+    end
+  end
+
+  defp mark_stopped!(%__MODULE__{table: table}, reason) do
+    :ets.insert(table, {:stopped, reason})
+    :ok
+  end
+
   # ---------------------------------------------------------------------
   # Steps
   # ---------------------------------------------------------------------
@@ -150,6 +165,8 @@ defmodule OdgnEcsEngine do
   `{{:ok, output}, engine}` or `{{:error, reason}, engine}`.
   """
   def step(%__MODULE__{} = engine, input, opts \\ []) do
+    ensure_running!(engine)
+
     engine =
       case opts[:at] do
         nil -> engine
@@ -160,17 +177,16 @@ defmodule OdgnEcsEngine do
     started = System.monotonic_time()
     :ok = OdgnEcs.begin(world)
     # Changes made since the last Step, outside one, are not this Step's
-    OdgnEcs.take_changes(world)
+    OdgnEcs.discard_changes(world)
     Tables.put_world_time(world, engine.world_time)
     step = handle(engine)
     before = waiting(engine)
+    :ets.delete(engine.table, :consumed_waiting)
 
-    case run(step, input) do
-      {:ok, result} ->
-        Tables.put_world_time(world, engine.world_time)
-        output = if engine.output, do: engine.output.()
+    case run(engine, step, input) do
+      {:ok, result, output} ->
         fault(engine, :before_commit)
-        commit!(world)
+        commit!(engine, world)
         changes = OdgnEcs.take_changes(world)
 
         :telemetry.execute(
@@ -196,7 +212,17 @@ defmodule OdgnEcsEngine do
 
       {:error, reason} ->
         :ok = OdgnEcs.rollback(world)
-        OdgnEcs.take_changes(world)
+        OdgnEcs.discard_changes(world)
+
+        if :ets.lookup(engine.table, :consumed_waiting) != [] do
+          # The adapter already released the reply to a previously committed
+          # Waiting input and cannot rewind it (ADR 0006). Retain the restored
+          # Waiting row in the World and stop the engine so restart reports it
+          # abandoned.
+          mark_stopped!(engine, reason)
+          exit({:engine_stopped, reason})
+        end
+
         restore_waiting(engine, before)
         Logger.error("Step failed and rolled back: #{inspect(reason)}", event: :step_failed)
         hook(engine, {:error, reason})
@@ -204,12 +230,14 @@ defmodule OdgnEcsEngine do
     end
   end
 
-  defp run(step, input) do
+  defp run(engine, step, input) do
     try do
       with {:ok, result} <- run_input(step, input) do
         pump(step)
         settle_waiting(step)
-        {:ok, result}
+        Tables.put_world_time(engine.world, engine.world_time)
+        output = if engine.output, do: engine.output.()
+        {:ok, result, output}
       end
     rescue
       e -> {:error, e}
@@ -244,12 +272,14 @@ defmodule OdgnEcsEngine do
   defp hook(%{on_step: nil}, _), do: :ok
   defp hook(%{on_step: on_step}, result), do: on_step.(result)
 
-  defp commit!(world) do
+  defp commit!(engine, world) do
     case OdgnEcs.commit(world) do
       :ok ->
         :ok
 
       {:error, reason} ->
+        mark_stopped!(engine, reason)
+
         Logger.error("World commit failed, restarting from the last commit: #{inspect(reason)}",
           event: :commit_failed
         )
@@ -257,6 +287,10 @@ defmodule OdgnEcsEngine do
         :telemetry.execute([:odgn_ecs_engine, :commit, :error], %{count: 1}, %{reason: reason})
         exit({:commit_failed, reason})
     end
+  rescue
+    e ->
+      mark_stopped!(engine, e)
+      reraise e, __STACKTRACE__
   end
 
   defp fault(%{fault: point}, point), do: Process.exit(self(), :kill)
@@ -356,7 +390,11 @@ defmodule OdgnEcsEngine do
               )
 
         outcome ->
-          if w.row, do: Tables.delete_waiting(world, w.row)
+          if w.row do
+            :ets.insert(table, {:consumed_waiting, true})
+            Tables.delete_waiting(world, w.row)
+          end
+
           :ets.delete(table, key)
           w.then.(step, outcome)
       end
@@ -365,10 +403,9 @@ defmodule OdgnEcsEngine do
     :ok
   end
 
-  # After a rollback the inputs waiting before the Step carry on. Any that
-  # started waiting in it are dropped with its work; any it settled had
-  # their answer, whose work is gone, so their rows go too.
-  defp restore_waiting(%{table: table, world: world, talk: talk}, before) do
+  # After a recoverable rollback the inputs waiting before the Step carry on,
+  # and any that started waiting in it are dropped with its work.
+  defp restore_waiting(%{table: table, talk: talk}, before) do
     keys = MapSet.new(before, &elem(&1, 0))
 
     for {key, w} <- waiting(%{table: table}), not MapSet.member?(keys, key) do
@@ -378,12 +415,8 @@ defmodule OdgnEcsEngine do
 
     # rows written in the Step rolled back with it, so each keeps the row
     # it had before
-    for {key, w} = entry <- before do
-      cond do
-        :ets.lookup(table, key) != [] -> :ets.insert(table, entry)
-        w.row -> Tables.delete_waiting(world, w.row)
-        true -> :ok
-      end
+    for {key, _w} = entry <- before do
+      if :ets.lookup(table, key) != [], do: :ets.insert(table, entry)
     end
 
     :ok
@@ -399,6 +432,7 @@ defmodule OdgnEcsEngine do
   even when nothing is due, so a restart resumes close to where it stopped.
   """
   def advance(%__MODULE__{} = engine, world_time) do
+    ensure_running!(engine)
     engine = %{engine | world_time: world_time}
     Tables.put_world_time(engine.world, world_time)
 
@@ -406,7 +440,13 @@ defmodule OdgnEcsEngine do
       engine.world
       |> Timers.due(instant_us(world_time))
       |> Enum.reduce(engine, fn timer, engine ->
-        elem(step(engine, &fire(&1, timer, engine.timers)), 1)
+        # Skip any timer cancelled, replaced or owner-deleted by an earlier
+        # Step in this advance, even if its rowid would otherwise be reused
+        if Timers.exists?(engine.world, timer["id"]) do
+          elem(step(engine, &fire(&1, timer, engine.timers)), 1)
+        else
+          engine
+        end
       end)
 
     engine =

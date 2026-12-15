@@ -154,7 +154,7 @@ Both are tolerances of format 1 ([storage](storage.md#format-1s-tolerances)): th
 
 **U1. `talk_timer` entities.**
 
-- **Elixir:** its engine moves these into `ecs_engine_timers`.
+- **Elixir:** its SQLite backend (`OdgnEcs.SQLite.engine_ensure/1`) moves these into `ecs_engine_timers`.
 - **TypeScript:** doesn't, as no World its engine ran ever had them.
 - **To open such a World in TypeScript:** open it in Elixir first.
 

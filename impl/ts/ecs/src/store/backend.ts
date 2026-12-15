@@ -120,6 +120,68 @@ export type StoreEdlBackend = {
   values: (eid: Eid) => Record<string, Data>;
 };
 
+/** A scheduled timer as the Store holds it */
+export type StoredTimer = {
+  args: string;
+  at: number;
+  id: number;
+  message: string;
+  name: string;
+  owner: Eid;
+  script: string;
+};
+
+/** A timer to schedule, with already-encoded arguments */
+export type NewStoredTimer = Omit<StoredTimer, 'id'>;
+
+/** Filter options for `StoreEngineBackend.listTimers` */
+export type TimerFilter = {
+  dueAt?: number;
+  id?: number;
+  owner?: Eid;
+  script?: string;
+};
+
+/** A Waiting input as a restart reports it */
+export type StoredWaiting = { actor: Eid | null; input: string };
+
+/**
+ * The engine state operations a storage backend provides: integer World
+ * time, durable timers (cascading on owner deletion) and Waiting inputs.
+ * Every operation participates in the Store's transactions and savepoints.
+ */
+export type StoreEngineBackend = {
+  /** Removes the timer of this owner, script and name, if any */
+  cancelTimer: (owner: Eid, script: string, name: string) => void;
+  /** Removes a Waiting input row by id */
+  deleteWaiting: (id: number) => void;
+  /** Ensures engine storage is ready */
+  ensure: () => void;
+  /** Inserts a Waiting input and returns its row id */
+  insertWaiting: (actor: Eid | null, input: string) => number;
+  /**
+   * Lists timers matching `filter`. Ordered by `(at, id)` when `dueAt` is
+   * set, and by `id` otherwise.
+   */
+  listTimers: (filter?: TimerFilter) => StoredTimer[];
+  /** Earliest scheduled timer deadline in microseconds, or undefined */
+  nextTimerAt: () => number | undefined;
+  /** Removes a timer by id */
+  removeTimer: (id: number) => void;
+  /**
+   * Schedules a timer, atomically replacing any existing timer of the same
+   * `(owner, script, name)`. Returns the new timer's id, strictly higher
+   * than any previously allocated id on this open backend.
+   */
+  scheduleTimer: (timer: NewStoredTimer) => number;
+  /** Records integer World time in milliseconds */
+  setWorldTime: (ms: number) => void;
+  /** Takes all Waiting inputs in insertion order and clears them */
+  takeWaiting: () => StoredWaiting[];
+  /** Last committed integer World time in milliseconds (0 if unset) */
+  worldTime: () => number;
+};
+
 export type StoreBackend = {
   begin: () => void;
   close: () => void;
@@ -144,6 +206,8 @@ export type StoreBackend = {
   deleteEntity: (eid: Eid) => void;
   /** EDL history operations */
   readonly edl: StoreEdlBackend;
+  /** Engine state operations */
+  readonly engine: StoreEngineBackend;
   /** Every entity, in ascending id order */
   entities: () => Eid[];
   exists: (eid: Eid) => boolean;

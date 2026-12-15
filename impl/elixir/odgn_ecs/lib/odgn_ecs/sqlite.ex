@@ -16,9 +16,10 @@ defmodule OdgnEcs.SQLite do
   alias OdgnEcs.{Column, Component, Error, Format, SQL}
   alias Exqlite.Sqlite3
 
-  defstruct conn: nil, edl_ready: nil
+  # Atomics slots: 1 = edl_ready (0|1), 2 = engine_ready (0|1), 3 = next_timer_id floor
+  defstruct conn: nil, flags: nil
 
-  @type t :: %__MODULE__{conn: Sqlite3.db(), edl_ready: :atomics.atomics_ref() | nil}
+  @type t :: %__MODULE__{conn: Sqlite3.db(), flags: :atomics.atomics_ref() | nil}
 
   @schema """
   CREATE TABLE IF NOT EXISTS entities (eid INTEGER PRIMARY KEY);
@@ -29,6 +30,24 @@ defmodule OdgnEcs.SQLite do
   """
 
   @systems "CREATE TABLE IF NOT EXISTS ecs_systems (name TEXT PRIMARY KEY, last_run INTEGER NOT NULL)"
+
+  @engine_schema """
+  CREATE TABLE IF NOT EXISTS ecs_engine_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS ecs_engine_waiting (id INTEGER PRIMARY KEY, actor INTEGER, input TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS ecs_engine_timers (
+    id INTEGER PRIMARY KEY,
+    owner INTEGER NOT NULL REFERENCES entities (eid) ON DELETE CASCADE,
+    script TEXT NOT NULL,
+    name TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    message TEXT NOT NULL,
+    args TEXT NOT NULL,
+    UNIQUE (owner, script, name)
+  );
+  CREATE INDEX IF NOT EXISTS ecs_engine_timers_at ON ecs_engine_timers (at);
+  """
+
+  @timer_columns "id, owner, script, name, at, message, args"
 
   @edl_schema """
   CREATE TABLE IF NOT EXISTS edl_lineage (kind TEXT NOT NULL, name TEXT NOT NULL, bases TEXT NOT NULL, PRIMARY KEY (kind, name));
@@ -86,7 +105,7 @@ defmodule OdgnEcs.SQLite do
                ),
              :ok <- open_world(conn),
              :ok <- SQL.exec(conn, "PRAGMA journal_mode = WAL"),
-             do: {:ok, %__MODULE__{conn: conn, edl_ready: :atomics.new(1, [])}}
+             do: {:ok, %__MODULE__{conn: conn, flags: :atomics.new(3, [])}}
 
       with {:error, _} <- result, do: Sqlite3.close(conn)
       result
@@ -611,9 +630,9 @@ defmodule OdgnEcs.SQLite do
   def commit(%__MODULE__{conn: conn}), do: SQL.exec(conn, "COMMIT")
 
   @impl true
-  def rollback(%__MODULE__{conn: conn, edl_ready: flag}) do
+  def rollback(%__MODULE__{conn: conn, flags: flags}) do
     with :ok <- SQL.exec(conn, "ROLLBACK") do
-      if flag, do: :atomics.put(flag, 1, 0)
+      reset_ready(flags)
       :ok
     end
   end
@@ -626,12 +645,20 @@ defmodule OdgnEcs.SQLite do
   def release(%__MODULE__{conn: conn}, name), do: SQL.exec(conn, "RELEASE #{SQL.ident(name)}")
 
   @impl true
-  def rollback_to(%__MODULE__{conn: conn, edl_ready: flag}, name) do
+  def rollback_to(%__MODULE__{conn: conn, flags: flags}, name) do
     with :ok <- SQL.exec(conn, "ROLLBACK TO #{SQL.ident(name)}"),
          :ok <- SQL.exec(conn, "RELEASE #{SQL.ident(name)}") do
-      if flag, do: :atomics.put(flag, 1, 0)
+      reset_ready(flags)
       :ok
     end
+  end
+
+  defp reset_ready(nil), do: :ok
+
+  defp reset_ready(flags) do
+    :atomics.put(flags, 1, 0)
+    :atomics.put(flags, 2, 0)
+    :ok
   end
 
   # Runs `fun` in a savepoint: released on `:ok`, rolled back otherwise
@@ -688,16 +715,14 @@ defmodule OdgnEcs.SQLite do
       nil
   end
 
-  defp has_edl_table?(%__MODULE__{conn: conn, edl_ready: flag}, name) do
-    (flag != nil and :atomics.get(flag, 1) == 1) or table_exists?(conn, name)
-  end
+  defp has_edl_table?(%__MODULE__{conn: conn}, name), do: table_exists?(conn, name)
 
   @impl true
-  def edl_ensure(%__MODULE__{conn: conn, edl_ready: flag}) do
-    if flag == nil or :atomics.get(flag, 1) == 0 do
+  def edl_ensure(%__MODULE__{conn: conn, flags: flags}) do
+    if flags == nil or :atomics.get(flags, 1) == 0 or not table_exists?(conn, "edl_lineage") do
       SQL.exec!(conn, @edl_schema)
       SQL.exec!(conn, @edl_reuse_trigger)
-      if flag, do: :atomics.put(flag, 1, 1)
+      if flags, do: :atomics.put(flags, 1, 1)
     end
 
     migrate_legacy_definition_names(conn)
@@ -926,6 +951,198 @@ defmodule OdgnEcs.SQLite do
     end
 
     :ok
+  end
+
+  # -- Engine state -----------------------------------------------------------
+
+  @impl true
+  def engine_ensure(%__MODULE__{conn: conn, flags: flags}) do
+    if flags == nil or :atomics.get(flags, 2) == 0 or not table_exists?(conn, "ecs_engine_timers") do
+      SQL.exec!(conn, @engine_schema)
+
+      if table_exists?(conn, "c_talk_timer") do
+        SQL.exec!(conn, """
+        INSERT OR IGNORE INTO ecs_engine_timers (owner, script, name, at, message, args)
+          SELECT owner, script, name, at, message, args FROM c_talk_timer ORDER BY at, eid;
+        DELETE FROM entities WHERE eid IN (SELECT eid FROM c_talk_timer);
+        """)
+      end
+
+      if flags, do: :atomics.put(flags, 2, 1)
+    end
+
+    :ok
+  end
+
+  @impl true
+  def engine_world_time(%__MODULE__{conn: conn}) do
+    if table_exists?(conn, "ecs_engine_meta") do
+      case SQL.one!(conn, "SELECT value FROM ecs_engine_meta WHERE key = 'world_time'") do
+        [value] -> String.to_integer(value)
+        nil -> 0
+      end
+    else
+      0
+    end
+  end
+
+  @impl true
+  def engine_put_world_time(%__MODULE__{conn: conn} = state, ms) do
+    engine_ensure(state)
+
+    SQL.run!(
+      conn,
+      "INSERT INTO ecs_engine_meta (key, value) VALUES ('world_time', ?1) " <>
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      [Integer.to_string(ms)]
+    )
+  end
+
+  @impl true
+  def engine_schedule_timer(%__MODULE__{conn: conn, flags: flags} = state, t) do
+    engine_ensure(state)
+
+    in_savepoint_value(state, "ecs_schedule_timer", fn ->
+      current_max =
+        case SQL.one!(conn, "SELECT max(id) FROM ecs_engine_timers") do
+          [n] when is_integer(n) -> n
+          _ -> 0
+        end
+
+      floor = if flags, do: :atomics.get(flags, 3), else: 0
+      id = max(current_max, floor) + 1
+      if flags, do: :atomics.put(flags, 3, id)
+
+      SQL.run!(
+        conn,
+        "DELETE FROM ecs_engine_timers WHERE owner = ?1 AND script = ?2 AND name = ?3",
+        [t.owner, t.script, t.name]
+      )
+
+      SQL.run!(
+        conn,
+        "INSERT INTO ecs_engine_timers (id, owner, script, name, at, message, args) " <>
+          "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        [id, t.owner, t.script, t.name, t.at, t.message, t.args]
+      )
+
+      {:ok, id}
+    end)
+  end
+
+  defp in_savepoint_value(state, name, fun) do
+    :ok = savepoint(state, name)
+
+    try do
+      result = fun.()
+      :ok = release(state, name)
+      result
+    rescue
+      e ->
+        rollback_to(state, name)
+        reraise e, __STACKTRACE__
+    end
+  end
+
+  @impl true
+  def engine_cancel_timer(%__MODULE__{conn: conn}, owner, script, name) do
+    if table_exists?(conn, "ecs_engine_timers") do
+      SQL.run!(
+        conn,
+        "DELETE FROM ecs_engine_timers WHERE owner = ?1 AND script = ?2 AND name = ?3",
+        [owner, script, name]
+      )
+    else
+      :ok
+    end
+  end
+
+  @impl true
+  def engine_remove_timer(%__MODULE__{conn: conn}, id) do
+    if table_exists?(conn, "ecs_engine_timers") do
+      SQL.run!(conn, "DELETE FROM ecs_engine_timers WHERE id = ?1", [id])
+    else
+      :ok
+    end
+  end
+
+  @impl true
+  def engine_list_timers(%__MODULE__{conn: conn}, filter) do
+    if table_exists?(conn, "ecs_engine_timers") do
+      {conds, params} =
+        Enum.reduce(filter, {[], []}, fn
+          {:due_at, at}, {c, p} -> {c ++ ["at <= ?#{length(p) + 1}"], p ++ [at]}
+          {:id, id}, {c, p} -> {c ++ ["id = ?#{length(p) + 1}"], p ++ [id]}
+          {:owner, owner}, {c, p} -> {c ++ ["owner = ?#{length(p) + 1}"], p ++ [owner]}
+          {:script, script}, {c, p} -> {c ++ ["script = ?#{length(p) + 1}"], p ++ [script]}
+        end)
+
+      where = if conds == [], do: "", else: "WHERE " <> Enum.join(conds, " AND ") <> " "
+      order = if Keyword.has_key?(filter, :due_at), do: "ORDER BY at, id", else: "ORDER BY id"
+
+      for [id, owner, script, name, at, message, args] <-
+            SQL.all!(
+              conn,
+              "SELECT #{@timer_columns} FROM ecs_engine_timers #{where}#{order}",
+              params
+            ) do
+        %{
+          "id" => id,
+          "owner" => owner,
+          "script" => script,
+          "name" => name,
+          "at" => at,
+          "message" => message,
+          "args" => args
+        }
+      end
+    else
+      []
+    end
+  end
+
+  @impl true
+  def engine_next_timer_at(%__MODULE__{conn: conn}) do
+    if table_exists?(conn, "ecs_engine_timers") do
+      case SQL.one!(conn, "SELECT min(at) FROM ecs_engine_timers") do
+        [at] -> at
+        nil -> nil
+      end
+    end
+  end
+
+  @impl true
+  def engine_insert_waiting(%__MODULE__{conn: conn} = state, actor, input) do
+    engine_ensure(state)
+
+    SQL.run!(conn, "INSERT INTO ecs_engine_waiting (actor, input) VALUES (?1, ?2)", [actor, input])
+
+    [id] = SQL.one!(conn, "SELECT last_insert_rowid()")
+    {:ok, id}
+  end
+
+  @impl true
+  def engine_delete_waiting(%__MODULE__{conn: conn}, id) do
+    if table_exists?(conn, "ecs_engine_waiting") do
+      SQL.run!(conn, "DELETE FROM ecs_engine_waiting WHERE id = ?1", [id])
+    else
+      :ok
+    end
+  end
+
+  @impl true
+  def engine_take_waiting(%__MODULE__{conn: conn}) do
+    if table_exists?(conn, "ecs_engine_waiting") do
+      waiting =
+        for [actor, input] <-
+              SQL.all!(conn, "SELECT actor, input FROM ecs_engine_waiting ORDER BY id"),
+            do: %{actor: actor, input: input}
+
+      SQL.run!(conn, "DELETE FROM ecs_engine_waiting")
+      waiting
+    else
+      []
+    end
   end
 
   # -- Values -----------------------------------------------------------------
