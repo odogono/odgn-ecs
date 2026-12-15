@@ -44,6 +44,7 @@ const post = (current: Sim) => {
       entities,
       frameMs: sorted[Math.floor(sorted.length / 2)] ?? 0,
       lives: snap.lives,
+      rings: snap.rings ?? [],
       score: snap.score,
       time: snap.time,
       type: 'frame',

@@ -1,6 +1,13 @@
 import { defineComponent, s } from '@odgn/ecs/component';
 import { eventComponent } from '@odgn/ecs/events';
 
+import type { RingState } from './castle';
+
+export const castleComponent = defineComponent({
+  id: 'castle' as const,
+  schema: { rings: s.json<RingState[]>() }
+});
+
 export const transformComponent = defineComponent({
   id: 'transform' as const,
   schema: { rotation: s.float(), x: s.float(), y: s.float() }
@@ -53,5 +60,6 @@ export const arcadeComponents = [
   bulletComponent,
   shipComponent,
   inputComponent,
-  eventComponent
+  eventComponent,
+  castleComponent
 ] as const;

@@ -3,12 +3,25 @@ import { runEvents, scheduleEvent } from '@odgn/ecs/events';
 import { createFrameLoop, type FrameSystem } from '@odgn/ecs/loop';
 import { createWorld } from '@odgn/ecs/world';
 
+import {
+  HEIGHT,
+  WIDTH,
+  forEachWrappedPosition,
+  wrap,
+  wrappedDelta
+} from './arena';
+import {
+  LAUNCH,
+  RINGS,
+  castleHit,
+  createRings,
+  type RingState
+} from './castle';
 import { arcadeComponents } from './components';
 import { createRng } from './rng';
 
 export const FRAME_MS = 1000 / 60;
-export const WIDTH = 1600;
-export const HEIGHT = 900;
+export { HEIGHT, WIDTH } from './arena';
 
 const ASTEROID_RADIUS = [0, 12, 24, 48];
 const ASTEROID_SCORE = [0, 100, 50, 20];
@@ -31,6 +44,7 @@ export type SimOptions = {
   godMode?: boolean;
   /** A database file; in memory without one */
   path?: string;
+  scenario?: 'castle' | 'asteroids';
   seed?: number;
   /**
    * Benchmark only: hold the asteroid count at this, so a long run measures
@@ -38,6 +52,8 @@ export type SimOptions = {
    * asteroid only into the room left under it.
    */
   steadyAsteroids?: number;
+  /** The benchmark disables cross-edge hits to replay its original scenario. */
+  wrapCollisions?: boolean;
 };
 
 export type EntityKind = 'asteroid' | 'bullet' | 'ship';
@@ -54,13 +70,11 @@ export type SnapshotEntry = {
 export type Snapshot = {
   entities: SnapshotEntry[];
   lives: number;
+  rings?: RingState[];
   score: number;
   time: number;
   wave: number;
 };
-
-const wrap = (v: number, max: number) =>
-  v < 0 ? v + max : v >= max ? v - max : v;
 
 const cellKey = (gx: number, gy: number) => gy * 1024 + gx;
 
@@ -69,10 +83,14 @@ export const createSim = async (options: SimOptions = {}) => {
     dbType,
     godMode = false,
     path,
+    scenario = 'castle',
     seed = 1,
-    steadyAsteroids = 0
+    steadyAsteroids = 0,
+    wrapCollisions = true
   } = options;
   const rng = createRng(seed);
+  const castle = scenario === 'castle';
+  const spawn = castle ? LAUNCH : { x: WIDTH / 2, y: HEIGHT / 2 };
 
   const world = await createWorld(arcadeComponents, {
     ...(dbType ? { dbType } : {}),
@@ -106,7 +124,7 @@ export const createSim = async (options: SimOptions = {}) => {
     collider: { radius: SHIP_RADIUS },
     input: { fire: false, thrust: false, turn: 0 },
     ship: { cooldown: 0, invulnerable: false, lives: 3, score: 0, wave: 0 },
-    transform: { rotation: -Math.PI / 2, x: WIDTH / 2, y: HEIGHT / 2 },
+    transform: { rotation: -Math.PI / 2, ...spawn },
     velocity: { spin: 0, x: 0, y: 0 }
   });
 
@@ -121,6 +139,9 @@ export const createSim = async (options: SimOptions = {}) => {
     run: (w, dtMs) => {
       const e = getShip();
       if (!e || e.ship.lives <= 0) {
+        return;
+      }
+      if (castle && !w.query({ with: ['castle'] })) {
         return;
       }
       const dt = dtMs / 1000;
@@ -181,6 +202,74 @@ export const createSim = async (options: SimOptions = {}) => {
     }
   };
 
+  type Player = NonNullable<ReturnType<typeof getShip>>;
+
+  const resetShip = (s: Player) => {
+    s.transform.x = spawn.x;
+    s.transform.y = spawn.y;
+    s.velocity.x = 0;
+    s.velocity.y = 0;
+    if (castle) {
+      s.transform.rotation = -Math.PI / 2;
+    }
+  };
+
+  const loseLife = (s: Player) => {
+    s.ship.lives -= 1;
+    s.ship.invulnerable = true;
+    resetShip(s);
+    scheduleEvent(world, 'ship:vulnerable', {}, world.time + INVULNERABLE_MS);
+  };
+
+  const siege: FrameSystem<W> = {
+    name: 'siege',
+    run: (w, dtMs) => {
+      const target = w.query({ with: ['castle'] });
+      const s = getShip();
+      if (!target || !s || s.ship.lives <= 0) {
+        return;
+      }
+      const rings = target.castle.rings.map(({ angle, mask }, i) => ({
+        angle: angle + (RINGS[i]!.spin * dtMs) / 1000,
+        mask
+      }));
+      const shots = w.queryAll({ with: ['bullet', 'collider', 'transform'] });
+      for (const b of shots) {
+        const hit = castleHit(
+          rings,
+          b.transform.x,
+          b.transform.y,
+          b.collider.radius
+        );
+        if (!hit) {
+          continue;
+        }
+        w.delete(b);
+        if (hit === 'core') {
+          s.ship.score += 500;
+          w.delete(target);
+          s.velocity.x = 0;
+          s.velocity.y = 0;
+          for (const shot of w.queryAll({ with: ['bullet'] })) {
+            w.delete(shot);
+          }
+          scheduleEvent(w, 'wave:start', {}, w.time + WAVE_DELAY_MS);
+          return;
+        }
+        rings[hit.index]!.mask &= ~hit.bit;
+        s.ship.score += 10;
+      }
+      target.castle.rings = rings;
+      if (
+        !godMode &&
+        !s.ship.invulnerable &&
+        castleHit(rings, s.transform.x, s.transform.y, SHIP_RADIUS)
+      ) {
+        loseLife(s);
+      }
+    }
+  };
+
   // A uniform grid rebuilt every Frame. Spatial indexing is the game's job;
   // the ECS only supplies iteration.
   const collision: FrameSystem<W> = {
@@ -191,9 +280,7 @@ export const createSim = async (options: SimOptions = {}) => {
       });
       type Asteroid = (typeof asteroids)[number];
       const grid = new Map<number, Asteroid[]>();
-      for (const a of asteroids) {
-        const r = a.collider.radius;
-        const { x, y } = a.transform;
+      const index = (a: Asteroid, x: number, y: number, r: number) => {
         for (let gx = Math.floor((x - r) / CELL); gx <= (x + r) / CELL; gx++) {
           for (
             let gy = Math.floor((y - r) / CELL);
@@ -209,6 +296,20 @@ export const createSim = async (options: SimOptions = {}) => {
             }
           }
         }
+      };
+      for (const a of asteroids) {
+        const { x, y } = a.transform;
+        if (wrapCollisions) {
+          // Lookups use the other object's centre, so include its reach even
+          // when only the ship or bullet crosses an edge or cell boundary.
+          const reach =
+            a.collider.radius + Math.max(SHIP_RADIUS, BULLET_RADIUS);
+          forEachWrappedPosition(x, y, reach, (px, py) =>
+            index(a, px, py, reach)
+          );
+        } else {
+          index(a, x, y, a.collider.radius);
+        }
       }
 
       const dead = new Set<number>();
@@ -221,8 +322,12 @@ export const createSim = async (options: SimOptions = {}) => {
           if (dead.has(a.id)) {
             continue;
           }
-          const dx = a.transform.x - x;
-          const dy = a.transform.y - y;
+          const dx = wrapCollisions
+            ? wrappedDelta(x, a.transform.x, WIDTH)
+            : a.transform.x - x;
+          const dy = wrapCollisions
+            ? wrappedDelta(y, a.transform.y, HEIGHT)
+            : a.transform.y - y;
           const rr = a.collider.radius + radius;
           if (dx * dx + dy * dy < rr * rr) {
             return a;
@@ -272,13 +377,7 @@ export const createSim = async (options: SimOptions = {}) => {
       const a = hit(s.transform.x, s.transform.y, SHIP_RADIUS);
       if (a) {
         destroy(a);
-        s.ship.lives -= 1;
-        s.ship.invulnerable = true;
-        s.transform.x = WIDTH / 2;
-        s.transform.y = HEIGHT / 2;
-        s.velocity.x = 0;
-        s.velocity.y = 0;
-        scheduleEvent(w, 'ship:vulnerable', {}, w.time + INVULNERABLE_MS);
+        loseLife(s);
       }
     }
   };
@@ -322,8 +421,13 @@ export const createSim = async (options: SimOptions = {}) => {
             s.ship.invulnerable = false;
           } else {
             s.ship.wave += 1;
-            for (let i = 0; i < 3 + s.ship.wave; i++) {
-              spawnAsteroid(3);
+            if (castle) {
+              w.create({ castle: { rings: createRings(rng) } });
+              resetShip(s);
+            } else {
+              for (let i = 0; i < 3 + s.ship.wave; i++) {
+                spawnAsteroid(3);
+              }
             }
           }
         },
@@ -334,14 +438,22 @@ export const createSim = async (options: SimOptions = {}) => {
 
   const loop = createFrameLoop(
     world,
-    [events, control, movement, bullets, collision, waves],
+    [
+      events,
+      control,
+      movement,
+      bullets,
+      ...(castle ? [siege] : [collision, waves])
+    ],
     { frameMs: FRAME_MS }
   );
 
-  // The first wave starts at once; the ship is safe until it is due to end.
+  // The first wave starts at once.
   scheduleEvent(world, 'wave:start', {});
-  ship.ship.invulnerable = true;
-  scheduleEvent(world, 'ship:vulnerable', {}, INVULNERABLE_MS);
+  if (!castle) {
+    ship.ship.invulnerable = true;
+    scheduleEvent(world, 'ship:vulnerable', {}, INVULNERABLE_MS);
+  }
   world.flush();
 
   const setInput = (input: InputState) => {
@@ -379,10 +491,12 @@ export const createSim = async (options: SimOptions = {}) => {
         x: e.transform.x,
         y: e.transform.y
       });
-    for (const e of world.queryAll({
-      with: ['asteroid', 'collider', 'transform']
-    })) {
-      push('asteroid', e);
+    if (!castle) {
+      for (const e of world.queryAll({
+        with: ['asteroid', 'collider', 'transform']
+      })) {
+        push('asteroid', e);
+      }
     }
     for (const e of world.queryAll({
       with: ['bullet', 'collider', 'transform']
@@ -394,6 +508,9 @@ export const createSim = async (options: SimOptions = {}) => {
       push('ship', { ...s, collider: { radius: SHIP_RADIUS } });
     }
     return {
+      ...(castle
+        ? { rings: world.query({ with: ['castle'] })?.castle.rings ?? [] }
+        : {}),
       entities,
       lives: s?.ship.lives ?? 0,
       score: s?.ship.score ?? 0,

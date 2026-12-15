@@ -18,21 +18,23 @@
           Menlo,
           monospace;
       }
-      #game {
-        display: block;
-        width: 100%;
-        height: 100%;
+      body {
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr) auto;
+      }
+      #arena {
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+      }
+      #hud,
+      #help {
+        padding: 8px 16px;
       }
       #hud {
-        position: fixed;
-        top: 12px;
-        left: 16px;
-        white-space: pre;
+        white-space: pre-wrap;
       }
       #help {
-        position: fixed;
-        bottom: 12px;
-        left: 16px;
         opacity: 0.6;
       }
       #banner {
@@ -46,8 +48,8 @@
     </style>
   </head>
   <body>
-    <canvas id="game"></canvas>
     <div id="hud"></div>
+    <div id="arena"><canvas id="game"></canvas></div>
     <div id="banner"></div>
     <div id="help">
       ←/→ or A/D turn · ↑ or W thrust · space fire · R restart

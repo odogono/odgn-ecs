@@ -1,3 +1,4 @@
+import type { RingState } from '../sim/castle';
 import type { InputState } from '../sim/sim';
 
 /** Floats per entity in a Frame message: kind, id, x, y, rotation, radius */
@@ -17,6 +18,7 @@ export type FromWorker =
       /** Median ms of the last 60 Frames, measured in the Worker */
       frameMs: number;
       lives: number;
+      rings: RingState[];
       score: number;
       /** World time of this Frame, ms */
       time: number;

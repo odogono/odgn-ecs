@@ -40,7 +40,7 @@ afterAll(async () => {
 const hudNumber = (hud: string, label: string) =>
   Number(new RegExp(String.raw`${label} (\d+)`).exec(hud)?.[1] ?? Number.NaN);
 
-test('the World runs in its Worker and the ship shoots asteroids', async () => {
+test('the ship breaches the shields and destroys the castle in the Worker', async () => {
   const page = await browser.newPage({
     viewport: { height: 720, width: 1280 }
   });
@@ -49,24 +49,30 @@ test('the World runs in its Worker and the ship shoots asteroids', async () => {
 
   await page.goto(server.url.href);
   await page.waitForFunction(
-    () => /\d+ asteroids/.test(document.querySelector('#hud')!.textContent!),
+    () => /shields 42/.test(document.querySelector('#hud')!.textContent!),
     undefined,
     { timeout: 30_000 }
   );
 
   await page.keyboard.down('Space');
-  await page.keyboard.down('ArrowLeft');
   await page.waitForFunction(
     () => /score [1-9]/.test(document.querySelector('#hud')!.textContent!),
     undefined,
     { timeout: 30_000 }
   );
-  await page.keyboard.up('ArrowLeft');
+  expect(hudNumber((await page.textContent('#hud'))!, 'shields')).toBeLessThan(
+    42
+  );
+  await page.waitForFunction(
+    () => /wave 2/.test(document.querySelector('#hud')!.textContent!),
+    undefined,
+    { timeout: 30_000 }
+  );
   await page.keyboard.up('Space');
 
   const hud = (await page.textContent('#hud'))!;
-  expect(hudNumber(hud, 'score')).toBeGreaterThan(0);
-  expect(hudNumber(hud, 'wave')).toBeGreaterThanOrEqual(1);
+  expect(hudNumber(hud, 'score')).toBeGreaterThanOrEqual(530);
+  expect(hudNumber(hud, 'wave')).toBe(2);
   expect(await page.textContent('#banner')).toBe('');
   expect(errors).toEqual([]);
 

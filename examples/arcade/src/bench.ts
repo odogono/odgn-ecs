@@ -54,8 +54,10 @@ const run = async (variant: Variant, k: number) => {
     variant === 'file' ? mkdtempSync(join(tmpdir(), 'arcade-')) : undefined;
   const sim = await createSim({
     godMode: true,
+    scenario: 'asteroids',
     seed: 42,
     steadyAsteroids: k,
+    wrapCollisions: false,
     ...(dir ? { path: join(dir, 'world.db') } : {})
   });
 
