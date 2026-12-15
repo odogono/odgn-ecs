@@ -13,6 +13,8 @@
         ["fails", "incompatible_change", ["host_define", "outbox", "string"]],
         ["fails", "incompatible_change", ["host_define", "sessions", "int"]],
         ["fails", "invalid_value", ["host_define", "", "string"]],
+        ["fails", "invalid_value", ["host_define", "Outbox", "int"]],
+        ["fails", "invalid_value", ["host_define", "_x", "string"]],
         ["fails", "invalid_value", ["host_define", "Bad-Name", "string"]],
         ["fails", "invalid_value", ["host_define", "bad_type", "float"]],
         ["host_collections", { "outbox": "int", "sessions": "string" }]

@@ -660,7 +660,7 @@ export const select = (
 
 // -- Host collections ---------------------------------------------------------
 
-const COLLECTION_NAME = /^[A-Z_a-z]\w*$/;
+const COLLECTION_NAME = /^[a-z][\d_a-z]*$/;
 
 const checkHostKey = (
   collection: string,
@@ -668,10 +668,10 @@ const checkHostKey = (
   key: unknown
 ): HostKey => {
   if (keyType === 'string') {
-    if (typeof key !== 'string') {
+    if (typeof key !== 'string' || !key.isWellFormed()) {
       throw new StoreError(
         'invalid_value',
-        `Collection '${collection}' expects a string key.`
+        `Collection '${collection}' expects a valid UTF-8 string key.`
       );
     }
     return key;
@@ -682,15 +682,20 @@ const checkHostKey = (
       `Collection '${collection}' expects a safe integer key in ±(2^53 - 1).`
     );
   }
-  return key;
+  return key === 0 ? 0 : key;
 };
 
 const checkJsonValue = (value: unknown, seen = new Set<unknown>()): void => {
-  if (
-    value === null ||
-    typeof value === 'boolean' ||
-    typeof value === 'string'
-  ) {
+  if (value === null || typeof value === 'boolean') {
+    return;
+  }
+  if (typeof value === 'string') {
+    if (!value.isWellFormed()) {
+      throw new StoreError(
+        'invalid_value',
+        'Host collection string values must be valid UTF-8.'
+      );
+    }
     return;
   }
   if (typeof value === 'number') {
@@ -729,7 +734,13 @@ const checkJsonValue = (value: unknown, seen = new Set<unknown>()): void => {
         'Host collection values must be plain JSON objects.'
       );
     }
-    for (const v of Object.values(value as Record<string, unknown>)) {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (!k.isWellFormed()) {
+        throw new StoreError(
+          'invalid_value',
+          'Host collection object keys must be valid UTF-8.'
+        );
+      }
       checkJsonValue(v, seen);
     }
   } finally {

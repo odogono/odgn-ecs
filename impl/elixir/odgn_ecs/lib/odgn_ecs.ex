@@ -136,7 +136,7 @@ defmodule OdgnEcs do
 
   # -- Host collections -------------------------------------------------------
 
-  @collection_name ~r/^[A-Za-z_][A-Za-z0-9_]*$/
+  @collection_name ~r/^[a-z][a-z0-9_]*$/
   @max_safe_int 9_007_199_254_740_991
   @min_safe_int -9_007_199_254_740_991
 
@@ -241,10 +241,19 @@ defmodule OdgnEcs do
     end
   end
 
-  defp check_host_key(_name, :string, key) when is_binary(key), do: :ok
+  defp check_host_key(name, :string, key) when is_binary(key) do
+    if String.valid?(key) do
+      :ok
+    else
+      {:error,
+       Error.new(:invalid_value, "Collection '#{name}' expects a valid UTF-8 string key.")}
+    end
+  end
 
   defp check_host_key(name, :string, _key),
-    do: {:error, Error.new(:invalid_value, "Collection '#{name}' expects a string key.")}
+    do:
+      {:error,
+       Error.new(:invalid_value, "Collection '#{name}' expects a valid UTF-8 string key.")}
 
   defp check_host_key(_name, :int, key)
        when is_integer(key) and key >= @min_safe_int and key <= @max_safe_int,
@@ -258,8 +267,16 @@ defmodule OdgnEcs do
          "Collection '#{name}' expects a safe integer key in ±(2^53 - 1)."
        )}
 
-  defp check_json_value(v) when is_nil(v) or is_boolean(v) or is_binary(v) or is_number(v),
+  defp check_json_value(v) when is_nil(v) or is_boolean(v) or is_number(v),
     do: :ok
+
+  defp check_json_value(v) when is_binary(v) do
+    if String.valid?(v) do
+      :ok
+    else
+      {:error, Error.new(:invalid_value, "Host collection string values must be valid UTF-8.")}
+    end
+  end
 
   defp check_json_value(list) when is_list(list) do
     Enum.reduce_while(list, :ok, fn item, :ok ->
@@ -273,9 +290,10 @@ defmodule OdgnEcs do
   defp check_json_value(map) when is_map(map) and not is_struct(map) do
     Enum.reduce_while(map, :ok, fn {k, v}, :ok ->
       cond do
-        not is_binary(k) ->
+        not is_binary(k) or not String.valid?(k) ->
           {:halt,
-           {:error, Error.new(:invalid_value, "Host collection map keys must be strings.")}}
+           {:error,
+            Error.new(:invalid_value, "Host collection map keys must be valid UTF-8 strings.")}}
 
         true ->
           case check_json_value(v) do
@@ -296,13 +314,7 @@ defmodule OdgnEcs do
 
   defp check_scan_opts(name, key_type, opts) do
     Enum.reduce_while(opts, :ok, fn
-      {:from, k}, :ok ->
-        case check_host_key(name, key_type, k) do
-          :ok -> {:cont, :ok}
-          err -> {:halt, err}
-        end
-
-      {:to, k}, :ok ->
+      {bound, k}, :ok when bound in [:from, :to] ->
         case check_host_key(name, key_type, k) do
           :ok -> {:cont, :ok}
           err -> {:halt, err}

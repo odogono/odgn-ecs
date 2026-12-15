@@ -629,7 +629,9 @@ export const memoryBackend = (
         map = new Map();
         state.host.items.set(collection, map);
       }
-      map.set(key, clone(value));
+      // Round-trip through JSON so memory matches SQLite (e.g. -0 becomes 0)
+      const encoded = JSON.stringify(value);
+      map.set(key, JSON.parse(encoded));
     },
     scan: (collection, keyType, options: HostScanOptions = {}) => {
       ensureOpen();

@@ -2,7 +2,7 @@
 
 The Store is the set of operations a Host uses to query and change a World. This chapter gives the rules every storage backend keeps, whatever holds the World's state. How the SQLite backend lays a World out in a file is in [`storage.md`](storage.md).
 
-[ADR 0004](../docs/adr/0004-separate-worlds-from-storage-backends.md) separates Worlds from storage backends. [ADR 0005](../docs/adr/0005-the-store-backend-contract-is-synchronous-and-checks-before-the-backend.md) divides the work: the Store checks definitions, values and queries the same way for every backend, and each backend carries out References, queries, Change sets and transactions itself. Each backend must give the results and errors below. The contract a backend implements is `StoreBackend` in TypeScript (`@odgn/ecs/experimental/store`) and the `OdgnEcs.Store` behaviour in Elixir. Both are experimental until third-party backends are supported. The store suites in [`corpus/`](../corpus) state these rules as cases, and every backend (`sqlite` and `memory`) runs them: `query`, `changes`, `references`, `definitions`, `values` and `systems`.
+[ADR 0004](../docs/adr/0004-separate-worlds-from-storage-backends.md) separates Worlds from storage backends. [ADR 0005](../docs/adr/0005-the-store-backend-contract-is-synchronous-and-checks-before-the-backend.md) divides the work: the Store checks definitions, values and queries the same way for every backend, and each backend carries out References, queries, Change sets and transactions itself. Each backend must give the results and errors below. The contract a backend implements is `StoreBackend` in TypeScript (`@odgn/ecs/experimental/store`) and the `OdgnEcs.Store` behaviour in Elixir. Both are experimental until third-party backends are supported. The store suites in [`corpus/`](../corpus) state these rules as cases, and every backend (`sqlite` and `memory`) runs them: `query`, `changes`, `references`, `definitions`, `values`, `host` and `systems`.
 
 ## Opening a World
 
@@ -181,14 +181,14 @@ The Store keeps the engine's persistent state: World time (in milliseconds), sch
 
 ## Host collections
 
-A World provides named, transactional key-value collections for Host state (such as Step outboxes, indexes, or session records) that must commit and roll back with ECS state without reaching into SQLite directly ([ADR 0004](../docs/adr/0004-storage-backends-and-portable-worlds.md)).
+A World provides named, transactional collections of Host data records (such as Step outboxes, indexes, or session records) that must commit and roll back with ECS state without reaching into SQLite directly ([ADR 0004](../docs/adr/0004-separate-worlds-from-storage-backends.md)).
 
 - **Collection declarations:** each collection is declared with an identifier name (`^[a-z][a-z0-9_]*$`) and one fixed key type: `string` or `int`. Declaring an existing collection with the same key type is idempotent; declaring it with the other key type fails with `incompatible_change`. Operating on an undeclared collection fails with `unknown_collection`.
 - **Key types and ordering:**
-  - `string` keys are ordered by UTF-8 bytes (equivalent to Unicode code-point order).
+  - `string` keys are valid UTF-8 strings (no lone surrogates or invalid byte sequences), ordered by UTF-8 bytes (equivalent to Unicode code-point order).
   - `int` keys are safe integers in the closed range `-(2^53 - 1)..(2^53 - 1)` (`-9007199254740991..9007199254740991`), ordered numerically.
-  - Mismatched key types, floats, and out-of-range integers fail with `invalid_value`.
-- **Values:** any JSON-compatible value (including `null`, booleans, finite numbers, strings, arrays, and string-keyed objects/maps). Non-JSON values fail with `invalid_value`.
+  - Mismatched key types, invalid UTF-8 strings, floats, and out-of-range integers fail with `invalid_value`.
+- **Values:** any JSON-compatible value (including `null`, booleans, finite numbers, valid UTF-8 strings, arrays, and valid UTF-8 string-keyed objects/maps). Non-JSON or invalid UTF-8 values fail with `invalid_value`.
 - **Missing vs stored `null`:** reading a missing key is distinct from reading a key whose stored value is JSON `null` (`undefined` vs `null` in TypeScript; `:not_found` vs `{:ok, nil}` in Elixir).
 - **Operations:** `defineCollection` / `define_collection`, `hostCollections` / `host_collections`, `hostGet` / `host_get`, `hostPut` / `host_put`, `hostDelete` / `host_delete`, `hostScan` / `host_scan` (inclusive `from` and `to` bounds, non-negative integer `limit`, `order`: ascending or descending), and `hostCount` / `host_count`.
 - **Transactions and persistence:** collection declarations and items participate in transactions and nested savepoints alongside ECS state, and persist across World reopen and cross-language interchange.

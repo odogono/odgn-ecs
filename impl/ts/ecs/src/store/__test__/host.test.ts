@@ -82,7 +82,9 @@ describe('host collections', () => {
         () => 1,
         Symbol('x'),
         { a: undefined },
-        [Number.NaN]
+        [Number.NaN],
+        '\uD800',
+        { '\uD800': 1 }
       ]) {
         let code: string | undefined;
         try {
@@ -92,7 +94,13 @@ describe('host collections', () => {
         }
         expect(code).toBe('invalid_value');
       }
-      expect(hostCount(store, 'kv')).toBe(0);
+      // Reject lone-surrogate string keys so memory and SQLite never disagree
+      expect(() => hostPut(store, 'kv', '\uD800', 1)).toThrow(StoreError);
+      expect(() => hostGet(store, 'kv', '\uD800')).toThrow(StoreError);
+      // Normalize -0 to 0 across both backends
+      hostPut(store, 'kv', 'neg_zero', -0);
+      expect(Object.is(hostGet(store, 'kv', 'neg_zero'), 0)).toBe(true);
+      expect(hostCount(store, 'kv')).toBe(1);
       closeStore(store);
     }
   });
