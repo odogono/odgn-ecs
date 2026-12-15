@@ -11,7 +11,7 @@ import {
 } from '@northtalk/ts';
 import {
   cancelTimer,
-  scheduleTimer as storeTimer,
+  scheduleTimer,
   type NewTimer,
   type Timer
 } from '@odgn/ecs/engine';
@@ -20,11 +20,11 @@ import type { Store } from '@odgn/ecs/store';
 import type { EcsTalk } from './ecs-talk';
 
 /** Schedules a timer with NorthTalk Values as arguments. */
-export const scheduleTimer = (
+export const scheduleScriptTimer = (
   store: Store,
   timer: Omit<NewTimer, 'args'> & { args?: readonly Value[] }
 ) =>
-  storeTimer(store, {
+  scheduleTimer(store, {
     ...timer,
     args: encodeValue(list(...(timer.args ?? [])))
   });
@@ -76,7 +76,7 @@ export const timerCapability = (store: Store) => (talk: EcsTalk) =>
         if (us === undefined) {
           throw new ScriptError('invalid value', `${at} is not an Instant`);
         }
-        scheduleTimer(store, {
+        scheduleScriptTimer(store, {
           args: args === nothing ? [] : items(args),
           at: Number(us),
           message,

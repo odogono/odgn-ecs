@@ -22,7 +22,7 @@ The same as from `odgn_ecs_talk`:
 - **`clock`:** `now`, the Pump's Clock reading.
 - **Libraries, Service Scripts, Deliveries:** `addLibrary`, `loadServiceScript`, `putServiceScript`, `requestService` and `decideService`, and the `host` send option that a Capability reads back with `delivery(call)`.
 
-The engine stores timers. Pass `capabilities: [timerCapability(world.store)]` to give Scripts the timer Capability. Import `timerCapability`, `scheduleTimer` and `timerArgs` from `@odgn/ecs-talk` for NorthTalk Values.
+The engine stores timers. Pass `capabilities: [timerCapability(world.store)]` to give Scripts the timer Capability. Import `timerCapability`, `scheduleScriptTimer` and `timerArgs` from `@odgn/ecs-talk` for NorthTalk Values.
 
 ## How it differs from `odgn_ecs_talk`
 

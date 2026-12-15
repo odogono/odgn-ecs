@@ -19,7 +19,7 @@ export type Timer = {
 };
 
 export type NewTimer = {
-  /** Encoded arguments, defaulting to the empty list. For NorthTalk Values use @odgn/ecs-talk's scheduleTimer. */
+  /** Encoded arguments, defaulting to the empty list. For NorthTalk Values use @odgn/ecs-talk's scheduleScriptTimer. */
   args?: string;
   at: number;
   message: string;

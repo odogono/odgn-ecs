@@ -1,7 +1,7 @@
 defmodule OdgnEcsEngine.Step do
   @moduledoc """
-  The handle a Host's input gets while its Step runs: the World, its
-  NorthTalk adapter, and the Step's World time (`now`, in milliseconds).
+  A Step's handle holds the World, its optional Script adapter (`talk`,
+  or `nil` without an adapter), and World time (`now`, in milliseconds).
   Pass it to `OdgnEcsEngine.deliver/2`, `OdgnEcsEngine.ask/4` and
   `OdgnEcsEngine.pump/1`. It is good only for the Step it was given in.
   """

@@ -16,7 +16,14 @@ import {
 import { deleteEntity } from '@odgn/ecs/store';
 import { createWorld } from '@odgn/ecs/world';
 
-import { createEcsTalk, location, timerCapability, toValue } from '../index';
+import {
+  createEcsTalk,
+  location,
+  scheduleScriptTimer,
+  timerArgs,
+  timerCapability,
+  toValue
+} from '../index';
 
 const meta = defineComponent({
   id: 'meta',
@@ -68,6 +75,20 @@ const setup = async () => {
 };
 
 describe('timers', () => {
+  test('scheduleScriptTimer encodes NorthTalk Values for the core', async () => {
+    const { store, tower } = await setup();
+    scheduleScriptTimer(store, {
+      args: [toValue('loud')],
+      at: instantUs(1000),
+      message: 'ring',
+      name: 'bell',
+      owner: tower,
+      script: 'bell'
+    });
+    const [timer] = timersOwnedBy(store, tower);
+    expect(timerArgs(timer!)[0]!.asText()).toBe('loud');
+  });
+
   test('scopes timer names to the entity, though they share a Script', async () => {
     const { chapel, store, talk, tower } = await setup();
     const engine = createEngine(store, talk);

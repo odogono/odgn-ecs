@@ -73,8 +73,12 @@ _Avoid_: execute, load (for EDL)
 ## Scripts and the engine
 
 **Host**:
-A program that runs a World and its Scripts, such as Hero World's server or a browser Worker. It drives the clock and decides when Steps run.
+A program that runs a World and any Scripts it uses, such as Hero World's server or a browser Worker. It drives the clock and decides when Steps run.
 _Avoid_: runtime, backend
+
+**Engine adapter**
+
+The optional connection between the engine and a Script runtime. It sends Deliveries, reports outcomes and deadlines, and decodes timer arguments. The NorthTalk Host Adapter implements this interface.
 
 **Script**:
 NorthTalk code attached to an atom or entity that decides how it behaves.
@@ -127,6 +131,14 @@ _Avoid_: invocation, execution
 **Step**:
 One input to the World, such as a Delivery, a due timer or a run of a System, and the Script work it causes, ending in one commit.
 _Avoid_: tick, transaction, turn
+
+**Host Step**
+
+A Step whose input is a function the Host supplies. The function can work directly with the World and can send Deliveries if an adapter is present.
+
+**Host timer**
+
+A timer the Host handles through a function registered for its script name. The Host decides when to remove it.
 
 **World time**:
 The World's clock, in milliseconds, which the Host moves on. Timers and Systems count against it, never the wall clock.

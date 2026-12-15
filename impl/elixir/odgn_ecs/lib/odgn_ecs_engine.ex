@@ -1,10 +1,9 @@
 defmodule OdgnEcsEngine do
   @moduledoc """
-  The engine above the store (ADR 0003): Steps, Deliveries,
-  Waiting inputs, World time, timers and runs of Systems, for a World whose
-  Scripts run through `odgn_ecs_talk`. It has no process and keeps no
-  clock: the Host owns both, and calls it from the one process that writes
-  the World (ADR 0011).
+  The engine runs Steps, Systems and timers and tracks World time (ADR 0003).
+  An optional `OdgnEcsEngine.Adapter` handles Script Deliveries and Waiting
+  inputs. The Host supplies the clock and calls the engine from the one
+  process that writes the World (ADR 0011).
 
   A Host uses it through four things:
 
@@ -36,13 +35,13 @@ defmodule OdgnEcsEngine do
   whole Step rolls back: nothing is committed, `:on_step` gets
   `{:error, reason}`, and inputs that were already waiting carry on. A
   Script whose Segment fails is not a failed Step: only its Segment rolls
-  back. A failed `COMMIT` leaves NorthTalk ahead of the database, so it
-  exits the Host's process, which restarts from the last commit.
+  back. A failed `COMMIT` exits the Host's process so it can restart from
+  the last commit, even if the adapter has already advanced.
 
   ## Timers
 
-  Timers are the engine's (`OdgnEcsEngine.Timers`), kept in the World. A
-  Host gives Scripts the `timer` Capability by starting its adapter with
+  The engine stores timers in the World (`OdgnEcsEngine.Timers`). A Host
+  using NorthTalk gives Scripts the `timer` Capability by starting the adapter with
   `capabilities: [&OdgnEcsTalk.Timers.capability/1]`.
 
   ## Order at one World time
@@ -50,11 +49,10 @@ defmodule OdgnEcsEngine do
   `advance/2` keeps World time, then runs, each as its own Step:
 
   1. the timers due, earliest first, and oldest first at the same time;
-  2. one Step for NorthTalk, if its deadline (such as the end of a Script's
-     `wait`) has come;
+  2. one Step for the adapter if its deadline has arrived;
   3. the Systems due, in the order the Host gave them.
 
-  ## Options for `new/3`
+  ## Options for `new/2` and `new/3`
 
     * `:world_time` - World time to start at, in milliseconds; by default
       what the World last committed.
@@ -83,13 +81,13 @@ defmodule OdgnEcsEngine do
 
   alias OdgnEcsEngine.{Delivery, Step, Tables, Timers}
 
-  # World time 0, as the Instant NorthTalk's Clock reads.
+  # World time 0 as the adapter sees it.
   @epoch ~U[2000-01-01 00:00:00Z]
 
   defstruct [
     :world,
     :talk,
-    # Waiting inputs and NorthTalk's next deadline, which a Step's handle
+    # Waiting inputs and the adapter's next deadline, which a Step's handle
     # writes while it runs
     :table,
     world_time: 0,
@@ -108,11 +106,19 @@ defmodule OdgnEcsEngine do
   @type t :: %__MODULE__{}
 
   @doc """
-  Creates the engine and its tables in the process that runs its Steps.
-  For Scripts, pass a struct whose module implements `OdgnEcsEngine.Adapter`. Omit it for Host
-  Steps, Systems and Host timers. Deliveries require an adapter.
+  Creates the engine in the process that runs its Steps. Pass options
+  directly for a World without Scripts, as in `new(world, systems: systems)`.
+  For Script Deliveries, pass an adapter struct as in `new(world, talk)`.
   """
-  def new(%OdgnEcs{} = world, talk \\ nil, opts \\ []) do
+  def new(world, adapter_or_opts \\ [])
+  def new(world, opts) when is_list(opts), do: new(world, nil, opts)
+  def new(world, talk), do: new(world, talk, [])
+
+  @doc """
+  Creates the engine and its tables with the given options. The adapter
+  is a struct implementing `OdgnEcsEngine.Adapter`, or `nil` without Scripts.
+  """
+  def new(%OdgnEcs{} = world, talk, opts) when is_struct(talk) or is_nil(talk) do
     Tables.ensure(world)
 
     %__MODULE__{
@@ -294,7 +300,7 @@ defmodule OdgnEcsEngine do
 
   @doc """
   Asks a Request or Decision, Pumps until idle, and calls `k.(step,
-  outcome)` (`OdgnEcsTalk.outcome/1`) now, returning what `k` returns, or,
+  outcome)` with the adapter's answer now, returning what `k` returns, or,
   if its Run is still waiting, returns `:waiting` and calls `k` in the Step
   that sees the Run end, with that Step's handle. `waiting` is
   `%{actor: eid | nil, input: text}`, what a restart reports abandoned.
@@ -321,7 +327,8 @@ defmodule OdgnEcsEngine do
 
   @doc """
   Pumps until the Group is idle, calling the `:between` hook after each
-  Pump, and notes when NorthTalk next needs pumping.
+  Pump, and notes when the adapter next needs pumping. Without
+  an adapter this does nothing.
   """
   def pump(%Step{talk: nil}), do: :ok
 
@@ -431,7 +438,7 @@ defmodule OdgnEcsEngine do
 
   @doc """
   The earliest World time, in milliseconds, at which `advance/2` has work:
-  a timer, NorthTalk's deadline or a System. `nil` when nothing is waiting
+  a timer, the adapter's deadline or a System. `nil` when nothing is waiting
   on time.
   """
   def next_deadline(%__MODULE__{} = engine) do
@@ -448,7 +455,7 @@ defmodule OdgnEcsEngine do
 
   defp ceil_ms(us), do: div(us + 999, 1000)
 
-  @doc "World time `ms` as the Instant NorthTalk's Clock reads."
+  @doc "World time `ms` as a DateTime for the adapter."
   def instant(ms), do: DateTime.add(@epoch, ms, :millisecond)
 
   @doc "World time `ms` as microseconds since the Unix epoch, as timers keep it."

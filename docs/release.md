@@ -33,11 +33,11 @@ It writes `dist/release/rehearsal.md` with the candidate commit, every step's re
 
 npm tarballs are reproducible: the same commit packs the same bytes on macOS and Linux. Publish uploads the tarballs its own rehearsal checked, then checks that npm serves those bytes. Hex tarballs carry build times, so Publish builds them from the tag, and checks the published package by installing it.
 
-## Before the first release
+## Before tagging
 
 These need someone with the accounts. Confirm each before tagging:
 
-- [ ] **The names are free, or ours.** On 2026-12-14 no one held `@odgn/ecs`, `@odgn/ecs-talk` or `@odgn/ecs-engine` on npm, or `odgn_ecs`, `odgn_edl`, `odgn_ecs_talk` or `odgn_ecs_engine` on Hex. Every rehearsal looks each name up again and reports who holds it, if anyone. It fails only if the release's version is already published, so read its report to check a held name is ours.
+- [ ] **Check package ownership.** The rehearsal looks up `@odgn/ecs` and `@odgn/ecs-talk` on npm and `odgn_ecs` and `odgn_ecs_talk` on Hex. The Elixir adapter still ships by Git. The separate engine and Elixir EDL packages ended with [0.1.0](#010-2026-12-15).
 - [ ] **npm:** the packages are published under the `@odgn` scope, which we own. The account needs publish rights in the `@odgn` organisation, with 2FA. Store an npm granular access token, with read and write access to `@odgn`'s packages and **Bypass two-factor authentication** ticked, as the `NPM_TOKEN` secret of the GitHub environment `release`. Without the bypass, publishing from CI stops with `EOTP`, as it did for 0.1.0's first attempt. npm is restricting such tokens, which is another reason to move to trusted publishing. The packed manifests say `publishConfig.access: public`, as a scoped package is private otherwise. Trusted publishing can't create a package. After the first release, set each package's trusted publisher to this repository's `publish.yml`, then delete the token.
 - [ ] **Hex:** an account that will own `odgn_ecs`. Generate a key on hex.pm, under Dashboard → Keys, with only the API write permission, and store it as the `HEX_API_KEY` secret of `release`. Hex 2 dropped `mix hex.user key`, so the key can't be made from Mix.
 - [ ] **GitHub:** create the environment `release`, with its two secrets. Make a maintainer a required reviewer, and allow only `v*` tags to deploy to it.

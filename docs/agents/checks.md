@@ -33,6 +33,8 @@ The store, EDL and engine runners in both languages load the cases in `corpus/` 
 | `impl/elixir/odgn_ecs/test/conformance_test.exs` | the store cases |
 | `impl/ts/ecs/src/edl/__test__/corpus.test.ts` | `edl/` |
 | `impl/elixir/odgn_ecs/test/corpus_test.exs` | `edl/` |
+| `impl/ts/ecs/src/engine/__test__/steps.test.ts` | `steps/` with `scripts: null` |
+| `impl/elixir/odgn_ecs/test/steps_test.exs` | `steps/` with `scripts: null` |
 | `impl/ts/ecs-talk/src/__test__/steps.test.ts` | `steps/` |
 | `impl/elixir/odgn_ecs_talk/test/steps_test.exs` | `steps/` |
 

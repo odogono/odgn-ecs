@@ -23,7 +23,7 @@ engine.nextDeadline();
 
 The engine keeps no clock: the Host gives it World time, in milliseconds. It keeps its state in the same tables as Elixir: `ecs_engine_meta`, `ecs_engine_timers` and `ecs_engine_waiting` (ADR 0022). A timer's args are stored in NorthTalk's Value Encoding, which both languages write the same way.
 
-`scheduleTimer` from `@odgn/ecs/engine` takes encoded arguments and defaults to the empty list. When passing NorthTalk Values, import `scheduleTimer` from `@odgn/ecs-talk` instead. That package also exports `timerArgs` to decode them.
+`scheduleTimer` from `@odgn/ecs/engine` takes encoded arguments and defaults to the empty list. When passing NorthTalk Values, use `scheduleScriptTimer` from `@odgn/ecs-talk`. That package also exports `timerArgs` to decode them.
 
 ## How it differs from `OdgnEcsEngine`
 

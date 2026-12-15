@@ -8,6 +8,6 @@ The engine still owns its tables. The adapter encodes and decodes Script timer a
 
 ## Upgrading from 0.1.0
 
-- **TypeScript** — Remove `@odgn/ecs-engine` from dependencies. Import the engine from `@odgn/ecs/engine` or the root of `@odgn/ecs`. Import `timerCapability`, `timerArgs` and `scheduleTimer` for NorthTalk Values from `@odgn/ecs-talk`. The engine infers the adapter's Value type. For explicit annotations use `Step<Value>` or `Delivery<Value>`. Keep the result of `createEcsTalk` for adapter-specific methods such as `handle`, since `engine.talk` and `step.talk` expose only the engine's adapter interface.
+- **TypeScript** — Remove `@odgn/ecs-engine` from dependencies. Import the engine from `@odgn/ecs/engine` or the root of `@odgn/ecs`. Import `timerCapability`, `timerArgs` and `scheduleScriptTimer` for NorthTalk Values from `@odgn/ecs-talk`. The engine infers the adapter's Value type. For explicit annotations use `Step<Value>` or `Delivery<Value>`. Keep the result of `createEcsTalk` for adapter-specific methods such as `handle`, since `engine.talk` and `step.talk` expose only the engine's adapter interface.
 - **Elixir** — Remove the `odgn_edl` and `odgn_ecs_engine` dependencies. The `odgn_ecs` application provides the existing `OdgnEdl` and `OdgnEcsEngine` modules. Use `&OdgnEcsTalk.Timers.capability/1` for Scripts and `OdgnEcsTalk.Timers.schedule/2` for NorthTalk Values.
 - **Host timers** — Both core scheduling functions accept encoded arguments. Omit them for an empty list. The adapter helpers accept lists of Values and encode them for storage.

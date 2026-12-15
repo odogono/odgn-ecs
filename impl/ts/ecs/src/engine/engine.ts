@@ -119,27 +119,22 @@ const runInput = async <R, V>(step: Step<V>, input: Input<R, V>) => {
 };
 
 /**
- * The engine above the store (ADR 0003), the TypeScript twin of
- * `OdgnEcsEngine`: Steps, Deliveries, Waiting inputs, World time, timers
- * and runs of Systems, for a World whose Scripts run through `@odgn/ecs-talk`. It
- * keeps no clock: the Host gives it World time, and calls it from the one
- * place that writes the World (ADR 0011).
+ * Runs Steps, Systems and timers and tracks World time (ADR 0003).
+ * An optional EngineAdapter handles Script Deliveries and Waiting inputs.
+ * The Host supplies World time and calls the engine from the one place
+ * that writes the World (ADR 0011).
  *
  * - `step` runs one input as one Step: begin, the input, Pumps until the
  *   Group is idle, the Waiting inputs it settles, then one `COMMIT`. If the
  *   input throws or a listed Delivery can't be sent, the whole Step rolls
  *   back, and inputs already waiting carry on.
  * - `advance` moves World time on and runs, each as its own Step: the due
- *   timers, earliest first; one Step for NorthTalk if its deadline has
+ *   timers, earliest first; one Step for the adapter if its deadline has
  *   come; then the due Systems, in the order given.
  * - `nextDeadline` says when `advance` next has work.
  * - The `onStep` hook gets each Step's result.
  *
- * Omit the adapter for Host Steps, Systems and Host timers. Deliveries
- * require an adapter.
- *
- * Unlike Elixir's, a Step returns a promise, since NorthTalk's TypeScript
- * Core settles Requests as promises (see `@odgn/ecs-talk`'s README).
+ * Deliveries require an adapter. Await each Step before starting another.
  */
 export const createEngine = <V = unknown>(
   store: Store,
@@ -151,7 +146,7 @@ export const createEngine = <V = unknown>(
   const handlers = options.timers ?? {};
   const between = options.between ?? (() => false);
   let worldTime = options.worldTime ?? storedWorldTime(store);
-  /** NorthTalk's next deadline, in World time */
+  /** The adapter's next deadline, in World time */
   let deadline: number | undefined;
   const waiting = new Map<number, WaitingEntry<V>>();
   let nextKey = 0;
@@ -342,7 +337,7 @@ export const createEngine = <V = unknown>(
 
   /**
    * The earliest World time, in milliseconds, at which `advance` has work:
-   * a timer, NorthTalk's deadline or a System. Undefined when nothing waits
+   * a timer, the adapter's deadline or a System. Undefined when nothing waits
    * on time.
    */
   const nextDeadline = (): number | undefined => {

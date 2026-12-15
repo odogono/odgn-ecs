@@ -1,6 +1,6 @@
 # OdgnEcsEngine
 
-The `odgn_ecs` package includes the engine. Use `OdgnEcsEngine.new(world)` for transactional Steps, Systems and Host timers. With options, pass `nil` as the second argument. For Script Deliveries, add [`odgn_ecs_talk`](../odgn_ecs_talk) and provide the adapter.
+The `odgn_ecs` package includes the engine. Use `OdgnEcsEngine.new(world)` for transactional Steps, Systems and Host timers. Pass options directly, as in `OdgnEcsEngine.new(world, systems: systems)`. For Script Deliveries, add [`odgn_ecs_talk`](../odgn_ecs_talk) and provide the adapter.
 
 ```elixir
 {:ok, talk} = OdgnEcsTalk.start(world, capabilities: [&OdgnEcsTalk.Timers.capability/1])

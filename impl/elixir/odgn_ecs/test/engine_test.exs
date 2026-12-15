@@ -36,7 +36,7 @@ defmodule OdgnEcsEngine.HostTest do
       {:ok, world} = OdgnEdl.build(world, "entity bell {}")
 
       engine =
-        OdgnEcsEngine.new(world, nil,
+        OdgnEcsEngine.new(world,
           systems: [system],
           timers: %{
             "host:test" => fn step, timer ->
