@@ -31,7 +31,8 @@ defmodule OdgnEcs.Store do
   @typedoc """
   A query, normalised by `OdgnEcs`:
 
-    * `:with` - components every result has, each defined.
+    * `:with` - components every result has, each defined, including
+      those `:where` names.
     * `:where` - `{component, property, op, value}`, every property known
       and every op valid; `:in` always has a list.
     * `:eids` - only these entities, or `nil`.
@@ -63,6 +64,9 @@ defmodule OdgnEcs.Store do
 
   @doc "The definitions the World holds."
   @callback definitions(state()) :: [Component.t()]
+
+  @doc "The definition the World holds under `name`, or `nil`."
+  @callback definition(state(), name :: String.t()) :: Component.t() | nil
 
   @doc """
   Makes the World hold `next`, all or nothing. `previous` is what it held,

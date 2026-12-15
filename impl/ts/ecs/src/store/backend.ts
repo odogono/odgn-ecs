@@ -77,7 +77,9 @@ export type StoreBackend = {
     next: Component,
     changes: readonly Change[]
   ) => void;
-  /** The definitions the World holds, read once when the Store opens */
+  /** The definition the World holds under `name`, if any */
+  definition: (name: string) => Component | undefined;
+  /** The definitions the World holds */
   definitions: () => Component[];
   /** Deletes the entity, applying Reference actions; throws `referenced` */
   deleteEntity: (eid: Eid) => void;

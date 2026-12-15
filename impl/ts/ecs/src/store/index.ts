@@ -22,6 +22,7 @@ import type {
 } from './backend';
 import {
   changes,
+  defaultValue,
   normalise,
   toJSON,
   validate,
@@ -35,7 +36,7 @@ export { StoreError } from './error';
 export * from './format';
 export * from './sqlite/sql';
 export { SCHEMA, type RawSql } from './sqlite';
-export type { Data, Eid } from './backend';
+export type { Data, Eid, Op } from './backend';
 
 export type Store = {
   /** The World's storage backend */
@@ -121,12 +122,23 @@ export const inSavepoint = <T>(store: Store, name: string, fn: () => T): T => {
  */
 export const define = (store: Store, c: Component): Component => {
   validate(c);
-  const previous = store.components.get(c.name);
+  // A definition another Store over the same backend stored is read back
+  const previous =
+    store.components.get(c.name) ?? store.backend.definition(c.name);
   if (previous && toJSON(previous) === toJSON(c)) {
     store.backend.define(previous, previous, []);
+    store.components.set(c.name, previous);
     return previous;
   }
-  store.backend.define(previous, c, previous ? changes(previous, c) : []);
+  const steps = previous ? changes(previous, c) : [];
+  // A default that fills existing components must be a value of its column,
+  // checked before any backend writes it
+  for (const step of steps) {
+    if (step.kind === 'add' || step.kind === 'fill') {
+      defaultValue(c, step.col);
+    }
+  }
+  store.backend.define(previous, c, steps);
   store.components.set(c.name, c);
   return c;
 };
@@ -281,7 +293,6 @@ export const discardChanges = (store: Store) => {
 // -- Queries ----------------------------------------------------------------------
 
 export const OPS = ['==', '!=', '<', '<=', '>', '>=', 'in'] as const;
-export type { Op as QueryOp };
 
 /**
  * `[component, property, value]` tests equality, and a null value matches a
@@ -359,6 +370,13 @@ const normaliseQuery = (
   store: Store,
   opts: QueryOptions
 ): StoreQuery | undefined => {
+  // A malformed condition is the caller's mistake whether or not its
+  // component is defined
+  for (const c of opts.where ?? []) {
+    if (!(c.length === 3 || (c.length === 4 && OPS.includes(c[2])))) {
+      throw new TypeError(`Unknown query condition: ${JSON.stringify(c)}`);
+    }
+  }
   const named = [...(opts.with ?? []), ...(opts.where ?? []).map(w => w[0])];
   if (named.some(name => !store.components.has(name))) {
     return undefined;

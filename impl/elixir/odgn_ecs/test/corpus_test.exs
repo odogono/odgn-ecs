@@ -173,7 +173,7 @@ defmodule OdgnEdl.CorpusTest do
   defp read(run) do
     played = Map.new(run.labels, fn {label, eid} -> {eid, label} end)
 
-    for eid <- CorpusBackends.entities(run.backend, run.world), reduce: {%{}, %{}} do
+    for eid <- OdgnEcs.entities(run.world), reduce: {%{}, %{}} do
       {ids, state} ->
         {definition, data} = Map.pop(OdgnEcs.components(run.world, eid), "edl_definition")
         label = (definition && definition["name"]) || played[eid] || "##{eid}"

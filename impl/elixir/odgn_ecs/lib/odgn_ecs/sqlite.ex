@@ -107,6 +107,14 @@ defmodule OdgnEcs.SQLite do
   @impl true
   def definitions(%__MODULE__{conn: conn}), do: read_definitions(conn)
 
+  @impl true
+  def definition(%__MODULE__{conn: conn}, name) do
+    case SQL.one!(conn, "SELECT columns FROM ecs_components WHERE name = ?1", [name]) do
+      [json] -> read_definition(name, json)
+      nil -> nil
+    end
+  end
+
   defp read_definitions(conn) do
     for [name, json] <- SQL.all!(conn, "SELECT name, columns FROM ecs_components ORDER BY name"),
         do: read_definition(name, json)
@@ -130,16 +138,23 @@ defmodule OdgnEcs.SQLite do
     SQL.exec!(conn, drop_change_sql(next))
 
     result =
-      in_savepoint(state, "odgn_ecs_define", fn ->
-        with :ok <- define_table(state, previous, next, changes),
-             :ok <- ensure_keys(state, next) do
-          # Every time, so a World made before a column was indexed or
-          # cascaded gets its index or trigger
-          SQL.exec!(conn, index_sql(next))
-          SQL.exec!(conn, cascade_sql(next))
-          :ok
-        end
-      end)
+      try do
+        in_savepoint(state, "odgn_ecs_define", fn ->
+          with :ok <- define_table(state, previous, next, changes),
+               :ok <- ensure_keys(state, next) do
+            # Every time, so a World made before a column was indexed or
+            # cascaded gets its index or trigger
+            SQL.exec!(conn, index_sql(next))
+            SQL.exec!(conn, cascade_sql(next))
+            :ok
+          end
+        end)
+      rescue
+        e ->
+          # the table is as it was, and gets its own triggers back
+          if previous, do: SQL.exec!(conn, change_sql(previous))
+          reraise e, __STACKTRACE__
+      end
 
     # After any rebuild, which drops the table's triggers; on an error the
     # table is as it was, and gets its own back
@@ -380,9 +395,18 @@ defmodule OdgnEcs.SQLite do
         {:error, Error.new(:sqlite, reason)}
 
       {:error, reason} ->
-        if exists?(state, eid),
-          do: {:error, Error.new(:constraint, "Component '#{c.name}': #{reason}")},
-          else: {:error, Error.new(:unknown_entity, "No entity #{eid}.")}
+        # Only a constraint failure is a portable error: a foreign key on a
+        # missing entity, or a unique clash. Anything else is SQLite's own.
+        cond do
+          not (to_string(reason) =~ "constraint failed") ->
+            {:error, Error.new(:sqlite, "Component '#{c.name}': #{reason}")}
+
+          exists?(state, eid) ->
+            {:error, Error.new(:constraint, "Component '#{c.name}': #{reason}")}
+
+          true ->
+            {:error, Error.new(:unknown_entity, "No entity #{eid}.")}
+        end
     end
   end
 
@@ -447,7 +471,7 @@ defmodule OdgnEcs.SQLite do
 
   # The SQL for a normalised query and its arguments
   defp plan(query, selected) do
-    required = Enum.uniq(query.with ++ Enum.map(query.where, &elem(&1, 0)))
+    required = query.with
 
     optional =
       (Enum.map(selected, & &1.name) ++ Enum.map(query.order_by, &elem(&1, 0)))

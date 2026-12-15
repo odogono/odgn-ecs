@@ -33,9 +33,6 @@ defmodule OdgnEcs.CorpusBackends do
 
   @doc "Opens a fresh, empty World on the backend."
   def open("sqlite"), do: OdgnEcs.open(":memory:")
-
-  @doc "Every entity in the World, in ascending id order."
-  def entities(_backend, world), do: OdgnEcs.entities(world)
 end
 
 ExUnit.start()

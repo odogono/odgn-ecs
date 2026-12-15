@@ -141,6 +141,128 @@ const sqlCondition = (
 };
 
 /**
+ * The SQL for a query, its arguments, and how to read a row. Every
+ * component it requires is defined, which the Store has checked.
+ */
+const plan = (
+  q: StoreQuery,
+  selected: readonly Component[],
+  raw: RawSql | undefined
+) => {
+  const required = [...q.with];
+  const selectedNames = selected.map(c => c.name);
+  const optional = [
+    ...new Set([...selectedNames, ...q.orderBy.map(o => o.name)])
+  ].filter(name => !required.includes(name));
+  const names = [...required, ...optional];
+  // Raw SQL names each component by its own name. Otherwise the aliases
+  // are numbered, so no component's name can clash with `e`.
+  const aliasOf = new Map(names.map((n, i) => [n, raw ? ident(n) : `t${i}`]));
+
+  // A query with a required component starts from that component's table:
+  // its rows exist only for entities that exist, so joining `entities` too
+  // would cost a lookup per row and change nothing. Raw SQL may name
+  // `e.eid`, so a query with it keeps `entities e`.
+  const driver = raw ? undefined : required[0];
+  const eid = driver ? `${aliasOf.get(driver)}.eid` : 'e.eid';
+  const from = driver
+    ? `${ident(tableName(driver))} ${aliasOf.get(driver)}`
+    : 'entities e';
+  const joins = names
+    .filter(name => name !== driver)
+    .map(name => {
+      const kind = required.includes(name) ? 'JOIN' : 'LEFT JOIN';
+      const a = aliasOf.get(name)!;
+      return ` ${kind} ${ident(tableName(name))} ${a} ON ${a}.eid = ${eid}`;
+    })
+    .join('');
+
+  const conds: string[] = [];
+  const args: unknown[] = [];
+  for (const c of q.where) {
+    const [sql, a] = sqlCondition(`${aliasOf.get(c.name)}.${ident(c.prop)}`, c);
+    conds.push(sql);
+    args.push(...a);
+  }
+
+  let without = '';
+  for (const [i, name] of q.without.entries()) {
+    const a = `w${i}`;
+    without += ` LEFT JOIN ${ident(tableName(name))} ${a} ON ${a}.eid = ${eid}`;
+    conds.push(`${a}.eid IS NULL`);
+  }
+
+  if (raw) {
+    conds.push(`(${raw.where})`);
+    args.push(...(raw.args ?? []));
+  }
+
+  if (q.eids) {
+    conds.push(`${eid} IN (SELECT value FROM json_each(?))`);
+    args.push(JSON.stringify(q.eids));
+  }
+
+  const whereSql = conds.length === 0 ? '' : ` WHERE ${conds.join(' AND ')}`;
+  const orderSql = [
+    ...q.orderBy.map(
+      ({ dir, name, prop }) =>
+        `${aliasOf.get(name)}.${ident(prop)} ${dir === 'desc' ? 'DESC' : 'ASC'}`
+    ),
+    eid
+  ].join(', ');
+
+  let limitSql = '';
+  if (q.limit !== undefined) {
+    limitSql = ' LIMIT ?';
+    args.push(q.limit);
+  }
+  if (q.offset !== undefined) {
+    limitSql = `${limitSql || ' LIMIT -1'} OFFSET ?`;
+    args.push(q.offset);
+  }
+
+  const cols = selected.flatMap((c, i) => {
+    const a = aliasOf.get(c.name)!;
+    return [
+      `${a}.eid AS p${i}`,
+      ...c.columns.map((col, j) => `${a}.${ident(col.name)} AS v${i}_${j}`)
+    ];
+  });
+
+  const sql =
+    `SELECT ${[`${eid} AS eid`, ...cols].join(', ')} FROM ${from}${joins}${without}` +
+    `${whereSql} ORDER BY ${orderSql}${limitSql}`;
+
+  // The row keys are worked out once per query, not once per row
+  const readers = selected.map((c, i) => ({
+    columns: c.columns.map((col, j) => ({
+      key: `v${i}_${j}`,
+      name: col.name,
+      type: col.type
+    })),
+    name: c.name,
+    present: `p${i}`
+  }));
+  const read = (row: Record<string, unknown>): [Eid, Record<string, Data>] => {
+    const data: Record<string, Data> = {};
+    for (const reader of readers) {
+      const present = row[reader.present];
+      if (present === null || present === undefined) {
+        continue;
+      }
+      const component: Data = {};
+      for (const col of reader.columns) {
+        component[col.name] = decodeValue(col.type, row[col.key]);
+      }
+      data[reader.name] = component;
+    }
+    return [Number(row.eid), data];
+  };
+
+  return { args, read, sql };
+};
+
+/**
  * Opens the SQLite backend over `db`, making its tables if they're missing.
  *
  * A file from a newer storage format is refused with `newer_format` before
@@ -153,7 +275,6 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
   refuseNewer(db);
   db.exec('PRAGMA foreign_keys = ON');
   db.exec('PRAGMA recursive_triggers = ON');
-  const stored = new Map<string, Component>();
   db.exec('SAVEPOINT odgn_ecs_open');
   try {
     db.exec(SCHEMA);
@@ -161,9 +282,7 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
       db,
       'SELECT name, columns FROM ecs_components'
     )) {
-      const c = readDefinition(name, columns);
-      stored.set(name, c);
-      db.exec(changeSql(c));
+      db.exec(changeSql(readDefinition(name, columns)));
     }
     // a reader leaves an unmarked file unmarked, as it leaves it unchanged
     if (!db.readonly) {
@@ -199,13 +318,32 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
    * component's `eid` references `entities`, so the database refuses one to
    * an entity that doesn't exist, and only then is it worth asking.
    */
-  const writeError = (eid: Eid, name: string, error: unknown) =>
-    exists(eid)
-      ? new StoreError(
-          'constraint',
-          `Component '${name}': ${(error as Error).message}`
-        )
+  const writeError = (eid: Eid, name: string, error: unknown) => {
+    const message = `Component '${name}': ${(error as Error).message}`;
+    // Only a constraint failure is a portable error: a foreign key on a
+    // missing entity, or a unique clash. Anything else is SQLite's own.
+    if (!String((error as Error).message).includes('constraint failed')) {
+      return new StoreError('sqlite', message);
+    }
+    return exists(eid)
+      ? new StoreError('constraint', message)
       : new StoreError('unknown_entity', `No entity ${eid}.`);
+  };
+
+  /** Runs a transaction statement, reporting a failure as SQLite's own */
+  const txn = (sql: string) => {
+    try {
+      db.exec(sql);
+    } catch (error) {
+      throw new StoreError('sqlite', (error as Error).message);
+    }
+  };
+
+  const readDefinitions = () =>
+    all<{ columns: string; name: string }>(
+      db,
+      'SELECT name, columns FROM ecs_components'
+    ).map(({ columns, name }) => readDefinition(name, columns));
 
   // -- Definitions ----------------------------------------------------------
 
@@ -371,131 +509,6 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
 
   // -- Queries ----------------------------------------------------------------
 
-  /**
-   * The SQL for a query, its arguments, and how to read a row. Every
-   * component it requires is defined, which the Store has checked.
-   */
-  const plan = (
-    q: StoreQuery,
-    selected: readonly Component[],
-    raw: RawSql | undefined
-  ) => {
-    const required = [...q.with];
-    const selectedNames = selected.map(c => c.name);
-    const optional = [
-      ...new Set([...selectedNames, ...q.orderBy.map(o => o.name)])
-    ].filter(name => !required.includes(name));
-    const names = [...required, ...optional];
-    const aliasOf = new Map(names.map(n => [n, ident(n)]));
-
-    // A query with a required component starts from that component's table:
-    // its rows exist only for entities that exist, so joining `entities` too
-    // would cost a lookup per row and change nothing. Raw SQL may name
-    // `e.eid`, so a query with it keeps `entities e`.
-    const driver = raw ? undefined : required[0];
-    const eid = driver ? `${aliasOf.get(driver)}.eid` : 'e.eid';
-    const from = driver
-      ? `${ident(tableName(driver))} ${aliasOf.get(driver)}`
-      : 'entities e';
-    const joins = names
-      .filter(name => name !== driver)
-      .map(name => {
-        const kind = required.includes(name) ? 'JOIN' : 'LEFT JOIN';
-        const a = aliasOf.get(name)!;
-        return ` ${kind} ${ident(tableName(name))} ${a} ON ${a}.eid = ${eid}`;
-      })
-      .join('');
-
-    const conds: string[] = [];
-    const args: unknown[] = [];
-    for (const c of q.where) {
-      const [sql, a] = sqlCondition(
-        `${aliasOf.get(c.name)}.${ident(c.prop)}`,
-        c
-      );
-      conds.push(sql);
-      args.push(...a);
-    }
-
-    let without = '';
-    for (const [i, name] of q.without.entries()) {
-      const a = `w${i}`;
-      without += ` LEFT JOIN ${ident(tableName(name))} ${a} ON ${a}.eid = ${eid}`;
-      conds.push(`${a}.eid IS NULL`);
-    }
-
-    if (raw) {
-      conds.push(`(${raw.where})`);
-      args.push(...(raw.args ?? []));
-    }
-
-    if (q.eids) {
-      conds.push(`${eid} IN (SELECT value FROM json_each(?))`);
-      args.push(JSON.stringify(q.eids));
-    }
-
-    const whereSql = conds.length === 0 ? '' : ` WHERE ${conds.join(' AND ')}`;
-    const orderSql = [
-      ...q.orderBy.map(
-        ({ dir, name, prop }) =>
-          `${aliasOf.get(name)}.${ident(prop)} ${dir === 'desc' ? 'DESC' : 'ASC'}`
-      ),
-      eid
-    ].join(', ');
-
-    let limitSql = '';
-    if (q.limit !== undefined) {
-      limitSql = ' LIMIT ?';
-      args.push(q.limit);
-    }
-    if (q.offset !== undefined) {
-      limitSql = `${limitSql || ' LIMIT -1'} OFFSET ?`;
-      args.push(q.offset);
-    }
-
-    const cols = selected.flatMap((c, i) => {
-      const a = aliasOf.get(c.name)!;
-      return [
-        `${a}.eid AS p${i}`,
-        ...c.columns.map((col, j) => `${a}.${ident(col.name)} AS v${i}_${j}`)
-      ];
-    });
-
-    const sql =
-      `SELECT ${[`${eid} AS eid`, ...cols].join(', ')} FROM ${from}${joins}${without}` +
-      `${whereSql} ORDER BY ${orderSql}${limitSql}`;
-
-    // The row keys are worked out once per query, not once per row
-    const readers = selected.map((c, i) => ({
-      columns: c.columns.map((col, j) => ({
-        key: `v${i}_${j}`,
-        name: col.name,
-        type: col.type
-      })),
-      name: c.name,
-      present: `p${i}`
-    }));
-    const read = (
-      row: Record<string, unknown>
-    ): [Eid, Record<string, Data>] => {
-      const data: Record<string, Data> = {};
-      for (const reader of readers) {
-        const present = row[reader.present];
-        if (present === null || present === undefined) {
-          continue;
-        }
-        const component: Data = {};
-        for (const col of reader.columns) {
-          component[col.name] = decodeValue(col.type, row[col.key]);
-        }
-        data[reader.name] = component;
-      }
-      return [Number(row.eid), data];
-    };
-
-    return { args, read, sql };
-  };
-
   const selectSql = (
     q: StoreQuery,
     selected: readonly Component[],
@@ -516,13 +529,21 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
   };
 
   return {
-    begin: () => db.exec('BEGIN IMMEDIATE'),
+    begin: () => txn('BEGIN IMMEDIATE'),
     close: () => db.close(),
-    commit: () => db.exec('COMMIT'),
+    commit: () => txn('COMMIT'),
     createEntity: () => db.addEntity(),
     db,
     define,
-    definitions: () => [...stored.values()],
+    definition: name => {
+      const row = all<{ columns: string }>(
+        db,
+        'SELECT columns FROM ecs_components WHERE name = ?1',
+        [name]
+      )[0];
+      return row ? readDefinition(name, row.columns) : undefined;
+    },
+    definitions: readDefinitions,
     deleteEntity: eid => {
       try {
         db.exec('DELETE FROM entities WHERE eid = ?1', [eid]);
@@ -549,15 +570,15 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
         [name, at]
       );
     },
-    release: name => db.exec(`RELEASE ${ident(name)}`),
+    release: name => txn(`RELEASE ${ident(name)}`),
     remove: (c, eid) =>
       db.exec(`DELETE FROM ${ident(tableName(c))} WHERE eid = ?1`, [eid]),
-    rollback: () => db.exec('ROLLBACK'),
+    rollback: () => txn('ROLLBACK'),
     rollbackTo: name => {
-      db.exec(`ROLLBACK TO ${ident(name)}`);
-      db.exec(`RELEASE ${ident(name)}`);
+      txn(`ROLLBACK TO ${ident(name)}`);
+      txn(`RELEASE ${ident(name)}`);
     },
-    savepoint: name => db.exec(`SAVEPOINT ${ident(name)}`),
+    savepoint: name => txn(`SAVEPOINT ${ident(name)}`),
     select: (q, selected) => selectSql(q, selected, undefined),
     selectSql,
     systemRuns: () => {

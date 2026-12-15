@@ -435,11 +435,12 @@ export class World<TComponents extends Components> {
       throw createEntityNotFoundError(sourceEid);
     }
 
-    const newEid = createInStore(this.store);
-    inStoreSavepoint(this.store, 'ecs_clone', () => {
+    const newEid = inStoreSavepoint(this.store, 'ecs_clone', () => {
+      const eid = createInStore(this.store);
       for (const def of this.defs.values()) {
-        copyComponent(this, def, sourceEid, newEid);
+        copyComponent(this, def, sourceEid, eid);
       }
+      return eid;
     });
 
     return { id: newEid, world: this };

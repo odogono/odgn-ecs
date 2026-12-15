@@ -78,18 +78,32 @@ defmodule OdgnEcs do
     with :ok <- Component.validate(c) do
       # A definition another copy of this World struct stored is read back
       previous =
-        Map.get_lazy(world.components, name, fn ->
-          Enum.find(backend.definitions(state), &(&1.name == name))
-        end)
+        Map.get_lazy(world.components, name, fn -> backend.definition(state, name) end)
 
       same? = previous != nil and Component.to_json(previous) == Component.to_json(c)
 
       with {:ok, changes} <- changes(previous, c, same?),
+           :ok <- check_defaults(c, changes),
            :ok <- backend.define(state, previous, c, changes) do
         held = if same?, do: previous, else: c
         {:ok, %{world | components: Map.put(world.components, name, held)}}
       end
     end
+  end
+
+  # A default that fills existing components must be a value of its column,
+  # checked before any backend writes it
+  defp check_defaults(c, changes) do
+    Enum.find_value(changes, :ok, fn
+      {kind, col} when kind in [:add, :fill] ->
+        case Component.default_value(c, col) do
+          {:error, _} = error -> error
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end)
   end
 
   defp changes(nil, _c, _same?), do: {:ok, []}
@@ -291,7 +305,7 @@ defmodule OdgnEcs do
       names = Enum.uniq(required ++ Enum.map(order_by, &elem(&1, 0)))
 
       %{
-        with: with_names,
+        with: required,
         where: where,
         eids: Keyword.get(opts, :eids),
         order_by: order_by,

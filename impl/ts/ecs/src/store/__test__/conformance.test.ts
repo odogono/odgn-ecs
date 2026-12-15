@@ -133,12 +133,7 @@ type OpSpec = Omit<Spec, 'cases'> & {
 };
 
 /** Runs one store op (corpus/README.md, "Store-op cases") */
-const runOp = (
-  backend: CorpusBackend,
-  store: Store,
-  ids: Ids,
-  op: unknown[]
-) => {
+const runOp = (store: Store, ids: Ids, op: unknown[]) => {
   const [kind, a, b, c] = op as [string, string, string, unknown];
   const eid = () => ids.get(a)!;
   switch (kind) {
@@ -168,7 +163,7 @@ const runOp = (
       // `["fails", kind, op]`: the op throws a StoreError of that kind
       let thrown: unknown;
       try {
-        runOp(backend, store, ids, b as unknown as unknown[]);
+        runOp(store, ids, b as unknown as unknown[]);
       } catch (error) {
         thrown = error;
       }
@@ -276,7 +271,7 @@ for (const backend of backends) {
               const { ids, store } = await build(backend, spec);
               takeChanges(store);
               for (const op of c.ops) {
-                runOp(backend, store, ids, op);
+                runOp(store, ids, op);
               }
               if (c.expect) {
                 const expected = c.expect.map(([label, comp, kind, data]) => [
@@ -348,7 +343,7 @@ for (const backend of backends) {
                   break;
                 }
                 default:
-                  runOp(backend, store, ids, op);
+                  runOp(store, ids, op);
               }
             }
             closeStore(store);

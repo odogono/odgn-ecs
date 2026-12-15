@@ -138,8 +138,8 @@ defmodule OdgnEcs.ConformanceTest do
     acc
   end
 
-  defp op(backend, ["entities", labels], {world, ids} = acc) do
-    assert CorpusBackends.entities(backend, world) == Enum.map(labels, &Map.fetch!(ids, &1))
+  defp op(_backend, ["entities", labels], {world, ids} = acc) do
+    assert OdgnEcs.entities(world) == Enum.map(labels, &Map.fetch!(ids, &1))
     acc
   end
 
