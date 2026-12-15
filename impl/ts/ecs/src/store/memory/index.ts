@@ -201,6 +201,21 @@ const uniqueKey = (col: Column, value: unknown): string => {
   return `${typeof value}:${String(value)}`;
 };
 
+const compareCodePoints = (a: string, b: string): number => {
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    const ca = a.codePointAt(i)!;
+    const cb = b.codePointAt(j)!;
+    if (ca !== cb) {
+      return ca < cb ? -1 : 1;
+    }
+    i += ca > 0xff_ff ? 2 : 1;
+    j += cb > 0xff_ff ? 2 : 1;
+  }
+  return i < a.length ? 1 : j < b.length ? -1 : 0;
+};
+
 const compareValues = (col: Column, a: unknown, b: unknown): number => {
   if (typeof a === 'number' && typeof b === 'number') {
     return a < b ? -1 : a > b ? 1 : 0;
@@ -211,11 +226,9 @@ const compareValues = (col: Column, a: unknown, b: unknown): number => {
   if (typeof a === 'string' && typeof b === 'string') {
     const sa = col.caseInsensitive ? asciiLower(a) : a;
     const sb = col.caseInsensitive ? asciiLower(b) : b;
-    return sa < sb ? -1 : sa > sb ? 1 : 0;
+    return compareCodePoints(sa, sb);
   }
-  const ja = canonicalJson(a);
-  const jb = canonicalJson(b);
-  return ja < jb ? -1 : ja > jb ? 1 : 0;
+  return compareCodePoints(canonicalJson(a), canonicalJson(b));
 };
 
 const matchesCondition = (cond: StoreCondition, raw: unknown): boolean => {
@@ -823,6 +836,12 @@ export const memoryBackend = (): StoreBackend => {
           stack.length = i;
           return;
         }
+      }
+      // An outermost savepoint opened outside `begin` starts a transaction
+      if (stack.length > 0) {
+        state = stack[0]!.snapshot;
+        stack.length = 0;
+        return;
       }
       throw new StoreError('memory', 'No active transaction to roll back.');
     },

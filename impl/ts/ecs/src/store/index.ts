@@ -164,11 +164,16 @@ export const begin = (store: Store) => {
 };
 export const commit = (store: Store) => {
   store.backend.commit();
+  let popped = false;
   for (let i = store.genStack.length - 1; i >= 0; i--) {
     if (store.genStack[i]!.kind === 'tx') {
       store.genStack.length = i;
+      popped = true;
       break;
     }
+  }
+  if (!popped) {
+    store.genStack.length = 0;
   }
   for (const l of store.txListeners) {
     l.onCommit?.();
@@ -176,11 +181,16 @@ export const commit = (store: Store) => {
 };
 export const rollback = (store: Store) => {
   store.backend.rollback();
+  let restored = false;
   for (let i = store.genStack.length - 1; i >= 0; i--) {
     if (store.genStack[i]!.kind === 'tx') {
       restoreGenerations(store, store.genStack.splice(i));
+      restored = true;
       break;
     }
+  }
+  if (!restored && store.genStack.length > 0) {
+    restoreGenerations(store, store.genStack.splice(0));
   }
   refreshDefinitions(store);
   for (const l of store.txListeners) {

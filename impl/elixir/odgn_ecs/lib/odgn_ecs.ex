@@ -79,6 +79,20 @@ defmodule OdgnEcs do
            "OdgnEcs.SQLite requires a path (or \":memory:\")."
          )}
 
+      backend == OdgnEcs.Memory and Keyword.has_key?(opts, :exclusive) ->
+        {:error,
+         Error.new(
+           :unavailable_backend,
+           "SQLite option :exclusive requires a path (or \":memory:\")."
+         )}
+
+      backend == OdgnEcs.Memory and is_binary(target) ->
+        {:error,
+         Error.new(
+           :unavailable_backend,
+           "OdgnEcs.Memory does not accept a file path."
+         )}
+
       true ->
         with {:ok, state} <- backend.open(target, Keyword.delete(opts, :backend)) do
           defs = backend.definitions(state)

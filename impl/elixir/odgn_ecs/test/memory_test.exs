@@ -76,5 +76,9 @@ defmodule OdgnEcs.MemoryTest do
 
     assert {:error, %Error{kind: :unavailable_backend}} = OdgnEcs.open(backend: :nonexistent)
     assert {:error, %Error{kind: :unavailable_backend}} = OdgnEcs.open(backend: OdgnEcs.SQLite)
+    assert {:error, %Error{kind: :unavailable_backend}} = OdgnEcs.open(exclusive: true)
+
+    assert {:error, %Error{kind: :unavailable_backend}} =
+             OdgnEcs.open(Path.join(dir, "ignored.db"), backend: OdgnEcs.Memory)
   end
 end

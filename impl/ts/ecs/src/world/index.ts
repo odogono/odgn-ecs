@@ -161,15 +161,20 @@ type CreateWorldOptions = Partial<CreateDatabaseOptions> & {
   edl?: ExecuteOptions;
 };
 
-const wantsSqlite = (options: CreateWorldOptions): boolean =>
-  options.backend === 'sqlite' ||
+const hasSqliteOptions = (options: CreateWorldOptions): boolean =>
   options.path !== undefined ||
   options.type !== undefined ||
   options.dbType !== undefined ||
   options.opfs !== undefined ||
   options.readonly !== undefined ||
   options.walMode !== undefined ||
-  options.clearExisting !== undefined;
+  options.clearExisting !== undefined ||
+  options.enableTracing !== undefined ||
+  options.cacheSize !== undefined ||
+  options.pageSize !== undefined;
+
+const wantsSqlite = (options: CreateWorldOptions): boolean =>
+  options.backend === 'sqlite' || hasSqliteOptions(options);
 
 const registerComponentDef = <TComponents extends Components>(
   world: World<TComponents>,
@@ -352,6 +357,14 @@ export class World<TComponents extends Components> {
             return;
           }
         }
+        if (this.txStack.length > 0) {
+          const target = this.txStack[0]!;
+          for (let j = 1; j < this.txStack.length; j++) {
+            target.mergeFrom(this.txStack[j]!);
+          }
+          this.txStack.length = 0;
+          target.restore(this);
+        }
       },
       onRollbackTo: name => {
         if (this.flushing && name === 'ecs_flush') {
@@ -473,6 +486,11 @@ export class World<TComponents extends Components> {
 
     const { backend } = this.options;
     if (backend !== undefined && typeof backend !== 'string') {
+      if (hasSqliteOptions(this.options)) {
+        throw new Error(
+          'Cannot combine an explicit StoreBackend instance with SQLite options or a file path.'
+        );
+      }
       return;
     }
 
@@ -486,7 +504,16 @@ export class World<TComponents extends Components> {
       );
     }
 
-    if (backend === 'memory' || !wantsSqlite(this.options)) {
+    if (backend === 'memory') {
+      if (hasSqliteOptions(this.options)) {
+        throw new Error(
+          "Cannot combine backend 'memory' with SQLite options or a file path."
+        );
+      }
+      return;
+    }
+
+    if (!wantsSqlite(this.options)) {
       return;
     }
 
@@ -803,10 +830,12 @@ export class World<TComponents extends Components> {
   }
 
   async saveToPath(path: string) {
+    // Verify SQLite export support before touching any existing file at `path`
+    const db = this.db;
     if (await Bun.file(path).exists()) {
       await Bun.file(path).delete();
     }
-    await this.db.saveToPath(path);
+    await db.saveToPath(path);
   }
 }
 
@@ -914,6 +943,12 @@ export const loadWorld = async <TDefs extends readonly CDef[]>(
   path: string,
   options?: Omit<CreateWorldOptions, 'path'>
 ): Promise<World<InferComponentsFromCDefs<TDefs>>> => {
+  if (options?.backend !== undefined && options.backend !== 'sqlite') {
+    throw new Error(
+      'loadWorld loads a SQLite file and cannot be used with a non-SQLite backend.'
+    );
+  }
+
   // Check if the database file exists
   if (!(await Bun.file(path).exists())) {
     throw new Error(`Database file not found: ${path}`);
@@ -922,6 +957,6 @@ export const loadWorld = async <TDefs extends readonly CDef[]>(
   // Create world with the existing database file
   const world = new World({ ...options, path } as CreateWorldOptions);
   await world.open();
-  await initialiseWorldDb(world, componentDefs);
+  await initialiseWorldDb(world, componentDefs, options);
   return world as World<InferComponentsFromCDefs<TDefs>>;
 };

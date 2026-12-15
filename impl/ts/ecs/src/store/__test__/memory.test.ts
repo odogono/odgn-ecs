@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -8,7 +8,7 @@ import { defineComponent, s } from '../../component';
 import { DatabaseType } from '../../db';
 import { eventComponent, runEvents, scheduleEvent } from '../../events';
 import { createFrameLoop } from '../../loop';
-import { createWorld } from '../../world';
+import { createWorld, loadWorld, saveWorld } from '../../world';
 import {
   StoreError,
   closeStore,
@@ -16,6 +16,7 @@ import {
   createEntity,
   define,
   get,
+  memoryBackend,
   openStore,
   put
 } from '../index';
@@ -101,6 +102,21 @@ describe('in-memory Worlds', () => {
     expect(explicitSqlite.store.backend.name).toBe('sqlite');
     await explicitSqlite.close();
 
+    // Option-only SQLite opens select SQLite
+    for (const opts of [
+      { cacheSize: 1000 },
+      { pageSize: 4096 },
+      { enableTracing: false }
+    ]) {
+      const w = await createWorld([pos], opts);
+      expect(w.store.backend.name).toBe('sqlite');
+      await w.close();
+    }
+
+    await expect(
+      createWorld([pos], { backend: 'memory', path: ':memory:' })
+    ).rejects.toThrow(/Cannot combine/);
+
     await expect(createWorld([pos], { backend: 'mnesia' })).rejects.toThrow(
       /not available/
     );
@@ -108,6 +124,38 @@ describe('in-memory Worlds', () => {
     await expect(
       createWorld([pos], { type: 'postgres' as DatabaseType })
     ).rejects.toThrow(/Unsupported database type/);
+  });
+
+  test('failed saveWorld preserves existing file bytes and loadWorld rejects non-SQLite backends', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'odgn-ecs-save-'));
+    try {
+      const sentinel = join(dir, 'sentinel.db');
+      writeFileSync(sentinel, 'original-bytes');
+
+      const mem = await createWorld([pos]);
+      await expect(saveWorld(mem, sentinel)).rejects.toThrow(TypeError);
+      expect(readFileSync(sentinel, 'utf8')).toBe('original-bytes');
+      await mem.close();
+
+      // Create a populated SQLite file and verify loadWorld rejects incompatible backends
+      const savedPath = join(dir, 'saved.db');
+      const sql = await createWorld([pos], { path: savedPath });
+      sql.create({ pos: { x: 7, y: 8 } });
+      sql.flush();
+      await sql.close();
+
+      await expect(
+        loadWorld([pos], savedPath, { backend: 'memory' })
+      ).rejects.toThrow(/non-SQLite backend/);
+
+      const memBackend = memoryBackend();
+      await expect(
+        loadWorld([pos], savedPath, { backend: memBackend })
+      ).rejects.toThrow(/non-SQLite backend/);
+      memBackend.close();
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
   });
 
   test('TypeScript extensions (proxies, ChangeScope, Frame loop, Events, JSON) run in a default memory World', async () => {

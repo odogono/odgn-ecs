@@ -25,7 +25,7 @@ const stats = defineComponent({
 
 ## World: `src/world/index.ts`
 
-- `await createWorld([defs], options?)`, or `await createWorld(edlSource)`, which reads the component defs from the EDL and loads its entities. The database type defaults to Bun SQLite; `DatabaseType` is `bun | wasm` (`src/db/index.ts`).
+- `await createWorld([defs], options?)`, or `await createWorld(edlSource)`, which reads the component defs from the EDL and loads its entities. With no `path`, `backend`, or SQLite options, it opens a fresh private in-memory World (`memoryBackend`). Passing a `path` (including `':memory:'`) or SQLite options selects SQLite (`DatabaseType` is `bun | wasm`, defaulting to `bun` in `src/db/index.ts`).
 - `world.create(components?)` returns a proxied entity.
 - `world.get(id)` returns `{ id, world }` with no components loaded, or `null`, also for an entity deleted but not yet flushed.
 - `world.delete(entity)` marks the entity for deletion when the world is next flushed.

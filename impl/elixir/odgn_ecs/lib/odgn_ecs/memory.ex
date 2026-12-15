@@ -581,14 +581,25 @@ defmodule OdgnEcs.Memory do
 
   @impl true
   def rollback(%__MODULE__{table: table}) do
-    case find_tx(get_stack!(table)) do
+    stack = get_stack!(table)
+
+    case find_tx(stack) do
       {:ok, snapshot, rest} ->
         put_state!(table, snapshot)
         put_stack!(table, rest)
         :ok
 
       :error ->
-        {:error, Error.new(:memory, "No active transaction to roll back.")}
+        # An outermost savepoint opened outside `begin` starts a transaction
+        case List.last(stack) do
+          {:savepoint, _name, snapshot} ->
+            put_state!(table, snapshot)
+            put_stack!(table, [])
+            :ok
+
+          _ ->
+            {:error, Error.new(:memory, "No active transaction to roll back.")}
+        end
     end
   end
 
