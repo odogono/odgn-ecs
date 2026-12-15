@@ -112,7 +112,7 @@ In the browser the World runs in a Web Worker on in-memory sqlite-wasm. Each fra
 
 A fixed orthographic camera looks straight down on the 3D scene. The entire 1600 × 900 arena stays visible. Only the wireframe keep tilts, so the shield outlines follow their collision arcs. The Afterglow renderer batches vector strokes as instanced quads and adds glow from a blurred copy of the scene.
 
-The Worker sends shield contacts and ship impacts from every Frame in the batch, including hits that happen between snapshots. The page uses their positions and World times to draw sparks. Damage, repairs and gaps still come from each plate’s health.
+The Worker sends shield contacts and ship impacts from every Frame in the batch, including hits that happen between snapshots. The page uses their positions and World times to draw sparks. A shot hitting a plate sends a fan of sparks back from the face it struck. The fan follows the reflected shot angle, even when the plate breaks. Damage, repairs and gaps still come from each plate’s health.
 
 The `wave:start` Event after a core hit also carries an `explosion` component. Its start time drives the flash and shockwave during the 1.5 seconds before the next wave. The renderer uses the last shield snapshot to scatter debris as the shockwave reaches each ring. Fragments have no colliders and use a separate random sequence from the simulation.
 

@@ -6,7 +6,7 @@ import type { ArcadeWorld } from './components';
 import type { Rng } from './rng';
 
 export const CORE_RADIUS = 72;
-export const SHIELD_WIDTH = 20;
+export const SHIELD_WIDTH = 12;
 export const PLATE_HP = 3;
 export const REPAIR_MS = 4000;
 // A typical breach only stays aligned for a few Frames.
@@ -92,7 +92,7 @@ export const halfArc = (ring: Ring) =>
   Math.PI / ring.segments - 1.8 / ring.radius;
 
 type Position = { x: number; y: number };
-type Contact = { depth: number; nx: number; ny: number };
+export type Contact = { depth: number; nx: number; ny: number };
 
 // Cross short-lived gaps quickly, then give the player room to dodge.
 // A wrapped bolt keeps cruising even if it comes back through the rings.
@@ -138,7 +138,12 @@ export const plateSpinAt = (
   return plate && plate.health.current > 0 ? ring.velocity.spin : undefined;
 };
 
-const ringContact = (ring: ShieldRing, position: Position, radius: number) => {
+const ringContact = (
+  ring: ShieldRing,
+  position: Position,
+  radius: number,
+  previous?: Position
+) => {
   const shape = RINGS[ring.ring.index]!;
   const dx = position.x - ring.transform.x;
   const dy = position.y - ring.transform.y;
@@ -151,9 +156,15 @@ const ringContact = (ring: ShieldRing, position: Position, radius: number) => {
   const theta = Math.atan2(dy, dx);
   const angle = localAngle(ring, theta);
   const half = halfArc(shape);
-  const side = radial < 0 ? -1 : 1;
+  // Fast shots can cross the midline in one Frame. Project them back
+  // onto the face they entered, even when the opposite face is nearer.
+  const entry = previous
+    ? Math.hypot(previous.x - ring.transform.x, previous.y - ring.transform.y) -
+      shape.radius
+    : radial;
+  const side = entry < 0 ? -1 : 1;
   const face = {
-    depth: halfWidth + radius - Math.abs(radial),
+    depth: halfWidth + radius - side * radial,
     nx: (side * dx) / distance,
     ny: (side * dy) / distance
   };
@@ -292,7 +303,7 @@ export const getCastle = (world: ArcadeWorld) => {
     return;
   }
   const rings = ringsOf(world, core.id);
-  const hit = (position: Position, radius: number) => {
+  const hit = (position: Position, radius: number, previous?: Position) => {
     const distance = Math.hypot(
       position.x - core.transform.x,
       position.y - core.transform.y
@@ -301,7 +312,7 @@ export const getCastle = (world: ArcadeWorld) => {
       return { core };
     }
     for (const ring of rings) {
-      const arc = ringContact(ring, position, radius);
+      const arc = ringContact(ring, position, radius, previous);
       if (!arc) {
         continue;
       }

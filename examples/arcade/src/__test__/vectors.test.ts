@@ -55,9 +55,46 @@ test('the extended spines of a homing mine wrap across both edges at a corner', 
   expect(batch.model.count).toBe(strokes * 4);
 });
 
+test('even grazing hits and breaks keep every spark on the incident side', () => {
+  const sparks = createSparks();
+  const matrix = new Matrix4();
+  const normal = 1.1;
+  for (const kind of ['hit', 'break'] as const) {
+    for (const deflection of [-1.4, 0, 1.4]) {
+      sparks.clear();
+      sparks.add([
+        { deflection, kind, normal, time: 0, x: WIDTH / 2, y: HEIGHT / 2 }
+      ]);
+      sparks.update(80);
+      expect(sparks.model.count).toBeGreaterThan(1);
+      let min = Infinity;
+      for (let i = 0; i < sparks.model.count; i++) {
+        sparks.model.getMatrixAt(i, matrix);
+        const m = matrix.elements;
+        // Check both endpoints of each streak against the contact plane.
+        for (const t of [-0.5, 0.5]) {
+          const x = m[12]! + t * m[0]!;
+          const y = m[14]! + t * m[2]!;
+          min = Math.min(min, x * Math.cos(normal) + y * Math.sin(normal));
+        }
+      }
+      expect(min).toBeGreaterThanOrEqual(-0.000_01);
+    }
+  }
+});
+
 test('sparks survive intervening Worker messages and expire on World time', () => {
   const sparks = createSparks();
-  sparks.add([{ kind: 'hit', time: 100, x: 800, y: 700 }]);
+  sparks.add([
+    {
+      deflection: 0,
+      kind: 'hit',
+      normal: Math.PI / 2,
+      time: 100,
+      x: 800,
+      y: 700
+    }
+  ]);
   sparks.add([]);
   sparks.update(155);
   expect(sparks.model.count).toBeGreaterThan(2);

@@ -9,13 +9,24 @@ const distance = (age: number) => (1 - Math.exp(-1.6 * age)) / 0.9;
 export const createSparks = () => {
   const random = createRng(61);
   const { finish, line, model } = createVectors(1024, 100);
-  const burst = ({ kind, time, x, y }: ArcadeImpact) => {
-    const count = { break: 84, hit: 40, mine: 58, rebound: 18, ship: 100 }[
+  const burst = (impact: ArcadeImpact) => {
+    const { kind, time, x, y } = impact;
+    // Clip the reflected fan to the side the shot came from, even at grazing angles.
+    let start = 0,
+      end = TAU;
+    if ('normal' in impact) {
+      const spread = kind === 'break' ? 1.15 : 0.85;
+      start =
+        impact.normal + Math.max(-Math.PI / 2, impact.deflection - spread);
+      end = impact.normal + Math.min(Math.PI / 2, impact.deflection + spread);
+    }
+    const count = { break: 50, hit: 22, mine: 58, rebound: 18, ship: 100 }[
       kind
     ];
+    const speedScale = kind === 'break' ? 300 : kind === 'hit' ? 215 : 305;
     const particles = Array.from({ length: count }, () => {
-      const a = random() * TAU;
-      const speed = (0.24 + random() ** 2) * (kind === 'break' ? 460 : 305);
+      const a = start + random() * (end - start);
+      const speed = (0.24 + random() ** 2) * speedScale;
       return {
         color:
           random() < 0.25
@@ -23,11 +34,17 @@ export const createSparks = () => {
             : SPECTRUM[Math.floor(random() * SPECTRUM.length)]!,
         dx: Math.cos(a) * speed,
         dy: Math.sin(a) * speed,
-        life: 0.22 + random() * 0.64,
+        life: 0.22 + random() * ('normal' in impact ? 0.28 : 0.64),
         width: 1.6 + random() * 2.7
       };
     });
-    return { particles, time, x: x - WIDTH / 2, y: y - HEIGHT / 2 };
+    return {
+      normal: 'normal' in impact ? impact.normal : undefined,
+      particles,
+      time,
+      x: x - WIDTH / 2,
+      y: y - HEIGHT / 2
+    };
   };
   let bursts: ReturnType<typeof burst>[] = [];
   let lastBounce = -Infinity;
@@ -51,13 +68,24 @@ export const createSparks = () => {
   const update = (now: number) => {
     model.count = 0;
     bursts = bursts.filter(({ time }) => now - time < 860);
-    for (const { particles, time, x, y } of bursts) {
+    for (const { normal, particles, time, x, y } of bursts) {
       const age = Math.max(0, (now - time) / 1000);
       const head = distance(age),
         tail = distance(Math.max(age * 0.39, age - 0.065));
       const flare = 35 * Math.max(0, 1 - age / 0.21);
-      line(x - flare, y, x + flare, y, 0xff_df_97, 2);
-      line(x, y - flare * 0.6, x, y + flare * 0.6, 0xff_fe_ca, 2);
+      if (normal === undefined) {
+        line(x - flare, y, x + flare, y, 0xff_df_97, 2);
+        line(x, y - flare * 0.6, x, y + flare * 0.6, 0xff_fe_ca, 2);
+      } else {
+        line(
+          x,
+          y,
+          x + Math.cos(normal) * flare * 0.45,
+          y + Math.sin(normal) * flare * 0.45,
+          0xff_fe_ca,
+          3
+        );
+      }
       for (const p of particles) {
         const fade = 1 - age / p.life;
         if (fade <= 0) {

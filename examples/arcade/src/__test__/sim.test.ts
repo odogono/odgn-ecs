@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  BOLT_RADIUS,
   CASTLE,
   LAUNCH,
   PLATE_HP,
@@ -150,6 +151,47 @@ describe('castle', () => {
     expect(hit(Math.PI / 2, 2)).toBe(first.id);
     first.health.current = 0;
     expect(hit(Math.PI / 2, 2)).toBeUndefined();
+    sim.world.db.close();
+  });
+
+  test('shots crossing the plate midline reflect sparks from their entry faces', async () => {
+    const impacts: ArcadeImpact[] = [];
+    const sim = await createSim({ onImpact: impact => impacts.push(impact) });
+    sim.frame();
+    const ring = sim.world.query({
+      where: [['ring', 'index', 0]],
+      with: ['ring', 'transform', 'velocity']
+    })!;
+    ring.transform.rotation = 0;
+    ring.velocity.spin = 0;
+    const x = CASTLE.x + RINGS[0].radius;
+    // Both shots cross the midline in one Frame. The player's angled shot
+    // also carries a tangential velocity that the reflection should preserve.
+    sim.world.create({
+      bullet: { ttl: 1000 },
+      collider: { radius: 2 },
+      transform: { rotation: 0, x: x + 9, y: CASTLE.y - 5 },
+      velocity: { spin: 0, x: -600, y: 300 }
+    });
+    sim.world.create({
+      bullet: { hostile: true, ttl: 1000 },
+      collider: { radius: BOLT_RADIUS },
+      transform: { rotation: 0, x: x - 12, y: CASTLE.y },
+      velocity: { spin: 0, x: 900, y: 0 }
+    });
+    sim.world.flush();
+    sim.frame();
+    expect(impacts).toHaveLength(2);
+    const [outside, inside] = impacts;
+    if (outside?.kind !== 'hit' || inside?.kind !== 'hit') {
+      throw new Error('Expected both shots to hit the plate');
+    }
+    expect(outside.x).toBeCloseTo(x + SHIELD_WIDTH / 2);
+    expect(outside.normal).toBeCloseTo(0);
+    expect(outside.deflection).toBeCloseTo(Math.atan2(300, 600));
+    expect(inside.x).toBeCloseTo(x - SHIELD_WIDTH / 2);
+    expect(Math.abs(inside.normal)).toBeCloseTo(Math.PI);
+    expect(inside.deflection).toBeCloseTo(0);
     sim.world.db.close();
   });
 

@@ -19,6 +19,7 @@ import {
   slowBolt,
   snapshotRings,
   spawnCastle,
+  type Contact,
   type RingState
 } from './castle';
 import { arcadeComponents } from './components';
@@ -44,11 +45,13 @@ const CELL = 64;
 export type InputState = { fire: boolean; thrust: boolean; turn: number };
 
 export type ArcadeImpact = {
-  kind: 'hit' | 'break' | 'rebound' | 'ship' | 'mine';
   time: number;
   x: number;
   y: number;
-};
+} & (
+  | { deflection: number; kind: 'hit' | 'break'; normal: number }
+  | { kind: 'rebound' | 'ship' | 'mine' }
+);
 
 export type SimOptions = {
   dbType?: DatabaseType;
@@ -265,7 +268,7 @@ export const createSim = async (options: SimOptions = {}) => {
 
   const siege: FrameSystem<W> = {
     name: 'siege',
-    run: w => {
+    run: (w, dtMs) => {
       const target = getCastle(w);
       const s = getShip();
       if (!target || !s || s.ship.lives <= 0) {
@@ -274,6 +277,30 @@ export const createSim = async (options: SimOptions = {}) => {
       const shots = w.queryAll({
         with: ['bullet', 'collider', 'transform', 'velocity']
       });
+      type Shot = (typeof shots)[number];
+      const shotHit = ({ collider, transform, velocity }: Shot) =>
+        target.hit(transform, collider.radius, {
+          x: transform.x - (velocity.x * dtMs) / 1000,
+          y: transform.y - (velocity.y * dtMs) / 1000
+        });
+      const plateSparks = (
+        { collider, transform, velocity }: Shot,
+        { depth, nx, ny }: Contact,
+        kind: 'hit' | 'break'
+      ) => {
+        const offset = depth - collider.radius;
+        // Reflection preserves the tangential component and reverses the normal one.
+        const tangent = nx * velocity.y - ny * velocity.x;
+        const incoming = -(nx * velocity.x + ny * velocity.y);
+        onImpact?.({
+          deflection: Math.atan2(tangent, Math.max(0, incoming)),
+          kind,
+          normal: Math.atan2(ny, nx),
+          time: w.time,
+          x: transform.x + nx * offset,
+          y: transform.y + ny * offset
+        });
+      };
       const bolts: typeof shots = [];
       const activeMines = w.queryAll({
         with: ['mine', 'transform', 'collider']
@@ -283,7 +310,7 @@ export const createSim = async (options: SimOptions = {}) => {
           bolts.push(b);
           continue;
         }
-        const hit = target.hit(b.transform, b.collider.radius);
+        const hit = shotHit(b);
         if (!hit) {
           const index = activeMines.findIndex(m =>
             overlaps(m, b.transform, b.collider.radius)
@@ -304,17 +331,12 @@ export const createSim = async (options: SimOptions = {}) => {
           continue;
         }
         if (hit.plate) {
-          // Project back to the actual face or corner even if the shot
-          // travelled several pixels into the plate during this Frame.
-          const { depth, nx, ny } = hit.contact;
-          const offset = depth - b.collider.radius;
           target.damagePlate(hit.plate);
-          onImpact?.({
-            kind: hit.plate.health.current ? 'hit' : 'break',
-            time: w.time,
-            x: b.transform.x + nx * offset,
-            y: b.transform.y + ny * offset
-          });
+          plateSparks(
+            b,
+            hit.contact,
+            hit.plate.health.current ? 'hit' : 'break'
+          );
           if (hit.plate.health.current === 0) {
             s.ship.score += 10;
           }
@@ -363,13 +385,9 @@ export const createSim = async (options: SimOptions = {}) => {
       };
       for (const b of bolts) {
         // A moving or repaired plate can close the gap after launch.
-        if (target.hit(b.transform, b.collider.radius)?.plate) {
-          onImpact?.({
-            kind: 'hit',
-            time: w.time,
-            x: b.transform.x,
-            y: b.transform.y
-          });
+        const hit = shotHit(b);
+        if (hit?.plate) {
+          plateSparks(b, hit.contact, 'hit');
           w.delete(b);
           continue;
         }
