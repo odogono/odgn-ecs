@@ -14,6 +14,7 @@ defmodule OdgnEcs.SQLite do
   @behaviour OdgnEcs.Store
 
   alias OdgnEcs.{Column, Component, Error, Format, SQL}
+  alias OdgnEcs.SQLite.Format, as: SQLiteFormat
   alias Exqlite.Sqlite3
 
   # Atomics slots: 1 = edl_ready (0|1), 2 = engine_ready (0|1), 3 = next_timer_id floor
@@ -100,7 +101,7 @@ defmodule OdgnEcs.SQLite do
       # Check the format marker before validating world_id or writing anything,
       # matching spec/storage.md and TypeScript. The journal mode is set last.
       result =
-        with :ok <- Format.refuse_newer(conn),
+        with :ok <- SQLiteFormat.refuse_newer(conn),
              {:ok, supplied_id} <-
                (case Keyword.get(opts, :world_id) do
                   nil -> {:ok, nil}
@@ -145,11 +146,11 @@ defmodule OdgnEcs.SQLite do
       SQL.exec!(conn, @schema)
       for c <- read_definitions(conn), do: SQL.exec!(conn, change_sql(c))
       if table_exists?(conn, "edl_lineage"), do: SQL.exec!(conn, @edl_reuse_trigger)
-      SQL.exec!(conn, Format.format_2_schema())
+      SQL.exec!(conn, SQLiteFormat.format_2_schema())
 
       world_id = ensure_world_id!(conn, supplied_id)
 
-      Format.mark(conn)
+      SQLiteFormat.mark(conn)
       SQL.exec!(conn, "RELEASE odgn_ecs_open")
       {:ok, world_id}
     rescue

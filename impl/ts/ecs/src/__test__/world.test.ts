@@ -104,7 +104,7 @@ describe('World', () => {
     world.close();
   });
 
-  test('should work with statements in component definitions', async () => {
+  test('rejects custom SQL statements on a memory World', async () => {
     const statsComponent = defineComponent({
       id: 'metrics',
       schema: {
@@ -116,75 +116,6 @@ describe('World', () => {
       }
     });
 
-    const world = await createWorld([statsComponent], { path: ':memory:' });
-
-    // Verify the statement was registered
-    const def = world.defs.get('metrics');
-    expect(def).toBeDefined();
-    // console.log('def', def);
-    expect(def?.statements.byLevel).toBeDefined();
-
-    world.close();
-  });
-
-  test('component compatibility validation works', async () => {
-    const health = defineComponent({
-      id: 'health',
-      schema: {
-        current: s.number(),
-        max: s.number()
-      }
-    });
-
-    // create a temp file path
-    const tempFile = Bun.file(`test-compatibility.db`);
-
-    if (await tempFile.exists()) {
-      tempFile.delete();
-    }
-
-    // Create initial world
-    const world = await createWorld([health], { path: tempFile.name });
-
-    const entity = world.create();
-    entity.health = { current: 100, max: 100 };
-    world.flush();
-    world.close();
-
-    // Try to load with a different component that uses the same table name
-    const health2 = defineComponent({
-      id: 'health',
-      schema: {
-        bonus: s.number(),
-        current: s.number(),
-        max: s.number()
-      }
-    });
-
-    // This should fail because the table structure is incompatible
-
-    await expect(
-      createWorld([health2], {
-        allowRedefineDefinitions: false,
-        path: tempFile.name
-      })
-    ).rejects.toThrow(/can.t add required column/);
-
-    // Loading with the same original component should work
-    const world2 = await createWorld([health], {
-      path: tempFile.name
-    });
-    expect(world2).toBeTruthy();
-
-    // Verify data is still there
-    const results = world2.queryAll({ with: ['health'] });
-    expect(results.length).toBeGreaterThan(0);
-
-    world2.close();
-
-    // Clean up
-    if (await tempFile.exists()) {
-      tempFile.delete();
-    }
+    await expect(createWorld([statsComponent])).rejects.toThrow(TypeError);
   });
 });

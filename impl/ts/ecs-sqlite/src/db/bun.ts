@@ -4,7 +4,6 @@ import type {
   SQLQueryBindings
 } from 'bun:sqlite';
 
-import { createSqliteError } from '../error';
 import { parseArgs } from './helpers';
 import type {
   CreateDatabaseOptions,
@@ -13,6 +12,11 @@ import type {
   StatementArgs,
   StatementRunResult
 } from './index';
+
+const createSqliteError = (error: unknown, sql: string) => {
+  const message = error instanceof Error ? error.message : String(error);
+  return new Error(`SQLite error: ${message}\nSQL: ${sql}`, { cause: error });
+};
 
 /**
  * Bun's own modules, loaded when a World opens on Bun rather than imported,
@@ -75,9 +79,7 @@ export class BunDatabaseWrapper implements Database {
         ? this.db.run(sql)
         : this.db.query(sql).run(args as unknown as SQLQueryBindings);
     } catch (error) {
-      throw createSqliteError(error, sql, {
-        context: { args }
-      });
+      throw createSqliteError(error, sql);
     }
   }
 

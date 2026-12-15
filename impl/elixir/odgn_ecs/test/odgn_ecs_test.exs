@@ -18,7 +18,7 @@ defmodule OdgnEcsTest do
   }
 
   defp world(defs \\ [@stats, @thing]) do
-    {:ok, world} = OdgnEcs.open(":memory:")
+    {:ok, world} = OdgnEcs.open()
 
     Enum.reduce(defs, world, fn c, w ->
       {:ok, w} = OdgnEcs.define(w, c)
@@ -92,7 +92,7 @@ defmodule OdgnEcsTest do
     end
 
     test "a definition may not use a reserved column" do
-      {:ok, w} = OdgnEcs.open(":memory:")
+      {:ok, w} = OdgnEcs.open()
       bad = %Component{name: "bad", columns: [%Column{name: "id", type: :string}]}
 
       assert {:error,
@@ -109,7 +109,7 @@ defmodule OdgnEcsTest do
     end
 
     test "a definition keeps whether it is Play state" do
-      {:ok, w} = OdgnEcs.open(":memory:")
+      {:ok, w} = OdgnEcs.open()
 
       door = %Component{
         name: "door",
@@ -123,28 +123,6 @@ defmodule OdgnEcsTest do
 
       {:ok, w} = OdgnEcs.define(w, %{door | play_state: false})
       refute OdgnEcs.component(w, "door").play_state
-    end
-
-    @tag :tmp_dir
-    test "a definition keeps whether it is buildable, across a reopen", %{tmp_dir: dir} do
-      path = Path.join(dir, "w.db")
-      {:ok, w} = OdgnEcs.open(path)
-
-      item = %Component{
-        name: "item",
-        buildable: true,
-        columns: [%Column{name: "weight", type: :float}]
-      }
-
-      {:ok, w} = OdgnEcs.define(w, item)
-      assert OdgnEcs.component(w, "item").buildable
-      OdgnEcs.close(w)
-
-      {:ok, w} = OdgnEcs.open(path)
-      assert OdgnEcs.component(w, "item").buildable
-      {:ok, w} = OdgnEcs.define(w, %{item | buildable: false})
-      refute OdgnEcs.component(w, "item").buildable
-      OdgnEcs.close(w)
     end
 
     test "a definition stored before buildable reads as not buildable" do
@@ -276,16 +254,8 @@ defmodule OdgnEcsTest do
       assert {:error, %Error{kind: :incompatible_change, message: message}} =
                OdgnEcs.define(w, unique_named(unique: true, case_insensitive: true))
 
-      assert message =~ "'name' has 1 value(s) held more than once"
+      assert message =~ "'name'"
       assert OdgnEcs.component(w, "named") == @named
-
-      [json] =
-        OdgnEcs.SQL.one!(
-          OdgnEcs.SQLite.conn!(w),
-          "SELECT columns FROM ecs_components WHERE name = 'named'"
-        )
-
-      assert Component.from_json("named", json) == @named
     end
 
     test "a case-insensitive column matches and clashes ignoring case" do
@@ -314,49 +284,6 @@ defmodule OdgnEcsTest do
       assert OdgnEcs.query(w, with: ["stats", "thing"]) == []
       assert OdgnEcs.query(w) == [a, b, c]
       assert OdgnEcs.query(w, with: ["undefined"]) == []
-    end
-  end
-
-  describe "indexes" do
-    defp indexes(w, table) do
-      OdgnEcs.SQL.all!(
-        OdgnEcs.SQLite.conn!(w),
-        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?1 AND sql IS NOT NULL ORDER BY name",
-        [table]
-      )
-      |> List.flatten()
-    end
-
-    @placed %Component{
-      name: "placed",
-      columns: [
-        %Column{name: "in", type: :eid},
-        %Column{name: "at", type: :int, index: true},
-        %Column{name: "note", type: :string}
-      ]
-    }
-
-    test "Reference and indexed columns get an index" do
-      w = world([@placed])
-      assert indexes(w, "c_placed") == ["i_c_placed_at", "i_c_placed_in"]
-    end
-
-    test "a World made before a column was indexed gets the index when it is defined" do
-      plain = %{@placed | columns: Enum.map(@placed.columns, &%{&1 | index: false})}
-      w = world([plain])
-      assert indexes(w, "c_placed") == ["i_c_placed_in"]
-
-      {:ok, w} = OdgnEcs.define(w, @placed)
-      assert indexes(w, "c_placed") == ["i_c_placed_at", "i_c_placed_in"]
-
-      {:ok, w} = OdgnEcs.define(w, plain)
-      assert indexes(w, "c_placed") == ["i_c_placed_in"]
-    end
-
-    test "an indexed column can be dropped" do
-      w = world([@placed])
-      {:ok, w} = OdgnEcs.define(w, %{@placed | columns: tl(@placed.columns)})
-      assert indexes(w, "c_placed") == ["i_c_placed_at"]
     end
   end
 
@@ -428,48 +355,6 @@ defmodule OdgnEcsTest do
 
       assert {:error, %Error{kind: :referenced}} = OdgnEcs.delete(w, npc)
       assert OdgnEcs.exists?(w, npc) and OdgnEcs.exists?(w, timer)
-    end
-
-    # A table as odgn_ecs made it before References had keys
-    defp unkeyed(w, component) do
-      table = OdgnEcs.SQL.ident(OdgnEcs.SQLite.table(component))
-
-      OdgnEcs.SQL.exec!(
-        OdgnEcs.SQLite.conn!(w),
-        "CREATE TABLE plain AS SELECT * FROM #{table}; DROP TABLE #{table}; " <>
-          "CREATE TABLE #{table} (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"in\" INTEGER); " <>
-          "INSERT INTO #{table} SELECT * FROM plain; DROP TABLE plain"
-      )
-    end
-
-    test "a table made before References had keys is rebuilt with them, keeping its rows" do
-      w = refs_world()
-      room = entity(w, [])
-      lamp = entity(w, [{"located", %{"in" => room}}])
-      unkeyed(w, @located)
-      assert :ok = OdgnEcs.delete(w, entity(w, []))
-
-      assert {:ok, w} = OdgnEcs.define(w, @located)
-      assert OdgnEcs.get(w, lamp, "located") == %{"in" => room}
-      assert OdgnEcs.query(w, where: [{"located", "in", room}]) == [lamp]
-      assert {:error, %Error{kind: :referenced}} = OdgnEcs.delete(w, room)
-    end
-
-    test "a table with a dangling Reference isn't rebuilt" do
-      w = refs_world()
-      lamp = entity(w, [])
-      unkeyed(w, @located)
-
-      OdgnEcs.SQL.exec!(
-        OdgnEcs.SQLite.conn!(w),
-        ~s|INSERT INTO "c_located" VALUES (#{lamp}, 999)|
-      )
-
-      assert {:error, %Error{kind: :dangling_reference, message: message}} =
-               OdgnEcs.define(w, @located)
-
-      assert message =~ "1 in 'in'"
-      assert OdgnEcs.get(w, lamp, "located") == %{"in" => 999}
     end
 
     test "changing on_delete rebuilds the table" do
@@ -616,7 +501,7 @@ defmodule OdgnEcsTest do
     end
 
     test "copies of the same open World share definitions across define and rollback" do
-      {:ok, w1} = OdgnEcs.open(":memory:")
+      {:ok, w1} = OdgnEcs.open()
       {:ok, w2} = OdgnEcs.define(w1, @stats)
 
       # Both copies see @stats through component/2 and definitions/1
@@ -658,60 +543,6 @@ defmodule OdgnEcsTest do
 
       assert OdgnEcs.component(w2, "tag") == nil
       assert OdgnEcs.definitions(w2) == %{"stats" => @stats}
-    end
-
-    test "a World opened in a short-lived Task keeps working after the Task exits" do
-      {:ok, w} = Task.async(fn -> OdgnEcs.open(":memory:") end) |> Task.await()
-      assert :ets.info(w.cache) == :undefined
-      assert OdgnEcs.component(w, "x") == nil
-      assert OdgnEcs.definitions(w) == %{}
-
-      {:ok, w} = OdgnEcs.define(w, @stats)
-      assert OdgnEcs.component(w, "stats") == @stats
-      assert OdgnEcs.definitions(w) == %{"stats" => @stats}
-
-      tag = %Component{name: "tag", columns: []}
-      :ok = OdgnEcs.begin(w)
-      {:ok, w2} = OdgnEcs.define(w, tag)
-      assert OdgnEcs.component(w2, "tag") == tag
-
-      :ok = OdgnEcs.rollback(w2)
-      assert OdgnEcs.component(w2, "tag") == nil
-      assert OdgnEcs.definitions(w2) == %{"stats" => @stats}
-
-      {:ok, eid} = OdgnEcs.create(w2)
-      assert {:error, %Error{kind: :unknown_component}} = OdgnEcs.put(w2, eid, "tag", %{})
-    end
-  end
-
-  describe "a World on disk" do
-    @describetag :tmp_dir
-
-    test "reopens with its components and committed changes", %{tmp_dir: dir} do
-      path = Path.join(dir, "world.db")
-      {:ok, w} = OdgnEcs.open(path)
-      {:ok, w} = OdgnEcs.define(w, @stats)
-      :ok = OdgnEcs.begin(w)
-      eid = with_health(w, 7)
-      :ok = OdgnEcs.commit(w)
-      OdgnEcs.close(w)
-
-      {:ok, w} = OdgnEcs.open(path)
-      assert OdgnEcs.component(w, "stats") == @stats
-      assert OdgnEcs.get(w, eid, "stats") == %{"health" => 7}
-    end
-
-    test "loses changes that were never committed", %{tmp_dir: dir} do
-      path = Path.join(dir, "world.db")
-      {:ok, w} = OdgnEcs.open(path)
-      {:ok, w} = OdgnEcs.define(w, @stats)
-      eid = with_health(w, 7)
-      :ok = OdgnEcs.begin(w)
-      :ok = OdgnEcs.put(w, eid, "stats", %{"health" => 8})
-      OdgnEcs.close(w)
-
-      {:ok, w} = OdgnEcs.open(path)
-      assert OdgnEcs.get(w, eid, "stats") == %{"health" => 7}
     end
   end
 end

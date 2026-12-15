@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 
 import { fromValue, type Value } from '@northtalk/ts';
+import { DatabaseType, createDatabase, sqliteBackend } from '@odgn/ecs-sqlite';
 import { defineComponent, s } from '@odgn/ecs/component';
-import { DatabaseType, createDatabase } from '@odgn/ecs/db';
 import {
   createEngine,
   pruneReceipts,
@@ -18,7 +18,7 @@ import {
   type StepOptions,
   type StepResult
 } from '@odgn/ecs/engine';
-import { sqliteBackend, type StoreBackend } from '@odgn/ecs/experimental/store';
+import type { StoreBackend } from '@odgn/ecs/experimental/store';
 import {
   armSystems,
   closeStore,
@@ -232,7 +232,11 @@ const build = async (spec: Spec, kind: 'memory' | 'portable' | 'sqlite') => {
               sqliteBackend(await createDatabase({ type: DatabaseType.BUN }))
             )
           }
-        : { type: DatabaseType.BUN }
+        : {
+            backend: sqliteBackend(
+              await createDatabase({ type: DatabaseType.BUN })
+            )
+          }
   );
   world.executeEDL(spec.edl);
   world.flush();

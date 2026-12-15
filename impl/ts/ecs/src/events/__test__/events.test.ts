@@ -8,13 +8,9 @@ import {
   runEvents,
   scheduleEvent
 } from '..';
-import { DatabaseType } from '../../db';
 import { createWorld } from '../../world';
 
-const dbType = (process.env.DB_TYPE as DatabaseType) ?? DatabaseType.BUN;
-
-const createTestWorld = async () =>
-  await createWorld([eventComponent], { dbType });
+const createTestWorld = async () => await createWorld([eventComponent]);
 
 describe('EventSystem', () => {
   test('should schedule events', async () => {

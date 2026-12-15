@@ -2,7 +2,7 @@
 
 import { describe, expect, expectTypeOf, setSystemTime, test } from 'bun:test';
 
-import { DatabaseType } from '../../db';
+import { exists, get } from '../../store';
 import { createWorld } from '../../world';
 import { addComponent, addComponents } from '../add';
 import { s } from '../builder';
@@ -14,11 +14,7 @@ import type { COMPONENT_INPUT, InferComponentType } from '../types';
 /** A component's fields, without the type-only key that holds its create input */
 type Fields<T> = Omit<T, typeof COMPONENT_INPUT>;
 
-const worldOpts = {
-  clearExisting: true,
-  dbType: (process.env.DB_TYPE as DatabaseType) ?? DatabaseType.BUN,
-  path: ':memory:'
-};
+const worldOpts = {};
 const statsComponent = defineComponent({
   id: 'statsTest',
   schema: {
@@ -627,15 +623,11 @@ describe('Component (next)', () => {
       // Verify component is removed
       expect(entity.inventoryTest).toBeUndefined();
 
-      // Component is marked for deletion but not yet removed from database
-      const stmt = world.db.prepare(
-        'SELECT * FROM c_inventoryTest WHERE eid = ?'
-      );
-      expect(stmt.get(entity.id)).toBeDefined();
+      // Component is marked for deletion but not yet removed from store
+      expect(get(world.store, entity.id, 'inventoryTest')).toBeDefined();
 
       // Verify entity still exists
-      const estmt = world.db.prepare('SELECT * FROM entities WHERE eid = ?');
-      expect(estmt.get(entity.id)).toBeDefined();
+      expect(exists(world.store, entity.id)).toBe(true);
 
       // Entity is marked as dirty for deletion
       expect(world.dirtyEntities.has(entity.id)).toBe(true);

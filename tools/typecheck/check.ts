@@ -9,6 +9,7 @@ const ROOT = resolve(import.meta.dir, '../..');
 
 const PROJECTS = [
   'impl/ts/ecs',
+  'impl/ts/ecs-sqlite',
   'impl/ts/ecs-talk',
   'examples/arcade',
   'tools',

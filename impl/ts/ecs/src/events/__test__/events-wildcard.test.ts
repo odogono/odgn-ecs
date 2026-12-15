@@ -1,13 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
 import { eventComponent, getEvents, scheduleEvent } from '..';
-import { DatabaseType } from '../../db';
 import { createWorld } from '../../world';
 
-const dbType = (process.env.DB_TYPE as DatabaseType) ?? DatabaseType.BUN;
-
-const createTestWorld = async () =>
-  await createWorld([eventComponent], { dbType });
+const createTestWorld = async () => await createWorld([eventComponent]);
 
 describe('EventSystem wildcards', () => {
   test('should get events by wildcard type patterns', async () => {

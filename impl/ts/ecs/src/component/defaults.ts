@@ -116,7 +116,7 @@ export const getDefault = (
     case 'timestamp':
       return forObject ? new Date() : 'current_timestamp';
     case 'uuid':
-      return Bun.randomUUIDv7();
+      return crypto.randomUUID();
     default:
       return '';
   }

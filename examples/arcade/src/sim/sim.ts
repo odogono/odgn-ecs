@@ -1,4 +1,4 @@
-import type { DatabaseType } from '@odgn/ecs/db';
+import { registerSqliteBackend, type DatabaseType } from '@odgn/ecs-sqlite';
 import { runEvents, scheduleEvent } from '@odgn/ecs/events';
 import { createFrameLoop, type FrameSystem } from '@odgn/ecs/loop';
 import { createWorld } from '@odgn/ecs/world';
@@ -73,6 +73,10 @@ export const createSim = async (options: SimOptions = {}) => {
     steadyAsteroids = 0
   } = options;
   const rng = createRng(seed);
+
+  if (dbType || path) {
+    registerSqliteBackend();
+  }
 
   const world = await createWorld(arcadeComponents, {
     ...(dbType ? { dbType } : {}),

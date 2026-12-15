@@ -4,21 +4,31 @@
 import { copyFileSync, readFileSync } from 'node:fs';
 
 import { Database as BunDatabase } from 'bun:sqlite';
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
-import { suite } from '../../__test__/support/corpus';
-import { deleteTempFile, makeTempFile } from '../../__test__/support/temp-file';
-import { DatabaseType, createDatabase } from '../../db';
-import { createWorld } from '../../world';
 import {
   STORAGE_FORMAT,
   StoreError,
   get,
   openStore,
-  storageFormat,
   type Data,
   type StorageFormat
+} from '@odgn/ecs/store';
+import { createWorld } from '@odgn/ecs/world';
+
+import {
+  DatabaseType,
+  createDatabase,
+  openSqliteStore,
+  registerSqliteBackend,
+  storageFormat
 } from '../index';
+import { suite } from './support/corpus';
+import { deleteTempFile, makeTempFile } from './support/temp-file';
+
+beforeEach(() => {
+  registerSqliteBackend();
+});
 
 type Case = {
   after: {
@@ -112,7 +122,7 @@ for (const [file, spec] of suite<{ cases: Case[] }>('format')) {
           if ('error' in c.open) {
             let error: unknown;
             try {
-              openStore(db);
+              openSqliteStore(db);
             } catch (error_) {
               error = error_;
             }
@@ -122,7 +132,7 @@ for (const [file, spec] of suite<{ cases: Case[] }>('format')) {
               expect((error as StoreError).message).toContain(m);
             }
           } else {
-            const store = openStore(db);
+            const store = openSqliteStore(db);
             expect([...store.components.keys()].sort()).toEqual(
               c.open.components
             );

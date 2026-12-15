@@ -2,8 +2,8 @@
 // what its run returns.
 import { expect, test } from 'bun:test';
 
-import { DatabaseType, createDatabase } from '../../db';
 import {
+  closeStore,
   component,
   createEntity,
   define,
@@ -13,8 +13,8 @@ import {
   type System
 } from '../index';
 
-test('runs with a context, and returns what its run returns', async () => {
-  const store = openStore(await createDatabase({ type: DatabaseType.BUN }));
+test('runs with a context, and returns what its run returns', () => {
+  const store = openStore();
   define(store, component('npc', [{ name: 'active', type: 'boolean' }]));
   const a = createEntity(store);
   put(store, a, 'npc', { active: true });
@@ -26,5 +26,5 @@ test('runs with a context, and returns what its run returns', async () => {
     run: (entities, context) => [entities, context]
   };
   expect(runSystem(store, heartbeat, 0, 'ctx')).toEqual([[a], 'ctx']);
-  store.db.close();
+  closeStore(store);
 });

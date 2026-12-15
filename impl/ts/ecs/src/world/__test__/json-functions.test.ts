@@ -3,7 +3,6 @@ import { describe, expect, test } from 'bun:test';
 import { defineComponent, s } from '../../component';
 import { queryEntities } from '../../entity';
 import { createWorld } from '../../world';
-import { DatabaseType } from '../index';
 
 const statsComponent = defineComponent({
   id: 'characterStats',
@@ -22,12 +21,7 @@ const locationComponent = defineComponent({
   }
 });
 
-const dbType = (process.env.DB_TYPE as DatabaseType) ?? DatabaseType.BUN;
-
-const worldOpts = {
-  dbType,
-  path: ':memory:'
-};
+const worldOpts = {};
 
 describe('Database JSON functions', () => {
   test('should save and load data as entities format', async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { DatabaseType } from '../../db';
+import { get } from '../../store';
 import type { GenericEntity } from '../../types';
 import { createWorld } from '../../world';
 import { addComponent, addComponents } from '../add';
@@ -12,11 +12,7 @@ const described = defineComponent({
   schema: { description: s.string().optional(), name: s.string() }
 });
 
-const worldOpts = {
-  clearExisting: true,
-  dbType: (process.env.DB_TYPE as DatabaseType) ?? DatabaseType.BUN,
-  path: ':memory:'
-};
+const worldOpts = {};
 
 type World = Awaited<ReturnType<typeof makeWorld>>;
 type Entity = GenericEntity<{
@@ -57,12 +53,7 @@ const readBack = (world: World, id: number) => {
 };
 
 const rowCount = (world: World, id: number) =>
-  (
-    world.db.query(
-      `SELECT COUNT(*) AS n FROM ${world.defs.get('described')!.tableName} WHERE eid = ?1`,
-      [id]
-    ) as { n: number }[]
-  )[0]!.n;
+  get(world.store, id, 'described') ? 1 : 0;
 
 describe('adding a component an entity already has', () => {
   for (const [label, add] of ways) {

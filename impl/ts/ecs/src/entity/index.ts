@@ -4,10 +4,8 @@ import {
   makeTrackedComponent,
   removeComponent
 } from '../component';
-import { SQLiteError } from '../error';
 import {
   createEntity as createInStore,
-  ident,
   select,
   type Condition,
   type Order,
@@ -93,7 +91,6 @@ export const isEntity = (val: unknown): val is Entity => {
 };
 
 export type QueryOptions<T extends Components> = {
-  args?: unknown[];
   /**
    * Results are proxies, so assigning a component adds it and assigning
    * null removes it (saved on flush). Pass false for plain objects.
@@ -109,43 +106,11 @@ export type QueryOptions<T extends Components> = {
   orderBy?: readonly Order[];
   /**
    * Conditions that all hold, as the store takes them
-   * (`[component, property, op?, value]`), or a raw SQL condition in which
-   * each component is joined under its name, with `args` for its `?`s
+   * (`[component, property, op?, value]`)
    */
-  where?: string | readonly Condition[];
+  where?: readonly Condition[];
   with?: readonly (keyof T)[];
   without?: readonly (keyof T)[];
-};
-
-/**
- * Rewrites `component.column.path` in a raw condition, for a json column, to
- * `json_extract(component.column, '$.path')`
- */
-const rewriteJsonDotPaths = <T extends Components>(
-  world: World<T>,
-  where: string
-) => {
-  const re =
-    /\b([A-Z_a-z]\w*)\.([A-Z_a-z]\w*)(?:\.((?:[A-Z_a-z]\w*|\d+)(?:\.(?:[A-Z_a-z]\w*|\d+))*))?/g;
-  return where.replaceAll(
-    re,
-    (full, alias: string, col: string, rest: string | undefined) => {
-      const column = world.defs
-        .get(alias)
-        ?.component.columns.find(c => c.name === col);
-      if (!column) {
-        return full;
-      }
-      // quoted, so a column may be named like a keyword (`contained.in`)
-      const ref = `${ident(alias)}.${ident(col)}`;
-      if (!rest) {
-        return ref;
-      }
-      return column.type === 'json'
-        ? `json_extract(${ref}, '$.${rest}')`
-        : full;
-    }
-  );
 };
 
 /** The store query for a World query, and the components it reads */
@@ -164,33 +129,17 @@ const buildQuery = <T extends Components>(
       throw new Error(`Component def not found for ${c}`);
     }
   }
-  const raw = typeof options?.where === 'string' ? options.where : undefined;
-  let names = [...new Set([...withList, ...maybeList])];
-  // a raw condition can name any component
-  const joinAll = raw !== undefined && names.length === 0;
-  if (joinAll) {
-    names = [...world.defs.keys()];
-  }
+  const names = [...new Set([...withList, ...maybeList])];
   const opts: StoreQueryOptions = {
     with: withList,
     ...(options?.without ? { without: options.without as string[] } : {}),
-    ...(Array.isArray(options?.where)
-      ? { where: options.where as Condition[] }
-      : {}),
-    ...(raw !== undefined
-      ? {
-          sql: {
-            args: options?.args ?? [],
-            where: rewriteJsonDotPaths(world, raw)
-          }
-        }
-      : {}),
+    ...(options?.where ? { where: options.where } : {}),
     ...(options?.entity ? { eids: [options.entity.id] } : {}),
     ...(options?.orderBy ? { orderBy: options.orderBy } : {}),
     ...(options?.limit !== undefined ? { limit: options.limit } : {}),
     ...(options?.offset !== undefined ? { offset: options.offset } : {})
   };
-  return { names: joinAll ? names : names, opts };
+  return { names, opts };
 };
 
 /** A stored value as the entity holds it: a `datetime` is a Date */
@@ -228,28 +177,18 @@ const run = <T extends Components>(
   // though its rows stay until the flush. With some pending, `limit` and
   // `offset` are applied after leaving them out.
   const pending = world.entitiesToDelete;
-  try {
-    if (pending.size === 0) {
-      return select(world.store, names, opts).map(row =>
-        mapRowToEntity(world, row)
-      );
-    }
-    const { limit, offset = 0, ...rest } = opts;
-    const rows = select(world.store, names, rest).filter(
-      ([eid]) => !pending.has(eid)
+  if (pending.size === 0) {
+    return select(world.store, names, opts).map(row =>
+      mapRowToEntity(world, row)
     );
-    return rows
-      .slice(offset, limit === undefined ? undefined : offset + limit)
-      .map(row => mapRowToEntity(world, row));
-  } catch (error) {
-    if (typeof options?.where === 'string') {
-      throw SQLiteError.executionError(options.where, error as Error, {
-        args: options.args,
-        context: options
-      });
-    }
-    throw error;
   }
+  const { limit, offset = 0, ...rest } = opts;
+  const rows = select(world.store, names, rest).filter(
+    ([eid]) => !pending.has(eid)
+  );
+  return rows
+    .slice(offset, limit === undefined ? undefined : offset + limit)
+    .map(row => mapRowToEntity(world, row));
 };
 
 /**

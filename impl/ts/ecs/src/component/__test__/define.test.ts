@@ -1,16 +1,11 @@
 import { describe, expect, it, test } from 'bun:test';
 
-import { DatabaseType } from '../../db';
 import { createEntity, get, put } from '../../store';
 import { createWorld } from '../../world';
 import { s } from '../builder';
 import { defineComponent } from '../define';
 
-const worldOpts = {
-  clearExisting: true,
-  dbType: (process.env.DB_TYPE as DatabaseType) ?? DatabaseType.BUN,
-  path: ':memory:'
-};
+const worldOpts = {};
 
 describe('Component Definition', () => {
   test('should reject duplicate component definitions', async () => {

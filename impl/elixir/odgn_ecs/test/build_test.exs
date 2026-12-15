@@ -19,7 +19,7 @@ defmodule OdgnEdl.BuildTest do
   """
 
   defp build(edl, opts \\ []) do
-    {:ok, world} = OdgnEcs.open(":memory:")
+    {:ok, world} = OdgnEcs.open()
     OdgnEdl.build(world, @defs <> edl, opts)
   end
 
@@ -41,7 +41,7 @@ defmodule OdgnEdl.BuildTest do
   end
 
   test "defines components from def blocks, with their defaults" do
-    {:ok, world} = OdgnEcs.open(":memory:")
+    {:ok, world} = OdgnEcs.open()
 
     {:ok, world} =
       OdgnEdl.build(world, """
@@ -186,7 +186,7 @@ defmodule OdgnEdl.BuildTest do
     """
 
     test "are the atoms and entities that declare their own script, resolved against the EDL's path" do
-      {:ok, world} = OdgnEcs.open(":memory:")
+      {:ok, world} = OdgnEcs.open()
       {:ok, world} = OdgnEdl.build(world, @scripts, path: "/game/edl/main.edl")
       vault = OdgnEdl.entity_named(world, "vault_door")
 
@@ -197,7 +197,7 @@ defmodule OdgnEdl.BuildTest do
     end
 
     test "inheritors share the atom's script and keep the component" do
-      {:ok, world} = OdgnEcs.open(":memory:")
+      {:ok, world} = OdgnEcs.open()
       {:ok, world} = OdgnEdl.build(world, @scripts)
 
       srcs =
@@ -253,7 +253,7 @@ defmodule OdgnEdl.BuildTest do
     end
 
     test "rejects a reserved column and an unknown column type" do
-      {:ok, world} = OdgnEcs.open(":memory:")
+      {:ok, world} = OdgnEcs.open()
 
       assert {:error,
               %Error{kind: :ecs, message: "Component 'bad' cannot define reserved column 'id'."}} =
@@ -273,7 +273,7 @@ defmodule OdgnEdl.BuildTest do
     end
 
     test "leaves the World as it was" do
-      {:ok, world} = OdgnEcs.open(":memory:")
+      {:ok, world} = OdgnEcs.open()
 
       assert {:error, _} =
                OdgnEdl.build(
@@ -299,51 +299,6 @@ defmodule OdgnEdl.BuildTest do
     assert {:error, %Error{kind: :already_built}} = OdgnEdl.build(world, @defs)
   end
 
-  describe "a World on disk" do
-    @describetag :tmp_dir
-
-    @edl """
-    def stats { hp: int }
-    def script { src: string }
-    atom thing { stats { hp: 10 } }
-    atom person: thing { script { src: "person.talk" } }
-    entity hero: person { stats { hp: 20 } }
-    """
-
-    test "is resumed, not rebuilt, with its Lineage and Script owners", %{tmp_dir: dir} do
-      path = Path.join(dir, "world.db")
-      {:ok, world} = OdgnEcs.open(path)
-      assert {:ok, world, :built} = OdgnEdl.load(world, @edl, path: Path.join(dir, "world.edl"))
-      hero = OdgnEdl.entity_named(world, "hero")
-      :ok = OdgnEcs.put(world, hero, "stats", %{"hp" => 3})
-      OdgnEcs.close(world)
-
-      {:ok, world} = OdgnEcs.open(path)
-      assert {:ok, world, :resumed} = OdgnEdl.load(world, @edl)
-      assert OdgnEcs.get(world, hero, "stats") == %{"hp" => 3}
-      assert OdgnEcs.query(world) == [hero]
-      assert OdgnEdl.entity_lineage(world, hero) == ["person"]
-      assert OdgnEdl.atom_lineage(world, "person") == ["thing"]
-      assert OdgnEdl.atom_lineage(world, "thing") == []
-
-      assert OdgnEdl.script_owners(world) == [
-               %{kind: :atom, name: "person", src: Path.join(dir, "person.talk")}
-             ]
-    end
-
-    test "with a changed EDL needs a Migration", %{tmp_dir: dir} do
-      path = Path.join(dir, "world.db")
-      {:ok, world} = OdgnEcs.open(path)
-      {:ok, world, :built} = OdgnEdl.load(world, @edl)
-      OdgnEcs.close(world)
-
-      {:ok, world} = OdgnEcs.open(path)
-
-      assert {:error, %Error{kind: :migration_needed}} =
-               OdgnEdl.load(world, @edl <> "entity extra {}")
-    end
-  end
-
   describe "Definition names" do
     test "are a component, and a deleted entity's name is remembered" do
       world = build!("entity hall {} entity lamp {}")
@@ -353,28 +308,6 @@ defmodule OdgnEdl.BuildTest do
       :ok = OdgnEcs.delete(world, lamp)
       assert OdgnEdl.entity_named(world, "lamp") == nil
       assert OdgnEdl.definition_names(world)["lamp"] == lamp
-    end
-
-    test "move from the table that held them before" do
-      world = build!("entity hall {} entity lamp {}")
-      names = OdgnEdl.definition_names(world)
-
-      OdgnEcs.SQL.exec!(
-        OdgnEcs.SQLite.conn!(world),
-        "CREATE TABLE edl_definition_name (name TEXT PRIMARY KEY, eid INTEGER NOT NULL); " <>
-          "INSERT INTO edl_definition_name SELECT name, eid FROM c_edl_definition; " <>
-          "INSERT INTO edl_definition_name VALUES ('ghost', 999); " <>
-          "DELETE FROM c_edl_definition"
-      )
-
-      assert OdgnEdl.definition_names(world) == Map.put(names, "ghost", 999)
-      assert OdgnEdl.entity_named(world, "hall") == names["hall"]
-      assert OdgnEdl.entity_named(world, "ghost") == nil
-
-      assert OdgnEcs.SQL.one!(
-               OdgnEcs.SQLite.conn!(world),
-               "SELECT 1 FROM sqlite_master WHERE name = 'edl_definition_name'"
-             ) == nil
     end
   end
 end

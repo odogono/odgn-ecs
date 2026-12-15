@@ -24,170 +24,168 @@ end
 
 defmodule OdgnEcs.PortableBackend do
   @moduledoc false
-  # Wraps `OdgnEcs.SQLite` behind only the portable `OdgnEcs.Store` contract,
-  # so any accidental `OdgnEcs.SQLite.conn!/1` call raises `ArgumentError`.
+  # Wraps `OdgnEcs.Memory` behind only the portable `OdgnEcs.Store` contract,
+  # allowing tests to hook commit/world_time failures without SQLite.
   @behaviour OdgnEcs.Store
 
-  alias OdgnEcs.SQLite
+  alias OdgnEcs.Memory
 
   @impl true
   def open(target, opts) do
     {on_commit, opts} = Keyword.pop(opts, :on_commit)
-    {on_put_world_time, sqlite_opts} = Keyword.pop(opts, :on_put_world_time)
+    {on_put_world_time, mem_opts} = Keyword.pop(opts, :on_put_world_time)
 
-    with {:ok, state} <- SQLite.open(target, sqlite_opts),
-         do: {:ok, %{sqlite: state, on_commit: on_commit, on_put_world_time: on_put_world_time}}
+    with {:ok, state} <- Memory.open(target, mem_opts),
+         do: {:ok, %{inner: state, on_commit: on_commit, on_put_world_time: on_put_world_time}}
   end
 
   @impl true
-  def close(%{sqlite: s}), do: SQLite.close(s)
+  def close(%{inner: s}), do: Memory.close(s)
   @impl true
-  def world_id(%{sqlite: s}), do: SQLite.world_id(s)
+  def world_id(%{inner: s}), do: Memory.world_id(s)
   @impl true
-  def definitions(%{sqlite: s}), do: SQLite.definitions(s)
+  def definitions(%{inner: s}), do: Memory.definitions(s)
   @impl true
-  def definition(%{sqlite: s}, name), do: SQLite.definition(s, name)
+  def definition(%{inner: s}, name), do: Memory.definition(s, name)
   @impl true
-  def define(%{sqlite: s}, prev, next, changes), do: SQLite.define(s, prev, next, changes)
+  def define(%{inner: s}, prev, next, changes), do: Memory.define(s, prev, next, changes)
   @impl true
-  def create(%{sqlite: s}), do: SQLite.create(s)
+  def create(%{inner: s}), do: Memory.create(s)
   @impl true
-  def exists?(%{sqlite: s}, eid), do: SQLite.exists?(s, eid)
+  def exists?(%{inner: s}, eid), do: Memory.exists?(s, eid)
   @impl true
-  def delete(%{sqlite: s}, eid), do: SQLite.delete(s, eid)
+  def delete(%{inner: s}, eid), do: Memory.delete(s, eid)
   @impl true
-  def entities(%{sqlite: s}), do: SQLite.entities(s)
+  def entities(%{inner: s}), do: Memory.entities(s)
   @impl true
-  def write(%{sqlite: s}, c, rows), do: SQLite.write(s, c, rows)
+  def write(%{inner: s}, c, rows), do: Memory.write(s, c, rows)
   @impl true
-  def remove(%{sqlite: s}, c, eid), do: SQLite.remove(s, c, eid)
+  def remove(%{inner: s}, c, eid), do: Memory.remove(s, c, eid)
   @impl true
-  def select(%{sqlite: s}, query, selected), do: SQLite.select(s, query, selected)
+  def select(%{inner: s}, query, selected), do: Memory.select(s, query, selected)
   @impl true
-  def take_changes(%{sqlite: s}), do: SQLite.take_changes(s)
+  def take_changes(%{inner: s}), do: Memory.take_changes(s)
   @impl true
-  def begin(%{sqlite: s}), do: SQLite.begin(s)
+  def begin(%{inner: s}), do: Memory.begin(s)
   @impl true
-  def commit(%{sqlite: s, on_commit: nil}), do: SQLite.commit(s)
-  def commit(%{sqlite: s, on_commit: fun}), do: fun.(fn -> SQLite.commit(s) end)
+  def commit(%{inner: s, on_commit: nil}), do: Memory.commit(s)
+  def commit(%{inner: s, on_commit: fun}), do: fun.(fn -> Memory.commit(s) end)
   @impl true
-  def rollback(%{sqlite: s}), do: SQLite.rollback(s)
+  def rollback(%{inner: s}), do: Memory.rollback(s)
   @impl true
-  def savepoint(%{sqlite: s}, name), do: SQLite.savepoint(s, name)
+  def savepoint(%{inner: s}, name), do: Memory.savepoint(s, name)
   @impl true
-  def release(%{sqlite: s}, name), do: SQLite.release(s, name)
+  def release(%{inner: s}, name), do: Memory.release(s, name)
   @impl true
-  def rollback_to(%{sqlite: s}, name), do: SQLite.rollback_to(s, name)
+  def rollback_to(%{inner: s}, name), do: Memory.rollback_to(s, name)
   @impl true
-  def system_runs(%{sqlite: s}), do: SQLite.system_runs(s)
+  def system_runs(%{inner: s}), do: Memory.system_runs(s)
   @impl true
-  def record_system_run(%{sqlite: s}, name, at), do: SQLite.record_system_run(s, name, at)
+  def record_system_run(%{inner: s}, name, at), do: Memory.record_system_run(s, name, at)
   @impl true
-  def edl_ensure(%{sqlite: s}), do: SQLite.edl_ensure(s)
+  def edl_ensure(%{inner: s}), do: Memory.edl_ensure(s)
   @impl true
-  def edl_hash(%{sqlite: s}), do: SQLite.edl_hash(s)
+  def edl_hash(%{inner: s}), do: Memory.edl_hash(s)
   @impl true
-  def edl_put_hash(%{sqlite: s}, hash), do: SQLite.edl_put_hash(s, hash)
+  def edl_put_hash(%{inner: s}, hash), do: Memory.edl_put_hash(s, hash)
   @impl true
-  def edl_atom_names(%{sqlite: s}), do: SQLite.edl_atom_names(s)
+  def edl_atom_names(%{inner: s}), do: Memory.edl_atom_names(s)
   @impl true
-  def edl_atom_lineage(%{sqlite: s}, name), do: SQLite.edl_atom_lineage(s, name)
+  def edl_atom_lineage(%{inner: s}, name), do: Memory.edl_atom_lineage(s, name)
   @impl true
-  def edl_replace_atoms(%{sqlite: s}, atoms), do: SQLite.edl_replace_atoms(s, atoms)
+  def edl_replace_atoms(%{inner: s}, atoms), do: Memory.edl_replace_atoms(s, atoms)
   @impl true
-  def edl_entity_lineage(%{sqlite: s}, eid), do: SQLite.edl_entity_lineage(s, eid)
+  def edl_entity_lineage(%{inner: s}, eid), do: Memory.edl_entity_lineage(s, eid)
   @impl true
-  def edl_put_entity_lineage(%{sqlite: s}, eid, bases),
-    do: SQLite.edl_put_entity_lineage(s, eid, bases)
+  def edl_put_entity_lineage(%{inner: s}, eid, bases),
+    do: Memory.edl_put_entity_lineage(s, eid, bases)
 
   @impl true
-  def edl_script_owners(%{sqlite: s}), do: SQLite.edl_script_owners(s)
+  def edl_script_owners(%{inner: s}), do: Memory.edl_script_owners(s)
   @impl true
-  def edl_sync_entity_scripts(%{sqlite: s}, entries),
-    do: SQLite.edl_sync_entity_scripts(s, entries)
+  def edl_sync_entity_scripts(%{inner: s}, entries),
+    do: Memory.edl_sync_entity_scripts(s, entries)
 
   @impl true
-  def edl_deleted_names(%{sqlite: s}), do: SQLite.edl_deleted_names(s)
+  def edl_deleted_names(%{inner: s}), do: Memory.edl_deleted_names(s)
   @impl true
-  def edl_put_deleted_name(%{sqlite: s}, name, eid),
-    do: SQLite.edl_put_deleted_name(s, name, eid)
+  def edl_put_deleted_name(%{inner: s}, name, eid),
+    do: Memory.edl_put_deleted_name(s, name, eid)
 
   @impl true
-  def edl_delete_deleted_name(%{sqlite: s}, name), do: SQLite.edl_delete_deleted_name(s, name)
+  def edl_delete_deleted_name(%{inner: s}, name), do: Memory.edl_delete_deleted_name(s, name)
   @impl true
-  def edl_values(%{sqlite: s}, eid), do: SQLite.edl_values(s, eid)
+  def edl_values(%{inner: s}, eid), do: Memory.edl_values(s, eid)
   @impl true
-  def edl_replace_values(%{sqlite: s}, eid, values), do: SQLite.edl_replace_values(s, eid, values)
+  def edl_replace_values(%{inner: s}, eid, values), do: Memory.edl_replace_values(s, eid, values)
 
   @impl true
-  def engine_ensure(%{sqlite: s}), do: SQLite.engine_ensure(s)
+  def engine_ensure(%{inner: s}), do: Memory.engine_ensure(s)
   @impl true
-  def engine_world_time(%{sqlite: s}), do: SQLite.engine_world_time(s)
+  def engine_world_time(%{inner: s}), do: Memory.engine_world_time(s)
   @impl true
-  def engine_put_world_time(%{sqlite: s, on_put_world_time: nil}, ms),
-    do: SQLite.engine_put_world_time(s, ms)
+  def engine_put_world_time(%{inner: s, on_put_world_time: nil}, ms),
+    do: Memory.engine_put_world_time(s, ms)
 
-  def engine_put_world_time(%{sqlite: s, on_put_world_time: fun}, ms),
-    do: fun.(ms, fn m -> SQLite.engine_put_world_time(s, m) end)
-
-  @impl true
-  def engine_schedule_timer(%{sqlite: s}, t), do: SQLite.engine_schedule_timer(s, t)
-  @impl true
-  def engine_cancel_timer(%{sqlite: s}, owner, script, name),
-    do: SQLite.engine_cancel_timer(s, owner, script, name)
+  def engine_put_world_time(%{inner: s, on_put_world_time: fun}, ms),
+    do: fun.(ms, fn m -> Memory.engine_put_world_time(s, m) end)
 
   @impl true
-  def engine_remove_timer(%{sqlite: s}, id), do: SQLite.engine_remove_timer(s, id)
+  def engine_schedule_timer(%{inner: s}, t), do: Memory.engine_schedule_timer(s, t)
   @impl true
-  def engine_list_timers(%{sqlite: s}, filter), do: SQLite.engine_list_timers(s, filter)
-  @impl true
-  def engine_next_timer_at(%{sqlite: s}), do: SQLite.engine_next_timer_at(s)
-  @impl true
-  def engine_insert_waiting(%{sqlite: s}, actor, input),
-    do: SQLite.engine_insert_waiting(s, actor, input)
+  def engine_cancel_timer(%{inner: s}, owner, script, name),
+    do: Memory.engine_cancel_timer(s, owner, script, name)
 
   @impl true
-  def engine_delete_waiting(%{sqlite: s}, id), do: SQLite.engine_delete_waiting(s, id)
+  def engine_remove_timer(%{inner: s}, id), do: Memory.engine_remove_timer(s, id)
   @impl true
-  def engine_take_waiting(%{sqlite: s}), do: SQLite.engine_take_waiting(s)
+  def engine_list_timers(%{inner: s}, filter), do: Memory.engine_list_timers(s, filter)
   @impl true
-  def engine_get_receipt(%{sqlite: s}, k), do: SQLite.engine_get_receipt(s, k)
+  def engine_next_timer_at(%{inner: s}), do: Memory.engine_next_timer_at(s)
   @impl true
-  def engine_put_receipt(%{sqlite: s}, r), do: SQLite.engine_put_receipt(s, r)
-  @impl true
-  def engine_list_receipts(%{sqlite: s}), do: SQLite.engine_list_receipts(s)
-  @impl true
-  def engine_prune_receipts(%{sqlite: s}, o), do: SQLite.engine_prune_receipts(s, o)
+  def engine_insert_waiting(%{inner: s}, actor, input),
+    do: Memory.engine_insert_waiting(s, actor, input)
 
   @impl true
-  def host_collections(%{sqlite: s}), do: SQLite.host_collections(s)
+  def engine_delete_waiting(%{inner: s}, id), do: Memory.engine_delete_waiting(s, id)
   @impl true
-  def host_define_collection(%{sqlite: s}, n, kt), do: SQLite.host_define_collection(s, n, kt)
+  def engine_take_waiting(%{inner: s}), do: Memory.engine_take_waiting(s)
   @impl true
-  def host_get(%{sqlite: s}, c, kt, k), do: SQLite.host_get(s, c, kt, k)
+  def engine_get_receipt(%{inner: s}, k), do: Memory.engine_get_receipt(s, k)
   @impl true
-  def host_put(%{sqlite: s}, c, kt, k, v), do: SQLite.host_put(s, c, kt, k, v)
+  def engine_put_receipt(%{inner: s}, r), do: Memory.engine_put_receipt(s, r)
   @impl true
-  def host_delete(%{sqlite: s}, c, kt, k), do: SQLite.host_delete(s, c, kt, k)
+  def engine_list_receipts(%{inner: s}), do: Memory.engine_list_receipts(s)
   @impl true
-  def host_scan(%{sqlite: s}, c, kt, o), do: SQLite.host_scan(s, c, kt, o)
+  def engine_prune_receipts(%{inner: s}, o), do: Memory.engine_prune_receipts(s, o)
+
   @impl true
-  def host_count(%{sqlite: s}, c, kt), do: SQLite.host_count(s, c, kt)
+  def host_collections(%{inner: s}), do: Memory.host_collections(s)
+  @impl true
+  def host_define_collection(%{inner: s}, n, kt), do: Memory.host_define_collection(s, n, kt)
+  @impl true
+  def host_get(%{inner: s}, c, kt, k), do: Memory.host_get(s, c, kt, k)
+  @impl true
+  def host_put(%{inner: s}, c, kt, k, v), do: Memory.host_put(s, c, kt, k, v)
+  @impl true
+  def host_delete(%{inner: s}, c, kt, k), do: Memory.host_delete(s, c, kt, k)
+  @impl true
+  def host_scan(%{inner: s}, c, kt, o), do: Memory.host_scan(s, c, kt, o)
+  @impl true
+  def host_count(%{inner: s}, c, kt), do: Memory.host_count(s, c, kt)
 end
 
 defmodule OdgnEcs.CorpusBackends do
   @moduledoc false
-  # The storage backends the shared corpus runs against. Each runner repeats
-  # its suites once per backend, so a new backend joins the corpus by being
-  # added to `names/0`.
+  # The storage backends the core `odgn_ecs` package runs without SQLite.
+  # `odgn_ecs_sqlite` runs the same corpus against `sqlite` and `portable`.
 
   @doc "The backends' names."
-  def names, do: ["sqlite", "memory", "portable"]
+  def names, do: ["memory", "portable"]
 
   @doc "Opens a fresh, empty World on the backend."
-  def open("sqlite"), do: OdgnEcs.open(":memory:")
   def open("memory"), do: OdgnEcs.open()
-  def open("portable"), do: OdgnEcs.open(":memory:", backend: OdgnEcs.PortableBackend)
+  def open("portable"), do: OdgnEcs.open(backend: OdgnEcs.PortableBackend)
 end
 
 ExUnit.start()

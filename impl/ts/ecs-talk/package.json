@@ -22,5 +22,8 @@
   "dependencies": {
     "@northtalk/ts": "0.15.0",
     "@odgn/ecs": "workspace:*"
+  },
+  "devDependencies": {
+    "@odgn/ecs-sqlite": "workspace:*"
   }
 }

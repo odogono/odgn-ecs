@@ -6,8 +6,13 @@ import { join } from 'node:path';
 
 import { describe, expect, test } from 'bun:test';
 
+import {
+  DatabaseType,
+  createDatabase,
+  registerSqliteBackend,
+  sqliteBackend
+} from '@odgn/ecs-sqlite';
 import { defineComponent, s } from '@odgn/ecs/component';
-import { DatabaseType, createDatabase } from '@odgn/ecs/db';
 import {
   createEngine,
   dueTimers,
@@ -17,7 +22,7 @@ import {
   takeWaiting,
   timersOwnedBy
 } from '@odgn/ecs/engine';
-import { sqliteBackend, type StoreBackend } from '@odgn/ecs/experimental/store';
+import type { StoreBackend } from '@odgn/ecs/experimental/store';
 import { armSystems, createEntity, deleteEntity, put } from '@odgn/ecs/store';
 import { createWorld } from '@odgn/ecs/world';
 
@@ -29,6 +34,8 @@ import {
   timerCapability,
   toValue
 } from '../index';
+
+registerSqliteBackend();
 
 const meta = defineComponent({
   id: 'meta',

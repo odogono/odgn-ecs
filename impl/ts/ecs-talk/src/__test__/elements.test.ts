@@ -2,7 +2,6 @@
 import { describe, expect, test } from 'bun:test';
 
 import { defineComponent, s } from '@odgn/ecs/component';
-import { DatabaseType } from '@odgn/ecs/db';
 import { createEntity, put } from '@odgn/ecs/store';
 import { createWorld } from '@odgn/ecs/world';
 
@@ -11,9 +10,7 @@ import { elements, location } from '../ecs-talk';
 const mark = defineComponent({ id: 'mark', schema: { n: s.int().optional() } });
 
 const setup = async () => {
-  const world = await createWorld([location, mark], {
-    type: DatabaseType.BUN
-  });
+  const world = await createWorld([location, mark]);
   const { store } = world;
   const room = createEntity(store);
   const other = createEntity(store);

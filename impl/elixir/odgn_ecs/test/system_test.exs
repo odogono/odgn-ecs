@@ -6,7 +6,7 @@ defmodule OdgnEcs.SystemTest do
   @npc %Component{name: "npc", columns: [%Column{name: "active", type: :boolean, default: true}]}
 
   setup do
-    {:ok, world} = OdgnEcs.open(":memory:")
+    {:ok, world} = OdgnEcs.open()
     {:ok, world} = OdgnEcs.define(world, @npc)
 
     [a, b] =

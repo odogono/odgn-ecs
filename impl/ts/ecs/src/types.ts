@@ -2,9 +2,15 @@ import type {
   DefineComponentSchema,
   InferComponentType
 } from './component/types';
-import type { Statement } from './db';
 import type { Component } from './store/component';
 import type { World } from './world';
+
+/** Minimal structural shape of a prepared SQL statement (provided by SQLite backends) */
+export type PreparedStatement = {
+  all: (...params: unknown[]) => unknown[];
+  get: (...params: unknown[]) => unknown;
+  run: (...params: unknown[]) => unknown;
+};
 
 export type EntityId = number;
 
@@ -89,7 +95,7 @@ export type ComponentDef = {
   name: string;
   schema: CDef; // Add schema to access defaults
   /** The definition's own prepared statements, by name */
-  statements: Record<string, Statement>;
+  statements: Record<string, PreparedStatement>;
   tableName: string;
 };
 

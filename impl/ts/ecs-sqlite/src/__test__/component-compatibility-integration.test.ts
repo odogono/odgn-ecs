@@ -1,18 +1,24 @@
-import { describe, expect, test } from 'bun:test';
+import { rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { defineComponent, s } from '../component';
-import { createWorld, loadWorld } from '../world';
+import { beforeEach, describe, expect, test } from 'bun:test';
+
+import { defineComponent, s } from '@odgn/ecs/component';
+import { createWorld } from '@odgn/ecs/world';
+
+import { loadWorld, registerSqliteBackend } from '../index';
+
+beforeEach(() => {
+  registerSqliteBackend();
+});
 
 describe('Component Compatibility Integration Tests', () => {
-  const testDbPath = './test-integration-compatibility.db';
+  const testDbPath = join(tmpdir(), 'odgn-test-integration-compatibility.db');
 
   const cleanup = async () => {
-    try {
-      if (await Bun.file(testDbPath).exists()) {
-        await Bun.file(testDbPath).delete();
-      }
-    } catch {
-      // Ignore cleanup errors
+    for (const suffix of ['', '-shm', '-wal']) {
+      rmSync(`${testDbPath}${suffix}`, { force: true });
     }
   };
 

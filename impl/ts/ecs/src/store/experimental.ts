@@ -1,5 +1,5 @@
 /**
- * The Store backend contract and the SQLite backend.
+ * The Store backend contract and memory backend.
  *
  * @experimental The contract may change in any release until the memory and
  * SQLite backends have both used it. Backends outside `@odgn/ecs` aren't
@@ -26,5 +26,10 @@ export type {
   StoredWaiting,
   TimerFilter
 } from './backend';
+export { normaliseQuery } from './index';
 export { memoryBackend } from './memory';
-export { isSqlite, sqliteBackend, type SqliteBackend } from './sqlite';
+export {
+  registerSqliteOpener,
+  type SqliteBackendOpener,
+  type SqliteOpenOptions
+} from './registry';

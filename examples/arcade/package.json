@@ -16,6 +16,7 @@
   "dependencies": {
     "@sqlite.org/sqlite-wasm": "^3.54.1-build1",
     "@odgn/ecs": "workspace:*",
+    "@odgn/ecs-sqlite": "workspace:*",
     "three": "0.180.0"
   },
   "peerDependencies": {
