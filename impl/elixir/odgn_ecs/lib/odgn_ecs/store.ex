@@ -62,6 +62,9 @@ defmodule OdgnEcs.Store do
   @doc "Closes the World. Changes not yet committed are lost."
   @callback close(state()) :: :ok
 
+  @doc "The World's stable UUID."
+  @callback world_id(state()) :: String.t()
+
   @doc "The definitions the World holds."
   @callback definitions(state()) :: [Component.t()]
 

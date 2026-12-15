@@ -29,6 +29,7 @@ import {
   type Component
 } from '../component';
 import { StoreError } from '../error';
+import { generateWorldId, normaliseWorldId } from '../format';
 
 type EdlAtomRecord = {
   bases: string[];
@@ -307,10 +308,21 @@ const validateUnique = (
   }
 };
 
+export type MemoryBackendOptions = {
+  /** Optional Host-supplied UUID for the new World */
+  worldId?: string;
+};
+
 /**
  * Opens a fresh, private in-memory StoreBackend with no SQLite dependency.
  */
-export const memoryBackend = (): StoreBackend => {
+export const memoryBackend = (
+  options: MemoryBackendOptions = {}
+): StoreBackend => {
+  const id =
+    options.worldId === undefined
+      ? generateWorldId()
+      : normaliseWorldId(options.worldId);
   let state = emptyState();
   const stack: TxFrame[] = [];
   let nextTimerId = 1;
@@ -970,6 +982,10 @@ export const memoryBackend = (): StoreBackend => {
       );
       state.changeNotes.clear();
       return notes;
+    },
+    worldId: () => {
+      ensureOpen();
+      return id;
     },
     write: (component, rows) => {
       ensureOpen();

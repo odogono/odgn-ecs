@@ -159,17 +159,42 @@ const seedHost = (file: string) => {
   }
 };
 
+const FORMAT_2_TABLES = [
+  'ecs_world_meta',
+  'ecs_host_collections',
+  'ecs_host_items_string',
+  'ecs_host_items_int',
+  'ecs_engine_receipts'
+] as const;
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+const readWorldId = (file: string): string | undefined => {
+  const row = dumpWorld(file).tables.ecs_world_meta?.rows.find(
+    r => r[0] === 'world_id'
+  );
+  return row ? String(row[1]) : undefined;
+};
+
 /**
  * A dump as `compare` sees it. TypeScript adds an `ecs_meta` table that
  * Elixir doesn't use, so an empty one is left out (spec/discrepancies.md).
+ * When comparing against a pre-extraction format 1 baseline (`format2: false`),
+ * the tables added in format 2 are omitted.
  */
-const comparable = (dump: Dump, { host = true } = {}) => {
+const comparable = (dump: Dump, { format2 = false, host = true } = {}) => {
   const tables = { ...dump.tables };
   if (tables.ecs_meta?.rows.length === 0) {
     delete tables.ecs_meta;
   }
   if (!host) {
     delete tables[HOST];
+  }
+  if (!format2) {
+    for (const name of FORMAT_2_TABLES) {
+      delete tables[name];
+    }
   }
   return { objects: dump.objects.filter(o => o.tbl in tables), tables };
 };
@@ -221,7 +246,12 @@ const write = async (rt: Runtime) => {
   );
   const { migration: _, ...log } = baselineLog(rt);
   check(`${rt} write reports what the pre-extraction run did`, report, log);
-  check(`${rt} marks the new World format 1`, marker(file), 1);
+  check(`${rt} marks the new World format 2`, marker(file), 2);
+  check(
+    `${rt} assigns a valid UUID World ID`,
+    UUID_RE.test(readWorldId(file) ?? ''),
+    true
+  );
   written[rt] = file;
 };
 
@@ -247,13 +277,14 @@ const roundTrip = async (
   console.log(label);
   const file = fresh(label.replace(/[^a-z0-9]+/gi, '-'));
   copyFileSync(source.file, file);
-  // a pre-extraction World is unmarked format 1; opening it marks it
+  // a pre-extraction World is unmarked format 1; opening it upgrades to format 2
   const unmarked = source.file.startsWith(BASELINE);
   check(
-    `the World starts ${unmarked ? 'unmarked' : 'marked format 1'}`,
+    `the World starts ${unmarked ? 'unmarked' : 'marked format 2'}`,
     marker(file),
-    unmarked ? 0 : 1
+    unmarked ? 0 : 2
   );
+  const initialWorldId = unmarked ? undefined : readWorldId(file);
   // a World the pre-extraction TypeScript wrote keeps its optional Reference
   const { legacy } = source;
   const options: Options = { optionalReferences: legacy };
@@ -277,11 +308,29 @@ const roundTrip = async (
     baselineLog(second).migration
   );
 
-  check(`${second} leaves it marked format 1`, marker(file), 1);
+  check(`${second} leaves it marked format 2`, marker(file), 2);
+  const migratedWorldId = readWorldId(file);
+  check(
+    `${second} has a valid UUID World ID`,
+    UUID_RE.test(migratedWorldId ?? ''),
+    true
+  );
+  if (initialWorldId !== undefined) {
+    check(
+      `${second} preserves the World ID across Migration`,
+      migratedWorldId,
+      initialWorldId
+    );
+  }
 
   const played = await run(second, 'play', file, options);
   const read = await run(first, 'read', file, options);
-  check(`${first} reads it back still marked format 1`, marker(file), 1);
+  check(`${first} reads it back still marked format 2`, marker(file), 2);
+  check(
+    `${first} reads back the same World ID`,
+    readWorldId(file),
+    migratedWorldId
+  );
   const world = contents(dumpWorld(file));
   if (!expected) {
     expected = {

@@ -127,6 +127,9 @@ defmodule OdgnEcsTalk.PortableBackend do
   end
 
   @impl true
+  def world_id(%{mod: m, inner: s}), do: m.world_id(s)
+
+  @impl true
   def definitions(%{mod: m, inner: s}), do: m.definitions(s)
   @impl true
   def definition(%{mod: m, inner: s}, name), do: m.definition(s, name)

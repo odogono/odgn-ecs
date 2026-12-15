@@ -27,7 +27,13 @@ import {
   type Component
 } from '../component';
 import { StoreError } from '../error';
-import { markFormat, refuseNewer } from '../format';
+import {
+  FORMAT_2_SCHEMA,
+  generateWorldId,
+  markFormat,
+  normaliseWorldId,
+  refuseNewer
+} from '../format';
 import {
   cascadeSql,
   changeSql,
@@ -312,31 +318,93 @@ const plan = (
   return { args, read, sql };
 };
 
+export type SqliteBackendOptions = {
+  /** Optional Host-supplied UUID for a new World (must match if reopening) */
+  worldId?: string;
+};
+
 /**
- * Opens the SQLite backend over `db`, making its tables if they're missing.
+ * Opens the SQLite backend over `db`, making its tables if they're missing
+ * and upgrading older formats in place.
  *
  * A file from a newer storage format is refused with `newer_format` before
- * anything is written. Otherwise the tables are made, the definitions read
- * and the file marked with the current format in one transaction, so a
- * failed open leaves the file as it was. Only then is the journal mode set.
- * A read-only connection doesn't mark the file (spec/storage.md#the-format).
+ * anything is written. Otherwise the tables are made, the definitions read,
+ * the World ID ensured, and the file marked with the current format in one
+ * transaction, so a failed open or upgrade leaves the file as it was. Only
+ * then is the journal mode set. A read-only connection leaves the file
+ * unchanged (spec/storage.md#the-format).
  */
-export const sqliteBackend = (db: Database): SqliteBackend => {
+export const sqliteBackend = (
+  db: Database,
+  options: SqliteBackendOptions = {}
+): SqliteBackend => {
   refuseNewer(db);
+  const suppliedWorldId =
+    options.worldId === undefined
+      ? undefined
+      : normaliseWorldId(options.worldId);
+  let currentWorldId = suppliedWorldId ?? '';
   db.exec('PRAGMA foreign_keys = ON');
   db.exec('PRAGMA recursive_triggers = ON');
   db.exec('SAVEPOINT odgn_ecs_open');
   try {
-    db.exec(SCHEMA);
-    for (const { columns, name } of all<{ columns: string; name: string }>(
-      db,
-      'SELECT name, columns FROM ecs_components'
-    )) {
-      db.exec(changeSql(readDefinition(name, columns)));
-    }
-    // a reader leaves an unmarked file unmarked, as it leaves it unchanged
     if (!db.readonly) {
+      db.exec(SCHEMA);
+    }
+    const hasComponents =
+      all<{ n: number }>(
+        db,
+        "SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'ecs_components'"
+      )[0]!.n > 0;
+    if (hasComponents) {
+      for (const { columns, name } of all<{ columns: string; name: string }>(
+        db,
+        'SELECT name, columns FROM ecs_components'
+      )) {
+        const def = readDefinition(name, columns);
+        if (!db.readonly) {
+          db.exec(changeSql(def));
+        }
+      }
+    }
+    if (!db.readonly) {
+      db.exec(FORMAT_2_SCHEMA);
+      const existing = all<{ value: string }>(
+        db,
+        "SELECT value FROM ecs_world_meta WHERE key = 'world_id'"
+      )[0];
+      if (existing) {
+        const stored = normaliseWorldId(existing.value);
+        if (suppliedWorldId !== undefined && suppliedWorldId !== stored) {
+          throw new StoreError(
+            'invalid_value',
+            `World already has ID '${stored}', which differs from supplied '${suppliedWorldId}'.`
+          );
+        }
+        currentWorldId = stored;
+      } else {
+        currentWorldId = suppliedWorldId ?? generateWorldId();
+        db.exec(
+          "INSERT INTO ecs_world_meta (key, value) VALUES ('world_id', ?1)",
+          [currentWorldId]
+        );
+      }
       markFormat(db);
+    } else {
+      const hasWorldMeta =
+        all<{ n: number }>(
+          db,
+          "SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'ecs_world_meta'"
+        )[0]!.n > 0;
+      if (hasWorldMeta) {
+        const existing = all<{ value: string }>(
+          db,
+          "SELECT value FROM ecs_world_meta WHERE key = 'world_id'"
+        )[0];
+        if (existing) {
+          currentWorldId = normaliseWorldId(existing.value);
+        }
+      }
     }
     db.exec('RELEASE odgn_ecs_open');
   } catch (error) {
@@ -1046,6 +1114,7 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
         name
       }));
     },
+    worldId: () => currentWorldId,
     write: (c, rows) => {
       if (rows.length === 0) {
         return;

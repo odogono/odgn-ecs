@@ -159,6 +159,8 @@ type CreateWorldOptions = Partial<CreateDatabaseOptions> & {
   dbType?: DatabaseType;
   /** How an EDL given to createWorld reads its includes and scripts */
   edl?: ExecuteOptions;
+  /** Optional Host-supplied UUID for a new World (must match if reopening) */
+  worldId?: string;
 };
 
 const hasSqliteOptions = (options: CreateWorldOptions): boolean =>
@@ -262,6 +264,11 @@ export class World<TComponents extends Components> {
   entitiesToDelete: Set<number>;
   entityCache: EntityCache<TComponents>;
   defs: Map<string, ComponentDef>;
+  /** The World's stable UUID */
+  get worldId(): string {
+    return this.store.backend.worldId();
+  }
+
   /** The shared World layout this World is stored in */
   store!: Store;
   /**
@@ -888,12 +895,14 @@ const initialiseWorldDb = async <TComponents extends Components>(
     options?.backend && typeof options.backend !== 'string'
       ? options.backend
       : undefined;
+  const storeOpts =
+    options?.worldId === undefined ? {} : { worldId: options.worldId };
   const source =
     explicitBackend ??
     (world.isOpen() ? world.db : undefined) ??
-    memoryBackend();
+    memoryBackend(storeOpts);
   try {
-    world.store = openStore(source);
+    world.store = openStore(source, storeOpts);
   } catch (error) {
     // such as a file from a newer storage format, which is left unchanged
     await world.close();

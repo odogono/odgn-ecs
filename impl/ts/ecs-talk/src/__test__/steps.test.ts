@@ -242,6 +242,7 @@ const portableWithOutbox = (inner: StoreBackend) => {
     setFrameTime: time => inner.setFrameTime(time),
     systemRuns: () => inner.systemRuns(),
     takeChanges: () => inner.takeChanges(),
+    worldId: () => inner.worldId(),
     write: (c, r) => inner.write(c, r)
   };
 

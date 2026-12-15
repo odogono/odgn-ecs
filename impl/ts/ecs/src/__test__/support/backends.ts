@@ -84,6 +84,7 @@ export const portableBackend = (
     options.onTakeChanges
       ? options.onTakeChanges(() => inner.takeChanges())
       : inner.takeChanges(),
+  worldId: () => inner.worldId(),
   write: (c, rows) => inner.write(c, rows)
 });
 

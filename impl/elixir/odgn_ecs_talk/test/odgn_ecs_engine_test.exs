@@ -245,6 +245,8 @@ defmodule OdgnEcsEngineTest do
     @impl true
     def close(%{sqlite: s}), do: SQLite.close(s)
     @impl true
+    def world_id(%{sqlite: s}), do: SQLite.world_id(s)
+    @impl true
     def definitions(%{sqlite: s}), do: SQLite.definitions(s)
     @impl true
     def definition(%{sqlite: s}, name), do: SQLite.definition(s, name)

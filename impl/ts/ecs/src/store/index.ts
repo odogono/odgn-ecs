@@ -77,18 +77,26 @@ export type Store = {
   readonly txListeners: Set<StoreTxListener>;
 };
 
+export type OpenStoreOptions = {
+  /** Optional Host-supplied UUID for a new World (must match if reopening) */
+  worldId?: string;
+};
+
 /**
  * Opens the Store over a backend, with the components already defined in
  * the World. With no argument, opens a fresh private in-memory World. Given
  * a SQLite database, opens the SQLite backend over it.
  */
-export const openStore = (backend?: Database | StoreBackend): Store => {
+export const openStore = (
+  backend?: Database | StoreBackend,
+  options: OpenStoreOptions = {}
+): Store => {
   const b =
     backend === undefined
-      ? memoryBackend()
+      ? memoryBackend(options)
       : 'write' in backend
         ? backend
-        : sqliteBackend(backend);
+        : sqliteBackend(backend, options);
   const components = new Map(b.definitions().map(c => [c.name, c]));
   return {
     backend: b,
@@ -121,6 +129,9 @@ export const onStoreTransaction = (
 
 /** Closes the World's backend */
 export const closeStore = (store: Store) => store.backend.close();
+
+/** The World's stable UUID */
+export const worldId = (store: Store): string => store.backend.worldId();
 
 // -- Transactions -------------------------------------------------------------
 

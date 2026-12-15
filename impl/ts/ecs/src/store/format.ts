@@ -8,7 +8,47 @@ import type { Database } from '../db';
 import { StoreError } from './error';
 
 /** The newest format this library reads and writes */
-export const STORAGE_FORMAT = 1;
+export const STORAGE_FORMAT = 2;
+
+const UUID_RE = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+
+/** Validates and normalises a World ID (canonical lowercase UUID). */
+export const normaliseWorldId = (id: string): string => {
+  if (typeof id !== 'string' || !UUID_RE.test(id)) {
+    throw new StoreError(
+      'invalid_value',
+      `World ID '${String(id)}' is not a valid UUID.`
+    );
+  }
+  return id.toLowerCase();
+};
+
+/** Generates a new RFC 4122 UUIDv4 World ID using Web Crypto. */
+export const generateWorldId = (): string => crypto.randomUUID().toLowerCase();
+
+/** Tables added in format 2: World identity, Host collections and Step receipts */
+export const FORMAT_2_SCHEMA = `CREATE TABLE IF NOT EXISTS ecs_world_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ecs_host_collections (
+  name TEXT PRIMARY KEY,
+  key_type TEXT NOT NULL CHECK (key_type IN ('string', 'int'))
+);
+CREATE TABLE IF NOT EXISTS ecs_host_items_string (
+  collection TEXT NOT NULL REFERENCES ecs_host_collections (name) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (collection, key)
+);
+CREATE TABLE IF NOT EXISTS ecs_host_items_int (
+  collection TEXT NOT NULL REFERENCES ecs_host_collections (name) ON DELETE CASCADE,
+  key INTEGER NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (collection, key)
+);
+CREATE TABLE IF NOT EXISTS ecs_engine_receipts (
+  key TEXT PRIMARY KEY,
+  world_time INTEGER NOT NULL,
+  result TEXT
+);`;
 
 /**
  * What opening a World file would do:
@@ -56,7 +96,7 @@ export const storageFormat = (db: Database): StorageFormat => {
       ? {
           format: 1,
           marked: false,
-          status: 'current',
+          status: STORAGE_FORMAT > 1 ? 'older' : 'current',
           supported: STORAGE_FORMAT
         }
       : {
@@ -108,12 +148,13 @@ export const refuseNewer = (db: Database) => {
 };
 
 /**
- * Marks an unmarked file as format 1, and leaves any other marker alone: an
- * upgrade step sets its own. Run it last, inside the transaction that opens
- * the World, so a failed open leaves the file as it was.
+ * Sets `PRAGMA user_version` to the current format (`STORAGE_FORMAT`) if it
+ * is below it. Run it last, inside the transaction that opens or upgrades
+ * the World, so a failed open or upgrade leaves the file at its previous
+ * format.
  */
 export const markFormat = (db: Database) => {
-  if (formatMarker(db) === 0) {
-    db.exec('PRAGMA user_version = 1');
+  if (formatMarker(db) < STORAGE_FORMAT) {
+    db.exec(`PRAGMA user_version = ${STORAGE_FORMAT}`);
   }
 };

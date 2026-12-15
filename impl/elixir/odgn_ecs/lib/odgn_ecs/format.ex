@@ -11,7 +11,33 @@ defmodule OdgnEcs.Format do
   alias OdgnEcs.{Error, SQL}
   alias Exqlite.Sqlite3
 
-  @current 1
+  @current 2
+  @uuid_re ~r/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+  @format_2_schema """
+  CREATE TABLE IF NOT EXISTS ecs_world_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS ecs_host_collections (
+    name TEXT PRIMARY KEY,
+    key_type TEXT NOT NULL CHECK (key_type IN ('string', 'int'))
+  );
+  CREATE TABLE IF NOT EXISTS ecs_host_items_string (
+    collection TEXT NOT NULL REFERENCES ecs_host_collections (name) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY (collection, key)
+  );
+  CREATE TABLE IF NOT EXISTS ecs_host_items_int (
+    collection TEXT NOT NULL REFERENCES ecs_host_collections (name) ON DELETE CASCADE,
+    key INTEGER NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY (collection, key)
+  );
+  CREATE TABLE IF NOT EXISTS ecs_engine_receipts (
+    key TEXT PRIMARY KEY,
+    world_time INTEGER NOT NULL,
+    result TEXT
+  );
+  """
 
   @typedoc """
   What opening a World file would do:
@@ -35,6 +61,39 @@ defmodule OdgnEcs.Format do
   @doc "The newest format this library reads and writes."
   @spec current() :: pos_integer()
   def current, do: @current
+
+  @doc "SQL statements for the tables introduced in format 2."
+  @spec format_2_schema() :: String.t()
+  def format_2_schema, do: @format_2_schema
+
+  @doc "Validates and normalises a World ID (canonical lowercase UUID)."
+  @spec normalise_world_id(term()) :: {:ok, String.t()} | {:error, Error.t()}
+  def normalise_world_id(id) when is_binary(id) do
+    if Regex.match?(@uuid_re, id) do
+      {:ok, String.downcase(id)}
+    else
+      {:error, Error.new(:invalid_value, "World ID '#{id}' is not a valid UUID.")}
+    end
+  end
+
+  def normalise_world_id(other) do
+    {:error, Error.new(:invalid_value, "World ID #{inspect(other)} is not a valid UUID.")}
+  end
+
+  @doc "Generates a new RFC 4122 UUIDv4 World ID."
+  @spec generate_world_id() :: String.t()
+  def generate_world_id do
+    <<a::32, b::16, _::4, c::12, _::2, d::14, e::48>> = :crypto.strong_rand_bytes(16)
+
+    :io_lib.format("~8.16.0b-~4.16.0b-~4.16.0b-~4.16.0b-~12.16.0b", [
+      a,
+      b,
+      Bitwise.bor(0x4000, c),
+      Bitwise.bor(0x8000, d),
+      e
+    ])
+    |> IO.iodata_to_binary()
+  end
 
   @doc """
   Reads the format of the World file at `path` over a read-only connection,
@@ -70,7 +129,12 @@ defmodule OdgnEcs.Format do
     case marker(conn) do
       0 ->
         if holds_world?(conn),
-          do: %{format: 1, marked: false, status: :current, supported: @current},
+          do: %{
+            format: 1,
+            marked: false,
+            status: if(@current > 1, do: :older, else: :current),
+            supported: @current
+          },
           else: new()
 
       n when n < 0 ->
@@ -145,14 +209,14 @@ defmodule OdgnEcs.Format do
   end
 
   @doc """
-  Marks an unmarked file as format 1, and leaves any other marker alone: an
-  upgrade step sets its own. Run it last, inside the transaction that opens
-  the World, so a failed open leaves the file as it was.
+  Sets `PRAGMA user_version` to the current format if it is below it. Run it
+  last, inside the transaction that opens or upgrades the World, so a failed
+  open or upgrade leaves the file at its previous format.
   """
   @spec mark(Sqlite3.db()) :: :ok
   def mark(conn) do
-    if marker(conn) == 0,
-      do: SQL.exec!(conn, "PRAGMA user_version = 1"),
+    if marker(conn) < @current,
+      do: SQL.exec!(conn, "PRAGMA user_version = #{@current}"),
       else: :ok
   end
 end
