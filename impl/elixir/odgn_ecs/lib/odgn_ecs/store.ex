@@ -130,4 +130,67 @@ defmodule OdgnEcs.Store do
 
   @doc "Records that the System ran at `at`."
   @callback record_system_run(state(), name :: String.t(), at :: integer()) :: :ok
+
+  # -- EDL history ------------------------------------------------------------
+
+  @typedoc "An atom or entity that owns a Script, with the Script's source path."
+  @type script_owner ::
+          %{kind: :atom, name: String.t(), src: String.t()}
+          | %{kind: :entity, eid: eid(), src: String.t()}
+
+  @typedoc "An atom's Lineage and optional Script path, in EDL declaration order."
+  @type edl_atom :: %{name: String.t(), bases: [String.t()], src: String.t() | nil}
+
+  @doc "Ensures EDL storage and deleted-name tracking are ready."
+  @callback edl_ensure(state()) :: :ok
+
+  @doc "The hash of the EDL the World was last built or migrated from, or `nil`."
+  @callback edl_hash(state()) :: String.t() | nil
+
+  @doc "Records the EDL hash."
+  @callback edl_put_hash(state(), hash :: String.t()) :: :ok
+
+  @doc "Every recorded atom name, in EDL declaration order."
+  @callback edl_atom_names(state()) :: [String.t()]
+
+  @doc "The ordered base atoms an atom extends, or `nil` if no such atom."
+  @callback edl_atom_lineage(state(), name :: String.t()) :: [String.t()] | nil
+
+  @doc "Replaces all atoms' Lineage and Script ownership in declaration order."
+  @callback edl_replace_atoms(state(), [edl_atom()]) :: :ok
+
+  @doc "The ordered base atoms a live entity was built from (empty if none or deleted)."
+  @callback edl_entity_lineage(state(), eid()) :: [String.t()]
+
+  @doc "Records an entity's ordered base atoms."
+  @callback edl_put_entity_lineage(state(), eid(), bases :: [String.t()]) :: :ok
+
+  @doc """
+  Live Script owners: current Atoms in declaration order, then current entities
+  in declaration order, then surviving unmentioned entities in their previous
+  relative order. Deleted entities are excluded.
+  """
+  @callback edl_script_owners(state()) :: [script_owner()]
+
+  @doc """
+  Updates Script ownership for the mentioned entities in declaration order
+  (`nil` removes a Script) and appends any surviving unmentioned entity Script
+  owners in their previous relative order.
+  """
+  @callback edl_sync_entity_scripts(state(), [{eid(), String.t() | nil}]) :: :ok
+
+  @doc "Every deleted Definition name with the entity ID it previously held."
+  @callback edl_deleted_names(state()) :: %{String.t() => eid()}
+
+  @doc "Records a deleted Definition name with its historical entity ID."
+  @callback edl_put_deleted_name(state(), name :: String.t(), eid()) :: :ok
+
+  @doc "Forgets a deleted Definition name."
+  @callback edl_delete_deleted_name(state(), name :: String.t()) :: :ok
+
+  @doc "The normalised component values the EDL last set on a live entity."
+  @callback edl_values(state(), eid()) :: %{String.t() => map()}
+
+  @doc "Replaces the normalised component values the EDL last set on an entity."
+  @callback edl_replace_values(state(), eid(), %{String.t() => map()}) :: :ok
 end

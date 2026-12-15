@@ -453,5 +453,97 @@ defmodule OdgnEdl.MigrateTest do
       assert get(world, "sign", "location")["in"] == id(world, "yard")
       assert Enum.map(plan.updated, &{&1.name, &1.removed}) == [{"sign", ["readable"]}]
     end
+
+    test "lists Script owners in declaration order with surviving unmentioned entities after" do
+      {:ok, world} = OdgnEcs.open(":memory:")
+
+      {:ok, world} =
+        OdgnEdl.build(world, """
+        def script { src: string }
+        atom base { script { src: "base.talk" } }
+        entity { script { src: "anon1.talk" } }
+        entity a { script { src: "a.talk" } }
+        entity { script { src: "anon2.talk" } }
+        """)
+
+      assert OdgnEdl.script_owners(world) == [
+               %{kind: :atom, name: "base", src: "base.talk"},
+               %{kind: :entity, eid: 1, src: "anon1.talk"},
+               %{kind: :entity, eid: 2, src: "a.talk"},
+               %{kind: :entity, eid: 3, src: "anon2.talk"}
+             ]
+
+      {:ok, world, _plan} =
+        OdgnEdl.migrate(world, """
+        def script { src: string }
+        atom second { script { src: "second.talk" } }
+        atom base { script { src: "base.talk" } }
+        entity b { script { src: "b.talk" } }
+        entity a { script { src: "a.talk" } }
+        """)
+
+      b = id(world, "b")
+
+      assert OdgnEdl.script_owners(world) == [
+               %{kind: :atom, name: "second", src: "second.talk"},
+               %{kind: :atom, name: "base", src: "base.talk"},
+               %{kind: :entity, eid: b, src: "b.talk"},
+               %{kind: :entity, eid: 2, src: "a.talk"},
+               %{kind: :entity, eid: 1, src: "anon1.talk"},
+               %{kind: :entity, eid: 3, src: "anon2.talk"}
+             ]
+
+      :ok = OdgnEcs.delete(world, 1)
+
+      assert Enum.map(OdgnEdl.script_owners(world), & &1.src) == [
+               "second.talk",
+               "base.talk",
+               "b.talk",
+               "a.talk",
+               "anon2.talk"
+             ]
+    end
+
+    test "clears stale Lineage and Script ownership when an entity ID is reused" do
+      {:ok, world} = OdgnEcs.open(":memory:")
+
+      {:ok, world} =
+        OdgnEdl.build(world, """
+        def script { src: string }
+        atom room {}
+        entity hall : room { script { src: "hall.talk" } }
+        """)
+
+      hall = id(world, "hall")
+      assert OdgnEdl.entity_lineage(world, hall) == ["room"]
+      assert OdgnEdl.script_owners(world) == [%{kind: :entity, eid: hall, src: "hall.talk"}]
+
+      :ok = OdgnEcs.delete(world, hall)
+      assert OdgnEdl.entity_lineage(world, hall) == []
+      assert OdgnEdl.script_owners(world) == []
+
+      {:ok, reused} = OdgnEcs.create(world)
+      assert reused == hall
+      assert OdgnEdl.entity_lineage(world, reused) == []
+      assert OdgnEdl.script_owners(world) == []
+    end
+
+    test "skips the prune callback for deleted entities even when their ID was reused" do
+      {:ok, world} = OdgnEcs.open(":memory:")
+      {:ok, world} = OdgnEdl.build(world, "entity keep {}\nentity gone {}\n")
+      gone_id = id(world, "gone")
+      :ok = OdgnEcs.delete(world, gone_id)
+      {:ok, reused} = OdgnEcs.create(world)
+      assert reused == gone_id
+
+      me = self()
+
+      {:ok, world, plan} =
+        OdgnEdl.migrate(world, "entity keep {}\n", prune: fn eid -> send(me, {:pruned, eid}) end)
+
+      assert plan.pruned
+      refute_received {:pruned, _}
+      refute Map.has_key?(OdgnEdl.definition_names(world), "gone")
+    end
   end
 end

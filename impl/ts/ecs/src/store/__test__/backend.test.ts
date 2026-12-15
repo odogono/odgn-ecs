@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
+import { portableBackend } from '../../__test__/support/backends';
+import { defineComponent, s } from '../../component';
 import { DatabaseType, createDatabase } from '../../db';
+import { createFrameLoop } from '../../loop';
+import { createWorld } from '../../world';
 import {
   begin,
   component,
@@ -16,6 +20,7 @@ import {
   rollbackTo,
   savepoint
 } from '../index';
+import { sqliteBackend } from '../sqlite';
 
 const open = async () =>
   openStore(await createDatabase({ type: DatabaseType.BUN }));
@@ -92,5 +97,41 @@ describe('the store over the SQLite backend', () => {
     rollbackTo(store, 's');
     expect(getComponent(store, 'tag')).toBeUndefined();
     expect(store.components.has('tag')).toBe(false);
+  });
+
+  test('createWorld accepts a SQLite backend or a portable backend and runs Frames', async () => {
+    const pos = defineComponent({
+      id: 'pos' as const,
+      schema: { x: s.int() }
+    });
+
+    const db1 = await createDatabase({ type: DatabaseType.BUN });
+    const sqliteWorld = await createWorld([pos], {
+      backend: sqliteBackend(db1)
+    });
+    sqliteWorld.advanceTime(10);
+    expect(sqliteWorld.time).toBe(10);
+    await sqliteWorld.close();
+
+    const db2 = await createDatabase({ type: DatabaseType.BUN });
+    const portableWorld = await createWorld([pos], {
+      backend: portableBackend(sqliteBackend(db2))
+    });
+    const loop = createFrameLoop(
+      portableWorld,
+      [
+        {
+          name: 'tick',
+          run: w => {
+            w.create({ pos: { x: 1 } });
+          }
+        }
+      ],
+      { frameMs: 16 }
+    );
+    loop.frame();
+    expect(portableWorld.time).toBe(16);
+    expect(portableWorld.queryAll({ with: ['pos'] })).toHaveLength(1);
+    await portableWorld.close();
   });
 });

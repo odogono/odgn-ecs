@@ -1,31 +1,21 @@
 defmodule OdgnEdl.Record do
   @moduledoc """
-  What a Build recorded about a World's EDL, in the World's own database:
-  Lineage, Script owners, Definition names, the values the EDL set on each
-  entity, and the EDL's hash. A later Migration compares play against the
+  What a Build recorded about a World's EDL, stored through the World's Store
+  backend: Lineage, Script owners, Definition names, the values the EDL set on
+  each entity, and the EDL's hash. A later Migration compares play against the
   recorded values (ADR 0008).
 
-  A Definition name is a component, `edl_definition`, so an entity stays
-  nothing but its id. When an entity with one is deleted, its name moves to
-  `edl_deleted_name`, so a Migration knows play deleted it and doesn't make
-  it again. The rest of the record is kept in tables of its own.
+  A Definition name is an ordinary component, `edl_definition`, so an entity
+  stays nothing but its id. When an entity with one is deleted, the backend
+  preserves its deleted Definition name so a Migration knows play deleted it
+  and doesn't make it again.
   """
 
-  alias OdgnEcs.{Column, Component, SQL}
+  alias OdgnEcs.{Column, Component}
 
   @definition "edl_definition"
 
-  @schema """
-  CREATE TABLE IF NOT EXISTS edl_lineage (kind TEXT NOT NULL, name TEXT NOT NULL, bases TEXT NOT NULL, PRIMARY KEY (kind, name));
-  CREATE TABLE IF NOT EXISTS edl_script_owner (kind TEXT NOT NULL, name TEXT NOT NULL, src TEXT NOT NULL, PRIMARY KEY (kind, name));
-  CREATE TABLE IF NOT EXISTS edl_value (eid INTEGER NOT NULL, component TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (eid, component));
-  CREATE TABLE IF NOT EXISTS edl_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS edl_deleted_name (name TEXT PRIMARY KEY, eid INTEGER NOT NULL);
-  """
-
-  @type script_owner ::
-          %{kind: :atom, name: String.t(), src: String.t()}
-          | %{kind: :entity, eid: OdgnEcs.eid(), src: String.t()}
+  @type script_owner :: OdgnEcs.Store.script_owner()
 
   @doc "The component that holds an entity's Definition name."
   @spec definition_component() :: Component.t()
@@ -37,38 +27,11 @@ defmodule OdgnEdl.Record do
   end
 
   @doc false
-  # Makes the record's tables and component, moving Definition names from
-  # the table that held them before they were a component. Returns the
-  # World, which then knows the component.
-  def ensure(%OdgnEcs{} = world) do
-    conn = OdgnEcs.SQLite.conn!(world)
-
-    SQL.exec!(conn, @schema)
+  # Ensures the `edl_definition` component and backend EDL storage exist.
+  # Returns the World, which then knows the component.
+  def ensure(%OdgnEcs{backend: backend, state: state} = world) do
     world = known(world)
-    table = SQL.ident(OdgnEcs.SQLite.table(@definition))
-
-    SQL.exec!(
-      conn,
-      "CREATE TRIGGER IF NOT EXISTS edl_definition_deleted BEFORE DELETE ON entities BEGIN " <>
-        "INSERT OR REPLACE INTO edl_deleted_name (name, eid) " <>
-        "SELECT name, eid FROM #{table} WHERE eid = OLD.eid; END;"
-    )
-
-    if SQL.one!(
-         conn,
-         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'edl_definition_name'"
-       ) do
-      SQL.exec!(
-        conn,
-        "INSERT INTO #{table} (eid, name) " <>
-          "SELECT eid, name FROM edl_definition_name WHERE eid IN (SELECT eid FROM entities) " <>
-          "ON CONFLICT DO NOTHING; " <>
-          "INSERT OR IGNORE INTO edl_deleted_name (name, eid) " <>
-          "SELECT name, eid FROM edl_definition_name WHERE eid NOT IN (SELECT eid FROM entities); " <>
-          "DROP TABLE edl_definition_name"
-      )
-    end
-
+    :ok = backend.edl_ensure(state)
     world
   end
 
@@ -89,53 +52,39 @@ defmodule OdgnEdl.Record do
 
   @doc "The hash of the EDL the World was built from, or `nil`."
   @spec hash(OdgnEcs.t()) :: String.t() | nil
-  def hash(%OdgnEcs{} = world) do
-    conn = OdgnEcs.SQLite.conn!(world)
-
-    ensure(world)
-
-    case SQL.one!(conn, "SELECT value FROM edl_meta WHERE key = 'hash'") do
-      [hash] -> hash
-      nil -> nil
-    end
-  end
+  def hash(%OdgnEcs{backend: backend, state: state}), do: backend.edl_hash(state)
 
   @doc "The atoms an atom directly extends, in order, or `nil` if there is no such atom."
   @spec atom_lineage(OdgnEcs.t(), String.t()) :: [String.t()] | nil
-  def atom_lineage(world, name), do: lineage(world, "atom", name)
+  def atom_lineage(%OdgnEcs{backend: backend, state: state}, name),
+    do: backend.edl_atom_lineage(state, name)
 
-  @doc "The atoms an entity was built from, in order; empty if none."
+  @doc "The atoms a live entity was built from, in order; empty if none or deleted."
   @spec entity_lineage(OdgnEcs.t(), OdgnEcs.eid()) :: [String.t()]
-  def entity_lineage(world, eid), do: lineage(world, "entity", Integer.to_string(eid)) || []
+  def entity_lineage(%OdgnEcs{backend: backend, state: state}, eid),
+    do: backend.edl_entity_lineage(state, eid)
 
-  defp lineage(%OdgnEcs{} = world, kind, name) do
-    conn = OdgnEcs.SQLite.conn!(world)
+  @doc "The live atoms and entities that own a Script, atoms first, in EDL order."
+  @spec script_owners(OdgnEcs.t()) :: [script_owner()]
+  def script_owners(%OdgnEcs{backend: backend, state: state}),
+    do: backend.edl_script_owners(state)
 
-    ensure(world)
-
-    case SQL.one!(conn, "SELECT bases FROM edl_lineage WHERE kind = ?1 AND name = ?2", [
-           kind,
-           name
-         ]) do
-      [bases] -> JSON.decode!(bases)
-      nil -> nil
+  @doc "Live entities that currently hold a Definition name."
+  @spec live_definition_names(OdgnEcs.t()) :: %{String.t() => OdgnEcs.eid()}
+  def live_definition_names(%OdgnEcs{} = world) do
+    if OdgnEcs.component(world, @definition) do
+      world
+      |> OdgnEcs.select([@definition], with: [@definition])
+      |> Map.new(fn {eid, %{@definition => %{"name" => name}}} -> {name, eid} end)
+    else
+      %{}
     end
   end
 
-  @doc "The atoms and entities that own a Script, atoms first, in EDL order."
-  @spec script_owners(OdgnEcs.t()) :: [script_owner()]
-  def script_owners(%OdgnEcs{} = world) do
-    conn = OdgnEcs.SQLite.conn!(world)
-
-    ensure(world)
-
-    conn
-    |> SQL.all!("SELECT kind, name, src FROM edl_script_owner ORDER BY kind = 'entity', rowid")
-    |> Enum.map(fn
-      ["atom", name, src] -> %{kind: :atom, name: name, src: src}
-      ["entity", eid, src] -> %{kind: :entity, eid: String.to_integer(eid), src: src}
-    end)
-  end
+  @doc "Definition names of entities deleted during play, with their historical IDs."
+  @spec deleted_definition_names(OdgnEcs.t()) :: %{String.t() => OdgnEcs.eid()}
+  def deleted_definition_names(%OdgnEcs{backend: backend, state: state}),
+    do: backend.edl_deleted_names(state)
 
   @doc """
   Each Definition name, with its entity: the entities that have one, and
@@ -144,178 +93,94 @@ defmodule OdgnEdl.Record do
   @spec definition_names(OdgnEcs.t()) :: %{String.t() => OdgnEcs.eid()}
   def definition_names(world) do
     world = ensure(world)
-
-    deleted =
-      for [name, eid] <-
-            SQL.all!(OdgnEcs.SQLite.conn!(world), "SELECT name, eid FROM edl_deleted_name"),
-          into: %{},
-          do: {name, eid}
-
-    world
-    |> OdgnEcs.select([@definition], with: [@definition])
-    |> Map.new(fn {eid, %{@definition => %{"name" => name}}} -> {name, eid} end)
-    |> then(&Map.merge(deleted, &1))
+    Map.merge(deleted_definition_names(world), live_definition_names(world))
   end
 
-  @doc "The entity with a Definition name, or `nil`."
+  @doc "The live entity with a Definition name, or `nil`."
   @spec entity_named(OdgnEcs.t(), String.t()) :: OdgnEcs.eid() | nil
   def entity_named(world, name) do
-    case OdgnEcs.query(known(world), where: [{@definition, "name", name}]) do
-      [eid] -> eid
-      [] -> nil
+    if OdgnEcs.component(world, @definition) do
+      case OdgnEcs.query(world, where: [{@definition, "name", name}]) do
+        [eid] -> eid
+        [] -> nil
+      end
     end
   end
 
   @doc """
-  The components the EDL last set on an entity, each normalised as the World
-  stores it and encoded as JSON with sorted keys.
+  The components the EDL last set on a live entity, each normalised as the
+  World stores it and encoded as JSON with sorted keys.
   """
   @spec edl_values(OdgnEcs.t(), OdgnEcs.eid()) :: %{String.t() => String.t()}
   def edl_values(%OdgnEcs{} = world, eid) do
-    conn = OdgnEcs.SQLite.conn!(world)
-
-    ensure(world)
-
-    conn
-    |> SQL.all!("SELECT component, value FROM edl_value WHERE eid = ?1", [eid])
-    |> Map.new(fn [c, v] -> {c, v} end)
+    world
+    |> edl_value_maps(eid)
+    |> Map.new(fn {c, data} -> {c, stable_json(data)} end)
   end
+
+  @doc false
+  # Structured normalised values the EDL last set on a live entity
+  @spec edl_value_maps(OdgnEcs.t(), OdgnEcs.eid()) :: %{String.t() => map()}
+  def edl_value_maps(%OdgnEcs{backend: backend, state: state}, eid),
+    do: backend.edl_values(state, eid)
+
+  @doc "Every atom the record knows, by name."
+  @spec atom_names(OdgnEcs.t()) :: [String.t()]
+  def atom_names(%OdgnEcs{backend: backend, state: state}),
+    do: backend.edl_atom_names(state)
 
   # -- Writes -----------------------------------------------------------------
 
   @doc false
-  def put_lineage(%OdgnEcs{} = world, kind, name, bases) do
-    conn = OdgnEcs.SQLite.conn!(world)
-
-    SQL.run!(conn, "INSERT OR REPLACE INTO edl_lineage (kind, name, bases) VALUES (?1, ?2, ?3)", [
-      kind,
-      to_string(name),
-      JSON.encode!(bases)
-    ])
-  end
+  def put_entity_lineage(%OdgnEcs{backend: backend, state: state}, eid, bases),
+    do: backend.edl_put_entity_lineage(state, eid, bases)
 
   @doc false
-  def put_script(_world, _kind, _name, nil), do: :ok
-
-  def put_script(%OdgnEcs{} = world, kind, name, src) do
-    conn = OdgnEcs.SQLite.conn!(world)
-
-    SQL.run!(
-      conn,
-      "INSERT OR REPLACE INTO edl_script_owner (kind, name, src) VALUES (?1, ?2, ?3)",
-      [
-        kind,
-        to_string(name),
-        src
-      ]
-    )
-  end
+  def replace_atoms(%OdgnEcs{backend: backend, state: state}, atoms),
+    do: backend.edl_replace_atoms(state, atoms)
 
   @doc false
-  # Gives an entity a Definition name, taking it from any other first
-  def put_definition_name(world, name, eid) do
+  def sync_entity_scripts(%OdgnEcs{backend: backend, state: state}, entries),
+    do: backend.edl_sync_entity_scripts(state, entries)
+
+  @doc false
+  # Gives a live entity a Definition name, taking it from any other first
+  def put_definition_name(%OdgnEcs{backend: backend, state: state} = world, name, eid) do
     world = known(world)
 
     for other <- OdgnEcs.query(world, where: [{@definition, "name", name}]),
         other != eid,
         do: :ok = OdgnEcs.remove(world, other, @definition)
 
-    SQL.run!(OdgnEcs.SQLite.conn!(world), "DELETE FROM edl_deleted_name WHERE name = ?1", [name])
+    :ok = backend.edl_delete_deleted_name(state, name)
     :ok = OdgnEcs.put(world, eid, @definition, %{"name" => name})
   end
 
   @doc false
-  def put_edl_value(%OdgnEcs{} = world, eid, component, data) do
-    conn = OdgnEcs.SQLite.conn!(world)
-
-    SQL.run!(
-      conn,
-      "INSERT OR REPLACE INTO edl_value (eid, component, value) VALUES (?1, ?2, ?3)",
-      [
-        eid,
-        component,
-        stable_json(data)
-      ]
-    )
-  end
-
-  @doc "Every atom the record knows, by name."
-  @spec atom_names(OdgnEcs.t()) :: [String.t()]
-  def atom_names(%OdgnEcs{} = world) do
-    conn = OdgnEcs.SQLite.conn!(world)
-
-    ensure(world)
-
-    for [name] <-
-          SQL.all!(conn, "SELECT name FROM edl_lineage WHERE kind = 'atom' ORDER BY rowid"),
-        do: name
+  def rename_deleted_definition_name(%OdgnEcs{backend: backend, state: state}, from, to, eid) do
+    :ok = backend.edl_delete_deleted_name(state, from)
+    :ok = backend.edl_put_deleted_name(state, to, eid)
   end
 
   @doc false
-  # Forgets every atom's Lineage and Script, before they are written again
-  def clear_atoms(%OdgnEcs{} = world) do
-    conn = OdgnEcs.SQLite.conn!(world)
+  def delete_definition_name(%OdgnEcs{backend: backend, state: state} = world, name) do
+    if OdgnEcs.component(world, @definition) do
+      for eid <- OdgnEcs.query(world, where: [{@definition, "name", name}]),
+          do: :ok = OdgnEcs.remove(world, eid, @definition)
+    end
 
-    SQL.exec!(
-      conn,
-      "DELETE FROM edl_lineage WHERE kind = 'atom'; DELETE FROM edl_script_owner WHERE kind = 'atom'"
-    )
-  end
-
-  @doc false
-  # Records the Script an entity owns, or that it owns none
-  def replace_entity_script(%OdgnEcs{} = world, eid, src) do
-    conn = OdgnEcs.SQLite.conn!(world)
-
-    SQL.run!(conn, "DELETE FROM edl_script_owner WHERE kind = 'entity' AND name = ?1", [
-      Integer.to_string(eid)
-    ])
-
-    put_script(world, "entity", eid, src)
-  end
-
-  @doc false
-  def delete_definition_name(world, name) do
-    world = known(world)
-
-    for eid <- OdgnEcs.query(world, where: [{@definition, "name", name}]),
-        do: :ok = OdgnEcs.remove(world, eid, @definition)
-
-    SQL.run!(OdgnEcs.SQLite.conn!(world), "DELETE FROM edl_deleted_name WHERE name = ?1", [name])
+    :ok = backend.edl_delete_deleted_name(state, name)
   end
 
   @doc false
   # Replaces the values the EDL last set on an entity
-  def replace_edl_values(%OdgnEcs{} = world, eid, values) do
-    conn = OdgnEcs.SQLite.conn!(world)
-
-    SQL.run!(conn, "DELETE FROM edl_value WHERE eid = ?1", [eid])
-    for {component, data} <- values, do: put_edl_value(world, eid, component, data)
-    :ok
-  end
+  def replace_edl_values(%OdgnEcs{backend: backend, state: state}, eid, values),
+    do: backend.edl_replace_values(state, eid, values)
 
   @doc false
-  def put_hash(%OdgnEcs{} = world, hash) do
-    conn = OdgnEcs.SQLite.conn!(world)
-
-    SQL.run!(conn, "INSERT OR REPLACE INTO edl_meta (key, value) VALUES ('hash', ?1)", [hash])
-  end
+  def put_hash(%OdgnEcs{backend: backend, state: state}, hash),
+    do: backend.edl_put_hash(state, hash)
 
   @doc "JSON with object keys sorted, so key order never counts as a change."
-  def stable_json(value), do: value |> sorted() |> IO.iodata_to_binary()
-
-  defp sorted(map) when is_map(map) do
-    pairs =
-      map
-      |> Enum.sort_by(&elem(&1, 0))
-      |> Enum.map(fn {k, v} -> [JSON.encode!(to_string(k)), ":", sorted(v)] end)
-      |> Enum.intersperse(",")
-
-    ["{", pairs, "}"]
-  end
-
-  defp sorted(list) when is_list(list),
-    do: ["[", list |> Enum.map(&sorted/1) |> Enum.intersperse(","), "]"]
-
-  defp sorted(v), do: JSON.encode!(v)
+  defdelegate stable_json(value), to: Component
 end

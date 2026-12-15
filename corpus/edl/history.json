@@ -1,0 +1,207 @@
+{
+  "components": [
+    {
+      "name": "described",
+      "columns": [
+        { "name": "name", "type": "string" },
+        { "name": "note", "type": "string" }
+      ]
+    },
+    {
+      "name": "location",
+      "play_state": true,
+      "columns": [{ "name": "in", "type": "eid" }]
+    },
+    {
+      "name": "meta",
+      "columns": [{ "name": "props", "type": "json" }]
+    },
+    {
+      "name": "script",
+      "columns": [{ "name": "src", "type": "string" }]
+    }
+  ],
+  "cases": [
+    {
+      "name": "a deleted Definition name stays missing when its entity ID is reused",
+      "steps": [
+        {
+          "build": "atom room { described { name: \"Room\" } }\nentity hall : room { described { name: \"Hall\" } }\n"
+        },
+        {
+          "play": [
+            ["delete", "hall"],
+            ["create", "stranger"],
+            ["put", "stranger", "described", { "name": "Stranger" }]
+          ]
+        },
+        {
+          "migrate": "atom house { described { name: \"House\" } }\nentity hall : house { described { name: \"Grand Hall\" } }\n",
+          "expect": {
+            "plan": {
+              "atoms": { "added": ["house"], "removed": ["room"] },
+              "missing": ["hall"]
+            },
+            "world": {
+              "stranger": { "described": { "name": "Stranger", "note": null } }
+            },
+            "lineage": { "stranger": [] },
+            "names": { "hall": 1 }
+          }
+        }
+      ]
+    },
+    {
+      "name": "renaming a deleted entity moves its historical name and reports it missing",
+      "steps": [
+        { "build": "entity a { described { name: \"A\" } }\n" },
+        { "play": [["delete", "a"]] },
+        {
+          "migrate": "entity b was a { described { name: \"B\" } }\n",
+          "expect": {
+            "plan": {
+              "renamed": [{ "from": "a", "to": "b" }],
+              "missing": ["b"]
+            },
+            "world": {},
+            "names": { "b": 1 }
+          }
+        }
+      ]
+    },
+    {
+      "name": "renaming a deleted entity after ID reuse does not claim the new entity",
+      "steps": [
+        { "build": "entity a { described { name: \"A\" } }\n" },
+        {
+          "play": [
+            ["delete", "a"],
+            ["create", "stranger"],
+            ["put", "stranger", "described", { "name": "Stranger" }]
+          ]
+        },
+        {
+          "migrate": "entity b was a { described { name: \"B\" } }\n",
+          "expect": {
+            "plan": {
+              "renamed": [{ "from": "a", "to": "b" }],
+              "missing": ["b"]
+            },
+            "world": {
+              "stranger": { "described": { "name": "Stranger", "note": null } }
+            },
+            "names": { "b": 1 }
+          }
+        }
+      ]
+    },
+    {
+      "name": "pruning a deleted name forgets it even when its entity ID was reused",
+      "steps": [
+        {
+          "build": "entity keep { described { name: \"Keep\" } }\nentity gone { described { name: \"Gone\" } }\n"
+        },
+        {
+          "play": [
+            ["delete", "gone"],
+            ["create", "stranger"],
+            ["put", "stranger", "described", { "name": "Stranger" }]
+          ]
+        },
+        {
+          "migrate": "entity keep { described { name: \"Keep\" } }\n",
+          "prune": true,
+          "expect": {
+            "plan": {
+              "gone": ["gone"],
+              "pruned": true
+            },
+            "pruned_eids": [],
+            "world": {
+              "keep": { "described": { "name": "Keep", "note": null } },
+              "stranger": { "described": { "name": "Stranger", "note": null } }
+            },
+            "names": { "keep": 1 }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a bare Reference to a deleted entity fails Migration with unknown_reference",
+      "steps": [
+        {
+          "build": "entity a { described { name: \"A\" } }\nentity b { described { name: \"B\" } }\n"
+        },
+        { "play": [["delete", "a"]] },
+        {
+          "migrate": "entity a { described { name: \"A\" } }\nentity b { described { name: \"B\" } meta { props: { target: $a } } }\n",
+          "expect": {
+            "error": "unknown_reference",
+            "world": {
+              "b": { "described": { "name": "B", "note": null } }
+            },
+            "names": { "a": 1, "b": 2 }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a path Reference into a deleted entity still resolves from the EDL source",
+      "steps": [
+        {
+          "build": "entity a { described { name: \"Old\" } }\nentity b { described { name: \"B\" } }\n"
+        },
+        { "play": [["delete", "a"]] },
+        {
+          "migrate": "entity a { described { name: \"FromSource\" } }\nentity b { described { name: $a.described.name } }\n",
+          "expect": {
+            "plan": {
+              "missing": ["a"],
+              "updated": [
+                {
+                  "name": "b",
+                  "added": [],
+                  "changed": ["described"],
+                  "removed": []
+                }
+              ]
+            },
+            "world": {
+              "b": { "described": { "name": "FromSource", "note": null } }
+            },
+            "names": { "a": 1, "b": 2 }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Script owners follow EDL declaration order with surviving unmentioned entities after",
+      "steps": [
+        {
+          "build": "atom base { script { src: \"base.talk\" } }\nentity { script { src: \"anon1.talk\" } }\nentity a { script { src: \"a.talk\" } }\nentity { script { src: \"anon2.talk\" } }\n",
+          "expect": {
+            "scripts": [
+              { "atom": "base", "src": "base.talk" },
+              { "entity": 1, "src": "anon1.talk" },
+              { "entity": 2, "src": "a.talk" },
+              { "entity": 3, "src": "anon2.talk" }
+            ]
+          }
+        },
+        {
+          "migrate": "atom second { script { src: \"second.talk\" } }\natom base { script { src: \"base.talk\" } }\nentity b { script { src: \"b.talk\" } }\nentity a { script { src: \"a.talk\" } }\n",
+          "expect": {
+            "scripts": [
+              { "atom": "second", "src": "second.talk" },
+              { "atom": "base", "src": "base.talk" },
+              { "entity": 4, "src": "b.talk" },
+              { "entity": 2, "src": "a.talk" },
+              { "entity": 1, "src": "anon1.talk" },
+              { "entity": 3, "src": "anon2.talk" }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

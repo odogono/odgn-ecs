@@ -9,12 +9,15 @@ import type {
   ChangeNote,
   Data,
   Eid,
+  ScriptOwner,
   StoreBackend,
   StoreCondition,
+  StoreEdlBackend,
   StoreQuery
 } from '../backend';
 import {
   fromJSON,
+  stableJson,
   toJSON,
   type Change,
   type Column,
@@ -46,6 +49,24 @@ CREATE TEMP TABLE IF NOT EXISTS ecs_changes (
 
 const SYSTEMS_SCHEMA =
   'CREATE TABLE IF NOT EXISTS ecs_systems (name TEXT PRIMARY KEY, last_run INTEGER NOT NULL)';
+
+const EDL_SCHEMA = `CREATE TABLE IF NOT EXISTS edl_lineage (kind TEXT NOT NULL, name TEXT NOT NULL, bases TEXT NOT NULL, PRIMARY KEY (kind, name));
+CREATE TABLE IF NOT EXISTS edl_script_owner (kind TEXT NOT NULL, name TEXT NOT NULL, src TEXT NOT NULL, PRIMARY KEY (kind, name));
+CREATE TABLE IF NOT EXISTS edl_deleted_name (name TEXT PRIMARY KEY, eid INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS edl_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS edl_value (eid INTEGER NOT NULL, component TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (eid, component));
+CREATE TRIGGER IF NOT EXISTS edl_definition_deleted BEFORE DELETE ON entities BEGIN INSERT OR REPLACE INTO edl_deleted_name (name, eid) SELECT name, eid FROM c_edl_definition WHERE eid = OLD.eid; END;`;
+
+/**
+ * Temp trigger that clears any stale entity-specific EDL rows when an entity
+ * ID is reused, atomically with the `INSERT INTO entities` statement and
+ * without altering the format 1 schema in `main.sqlite_master`.
+ */
+const EDL_REUSE_TRIGGER =
+  'CREATE TEMP TRIGGER IF NOT EXISTS ecs_edl_reuse_cleanup AFTER INSERT ON main.entities BEGIN ' +
+  "DELETE FROM main.edl_lineage WHERE kind = 'entity' AND name = CAST(NEW.eid AS TEXT); " +
+  "DELETE FROM main.edl_script_owner WHERE kind = 'entity' AND name = CAST(NEW.eid AS TEXT); " +
+  'DELETE FROM main.edl_value WHERE eid = NEW.eid; END;';
 
 /** A raw SQL condition (TypeScript only), as `QueryOptions.sql` gives it */
 export type RawSql = { args?: readonly unknown[]; where: string };
@@ -306,6 +327,7 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
     } catch (error) {
       db.exec(`ROLLBACK TO ${sp}`);
       db.exec(`RELEASE ${sp}`);
+      edlReady = false;
       throw error;
     }
   };
@@ -528,6 +550,202 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
     return all(db, p.sql, p.args).map(p.read);
   };
 
+  const tableExists = (name: string) =>
+    all(
+      db,
+      "SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?1",
+      [name]
+    ).length > 0;
+
+  let edlReady = false;
+
+  // If the file already holds EDL tables, install the temp reuse-cleanup
+  // trigger now so ID reuse clears stale rows even before any EDL call
+  if (!db.readonly && tableExists('edl_lineage')) {
+    db.exec(EDL_REUSE_TRIGGER);
+  }
+
+  const ensureEdl = () => {
+    if (edlReady && tableExists('edl_lineage')) {
+      return;
+    }
+    db.exec(EDL_SCHEMA);
+    db.exec(EDL_REUSE_TRIGGER);
+    edlReady = true;
+  };
+
+  const hasEdlTable = (name: string) => tableExists(name);
+
+  const edl: StoreEdlBackend = {
+    atomLineage: name => {
+      if (!hasEdlTable('edl_lineage')) {
+        return undefined;
+      }
+      const row = all<{ bases: string }>(
+        db,
+        "SELECT bases FROM edl_lineage WHERE kind = 'atom' AND name = ?1",
+        [name]
+      )[0];
+      return row ? (JSON.parse(row.bases) as string[]) : undefined;
+    },
+    atomNames: () => {
+      if (!hasEdlTable('edl_lineage')) {
+        return [];
+      }
+      return all<{ name: string }>(
+        db,
+        "SELECT name FROM edl_lineage WHERE kind = 'atom' ORDER BY rowid"
+      ).map(r => r.name);
+    },
+    deleteDeletedName: name => {
+      if (!hasEdlTable('edl_deleted_name')) {
+        return;
+      }
+      db.exec('DELETE FROM edl_deleted_name WHERE name = ?1', [name]);
+    },
+    deletedNames: () => {
+      if (!hasEdlTable('edl_deleted_name')) {
+        return new Map();
+      }
+      return new Map(
+        all<{ eid: number; name: string }>(
+          db,
+          'SELECT name, eid FROM edl_deleted_name'
+        ).map(({ eid, name }) => [name, Number(eid)])
+      );
+    },
+    ensure: ensureEdl,
+    entityLineage: eid => {
+      if (!hasEdlTable('edl_lineage')) {
+        return [];
+      }
+      const row = all<{ bases: string }>(
+        db,
+        "SELECT bases FROM edl_lineage WHERE kind = 'entity' AND name = ?1 " +
+          'AND EXISTS (SELECT 1 FROM entities WHERE eid = ?2)',
+        [String(eid), eid]
+      )[0];
+      return row ? (JSON.parse(row.bases) as string[]) : [];
+    },
+    hash: () => {
+      if (!hasEdlTable('edl_meta')) {
+        return undefined;
+      }
+      const row = all<{ value: string }>(
+        db,
+        "SELECT value FROM edl_meta WHERE key = 'hash'"
+      )[0];
+      return row?.value;
+    },
+    putDeletedName: (name, eid) => {
+      ensureEdl();
+      db.exec(
+        'INSERT OR REPLACE INTO edl_deleted_name (name, eid) VALUES (?1, ?2)',
+        [name, eid]
+      );
+    },
+    replaceAtoms: atoms => {
+      ensureEdl();
+      db.exec("DELETE FROM edl_lineage WHERE kind = 'atom'");
+      db.exec("DELETE FROM edl_script_owner WHERE kind = 'atom'");
+      for (const { bases, name, src } of atoms) {
+        db.exec(
+          'INSERT OR REPLACE INTO edl_lineage (kind, name, bases) VALUES (?1, ?2, ?3)',
+          ['atom', name, JSON.stringify(bases)]
+        );
+        if (src) {
+          db.exec(
+            'INSERT OR REPLACE INTO edl_script_owner (kind, name, src) VALUES (?1, ?2, ?3)',
+            ['atom', name, src]
+          );
+        }
+      }
+    },
+    scriptOwners: (): ScriptOwner[] => {
+      if (!hasEdlTable('edl_script_owner')) {
+        return [];
+      }
+      return all<{ kind: string; name: string; src: string }>(
+        db,
+        "SELECT kind, name, src FROM edl_script_owner WHERE kind = 'atom' " +
+          'OR CAST(name AS INTEGER) IN (SELECT eid FROM entities) ' +
+          "ORDER BY kind = 'entity', rowid"
+      ).map(({ kind, name, src }) =>
+        kind === 'atom'
+          ? { kind: 'atom', name, src }
+          : { eid: Number(name), kind: 'entity', src }
+      );
+    },
+    setEntityLineage: (eid, bases) => {
+      ensureEdl();
+      db.exec(
+        'INSERT OR REPLACE INTO edl_lineage (kind, name, bases) VALUES (?1, ?2, ?3)',
+        ['entity', String(eid), JSON.stringify(bases)]
+      );
+    },
+    setHash: hash => {
+      ensureEdl();
+      db.exec(
+        "INSERT OR REPLACE INTO edl_meta (key, value) VALUES ('hash', ?1)",
+        [hash]
+      );
+    },
+    setValues: (eid, values) => {
+      ensureEdl();
+      db.exec('DELETE FROM edl_value WHERE eid = ?1', [eid]);
+      for (const [component, data] of Object.entries(values)) {
+        db.exec(
+          'INSERT INTO edl_value (eid, component, value) VALUES (?1, ?2, ?3)',
+          [eid, component, stableJson(data)]
+        );
+      }
+    },
+    syncEntityScripts: entries => {
+      ensureEdl();
+      const existing = all<{ eid: number; src: string }>(
+        db,
+        "SELECT CAST(name AS INTEGER) AS eid, src FROM edl_script_owner WHERE kind = 'entity' " +
+          'AND CAST(name AS INTEGER) IN (SELECT eid FROM entities) ORDER BY rowid'
+      );
+      const mentioned = new Set(entries.map(e => e.eid));
+      const ordered: [Eid, string][] = [];
+      for (const { eid, src } of entries) {
+        if (src) {
+          ordered.push([eid, src]);
+        }
+      }
+      for (const { eid, src } of existing) {
+        const id = Number(eid);
+        if (!mentioned.has(id)) {
+          ordered.push([id, src]);
+        }
+      }
+      db.exec("DELETE FROM edl_script_owner WHERE kind = 'entity'");
+      for (const [eid, src] of ordered) {
+        db.exec(
+          'INSERT OR REPLACE INTO edl_script_owner (kind, name, src) VALUES (?1, ?2, ?3)',
+          ['entity', String(eid), src]
+        );
+      }
+    },
+    values: eid => {
+      if (!hasEdlTable('edl_value')) {
+        return {};
+      }
+      const rows = all<{ component: string; value: string }>(
+        db,
+        'SELECT component, value FROM edl_value WHERE eid = ?1 ' +
+          'AND EXISTS (SELECT 1 FROM entities WHERE eid = ?1)',
+        [eid]
+      );
+      const out: Record<string, Data> = {};
+      for (const { component, value } of rows) {
+        out[component] = JSON.parse(value) as Data;
+      }
+      return out;
+    }
+  };
+
   return {
     begin: () => txn('BEGIN IMMEDIATE'),
     close: () => db.close(),
@@ -556,6 +774,7 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
         throw error;
       }
     },
+    edl,
     entities: () =>
       all<{ eid: Eid }>(db, 'SELECT eid FROM entities ORDER BY eid').map(r =>
         Number(r.eid)
@@ -573,10 +792,14 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
     release: name => txn(`RELEASE ${ident(name)}`),
     remove: (c, eid) =>
       db.exec(`DELETE FROM ${ident(tableName(c))} WHERE eid = ?1`, [eid]),
-    rollback: () => txn('ROLLBACK'),
+    rollback: () => {
+      txn('ROLLBACK');
+      edlReady = false;
+    },
     rollbackTo: name => {
       txn(`ROLLBACK TO ${ident(name)}`);
       txn(`RELEASE ${ident(name)}`);
+      edlReady = false;
     },
     savepoint: name => txn(`SAVEPOINT ${ident(name)}`),
     select: (q, selected) => selectSql(q, selected, undefined),

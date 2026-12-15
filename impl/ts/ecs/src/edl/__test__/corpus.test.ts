@@ -37,8 +37,11 @@ type Expect = {
   components?: string[];
   definitions?: unknown[];
   error?: string;
+  lineage?: Record<string, string[]>;
   names?: Record<string, number>;
   plan?: Json;
+  pruned_eids?: number[];
+  scripts?: ({ atom: string; src: string } | { entity: number; src: string })[];
   world?: Record<string, Json>;
 };
 
@@ -294,6 +297,7 @@ const runStep = (run: Run, step: Step) => {
   let plan: MigrationPlan | undefined;
   let definitions: unknown[] | undefined;
   let error: string | undefined;
+  const prunedEids: number[] = [];
   try {
     if (step.parse !== undefined) {
       definitions = readEDL(step.parse, edlOptions(run)).nodes.map(n =>
@@ -305,7 +309,13 @@ const runStep = (run: Run, step: Step) => {
       plan = migrateEDL(run.world, step.migrate!, {
         ...edlOptions(run),
         dryRun: step.dry_run === true,
-        ...(step.prune ? { prune: () => undefined } : {})
+        ...(step.prune
+          ? {
+              prune: eid => {
+                prunedEids.push(eid);
+              }
+            }
+          : {})
       });
     }
   } catch (error_) {
@@ -335,6 +345,33 @@ const runStep = (run: Run, step: Step) => {
       want.names
     );
   }
+  if (want.pruned_eids) {
+    expect(prunedEids).toEqual(want.pruned_eids);
+  }
+  if (want.lineage) {
+    const { ids } = read(run);
+    const actual = Object.fromEntries(
+      Object.keys(want.lineage).map(label => [
+        label,
+        run.world.getEntityLineage(ids.get(label)!)
+      ])
+    );
+    expect(actual).toEqual(want.lineage);
+  }
+  if (want.scripts) {
+    const prefix = `${run.dir}/`;
+    const rel = (src: string) =>
+      src.startsWith(prefix) ? src.slice(prefix.length) : src;
+    expect(
+      run.world
+        .getScriptOwners()
+        .map(o =>
+          o.kind === 'atom'
+            ? { atom: o.name, src: rel(o.src) }
+            : { entity: o.eid, src: rel(o.src) }
+        )
+    ).toEqual(want.scripts);
+  }
 };
 
 const dirs: string[] = [];
@@ -363,7 +400,7 @@ for (const backend of backends) {
                   )
                 })
               ),
-              backend.worldOptions
+              await backend.worldOptions()
             );
             const run: Run = {
               backend,

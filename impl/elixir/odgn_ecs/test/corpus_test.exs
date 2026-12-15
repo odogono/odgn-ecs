@@ -87,15 +87,25 @@ defmodule OdgnEdl.CorpusTest do
           end
 
         %{"migrate" => source} ->
+          pruned = :ets.new(:pruned, [:duplicate_bag, :private])
+
           opts =
             edl_opts(run) ++
               [dry_run: s["dry_run"] == true] ++
-              if(s["prune"], do: [prune: fn _eid -> :ok end], else: [])
+              if(s["prune"],
+                do: [prune: fn eid -> :ets.insert(pruned, {:eid, eid}) end],
+                else: []
+              )
 
-          case OdgnEdl.migrate(run.world, source, opts) do
-            {:ok, world, plan} -> {%{run | world: world}, plan, nil}
-            {:error, e} -> {run, nil, kind(e)}
-          end
+          {run, plan, error} =
+            case OdgnEdl.migrate(run.world, source, opts) do
+              {:ok, world, plan} -> {%{run | world: world}, plan, nil}
+              {:error, e} -> {run, nil, kind(e)}
+            end
+
+          pruned_eids = for {:eid, eid} <- :ets.tab2list(pruned), do: eid
+          :ets.delete(pruned)
+          {Map.put(run, :pruned_eids, pruned_eids), plan, error}
       end
 
     want = s["expect"] || %{}
@@ -103,7 +113,13 @@ defmodule OdgnEdl.CorpusTest do
     if want["definitions"], do: assert(run[:definitions] == want["definitions"])
 
     if want["components"] do
-      defined = run.world.components |> Map.keys() |> List.delete("edl_definition") |> Enum.sort()
+      defined =
+        run.world
+        |> OdgnEcs.definitions()
+        |> Map.keys()
+        |> List.delete("edl_definition")
+        |> Enum.sort()
+
       assert defined == want["components"]
     end
 
@@ -115,6 +131,32 @@ defmodule OdgnEdl.CorpusTest do
     end
 
     if want["names"], do: assert(OdgnEdl.definition_names(run.world) == want["names"])
+    if want["pruned_eids"], do: assert(run[:pruned_eids] == want["pruned_eids"])
+
+    if want["lineage"] do
+      {ids, _state} = read(run)
+
+      actual =
+        Map.new(want["lineage"], fn {label, _} ->
+          {label, OdgnEdl.entity_lineage(run.world, Map.fetch!(ids, label))}
+        end)
+
+      assert actual == want["lineage"]
+    end
+
+    if want["scripts"] do
+      prefix = run.dir <> "/"
+      rel = fn src -> String.replace_prefix(src, prefix, "") end
+
+      actual =
+        Enum.map(OdgnEdl.script_owners(run.world), fn
+          %{kind: :atom, name: name, src: src} -> %{"atom" => name, "src" => rel.(src)}
+          %{kind: :entity, eid: eid, src: src} -> %{"entity" => eid, "src" => rel.(src)}
+        end)
+
+      assert actual == want["scripts"]
+    end
+
     run
   end
 
