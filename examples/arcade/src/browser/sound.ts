@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import { WIDTH } from '../sim/arena';
-import { CASTLE, INTRO_MS, RINGS, SHIELD_WIDTH } from '../sim/castle';
+import { CASTLE, INTRO_MS, LAUNCH, RINGS, SHIELD_WIDTH } from '../sim/castle';
+import { BREAKUP_MS } from '../sim/sim';
 import { SAMPLE_RATE, renderEffect, type Effect } from './effects';
 import type { FromWorker } from './protocol';
 
@@ -86,7 +87,11 @@ const createMixer = (context: AudioContext) => {
       intro = launchAt;
     }
     const powered =
-      thrust && lives > 0 && launchAt !== null && time >= launchAt;
+      thrust &&
+      !current.wreck &&
+      lives > 0 &&
+      launchAt !== null &&
+      time >= launchAt;
     if (powered && !release) {
       release = play('engine');
     } else if (!powered && release) {
@@ -123,8 +128,15 @@ const createMixer = (context: AudioContext) => {
     if (explosionAt !== null && previous?.explosionAt !== explosionAt) {
       play('castle');
     }
-    if (lives === 0 && previous?.lives) {
-      play('gameOver');
+    if (current.wreck && explosionAt === null) {
+      const end = current.wreck.time + BREAKUP_MS;
+      if (time >= end && previous && previous.time < end) {
+        if (lives > 0) {
+          play('respawn', { x: LAUNCH.x });
+        } else {
+          play('gameOver');
+        }
+      }
     }
   };
   return { frame, reset };

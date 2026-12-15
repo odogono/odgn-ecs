@@ -37,5 +37,6 @@ export type FromWorker =
       time: number;
       type: 'frame';
       wave: number;
+      wreck: Snapshot['wreck'];
     }
   | { message: string; type: 'error' };

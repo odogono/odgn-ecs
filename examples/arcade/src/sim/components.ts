@@ -84,6 +84,7 @@ export const shipComponent = defineComponent({
   id: 'ship' as const,
   schema: {
     cooldown: s.float(),
+    destroyedAt: s.float().default(0),
     invulnerable: s.boolean(),
     lives: s.int(),
     score: s.int(),

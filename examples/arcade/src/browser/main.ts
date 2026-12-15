@@ -8,7 +8,7 @@ import { Color, Scene, WebGLRenderer } from 'three';
 
 import { HEIGHT, WIDTH, wrappedLerp } from '../sim/arena';
 import { CHARGE_MS, INTRO_MS } from '../sim/castle';
-import { FRAME_MS, type InputState } from '../sim/sim';
+import { BREAKUP_MS, FRAME_MS, type InputState } from '../sim/sim';
 import { createCamera } from './camera';
 import { createCastle } from './castle';
 import { createGlow } from './glow';
@@ -236,6 +236,18 @@ const draw = () => {
   );
   ship.model.visible = false;
   actors.model.count = 0;
+  const wreckAge = current.wreck
+    ? Math.max(0, now - current.wreck.time)
+    : Infinity;
+  if (current.wreck) {
+    const wreck = { ...current.wreck };
+    const last = previous?.wreck;
+    if (last && last.time === wreck.time && wreckAge < BREAKUP_MS) {
+      wreck.x = wrappedLerp(last.x, wreck.x, t, WIDTH);
+      wreck.y = wrappedLerp(last.y, wreck.y, t, HEIGHT);
+    }
+    ship.wreck(wreck, wreckAge, current.lives > 0 && blastAge === null, actors);
+  }
   if (current.charge) {
     const { angle, fireAt } = current.charge;
     drawCharge(actors, angle, Math.max(0, 1 - (fireAt - now) / CHARGE_MS));
@@ -294,7 +306,7 @@ const draw = () => {
   timing.textContent = current.frameMs.toFixed(2);
   banner.textContent =
     error ??
-    (current.lives <= 0
+    (current.lives <= 0 && wreckAge >= BREAKUP_MS
       ? 'Game over. Press R to play again.'
       : blastAge !== null && blastAge >= 0.9
         ? 'Castle destroyed'

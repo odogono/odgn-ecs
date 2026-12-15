@@ -104,6 +104,10 @@ export const createMines = (
         }
         onCue?.({ kind: 'homing', time: world.time, x: transform.x });
       }
+      // Climbing continues, but a homing mine coasts until there is a target.
+      if (player.ship.destroyedAt) {
+        continue;
+      }
       const dx = wrappedDelta(transform.x, ship.x, WIDTH);
       const dy = wrappedDelta(transform.y, ship.y, HEIGHT);
       const distance = Math.hypot(dx, dy);
@@ -113,7 +117,11 @@ export const createMines = (
         velocity.y += ((CHASE_SPEED * dy) / distance - velocity.y) * turn;
       }
     }
-    if (active.length >= MAX_MINES || world.time < mineSpawner.nextAt) {
+    if (
+      player.ship.destroyedAt ||
+      active.length >= MAX_MINES ||
+      world.time < mineSpawner.nextAt
+    ) {
       return;
     }
 

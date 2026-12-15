@@ -14,7 +14,7 @@ import {
   getCastle,
   halfArc
 } from '../sim/castle';
-import { FRAME_MS, createSim, type ArcadeImpact } from '../sim/sim';
+import { FRAME_MS, RESPAWN_MS, createSim, type ArcadeImpact } from '../sim/sim';
 import { createBattle } from './battle';
 
 const input = (i: number) => ({
@@ -561,7 +561,43 @@ describe('castle', () => {
     sim.frame();
     const state = sim.snapshot();
     expect(state.lives).toBe(2);
-    expect(state.entities[0]).toMatchObject(LAUNCH);
+    expect(state.entities).toHaveLength(0);
+    expect(state.wreck).toMatchObject({ ...CASTLE, time: state.time });
+    const pending = sim.world.query({
+      where: [['event', 'type', 'ship:respawn']],
+      with: ['event']
+    })!;
+    expect(pending.event.at - state.time).toBeCloseTo(RESPAWN_MS);
+    sim.world.db.close();
+  });
+
+  test('the last life leaves a drifting wreck and never schedules a respawn', async () => {
+    const impacts: ArcadeImpact[] = [];
+    const sim = await createBattle({
+      onImpact: impact => impacts.push(impact)
+    });
+    const ship = sim.world.query({ with: ['ship', 'transform', 'velocity'] })!;
+    ship.ship.lives = 1;
+    ship.transform.x = CASTLE.x;
+    ship.transform.y = CASTLE.y;
+    ship.transform.rotation = 0.7;
+    ship.velocity.x = 60;
+    sim.frame();
+    const hit = sim.snapshot();
+    expect(hit.lives).toBe(0);
+    expect(hit.wreck).toMatchObject({
+      rotation: 0.7,
+      x: CASTLE.x + 1,
+      y: CASTLE.y
+    });
+    expect(impacts.map(i => i.kind)).toEqual(['ship']);
+    sim.frame();
+    expect(sim.snapshot().wreck!.x).toBeCloseTo(CASTLE.x + 2);
+    for (let i = 0; i < 120; i++) {
+      sim.frame({ fire: true, thrust: true, turn: 1 });
+    }
+    expect(sim.snapshot().entities).toEqual([]);
+    expect(sim.world.query({ with: ['event'] })).toBeNull();
     sim.world.db.close();
   });
 });

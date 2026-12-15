@@ -10,7 +10,7 @@ import {
   RINGS,
   getCastle
 } from '../sim/castle';
-import { FRAME_MS, type Sim } from '../sim/sim';
+import { FRAME_MS, RESPAWN_MS, type Sim } from '../sim/sim';
 import { createBattle } from './battle';
 
 const advance = (sim: Sim, ms: number) => {
@@ -95,7 +95,7 @@ test('the castle can return fire during a brief breach under sustained fire', as
 });
 
 test('a sustained opening allows a second shot within a second and a half', async () => {
-  const sim = await createBattle();
+  const sim = await createBattle({ godMode: true });
   openLane(sim);
   const first = advance(sim, 1100);
   expect(first.entities.filter(e => e.kind === 'bolt')).toHaveLength(1);
@@ -241,15 +241,34 @@ test('castle fire costs one life and respects respawn protection', async () => {
   openLane(sim);
   const hit = advance(sim, 1900);
   expect(hit.lives).toBe(2);
-  expect(hit.invulnerable).toBe(true);
-  expect(hit.entities).toMatchObject([{ kind: 'ship', ...LAUNCH }]);
+  expect(hit.entities).toEqual([]);
+  expect(hit.wreck).toBeDefined();
+  expect(hit.invulnerable).toBe(false);
+  const readyAt = hit.wreck!.time + RESPAWN_MS;
+  while (sim.world.time + FRAME_MS < readyAt) {
+    sim.frame({ fire: true, thrust: true, turn: 1 });
+  }
+  const rebuilding = sim.snapshot();
+  expect(rebuilding.charge).toBeUndefined();
+  expect(rebuilding.entities).toEqual([]);
+  sim.frame({ fire: false, thrust: false, turn: 0 });
+  const returned = sim.snapshot();
+  expect(returned.wreck).toBeUndefined();
+  expect(returned.invulnerable).toBe(true);
+  expect(returned.entities).toMatchObject([
+    { kind: 'ship', rotation: 0, ...LAUNCH }
+  ]);
+  expect(
+    sim.world.query({ with: ['ship', 'velocity'] })!.velocity
+  ).toMatchObject({ x: 0, y: 0 });
   placeShot(sim, LAUNCH, true);
   sim.world.flush();
   sim.frame();
   expect(sim.snapshot().lives).toBe(2);
   expect(sim.snapshot().entities).toHaveLength(1);
-  expect(advance(sim, 2100).invulnerable).toBe(false);
-  expect(advance(sim, 800).lives).toBe(1);
+  expect(advance(sim, 1950).invulnerable).toBe(true);
+  expect(advance(sim, 80).invulnerable).toBe(false);
+  expect(advance(sim, 700).lives).toBe(1);
   sim.world.db.close();
 });
 
@@ -279,5 +298,32 @@ test('destroying the core cancels a charge and takes priority over a simultaneou
   expect(blast.score).toBe(500);
   expect(blast.lives).toBe(3);
   expect(advance(sim, 1000).entities.map(e => e.kind)).toEqual(['ship']);
+  sim.world.db.close();
+});
+
+test('a shot in flight can win the wave without rebuilding the ship during the blast', async () => {
+  const sim = await createBattle();
+  const ship = sim.world.query({ with: ['ship', 'transform'] })!;
+  placeShot(sim, ship.transform, true);
+  sim.world.create({
+    bullet: { ttl: 1000 },
+    collider: { radius: 2 },
+    transform: { rotation: 0, x: CASTLE.x - CORE_RADIUS - 15, y: CASTLE.y },
+    velocity: { spin: 0, x: 600, y: 0 }
+  });
+  sim.world.flush();
+  sim.frame();
+  expect(sim.snapshot().lives).toBe(2);
+  expect(sim.snapshot().wreck).toBeDefined();
+  sim.frame();
+  expect(sim.snapshot().score).toBe(500);
+  const blast = advance(sim, RESPAWN_MS);
+  expect(blast.explosionAt).toBeDefined();
+  expect(blast.entities).toHaveLength(0);
+  const next = advance(sim, 100);
+  expect(next.wave).toBe(2);
+  expect(next.lives).toBe(2);
+  expect(next.wreck).toBeUndefined();
+  expect(next.entities.map(e => e.kind)).toEqual(['ship']);
   sim.world.db.close();
 });

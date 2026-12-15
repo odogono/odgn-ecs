@@ -40,6 +40,9 @@ const FIRE_COOLDOWN = 130;
 const SHIP_RADIUS = 14;
 const THRUST = 300;
 const TURN_SPEED = 4;
+export const BREAKUP_MS = 800;
+export const REBUILD_MS = 650;
+export const RESPAWN_MS = BREAKUP_MS + REBUILD_MS;
 const INVULNERABLE_MS = 2000;
 const WAVE_DELAY_MS = 1500;
 const CELL = 64;
@@ -105,6 +108,7 @@ export type Snapshot = {
   score: number;
   time: number;
   wave: number;
+  wreck?: { rotation: number; time: number; x: number; y: number };
 };
 
 type Position = { x: number; y: number };
@@ -187,7 +191,7 @@ export const createSim = async (options: SimOptions = {}) => {
     name: 'control',
     run: (w, dtMs) => {
       const e = getShip();
-      if (!e || e.ship.lives <= 0) {
+      if (!e || e.ship.lives <= 0 || e.ship.destroyedAt) {
         return;
       }
       if (castle) {
@@ -270,19 +274,29 @@ export const createSim = async (options: SimOptions = {}) => {
     }
   };
 
-  const loseLife = (s: Player) => {
-    if (castle) {
-      onImpact?.({
-        kind: 'ship',
-        time: world.time,
-        x: s.transform.x,
-        y: s.transform.y
-      });
-    }
-    s.ship.lives -= 1;
-    s.ship.invulnerable = true;
+  const respawn = (s: Player) => {
     resetShip(s);
+    s.ship.invulnerable = true;
     scheduleEvent(world, 'ship:vulnerable', {}, world.time + INVULNERABLE_MS);
+  };
+
+  const loseLife = (s: Player) => {
+    s.ship.lives -= 1;
+    if (!castle) {
+      respawn(s);
+      return;
+    }
+    // Keep moving the invisible ship so its debris inherits its momentum.
+    s.ship.destroyedAt = world.time;
+    if (s.ship.lives > 0) {
+      scheduleEvent(world, 'ship:respawn', {}, world.time + RESPAWN_MS);
+    }
+    onImpact?.({
+      kind: 'ship',
+      time: world.time,
+      x: s.transform.x,
+      y: s.transform.y
+    });
   };
 
   const siege: FrameSystem<W> = {
@@ -379,7 +393,9 @@ export const createSim = async (options: SimOptions = {}) => {
           return;
         }
       }
-      const impact = target.hit(s.transform, SHIP_RADIUS);
+      const impact = s.ship.destroyedAt
+        ? undefined
+        : target.hit(s.transform, SHIP_RADIUS);
       if (impact?.plate) {
         rebound(s.transform, s.velocity, impact.ring, impact.contact);
         onImpact?.({
@@ -395,7 +411,7 @@ export const createSim = async (options: SimOptions = {}) => {
       const checkContact = (
         enemy: (typeof bolts)[number] | (typeof activeMines)[number]
       ) => {
-        if (overlaps(enemy, s.transform, SHIP_RADIUS)) {
+        if (!s.ship.destroyedAt && overlaps(enemy, s.transform, SHIP_RADIUS)) {
           w.delete(enemy);
           if (!godMode && !s.ship.invulnerable) {
             loseLife(s);
@@ -560,7 +576,7 @@ export const createSim = async (options: SimOptions = {}) => {
     run: (w, dtMs) =>
       runEvents(
         w,
-        ['wave:start', 'ship:vulnerable'],
+        ['wave:start', 'ship:respawn', 'ship:vulnerable'],
         ({ type }) => {
           const s = getShip();
           if (!s) {
@@ -568,10 +584,18 @@ export const createSim = async (options: SimOptions = {}) => {
           }
           if (type === 'ship:vulnerable') {
             s.ship.invulnerable = false;
+          } else if (type === 'ship:respawn') {
+            // A shot still in flight may have finished the wave.
+            if (s.ship.lives > 0 && w.query({ with: ['castle'] })) {
+              s.ship.destroyedAt = 0;
+              s.ship.cooldown = 0;
+              respawn(s);
+            }
           } else {
             s.ship.wave += 1;
             if (castle) {
               spawnCastle(w, rng);
+              s.ship.destroyedAt = 0;
               resetShip(s);
               // Coast through the entrance and arrive at LAUNCH at full speed.
               s.transform.rotation = -Math.PI / 2;
@@ -671,7 +695,7 @@ export const createSim = async (options: SimOptions = {}) => {
       push(e.bullet.hostile ? 'bolt' : 'bullet', e);
     }
     const s = getShip();
-    if (s && s.ship.lives > 0) {
+    if (s && s.ship.lives > 0 && !s.ship.destroyedAt) {
       push('ship', { ...s, collider: { radius: SHIP_RADIUS } });
     }
     const core = castle && world.query({ with: ['castle', 'transform'] });
@@ -687,6 +711,16 @@ export const createSim = async (options: SimOptions = {}) => {
         invulnerable: s?.ship.invulnerable ?? false,
         rings: core ? snapshotRings(world, core.id) : []
       }),
+      ...(castle &&
+        s &&
+        s.ship.destroyedAt > 0 && {
+          wreck: {
+            rotation: s.transform.rotation,
+            time: s.ship.destroyedAt,
+            x: s.transform.x,
+            y: s.transform.y
+          }
+        }),
       ...(core && { launchAt: core.castle.launchAt }),
       ...(blast && { explosionAt: blast.explosion.startedAt }),
       entities,

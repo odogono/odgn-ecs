@@ -8,7 +8,7 @@ Each shield plate takes three hits to break. Its lights show how many hits remai
 
 The castle can only fire through aligned gaps in the rings between you and the core. A dotted red line shows where the bolt will go. If a plate blocks the line during the 80 ms warning, the charge stops. A plate that catches a bolt in flight absorbs it without taking damage.
 
-The castle can fire one second after the ship arrives and every 1.4 seconds after that if the path stays clear. Bolts launch from the rim of the core and slow at the outer ring, giving you time to dodge sideways. They wrap around the arena and expire after 4.8 seconds. A hit costs a life. The blue ring around the ship shows two seconds of protection after respawning.
+The castle can fire one second after the ship arrives and every 1.4 seconds after that if the path stays clear. Bolts launch from the rim of the core and slow at the outer ring, giving you time to dodge sideways. They wrap around the arena and expire after 4.8 seconds. A hit costs a life. The wireframe ship breaks apart on impact. Its fragments spin and drift for 0.8 seconds. If you have a life left, the hull reassembles on the left over 0.65 seconds. The blue ring marks two seconds of protection starting when control returns.
 
 The core launches a green mine 0.65 seconds after the ship arrives, then every 2.5 seconds while fewer than three are active. Mines ride the inside of each rotating plate for 0.45 to 1.15 seconds, reversing direction on the middle ring. They skip gaps, and breaking a plate releases its rider early. Once clear of the outer ring, mines extend their spines, turn their eyes pink and chase the ship across wrapped edges. Shoot one for 25 points or dodge it. Contact costs a life unless the ship is protected.
 
@@ -37,24 +37,24 @@ The World holds the game state. Each Frame runs the Systems in order and commits
 
 ### Components (`src/sim/components.ts`)
 
-| Component      | Fields                                               | Meaning                                                              |
-| -------------- | ---------------------------------------------------- | -------------------------------------------------------------------- |
-| `transform`    | `x`, `y`, `rotation`                                 | where it is and which way it faces                                   |
-| `velocity`     | `x`, `y`, `spin`                                     | how it moves and turns each second                                   |
-| `collider`     | `radius`                                             | a circle for hit tests                                               |
-| `explosion`    | `startedAt`                                          | World time of the hit that destroyed the castle                      |
-| `castle`       | `points`, `charging`, `fireAt`, `launchAt`           | score, charge state, next bolt time and end of the wave intro        |
-| `mineSpawner`  | `nextAt`, `side`                                     | earliest next launch in World time and which side to launch from     |
-| `mine`         | `level`, `leaveAt`, `homing`                         | next ring, departure time (0 in transit) and pursuit state           |
-| `ring`         | `castle`, `index`                                    | Reference to the core and position in the ring layout                |
-| `shieldPlate`  | `ring`, `index`                                      | Reference to the ring and slot around its circumference              |
-| `health`       | `current`, `max`                                     | hit points of a plate or the core                                    |
-| `regeneration` | `interval`, `nextAt`                                 | repair interval in ms and deadline in World time (0 when full)       |
-| `asteroid`     | `size` (3 large, 2 medium, 1 small)                  | marks an asteroid and its size                                       |
-| `bullet`       | `hostile`, `ttl` (ms of World time left)             | distinguishes castle bolts from ship shots and limits their lifetime |
-| `ship`         | `lives`, `score`, `wave`, `cooldown`, `invulnerable` | the player's state                                                   |
-| `input`        | `thrust`, `turn`, `fire`                             | this Frame's controls                                                |
-| `event`        | `type`, `at`, `payload`                              | the ECS's Event component, for one-off moments                       |
+| Component      | Fields                                                              | Meaning                                                              |
+| -------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `transform`    | `x`, `y`, `rotation`                                                | where it is and which way it faces                                   |
+| `velocity`     | `x`, `y`, `spin`                                                    | how it moves and turns each second                                   |
+| `collider`     | `radius`                                                            | a circle for hit tests                                               |
+| `explosion`    | `startedAt`                                                         | World time of the hit that destroyed the castle                      |
+| `castle`       | `points`, `charging`, `fireAt`, `launchAt`                          | score, charge state, next bolt time and end of the wave intro        |
+| `mineSpawner`  | `nextAt`, `side`                                                    | earliest next launch in World time and which side to launch from     |
+| `mine`         | `level`, `leaveAt`, `homing`                                        | next ring, departure time (0 in transit) and pursuit state           |
+| `ring`         | `castle`, `index`                                                   | Reference to the core and position in the ring layout                |
+| `shieldPlate`  | `ring`, `index`                                                     | Reference to the ring and slot around its circumference              |
+| `health`       | `current`, `max`                                                    | hit points of a plate or the core                                    |
+| `regeneration` | `interval`, `nextAt`                                                | repair interval in ms and deadline in World time (0 when full)       |
+| `asteroid`     | `size` (3 large, 2 medium, 1 small)                                 | marks an asteroid and its size                                       |
+| `bullet`       | `hostile`, `ttl` (ms of World time left)                            | distinguishes castle bolts from ship shots and limits their lifetime |
+| `ship`         | `lives`, `score`, `wave`, `cooldown`, `invulnerable`, `destroyedAt` | the player's state                                                   |
+| `input`        | `thrust`, `turn`, `fire`                                            | this Frame's controls                                                |
+| `event`        | `type`, `at`, `payload`                                             | the ECS's Event component, for one-off moments                       |
 
 ### Entities
 
@@ -67,7 +67,7 @@ The World holds the game state. Each Frame runs the Systems in order and commits
 | Shield plate | `shieldPlate`, `health`, `regeneration`                    | 10 inner, 14 middle, 18 outer                                      |
 | Asteroid     | `transform`, `velocity`, `collider`, `asteroid`            | benchmark only                                                     |
 | Bullet       | `transform`, `velocity`, `collider`, `bullet`              | a few at a time, short-lived                                       |
-| Event        | `event`, optionally `explosion`                            | wave start, end of invulnerability or one repair per damaged plate |
+| Event        | `event`, optionally `explosion`                            | wave start, respawn, end of protection or a scheduled plate repair |
 
 ### Querying shields
 
@@ -97,7 +97,7 @@ if (outer) {
 
 ### Systems, in Frame order (`src/sim/sim.ts`)
 
-1. **events** runs due Events. `wave:start` creates the castle with fresh shields and starts the ship coasting on the left. The renderer uses `castle.launchAt` to time the entrance. The same deadline delays controls, collisions and enemy attacks. `ship:vulnerable` ends the two seconds of protection after losing a life.
+1. **events** runs due Events. `wave:start` creates the castle with fresh shields and starts the ship coasting on the left. The renderer uses `castle.launchAt` to time the entrance. The same deadline delays controls, collisions and enemy attacks. On a hit, `ship.destroyedAt` records World time. The ship keeps moving to carry its debris, with controls and ship collisions disabled. The `ship:respawn` Event returns the same entity to the launch point and schedules `ship:vulnerable` two seconds later. The last life has no respawn Event.
 2. **control** turns and thrusts the ship and creates bullets from the current input.
 3. **movement** spins the rings using `velocity.spin` and wraps the ship, mines and bullets around the playfield.
 4. **bullets** counts down each bullet's lifetime and deletes expired bullets.

@@ -88,6 +88,28 @@ export type Vectors = ReturnType<typeof createVectors>;
 export const hue = (color: Color, degrees: number, lightness: number) =>
   color.setHSL(degrees / 360, 1, lightness, SRGBColorSpace);
 
+export const drawProtection = (
+  vectors: Vectors,
+  cx: number,
+  cy: number,
+  rotation: number,
+  radius = 27,
+  brightness = 1
+) => {
+  for (let i = 0; i < 16; i++) {
+    const a = rotation + (i * TAU) / 16;
+    vectors.line(
+      cx + radius * Math.cos(a),
+      cy + radius * Math.sin(a),
+      cx + radius * Math.cos(a + 0.24),
+      cy + radius * Math.sin(a + 0.24),
+      0x56_c7_ff,
+      2,
+      brightness
+    );
+  }
+};
+
 export const drawShipEffects = (
   vectors: Vectors,
   x: number,
@@ -123,17 +145,7 @@ export const drawShipEffects = (
         width
       );
     if (invulnerable) {
-      for (let i = 0; i < 16; i++) {
-        const a = time * 2 + (i * TAU) / 16;
-        stroke(
-          27 * Math.cos(a),
-          27 * Math.sin(a),
-          27 * Math.cos(a + 0.24),
-          27 * Math.sin(a + 0.24),
-          0x56_c7_ff,
-          2
-        );
-      }
+      drawProtection(vectors, cx, cy, angle + time * 2);
     }
     if (!thrust) {
       return;

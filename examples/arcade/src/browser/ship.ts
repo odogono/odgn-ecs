@@ -5,11 +5,15 @@ import {
   Float32BufferAttribute,
   Group,
   LineBasicMaterial,
-  LineSegments
+  LineSegments,
+  Vector3
 } from 'three';
 
 import { HEIGHT, WIDTH, forEachWrappedPosition } from '../sim/arena';
-import { FLIGHT_MS, LAUNCH_SPEED, TAU } from '../sim/castle';
+import { FLIGHT_MS, LAUNCH, LAUNCH_SPEED, TAU } from '../sim/castle';
+import { createRng } from '../sim/rng';
+import { BREAKUP_MS, REBUILD_MS, type Snapshot } from '../sim/sim';
+import { drawProtection, type Vectors } from './vectors';
 
 type Point = [number, number, number];
 
@@ -17,8 +21,10 @@ type Point = [number, number, number];
 // of recessed engine ports so the ship has a silhouette from behind.
 const createHull = () => {
   const positions: number[] = [];
+  const starts: number[] = [];
   const colors: number[] = [];
   const stroke = (color: number, ...points: Point[]) => {
+    starts.push(positions.length / 3);
     const rgb = new Color(color);
     for (let i = 1; i < points.length; i++) {
       positions.push(...points[i - 1]!, ...points[i]!);
@@ -49,7 +55,7 @@ const createHull = () => {
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
   geometry.setAttribute('color', new Float32BufferAttribute(colors, 3));
-  return new LineSegments(
+  const hull = new LineSegments(
     geometry,
     new LineBasicMaterial({
       blending: AdditiveBlending,
@@ -58,11 +64,66 @@ const createHull = () => {
       vertexColors: true
     })
   );
+
+  // One fragment per continuous stroke. Keep the vertices in a single
+  // buffer so each wrapped copy shares exactly the same breakup.
+  const random = createRng(254);
+  const vertices = geometry.getAttribute('position');
+  const original = vertices.clone();
+  const point = new Vector3();
+  const pieces = starts.map((start, i) => {
+    const end = starts[i + 1] ?? vertices.count;
+    const centre = new Vector3();
+    for (let j = start; j < end; j++) {
+      centre.add(point.fromBufferAttribute(original, j));
+    }
+    centre.divideScalar(end - start);
+    const angle = ((i + random() * 0.5) * TAU) / starts.length;
+    const velocity = new Vector3(
+      Math.cos(angle),
+      random() * 0.45 - 0.22,
+      Math.sin(angle)
+    ).multiplyScalar(85 + random() * 95);
+    const axis = new Vector3(
+      random() - 0.5,
+      random() - 0.5,
+      random() - 0.5
+    ).normalize();
+    return { axis, centre, end, spin: (random() - 0.5) * 18, start, velocity };
+  });
+  let spread = 0;
+  const scatter = (amount: number) => {
+    if (amount === spread) {
+      return;
+    }
+    spread = amount;
+    if (!amount) {
+      vertices.array.set(original.array);
+      vertices.needsUpdate = true;
+      hull.material.opacity = 1;
+      return;
+    }
+    for (const { axis, centre, end, spin, start, velocity } of pieces) {
+      for (let i = start; i < end; i++) {
+        point
+          .fromBufferAttribute(original, i)
+          .sub(centre)
+          .applyAxisAngle(axis, spin * amount)
+          .add(centre)
+          .addScaledVector(velocity, amount);
+        vertices.setXYZ(i, point.x, point.y, point.z);
+      }
+    }
+    vertices.needsUpdate = true;
+    hull.material.opacity = 1 - amount ** 3;
+  };
+  hull.frustumCulled = false;
+  return { hull, scatter };
 };
 
 export const createShip = (cameraHeight: number, playHeight: number) => {
   const model = new Group();
-  const hull = createHull();
+  const { hull, scatter } = createHull();
   // Reuse the same geometry on both sides of a wrap, including corners.
   const copies = [hull, hull.clone(), hull.clone(), hull.clone()];
   model.add(...copies);
@@ -72,12 +133,14 @@ export const createShip = (cameraHeight: number, playHeight: number) => {
     x: number,
     y: number,
     heading: number,
-    untilLaunch: number
+    untilLaunch: number,
+    spread = 0
   ) => {
     model.visible = untilLaunch <= FLIGHT_MS;
     if (!model.visible) {
       return;
     }
+    scatter(spread);
     const t = untilLaunch / FLIGHT_MS;
     // Start looking along the fuselage. Keep pitching through the last
     // part of the descent, reaching level exactly as control begins.
@@ -97,11 +160,39 @@ export const createShip = (cameraHeight: number, playHeight: number) => {
       const approach = HEIGHT / 2 + 20 - (LAUNCH_SPEED * FLIGHT_MS) / 1000;
       place(x, y + approach * t * t);
     } else {
-      forEachWrappedPosition(x, y, 22, place);
+      forEachWrappedPosition(x, y, 22 + 185 * spread, place);
     }
     copies.forEach((copy, i) => {
       copy.visible = i < count;
     });
   };
-  return { model, update };
+  const wreck = (
+    state: NonNullable<Snapshot['wreck']>,
+    age: number,
+    rebuilding: boolean,
+    vectors: Vectors
+  ) => {
+    model.visible = false;
+    if (age < BREAKUP_MS) {
+      const progress = age / BREAKUP_MS;
+      update(state.x, state.y, state.rotation, 0, 1 - (1 - progress) ** 2);
+      return;
+    }
+    if (!rebuilding) {
+      return;
+    }
+    const remaining = Math.max(0, 1 - (age - BREAKUP_MS) / REBUILD_MS);
+    const spread = remaining ** 2;
+    update(LAUNCH.x, LAUNCH.y, 0, 0, spread);
+    // Draw the new hull together inside the contracting protection ring.
+    drawProtection(
+      vectors,
+      LAUNCH.x - WIDTH / 2,
+      LAUNCH.y - HEIGHT / 2,
+      (state.time + age) / 500 - 2 * remaining,
+      27 + 175 * spread,
+      1 - remaining
+    );
+  };
+  return { model, update, wreck };
 };

@@ -77,7 +77,8 @@ const post = (current: Sim) => {
       score: snap.score,
       time: snap.time,
       type: 'frame',
-      wave: snap.wave
+      wave: snap.wave,
+      wreck: snap.wreck
     },
     [entities.buffer]
   );

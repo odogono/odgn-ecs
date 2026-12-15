@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test';
-import { Vector3 } from 'three';
+import { Vector3, type LineSegments } from 'three';
 
 import { createCamera } from '../browser/camera';
 import { createKeep } from '../browser/keep';
 import { createShip } from '../browser/ship';
+import { createVectors } from '../browser/vectors';
 import { FLIGHT_MS, LAUNCH } from '../sim/castle';
-import { HEIGHT, WIDTH } from '../sim/sim';
+import { BREAKUP_MS, HEIGHT, RESPAWN_MS, WIDTH } from '../sim/sim';
 
 test('the top of the castle projects above its base throughout the tilt', () => {
   const camera = createCamera();
@@ -105,4 +106,29 @@ test('the playable hull follows the heading and straddles wrapped corners', () =
   ship.update(x, y, Math.PI, 0);
   expect(nose().x).toBeCloseTo(-1);
   expect(ship.model.children.filter(copy => copy.visible)).toHaveLength(1);
+});
+
+test('the actual hull breaks apart across corners and reassembles at the launch point', () => {
+  const ship = createShip(1000, 110);
+  const effects = createVectors(32, 110);
+  const hull = ship.model.children[0] as LineSegments;
+  expect(hull.isLineSegments).toBe(true);
+  const vertices = hull.geometry.getAttribute('position');
+  const original = Array.from(vertices.array);
+  const state = { rotation: 0, time: 1600, x: 3, y: 3 };
+  ship.wreck(state, BREAKUP_MS / 3, true, effects);
+  expect(ship.model.children.filter(copy => copy.visible)).toHaveLength(4);
+  expect(Array.from(vertices.array)).not.toEqual(original);
+  expect(effects.model.count).toBe(0);
+  ship.wreck(state, BREAKUP_MS + 150, false, effects);
+  expect(ship.model.visible).toBe(false);
+  ship.wreck(state, BREAKUP_MS + 150, true, effects);
+  expect(ship.model.visible).toBe(true);
+  expect(effects.model.count).toBe(16);
+  expect(hull.position.x).toBeCloseTo(LAUNCH.x - WIDTH / 2);
+  expect(hull.position.z).toBeCloseTo(LAUNCH.y - HEIGHT / 2);
+  ship.wreck(state, RESPAWN_MS, true, effects);
+  expect(Array.from(vertices.array)).toEqual(original);
+  ship.update(LAUNCH.x, LAUNCH.y, 0, 0);
+  expect(Array.from(vertices.array)).toEqual(original);
 });

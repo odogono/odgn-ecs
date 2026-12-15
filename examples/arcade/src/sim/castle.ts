@@ -262,7 +262,8 @@ export const createCastleFire = (
       return;
     }
     const player = world.query({ with: ['ship', 'transform'] });
-    if (!player || player.ship.lives <= 0) {
+    if (!player || player.ship.lives <= 0 || player.ship.destroyedAt) {
+      core.castle.charging = false;
       return;
     }
     const { castle, transform } = core;
@@ -396,7 +397,7 @@ const shipInOpening = (plate: Plate) => {
   const ring =
     parent &&
     world.query({ entity: parent, with: ['ring', 'transform', 'velocity'] });
-  if (!ship || !ring) {
+  if (!ship || ship.ship.destroyedAt || !ring) {
     return false;
   }
   const arc = ringContact(ring, ship.transform, ship.collider.radius);

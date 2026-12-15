@@ -8,7 +8,7 @@ import {
   TAU
 } from '../sim/castle';
 import { createRng } from '../sim/rng';
-import type { ArcadeCue, ArcadeImpact } from '../sim/sim';
+import { REBUILD_MS, type ArcadeCue, type ArcadeImpact } from '../sim/sim';
 import { impactTime } from './explosion';
 
 export type Effect =
@@ -17,6 +17,7 @@ export type Effect =
   | 'engine'
   | 'intro'
   | 'castle'
+  | 'respawn'
   | 'gameOver';
 export const durations = {
   bolt: 0.42,
@@ -31,6 +32,7 @@ export const durations = {
   mine: 0.35,
   mineLaunch: 0.25,
   rebound: 0.29,
+  respawn: REBUILD_MS / 1000,
   ship: 0.76,
   shot: 0.13
 } satisfies Record<Effect, number>;
@@ -146,6 +148,11 @@ export const renderEffect = (effect: Effect) => {
         noise(at, 0.68, 0.53, 0.19);
       }
       noise(0.14, 1.32, 0.78, 0.055, 0.09);
+      break;
+    case 'respawn':
+      [330, 440, 660, 880].forEach((hz, i) =>
+        tone(i * 0.11, 0.31, hz * 0.86, hz, 0.15, 0.14)
+      );
       break;
     case 'gameOver':
       [392, 330, 294, 196].forEach((hz, i) =>

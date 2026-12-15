@@ -9,7 +9,7 @@ import {
   SHIELD_WIDTH,
   TAU
 } from '../sim/castle';
-import { FRAME_MS, type ArcadeImpact, type Sim } from '../sim/sim';
+import { FRAME_MS, RESPAWN_MS, type ArcadeImpact, type Sim } from '../sim/sim';
 import { createBattle } from './battle';
 
 const mines = (sim: Sim) =>
@@ -197,9 +197,12 @@ test('contact across an edge consumes the mine and respects respawn protection',
   sim.frame();
   expect(mines(sim)).toHaveLength(0);
   expect(sim.snapshot().lives).toBe(2);
+  expect(sim.snapshot().wreck!.x).toBeCloseTo(WIDTH - 3);
+  advance(sim, Math.ceil(RESPAWN_MS / FRAME_MS) + 1);
+  expect(sim.snapshot().invulnerable).toBe(true);
   chaser(sim);
   sim.frame();
-  expect(mines(sim)).toHaveLength(0);
+  expect(mines(sim).filter(m => m.mine.homing)).toHaveLength(0);
   expect(sim.snapshot().lives).toBe(2);
   sim.world.db.close();
 });
