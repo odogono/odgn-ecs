@@ -32,7 +32,7 @@ If any step fails, such as on a definition that can't be read (`invalid_componen
 
 **Asking first:** a Host can read a file's format without writing to it, to back the file up before an upgrade, or to report a newer file without trying to open it. It reports the file's format (null for a new World), whether the file is marked, the status (`new`, `current`, `older` or `newer`) and the newest format the library knows:
 
-- TypeScript: `storageFormat(db)`, from `@odgn/ecs/store`, over a connection such as `createDatabase({ path, readonly: true, type })`. On Bun, a read-only connection to a closed WAL file with no `-shm` beside it, such as a copied backup, reads the file as immutable. sqlite-wasm opens it read-only, and doesn't create a missing file.
+- TypeScript: `storageFormat(db)`, from `@odgn/ecs/store`, over a connection such as `createDatabase({ path, readonly: true, type })`. On Bun, a read-only connection to a closed WAL file with no `-shm` beside it, such as a copied backup, reads a read-only copy of the file in memory. sqlite-wasm opens it read-only, and doesn't create a missing file.
 - Elixir: `OdgnEcs.storage_format(path)`, which opens the file read-only. A path that doesn't exist is a new World. A file that can't be read is an error tuple.
 
 **An upgrade step** goes from format N to N + 1 inside one transaction, and sets `user_version` to N + 1 as its last statement, so a step that fails leaves the file at N. There are no steps yet: format 1 is the first format. A format change brings its step to every implementation, and a corpus fixture of the older format, in one PR ([ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md)).

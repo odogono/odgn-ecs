@@ -1,7 +1,7 @@
 // Runs corpus/format (corpus/README.md) against World files on disk, as
 // impl/elixir/odgn_ecs/test/format_test.exs does.
 
-import { copyFileSync, existsSync } from 'node:fs';
+import { copyFileSync, readFileSync } from 'node:fs';
 
 import { Database as BunDatabase } from 'bun:sqlite';
 import { afterEach, describe, expect, test } from 'bun:test';
@@ -215,8 +215,9 @@ describe('read-only connections', () => {
       status: 'current',
       supported: STORAGE_FORMAT
     });
+    expect(() => reader.exec('CREATE TABLE x (a)')).toThrow();
     reader.close();
-    expect(existsSync(`${copy}-shm`)).toBe(false);
-    expect(existsSync(`${copy}-wal`)).toBe(false);
+    // the file itself is unchanged, whatever sidecars SQLite made beside it
+    expect(readFileSync(copy)).toEqual(readFileSync(path));
   });
 });
