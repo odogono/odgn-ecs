@@ -1,7 +1,7 @@
 {
   "name": "@odgn/ecs",
   "description": "An entity-component store on SQLite for Bun and the browser, with EDL, transactional Steps, Systems and durable timers",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "type": "module",
   "repository": {

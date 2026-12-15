@@ -34,7 +34,7 @@
     },
     "impl/ts/ecs": {
       "name": "@odgn/ecs",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@sqlite.org/sqlite-wasm": "^3.54.1-build1",
       },
@@ -45,7 +45,7 @@
     },
     "impl/ts/ecs-talk": {
       "name": "@odgn/ecs-talk",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@northtalk/ts": "0.7.0",
         "@odgn/ecs": "workspace:*",
