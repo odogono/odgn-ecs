@@ -1,4 +1,4 @@
-import { discardChanges } from '../store';
+import { discardChanges, inSavepoint } from '../store';
 import type { Components } from '../types';
 import type { World } from '../world';
 
@@ -81,27 +81,39 @@ export const createFrameLoop = <
 
   const frame = (): FrameTiming => {
     const start = performance.now();
-    world.advanceTime(frameMs);
-    const now = world.time;
+    const savedLastRun = new Map(lastRun);
     const timing: FrameTiming = { flush: 0, systems: {}, total: 0 };
 
-    for (const system of systems) {
-      if (due(system, now)) {
-        const t0 = performance.now();
-        system.run(world, frameMs);
-        timing.systems[system.name] = performance.now() - t0;
+    try {
+      inSavepoint(world.store, 'ecs_frame', () => {
+        world.advanceTime(frameMs);
+        const now = world.time;
+
+        for (const system of systems) {
+          if (due(system, now)) {
+            const t0 = performance.now();
+            system.run(world, frameMs);
+            timing.systems[system.name] = performance.now() - t0;
+          }
+        }
+
+        const t1 = performance.now();
+        world.flush();
+        timing.flush = performance.now() - t1;
+      });
+    } catch (error) {
+      lastRun.clear();
+      for (const [k, v] of savedLastRun) {
+        lastRun.set(k, v);
       }
+      throw error;
     }
 
-    const t1 = performance.now();
-    world.flush();
     frames += 1;
     if (changes === 'discard' && frames % discardEvery === 0) {
       discardChanges(world.store);
     }
-    const end = performance.now();
-    timing.flush = end - t1;
-    timing.total = end - start;
+    timing.total = performance.now() - start;
     return timing;
   };
 

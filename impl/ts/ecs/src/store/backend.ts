@@ -208,9 +208,13 @@ export type StoreBackend = {
   readonly edl: StoreEdlBackend;
   /** Engine state operations */
   readonly engine: StoreEngineBackend;
+  /** Ensures entity `eid` exists (for JSON import preserving explicit IDs) */
+  ensureEntity: (eid: Eid) => void;
   /** Every entity, in ascending id order */
   entities: () => Eid[];
   exists: (eid: Eid) => boolean;
+  /** TypeScript-only fractional Frame loop clock (0 if unset) */
+  frameTime: () => number;
   /** The name a backend-specific error uses as its code, such as `sqlite` */
   readonly name: string;
   recordSystemRun: (name: string, at: number) => void;
@@ -230,6 +234,8 @@ export type StoreBackend = {
     query: StoreQuery,
     selected: readonly Component[]
   ) => [Eid, Record<string, Data>][];
+  /** Records the TypeScript-only fractional Frame loop clock */
+  setFrameTime: (time: number) => void;
   /** The World time each System last ran, by name */
   systemRuns: () => Map<string, number>;
   /** The Change set notes since this was last called, in entity then component order */

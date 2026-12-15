@@ -589,6 +589,7 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
 
   let edlReady = false;
   let engineReady = false;
+  let metaReady = false;
   // Seed the monotonic timer ID floor from existing rows before any deletion
   // so reopening a World never reuses a cancelled/removed timer's id
   let nextTimerId = tableExists('ecs_engine_timers')
@@ -605,6 +606,16 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
   if (!db.readonly && tableExists('edl_lineage')) {
     db.exec(EDL_REUSE_TRIGGER);
   }
+
+  const ensureMeta = () => {
+    if (metaReady) {
+      return;
+    }
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS ecs_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)'
+    );
+    metaReady = true;
+  };
 
   const ensureEngine = () => {
     if (engineReady && tableExists('ecs_engine_timers')) {
@@ -960,11 +971,25 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
     },
     edl,
     engine,
+    ensureEntity: eid => {
+      db.exec('INSERT OR IGNORE INTO entities (eid) VALUES (?1)', [eid]);
+    },
     entities: () =>
       all<{ eid: Eid }>(db, 'SELECT eid FROM entities ORDER BY eid').map(r =>
         Number(r.eid)
       ),
     exists,
+    frameTime: () => {
+      if (!metaReady && !tableExists('ecs_meta')) {
+        return 0;
+      }
+      metaReady = true;
+      const row = all<{ value: string }>(
+        db,
+        "SELECT value FROM ecs_meta WHERE key = 'time'"
+      )[0];
+      return row ? (JSON.parse(row.value) as number) : 0;
+    },
     name: 'sqlite',
     recordSystemRun: (name, at) => {
       db.exec(SYSTEMS_SCHEMA);
@@ -981,16 +1006,25 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
       txn('ROLLBACK');
       edlReady = false;
       engineReady = false;
+      metaReady = false;
     },
     rollbackTo: name => {
       txn(`ROLLBACK TO ${ident(name)}`);
       txn(`RELEASE ${ident(name)}`);
       edlReady = false;
       engineReady = false;
+      metaReady = false;
     },
     savepoint: name => txn(`SAVEPOINT ${ident(name)}`),
     select: (q, selected) => selectSql(q, selected, undefined),
     selectSql,
+    setFrameTime: time => {
+      ensureMeta();
+      db.exec(
+        "INSERT OR REPLACE INTO ecs_meta (key, value) VALUES ('time', ?1)",
+        [JSON.stringify(time)]
+      );
+    },
     systemRuns: () => {
       db.exec(SYSTEMS_SCHEMA);
       return new Map(

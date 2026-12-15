@@ -1,4 +1,5 @@
 import { defineComponent, s, type InferComponentType } from '../component';
+import type { Condition } from '../store';
 import type { Components, EntityWithComponents } from '../types';
 import type { World } from '../world';
 
@@ -29,16 +30,64 @@ type EventExecProps<
 
 type EventWorld = World<Components & { event: EventComponent }>;
 
-/** Events of `type` whose time has come, earliest first */
-const dueEvents = (world: EventWorld, type: string | string[]) => {
-  const { args, clause } = buildTypeWhereClause(type);
-  return world.queryAll({
-    args: [...args, world.time],
+const isWildcard = (pattern: string) =>
+  pattern.includes('*') || pattern.includes('?') || pattern === '%';
+
+const compilePattern = (pattern: string): RegExp => {
+  const escaped = pattern.replaceAll(/[$()+.[\\\]^{|}]/g, String.raw`\$&`);
+  const source = escaped.replaceAll('*', '.*').replaceAll('?', '.');
+  return new RegExp(`^${source}$`, 's');
+};
+
+const queryEvents = (
+  world: EventWorld,
+  type: string | string[],
+  { asProxy, dueOnly }: { asProxy: boolean; dueOnly: boolean }
+) => {
+  const types = Array.isArray(type) ? type : [type];
+  if (types.length === 0) {
+    return [];
+  }
+
+  const where: Condition[] = [];
+  if (dueOnly) {
+    where.push(['event', 'at', '<=', world.time]);
+  }
+
+  const catchAll = types.some(t => t === '*' || t === '%');
+  const hasWildcard = !catchAll && types.some(isWildcard);
+
+  // Push exact type filters into StoreQuery.where so indexes are used;
+  // only filter types in TypeScript when wildcards are present.
+  if (!catchAll && !hasWildcard) {
+    where.push(
+      types.length === 1
+        ? ['event', 'type', '==', types[0]!]
+        : ['event', 'type', 'in', types]
+    );
+  }
+
+  const results = world.queryAll({
+    asProxy,
     orderBy: [['event', 'at']],
-    where: `${clause} AND event.at <= ?`,
+    where,
     with: ['event'] as const
   });
+
+  if (!hasWildcard) {
+    return results;
+  }
+
+  const matchers = types.map(compilePattern);
+  return results.filter(e => matchers.some(re => re.test(e.event.type)));
 };
+
+/** Events of `type` whose time has come, earliest first */
+const dueEvents = (
+  world: EventWorld,
+  type: string | string[],
+  asProxy = true
+) => queryEvents(world, type, { asProxy, dueOnly: true });
 
 /**
  * Runs `exec` on each event of `type` that is due by World time, earliest
@@ -106,7 +155,7 @@ export const getEvents = <
 >(
   world: World<TComponents>,
   type: string | string[]
-) => toEvents<TPayload>(dueEvents(world as unknown as EventWorld, type));
+) => toEvents<TPayload>(dueEvents(world as unknown as EventWorld, type, false));
 
 /** The events of `type` that are due; the same as `getEvents` */
 export const getPendingEvents = getEvents;
@@ -120,56 +169,10 @@ export const getAllEvents = <
 >(
   world: World<TComponents>,
   type: string | string[]
-) => {
-  const { args, clause } = buildTypeWhereClause(type);
-  return toEvents<TPayload>(
-    (world as unknown as EventWorld).queryAll({
-      args,
-      orderBy: [['event', 'at']],
-      where: clause,
-      with: ['event'] as const
+) =>
+  toEvents<TPayload>(
+    queryEvents(world as unknown as EventWorld, type, {
+      asProxy: false,
+      dueOnly: false
     })
   );
-};
-
-// Build a WHERE clause (and args) that supports:
-// - exact type match (event.type = ?)
-// - wildcard patterns using * and ? (converted to SQL LIKE with % and _)
-// - '*' (or '%') as a catch-all that skips type filtering
-const buildTypeWhereClause = (
-  type: string | string[]
-): {
-  args: string[];
-  clause: string;
-} => {
-  const types = Array.isArray(type) ? type : [type];
-
-  // If any entry is a full wildcard, skip type filtering
-  if (types.some(t => t === '*' || t === '%')) {
-    return { args: [], clause: '1=1' };
-  }
-
-  const clauses: string[] = [];
-  const args: string[] = [];
-
-  for (const t of types) {
-    if (t.includes('*') || t.includes('?')) {
-      const pattern = t.replaceAll('*', '%').replaceAll('?', '_');
-      clauses.push('event.type LIKE ?');
-      args.push(pattern);
-    } else {
-      clauses.push('event.type = ?');
-      args.push(t);
-    }
-  }
-
-  // Combine with OR across patterns/literals
-  // no types given: match no events
-  const clause =
-    clauses.length === 0
-      ? '0'
-      : clauses.length > 1
-        ? `(${clauses.join(' OR ')})`
-        : clauses[0]!;
-  return { args, clause };
-};

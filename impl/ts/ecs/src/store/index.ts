@@ -38,6 +38,16 @@ export * from './sqlite/sql';
 export { SCHEMA, type RawSql } from './sqlite';
 export type { Data, Eid, Op } from './backend';
 
+/** @internal Transaction lifecycle hooks for layers above the Store (e.g. World) */
+export type StoreTxListener = {
+  onBegin?: () => void;
+  onCommit?: () => void;
+  onRelease?: (name: string) => void;
+  onRollback?: () => void;
+  onRollbackTo?: (name: string) => void;
+  onSavepoint?: (name: string) => void;
+};
+
 export type Store = {
   /** The World's storage backend */
   readonly backend: StoreBackend;
@@ -49,6 +59,8 @@ export type Store = {
    * #27.
    */
   readonly db: Database;
+  /** @internal Transaction lifecycle subscribers */
+  readonly txListeners: Set<StoreTxListener>;
 };
 
 /**
@@ -68,7 +80,19 @@ export const openStore = (backend: Database | StoreBackend): Store => {
         );
       }
       return b.db;
-    }
+    },
+    txListeners: new Set()
+  };
+};
+
+/** @internal Subscribes to transaction lifecycle events on `store` */
+export const onStoreTransaction = (
+  store: Store,
+  listener: StoreTxListener
+): (() => void) => {
+  store.txListeners.add(listener);
+  return () => {
+    store.txListeners.delete(listener);
   };
 };
 
@@ -85,22 +109,46 @@ const refreshDefinitions = (store: Store) => {
 };
 
 /** Begins a transaction (spec/store.md#transactions) */
-export const begin = (store: Store) => store.backend.begin();
-export const commit = (store: Store) => store.backend.commit();
+export const begin = (store: Store) => {
+  store.backend.begin();
+  for (const l of store.txListeners) {
+    l.onBegin?.();
+  }
+};
+export const commit = (store: Store) => {
+  store.backend.commit();
+  for (const l of store.txListeners) {
+    l.onCommit?.();
+  }
+};
 export const rollback = (store: Store) => {
   store.backend.rollback();
   refreshDefinitions(store);
+  for (const l of store.txListeners) {
+    l.onRollback?.();
+  }
 };
 /** Opens a savepoint, which starts a transaction if none is open */
-export const savepoint = (store: Store, name: string) =>
+export const savepoint = (store: Store, name: string) => {
   store.backend.savepoint(name);
+  for (const l of store.txListeners) {
+    l.onSavepoint?.(name);
+  }
+};
 /** Ends a savepoint, keeping its work in whatever encloses it */
-export const release = (store: Store, name: string) =>
+export const release = (store: Store, name: string) => {
   store.backend.release(name);
+  for (const l of store.txListeners) {
+    l.onRelease?.(name);
+  }
+};
 /** Undoes everything since the savepoint opened, and ends it */
 export const rollbackTo = (store: Store, name: string) => {
   store.backend.rollbackTo(name);
   refreshDefinitions(store);
+  for (const l of store.txListeners) {
+    l.onRollbackTo?.(name);
+  }
 };
 
 /**
@@ -169,6 +217,17 @@ const fetchComponent = (store: Store, name: string) => {
 
 /** Makes an entity with no components */
 export const createEntity = (store: Store): Eid => store.backend.createEntity();
+
+/** @internal Ensures entity `eid` exists (for JSON import preserving IDs) */
+export const ensureEntity = (store: Store, eid: Eid): void =>
+  store.backend.ensureEntity(eid);
+
+/** TypeScript-only fractional Frame loop clock (0 if unset) */
+export const frameTime = (store: Store): number => store.backend.frameTime();
+
+/** Sets the TypeScript-only fractional Frame loop clock */
+export const setFrameTime = (store: Store, time: number): void =>
+  store.backend.setFrameTime(time);
 
 /** Whether the entity exists */
 export const exists = (store: Store, eid: Eid) => store.backend.exists(eid);
