@@ -48,6 +48,12 @@ export type StoreTxListener = {
   onSavepoint?: (name: string) => void;
 };
 
+type GenFrame = {
+  kind: 'savepoint' | 'tx';
+  name?: string;
+  saved: Map<Eid, number>;
+};
+
 export type Store = {
   /** The World's storage backend */
   readonly backend: StoreBackend;
@@ -59,6 +65,10 @@ export type Store = {
    * #27.
    */
   readonly db: Database;
+  /** @internal Transaction-aware entity creation generations for ID reuse detection */
+  readonly generations: Map<Eid, number>;
+  /** @internal Rollback stack for `generations` */
+  readonly genStack: GenFrame[];
   /** @internal Transaction lifecycle subscribers */
   readonly txListeners: Set<StoreTxListener>;
 };
@@ -81,6 +91,8 @@ export const openStore = (backend: Database | StoreBackend): Store => {
       }
       return b.db;
     },
+    generations: new Map(),
+    genStack: [],
     txListeners: new Set()
   };
 };
@@ -108,21 +120,55 @@ const refreshDefinitions = (store: Store) => {
   }
 };
 
+const bumpGeneration = (store: Store, eid: Eid) => {
+  const prev = store.generations.get(eid) ?? 0;
+  const top = store.genStack.at(-1);
+  if (top && !top.saved.has(eid)) {
+    top.saved.set(eid, prev);
+  }
+  store.generations.set(eid, prev + 1);
+};
+
+const restoreGenerations = (store: Store, frames: GenFrame[]) => {
+  for (let i = frames.length - 1; i >= 0; i--) {
+    for (const [eid, prev] of frames[i]!.saved) {
+      if (prev === 0) {
+        store.generations.delete(eid);
+      } else {
+        store.generations.set(eid, prev);
+      }
+    }
+  }
+};
+
 /** Begins a transaction (spec/store.md#transactions) */
 export const begin = (store: Store) => {
   store.backend.begin();
+  store.genStack.push({ kind: 'tx', saved: new Map() });
   for (const l of store.txListeners) {
     l.onBegin?.();
   }
 };
 export const commit = (store: Store) => {
   store.backend.commit();
+  for (let i = store.genStack.length - 1; i >= 0; i--) {
+    if (store.genStack[i]!.kind === 'tx') {
+      store.genStack.length = i;
+      break;
+    }
+  }
   for (const l of store.txListeners) {
     l.onCommit?.();
   }
 };
 export const rollback = (store: Store) => {
   store.backend.rollback();
+  for (let i = store.genStack.length - 1; i >= 0; i--) {
+    if (store.genStack[i]!.kind === 'tx') {
+      restoreGenerations(store, store.genStack.splice(i));
+      break;
+    }
+  }
   refreshDefinitions(store);
   for (const l of store.txListeners) {
     l.onRollback?.();
@@ -131,6 +177,7 @@ export const rollback = (store: Store) => {
 /** Opens a savepoint, which starts a transaction if none is open */
 export const savepoint = (store: Store, name: string) => {
   store.backend.savepoint(name);
+  store.genStack.push({ kind: 'savepoint', name, saved: new Map() });
   for (const l of store.txListeners) {
     l.onSavepoint?.(name);
   }
@@ -138,6 +185,23 @@ export const savepoint = (store: Store, name: string) => {
 /** Ends a savepoint, keeping its work in whatever encloses it */
 export const release = (store: Store, name: string) => {
   store.backend.release(name);
+  for (let i = store.genStack.length - 1; i >= 0; i--) {
+    const f = store.genStack[i]!;
+    if (f.kind === 'savepoint' && f.name === name) {
+      const popped = store.genStack.splice(i);
+      const enclosing = store.genStack.at(-1);
+      if (enclosing) {
+        for (const frame of popped) {
+          for (const [eid, prev] of frame.saved) {
+            if (!enclosing.saved.has(eid)) {
+              enclosing.saved.set(eid, prev);
+            }
+          }
+        }
+      }
+      break;
+    }
+  }
   for (const l of store.txListeners) {
     l.onRelease?.(name);
   }
@@ -145,6 +209,13 @@ export const release = (store: Store, name: string) => {
 /** Undoes everything since the savepoint opened, and ends it */
 export const rollbackTo = (store: Store, name: string) => {
   store.backend.rollbackTo(name);
+  for (let i = store.genStack.length - 1; i >= 0; i--) {
+    const f = store.genStack[i]!;
+    if (f.kind === 'savepoint' && f.name === name) {
+      restoreGenerations(store, store.genStack.splice(i));
+      break;
+    }
+  }
   refreshDefinitions(store);
   for (const l of store.txListeners) {
     l.onRollbackTo?.(name);
@@ -216,7 +287,15 @@ const fetchComponent = (store: Store, name: string) => {
 // -- Entities -------------------------------------------------------------------
 
 /** Makes an entity with no components */
-export const createEntity = (store: Store): Eid => store.backend.createEntity();
+export const createEntity = (store: Store): Eid => {
+  const eid = store.backend.createEntity();
+  bumpGeneration(store, eid);
+  return eid;
+};
+
+/** @internal Current creation generation of `eid` on this open Store (0 if not recreated since open) */
+export const entityGeneration = (store: Store, eid: Eid): number =>
+  store.generations.get(eid) ?? 0;
 
 /** @internal Ensures entity `eid` exists (for JSON import preserving IDs) */
 export const ensureEntity = (store: Store, eid: Eid): void => {
@@ -226,7 +305,11 @@ export const ensureEntity = (store: Store, eid: Eid): void => {
       `Entity ID must be a positive safe integer, got ${String(eid)}.`
     );
   }
+  const existed = store.backend.exists(eid);
   store.backend.ensureEntity(eid);
+  if (!existed) {
+    bumpGeneration(store, eid);
+  }
 };
 
 /** TypeScript-only fractional Frame loop clock (0 if unset) */

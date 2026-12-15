@@ -18,7 +18,7 @@ import {
   timersOwnedBy
 } from '@odgn/ecs/engine';
 import { sqliteBackend, type StoreBackend } from '@odgn/ecs/experimental/store';
-import { armSystems, deleteEntity } from '@odgn/ecs/store';
+import { armSystems, createEntity, deleteEntity, put } from '@odgn/ecs/store';
 import { createWorld } from '@odgn/ecs/world';
 
 import {
@@ -275,5 +275,158 @@ describe('commit retries with Scripts (ADR 0006)', () => {
       blocker?.close();
       rmSync(dir, { force: true, recursive: true });
     }
+  });
+});
+
+describe('exclusive pumping and Fuel Slices', () => {
+  test('disables Fuel Slices while retaining per-Run fuel limits', async () => {
+    const world = await createWorld([location, meta], {
+      type: DatabaseType.BUN
+    });
+    world.executeEDL('atom worker {}\nentity bot: worker {}');
+    world.flush();
+    const bot = world.getDefinitionNames().get('bot')!;
+
+    const talk = createEcsTalk(world, { limits: { fuelPerRun: 100_000 } });
+    talk.loadAtomScript(
+      'worker',
+      `on work
+  put 0 into i
+  repeat 3000 times
+    put i + 1 into i
+  end repeat
+  return i
+end work`
+    );
+
+    const p = talk.request(bot, 'work', [], 0n);
+    const res = talk.pump(0n);
+    expect(res.state).toBe('idle');
+    const out = await talk.outcome(p);
+    expect(out.kind).toBe('replied');
+
+    // Per-Run limit is still enforced
+    const limited = createEcsTalk(world, { limits: { fuelPerRun: 500 } });
+    limited.loadAtomScript(
+      'worker',
+      `on work
+  put 0 into i
+  repeat 3000 times
+    put i + 1 into i
+  end repeat
+  return i
+end work`
+    );
+    const p2 = limited.request(bot, 'work', [], 0n);
+    limited.pump(0n);
+    const out2 = await limited.outcome(p2);
+    expect(out2.kind).toBe('failed');
+
+    await world.close();
+  });
+});
+
+describe('entity ID reuse safety', () => {
+  test('prevents an existing Script Group from seeing a replacement even within an open Step, and allows a fresh adapter to see it', async () => {
+    const world = await createWorld([location, meta], {
+      type: DatabaseType.BUN
+    });
+    world.executeEDL(
+      'atom bell {}\nentity tower: bell { meta { props: { id: "tower" } } }\nentity chapel: bell { meta { props: { id: "chapel" } } }'
+    );
+    world.flush();
+    const { store } = world;
+    const tower = world.getDefinitionNames().get('tower')!;
+    const chapel = world.getDefinitionNames().get('chapel')!;
+
+    const talk = createEcsTalk(world);
+    talk.loadAtomScript(
+      'bell',
+      `on check eid
+  ask world to resolve eid
+  if it is nothing then
+    return "gone"
+  end if
+  put the meta of it into m
+  if m is nothing then
+    return "no-meta"
+  end if
+  return "alive"
+end check`
+    );
+
+    const engine = createEngine(store, talk);
+
+    // Step 1: delete chapel and reuse its ID inside an open Step that rolls back
+    const rFail = await engine.step(async step => {
+      deleteEntity(step.store, chapel);
+      const reused = createEntity(step.store);
+      expect(reused).toBe(chapel);
+      put(step.store, reused, 'meta', { props: { id: 'replacement' } });
+
+      // Existing Script Group must NOT see the replacement during the open Step
+      const pending = talk.request(
+        tower,
+        'check',
+        [toValue(chapel)],
+        BigInt(instantUs(0))
+      );
+      step.pump();
+      const out = await talk.outcome(pending);
+      expect(out.kind === 'replied' && out.value).toEqual(toValue('gone'));
+      expect(() => talk.handle(chapel)).toThrow(/was replaced/);
+      throw new Error('rollback reuse');
+    });
+    expect(rFail.ok).toBe(false);
+
+    // After rollback, the original chapel is alive again on the existing Group
+    const rAfterRollback = await engine.step(async step => {
+      const pending = talk.request(
+        tower,
+        'check',
+        [toValue(chapel)],
+        BigInt(instantUs(0))
+      );
+      step.pump();
+      return await talk.outcome(pending);
+    });
+    expect(rAfterRollback.ok).toBe(true);
+    if (rAfterRollback.ok) {
+      expect(rAfterRollback.output.result).toEqual({
+        kind: 'replied',
+        value: toValue('alive')
+      });
+    }
+
+    // Step 2: commit deletion + replacement reusing chapel's ID
+    const rCommit = await engine.step(step => {
+      deleteEntity(step.store, chapel);
+      const reused = createEntity(step.store);
+      expect(reused).toBe(chapel);
+      put(step.store, reused, 'meta', { props: { id: 'replacement' } });
+    });
+    expect(rCommit.ok).toBe(true);
+    expect(() => talk.handle(chapel)).toThrow(/was replaced/);
+
+    // A fresh adapter opened against committed state sees the replacement cleanly
+    const fresh = createEcsTalk(world);
+    fresh.loadAtomScript(
+      'bell',
+      `on check eid
+  ask world to resolve eid
+  if it is nothing then
+    return "gone"
+  end if
+  return "alive"
+end check`
+    );
+    const pFresh = fresh.request(tower, 'check', [toValue(chapel)], 0n);
+    fresh.pump(0n);
+    expect(await fresh.outcome(pFresh)).toEqual({
+      kind: 'replied',
+      value: toValue('alive')
+    });
+
+    await world.close();
   });
 });

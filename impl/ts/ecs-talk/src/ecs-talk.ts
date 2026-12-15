@@ -30,6 +30,7 @@ import type { EngineOutcome, EnginePending } from '@odgn/ecs/engine';
 import {
   StoreError,
   deleteEntity,
+  entityGeneration,
   exists,
   get,
   put,
@@ -196,6 +197,8 @@ export const createEcsTalk = <TComponents extends Components>(
   const onShow = options.onShow ?? (() => {});
 
   const handles = new Map<Eid, HostObject<EntityNative>>();
+  /** Creation generation of each entity this Script Group has bound a Handle to */
+  const handleGenerations = new Map<Eid, number>();
   const atomObjects = new Map<string, HostObject<AtomNative>>();
   const atomSources = new Map<
     string,
@@ -213,15 +216,24 @@ export const createEcsTalk = <TComponents extends Components>(
 
   // -- Handles --------------------------------------------------------------
 
-  /** A callback's Handle: only one already made, of an entity that exists */
+  const isCurrent = (eid: Eid) => {
+    const gen = handleGenerations.get(eid);
+    return (
+      gen !== undefined &&
+      exists(store, eid) &&
+      entityGeneration(store, eid) === gen
+    );
+  };
+
+  /** A callback's Handle: only one already made, of the same entity (not a replacement) */
   const existingHandle = (eid: Eid) => {
     const obj = handles.get(eid);
-    return obj && exists(store, eid) ? obj : undefined;
+    return obj && isCurrent(eid) ? obj : undefined;
   };
 
   const live = (thing: HostObject<EntityNative>) => {
     const { eid } = thing.native;
-    if (!exists(store, eid)) {
+    if (!isCurrent(eid)) {
       throw new ScriptError('object gone', `Entity ${eid} is gone`);
     }
     return eid;
@@ -258,7 +270,7 @@ export const createEcsTalk = <TComponents extends Components>(
     props[name] = {
       get: o => {
         const { eid } = o.native;
-        const data = exists(store, eid) ? get(store, eid, name) : undefined;
+        const data = isCurrent(eid) ? get(store, eid, name) : undefined;
         return data ? componentValue(component, data, existingHandle) : nothing;
       },
       getCost: COST
@@ -501,6 +513,13 @@ export const createEcsTalk = <TComponents extends Components>(
 
   /** The Handle of an entity, made the first time it is asked for */
   const handle = (eid: Eid): HostObject<EntityNative> => {
+    const currentGen = entityGeneration(store, eid);
+    const knownGen = handleGenerations.get(eid);
+    if (knownGen !== undefined && knownGen !== currentGen) {
+      throw new Error(
+        `Entity ${eid} was replaced; rebuild the Script Group from committed state before dispatching to it.`
+      );
+    }
     const existing = handles.get(eid);
     if (existing) {
       return existing;
@@ -512,6 +531,7 @@ export const createEcsTalk = <TComponents extends Components>(
       { parent: parentOfEntity(eid) }
     );
     handles.set(eid, obj);
+    handleGenerations.set(eid, currentGen);
     return obj;
   };
 
@@ -696,7 +716,8 @@ export const createEcsTalk = <TComponents extends Components>(
 
   /** Pumps the Group once, with the Clock at `now` (epoch microseconds) */
   const pump = (now: bigint): PumpResult => {
-    const result = group.pump(now);
+    // Exclusive manual pumping with Fuel Slices disabled; per-Run limits stay active
+    const result = group.pump(now, { fuelSlice: 0 });
     forgetEnded(result.reports);
     return result;
   };

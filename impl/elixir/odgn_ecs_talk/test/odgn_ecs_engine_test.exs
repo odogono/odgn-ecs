@@ -439,6 +439,120 @@ defmodule OdgnEcsEngineTest do
     end
   end
 
+  describe "exclusive pumping and Fuel Slices" do
+    test "disables Fuel Slices while retaining per-Run fuel limits" do
+      {:ok, world} = OdgnEcs.open(":memory:")
+
+      world =
+        Enum.reduce(OdgnEcsTalk.components() ++ @defs, world, fn c, w ->
+          elem(OdgnEcs.define(w, c), 1)
+        end)
+
+      {:ok, world, _} = OdgnEdl.load(world, "atom worker {}\nentity bot: worker {}\n")
+      bot = OdgnEdl.entity_named(world, "bot")
+
+      source = """
+      on work
+        put 0 into i
+        repeat 3000 times
+          put i + 1 into i
+        end repeat
+        return i
+      end work
+      """
+
+      {:ok, talk} = OdgnEcsTalk.start(world, limits: [fuel_per_run: 100_000])
+      :ok = OdgnEcsTalk.load_atom_script(talk, "worker", source)
+      now = ~U[2000-01-01 00:00:00Z]
+
+      {:ok, p} = OdgnEcsTalk.request(talk, bot, "work", [], now)
+      {:ok, res} = OdgnEcsTalk.pump(talk, now)
+      assert res.state == "idle"
+      assert {:replied, 3000} = OdgnEcsTalk.outcome(p)
+
+      # Per-Run limit is still enforced
+      {:ok, limited} = OdgnEcsTalk.start(world, limits: [fuel_per_run: 500])
+      :ok = OdgnEcsTalk.load_atom_script(limited, "worker", source)
+      {:ok, p2} = OdgnEcsTalk.request(limited, bot, "work", [], now)
+      {:ok, _} = OdgnEcsTalk.pump(limited, now)
+      assert {:failed, _} = OdgnEcsTalk.outcome(p2)
+
+      :ok = OdgnEcs.close(world)
+    end
+  end
+
+  describe "entity ID reuse safety" do
+    test "prevents an existing Script Group from seeing a replacement even within an open Step, and allows a fresh adapter to see it" do
+      {:ok, world} = OdgnEcs.open(":memory:")
+
+      world =
+        Enum.reduce(OdgnEcsTalk.components() ++ @defs, world, fn c, w ->
+          elem(OdgnEcs.define(w, c), 1)
+        end)
+
+      {:ok, world, _} = OdgnEdl.load(world, @edl)
+      hall = OdgnEdl.entity_named(world, "hall")
+      bell = OdgnEdl.entity_named(world, "bell")
+      now = ~U[2000-01-01 00:00:00Z]
+
+      check_script = """
+      on check eid
+        ask world to resolve eid
+        if it is nothing then
+          return "gone"
+        end if
+        return "alive"
+      end check
+      """
+
+      {:ok, talk} = OdgnEcsTalk.start(world)
+      :ok = OdgnEcsTalk.load_atom_script(talk, "loud", check_script)
+      :ok = OdgnEcsTalk.load_entity_script(talk, hall, check_script)
+      engine = OdgnEcsEngine.new(world, talk)
+
+      # Step 1: delete bell and reuse its ID inside an open Step that rolls back
+      {{:error, _}, engine} =
+        OdgnEcsEngine.step(engine, fn step ->
+          :ok = OdgnEcs.delete(step.world, bell)
+          {:ok, ^bell} = OdgnEcs.create(step.world)
+          :ok = OdgnEcs.put(step.world, bell, "meta", %{"props" => %{"id" => "replacement"}})
+
+          {:ok, pending} = OdgnEcsTalk.request(talk, hall, "check", [bell], now)
+          {:ok, _} = OdgnEcsTalk.pump(talk, now)
+          assert {:replied, "gone"} = OdgnEcsTalk.outcome(pending)
+          assert_raise ArgumentError, ~r/was replaced/, fn -> OdgnEcsTalk.handle(talk, bell) end
+          raise "rollback reuse"
+        end)
+
+      # After rollback, original bell is alive again on the existing Group
+      {{:ok, %{result: {:replied, "alive"}}}, engine} =
+        OdgnEcsEngine.step(engine, fn _step ->
+          {:ok, pending} = OdgnEcsTalk.request(talk, hall, "check", [bell], now)
+          {:ok, _} = OdgnEcsTalk.pump(talk, now)
+          OdgnEcsTalk.outcome(pending)
+        end)
+
+      # Step 2: commit deletion + replacement reusing bell's ID
+      {{:ok, _}, _engine} =
+        OdgnEcsEngine.step(engine, fn step ->
+          :ok = OdgnEcs.delete(step.world, bell)
+          {:ok, ^bell} = OdgnEcs.create(step.world)
+          :ok = OdgnEcs.put(step.world, bell, "meta", %{"props" => %{"id" => "replacement"}})
+        end)
+
+      assert_raise ArgumentError, ~r/was replaced/, fn -> OdgnEcsTalk.handle(talk, bell) end
+
+      # A fresh adapter opened against committed state sees the replacement cleanly
+      {:ok, fresh} = OdgnEcsTalk.start(world)
+      :ok = OdgnEcsTalk.load_entity_script(fresh, hall, check_script)
+      {:ok, p_fresh} = OdgnEcsTalk.request(fresh, hall, "check", [bell], now)
+      {:ok, _} = OdgnEcsTalk.pump(fresh, now)
+      assert {:replied, "alive"} = OdgnEcsTalk.outcome(p_fresh)
+
+      :ok = OdgnEcs.close(world)
+    end
+  end
+
   defp waiting_rows(engine) do
     for [actor, input] <-
           SQL.all!(

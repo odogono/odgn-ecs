@@ -96,7 +96,7 @@ defmodule OdgnEcsTalk do
   def start(%OdgnEcs{} = world, opts \\ []) do
     owner =
       opts[:owner] ||
-        elem(NorthTalk.start_link(drive: :manual), 1)
+        elem(NorthTalk.start_link(drive: :manual, fuel_slice: 0), 1)
 
     talk = %__MODULE__{
       owner: owner,
@@ -152,6 +152,17 @@ defmodule OdgnEcsTalk do
   @doc "The Handle of an entity, made the first time it is asked for."
   @spec handle(t(), OdgnEcs.eid()) :: Object.t()
   def handle(%__MODULE__{} = talk, eid) do
+    current_gen = OdgnEcs.entity_generation(talk.world, eid)
+
+    case :ets.lookup(talk.table, {:handle_gen, eid}) do
+      [{_, known_gen}] when known_gen != current_gen ->
+        raise ArgumentError,
+              "Entity #{eid} was replaced; rebuild the Script Group from committed state before dispatching to it."
+
+      _ ->
+        :ok
+    end
+
     case :ets.lookup(talk.table, {:handle, eid}) do
       [{_, obj}] ->
         obj
@@ -164,15 +175,25 @@ defmodule OdgnEcsTalk do
             parent: parent
           )
 
-        :ets.insert(talk.table, {{:handle, eid}, obj})
+        :ets.insert(talk.table, [{{:handle, eid}, obj}, {{:handle_gen, eid}, current_gen}])
         obj
     end
   end
 
-  # A callback's Handle: only one already made, since callbacks can't make Objects
+  defp current_entity?(talk, eid) do
+    case :ets.lookup(talk.table, {:handle_gen, eid}) do
+      [{_, gen}] ->
+        OdgnEcs.exists?(talk.world, eid) and OdgnEcs.entity_generation(talk.world, eid) == gen
+
+      [] ->
+        false
+    end
+  end
+
+  # A callback's Handle: only one already made, of the same entity (not a replacement)
   defp existing_handle(talk, eid) do
     case :ets.lookup(talk.table, {:handle, eid}) do
-      [{_, obj}] -> if OdgnEcs.exists?(talk.world, eid), do: obj
+      [{_, obj}] -> if current_entity?(talk, eid), do: obj
       [] -> nil
     end
   end
@@ -454,7 +475,9 @@ defmodule OdgnEcsTalk do
 
   @doc "Pumps the Group once, with the Clock at `now` (a `DateTime`)."
   def pump(%__MODULE__{} = talk, now) do
-    with {:ok, %{reports: reports}} = result <- NorthTalk.pump(talk.group, now: now) do
+    # Exclusive manual pumping with Fuel Slices disabled; per-Run limits stay active
+    with {:ok, %{reports: reports}} = result <-
+           NorthTalk.pump(talk.group, now: now, fuel_slice: 0) do
       forget_ended(talk, reports)
       result
     end
@@ -610,29 +633,29 @@ defmodule OdgnEcsTalk do
         "change" =>
           {[args: [entity, "text", "any"], cost: 1, segment_bound: true, command: true],
            fn [thing, name, value], _ ->
-             with {:ok, eid} <- live(world, thing),
+             with {:ok, eid} <- live(talk, thing),
                   :ok <- put(world, eid, name, Values.from_value(value)),
                   do: {:ok, nil}
            end},
         "remove" =>
           {[args: [entity, "text"], cost: 1, segment_bound: true, command: true],
            fn [thing, name], _ ->
-             with {:ok, eid} <- live(world, thing),
+             with {:ok, eid} <- live(talk, thing),
                   :ok <- remove(world, eid, name),
                   do: {:ok, nil}
            end},
         "destroy" =>
           {[args: [entity], cost: 1, segment_bound: true, command: true],
            fn [thing], _ ->
-             with {:ok, eid} <- live(world, thing),
+             with {:ok, eid} <- live(talk, thing),
                   :ok <- delete(world, eid),
                   do: {:ok, nil}
            end},
         "moveTo" =>
           {[args: [entity, entity], cost: 1, segment_bound: true, command: true],
            fn [thing, place], _ ->
-             with {:ok, eid} <- live(world, thing),
-                  {:ok, place} <- live(world, place),
+             with {:ok, eid} <- live(talk, thing),
+                  {:ok, place} <- live(talk, place),
                   :ok <- put(world, eid, location, %{field => place}),
                   do: {:ok, nil}
            end},
@@ -692,10 +715,10 @@ defmodule OdgnEcsTalk do
     if result == :ok, do: {:ok, :ok}, else: {:ok, {:failed, inspect(result)}}
   end
 
-  defp live(world, %Object{kind: @entity} = obj) do
+  defp live(talk, %Object{kind: @entity} = obj) do
     eid = Values.from_value(obj)
 
-    if OdgnEcs.exists?(world, eid),
+    if current_entity?(talk, eid),
       do: {:ok, eid},
       else: {:error, %{code: "object gone", message: "Entity #{eid} is gone"}}
   end
@@ -732,7 +755,7 @@ defmodule OdgnEcsTalk do
          [
            get_cost: 1,
            get: fn eid ->
-             case OdgnEcs.exists?(world, eid) && OdgnEcs.get(world, eid, name) do
+             case current_entity?(talk, eid) && OdgnEcs.get(world, eid, name) do
                data when is_map(data) ->
                  {:ok, Values.component(component, data, &existing_handle(talk, &1))}
 
