@@ -1,46 +1,46 @@
 {
- "after": {
-  "guard": false,
-  "key_stats": {
-   "hp": 4,
-   "speed": 1.5,
-   "tags": null
-  },
-  "quinn": 12,
-  "shadow": false,
-  "timers": []
- },
- "opened": {
-  "changes": [],
-  "waiting": [
-   {
-    "actor": 3,
-    "input": "slow"
-   }
-  ],
-  "world_time": 3000
- },
- "steps": [
-  {
-   "changes": [],
-   "ok": true,
-   "world_time": 6500
-  },
-  {
-   "changes": [
-    [
-     5,
-     "stats",
-     "changed",
-     {
-      "hp": 3,
+  "after": {
+    "guard": false,
+    "key_stats": {
+      "hp": 4,
       "speed": 1.5,
       "tags": null
-     }
-    ]
-   ],
-   "ok": true,
-   "world_time": 6500
-  }
- ]
+    },
+    "quinn": 12,
+    "shadow": false,
+    "timers": []
+  },
+  "opened": {
+    "changes": [],
+    "waiting": [
+      {
+        "actor": 3,
+        "input": "slow"
+      }
+    ],
+    "world_time": 3000
+  },
+  "steps": [
+    {
+      "changes": [],
+      "ok": true,
+      "world_time": 6500
+    },
+    {
+      "changes": [
+        [
+          5,
+          "stats",
+          "changed",
+          {
+            "hp": 3,
+            "speed": 1.5,
+            "tags": null
+          }
+        ]
+      ],
+      "ok": true,
+      "world_time": 6500
+    }
+  ]
 }

@@ -1,49 +1,151 @@
 {
   "components": [
-    { "name": "place", "columns": [{ "name": "title", "type": "string" }] },
-    { "name": "location", "columns": [{ "name": "in", "type": "eid" }] },
+    {
+      "name": "place",
+      "columns": [
+        {
+          "name": "title",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "location",
+      "columns": [
+        {
+          "name": "in",
+          "type": "eid"
+        }
+      ]
+    },
     {
       "name": "thing",
       "columns": [
-        { "name": "label", "type": "string", "optional": false },
-        { "name": "weight", "type": "float", "default": 1 },
-        { "name": "open", "type": "boolean", "default": false },
-        { "name": "tags", "type": "array" }
+        {
+          "name": "label",
+          "type": "string",
+          "optional": false
+        },
+        {
+          "name": "weight",
+          "type": "float",
+          "default": 1
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "name": "tags",
+          "type": "array"
+        }
       ]
     },
     {
       "name": "timer",
-      "columns": [{ "name": "at", "type": "int", "index": true }]
+      "columns": [
+        {
+          "name": "at",
+          "type": "int",
+          "index": true
+        }
+      ]
     }
   ],
   "entities": [
-    { "id": "hall", "components": { "place": { "title": "Hall" } } },
-    { "id": "cellar", "components": { "place": { "title": "Cellar" } } },
+    {
+      "id": "hall",
+      "components": {
+        "place": {
+          "title": "Hall"
+        }
+      }
+    },
+    {
+      "id": "cellar",
+      "components": {
+        "place": {
+          "title": "Cellar"
+        }
+      }
+    },
     {
       "id": "lamp",
       "components": {
-        "thing": { "label": "lamp", "weight": 2, "tags": ["light"] },
-        "location": { "in": { "$ref": "hall" } }
+        "thing": {
+          "label": "lamp",
+          "weight": 2,
+          "tags": ["light"]
+        },
+        "location": {
+          "in": {
+            "$ref": "hall"
+          }
+        }
       }
     },
     {
       "id": "box",
       "components": {
-        "thing": { "label": "box", "weight": 5, "open": true },
-        "location": { "in": { "$ref": "hall" } }
+        "thing": {
+          "label": "box",
+          "weight": 5,
+          "open": true
+        },
+        "location": {
+          "in": {
+            "$ref": "hall"
+          }
+        }
       }
     },
     {
       "id": "coin",
       "components": {
-        "thing": { "label": "coin", "weight": 0.5 },
-        "location": { "in": { "$ref": "cellar" } }
+        "thing": {
+          "label": "coin",
+          "weight": 0.5
+        },
+        "location": {
+          "in": {
+            "$ref": "cellar"
+          }
+        }
       }
     },
-    { "id": "ghost", "components": { "location": { "in": null } } },
-    { "id": "t1", "components": { "timer": { "at": 300 } } },
-    { "id": "t2", "components": { "timer": { "at": 100 } } },
-    { "id": "t3", "components": { "timer": { "at": 200 } } }
+    {
+      "id": "ghost",
+      "components": {
+        "location": {
+          "in": null
+        }
+      }
+    },
+    {
+      "id": "t1",
+      "components": {
+        "timer": {
+          "at": 300
+        }
+      }
+    },
+    {
+      "id": "t2",
+      "components": {
+        "timer": {
+          "at": 100
+        }
+      }
+    },
+    {
+      "id": "t3",
+      "components": {
+        "timer": {
+          "at": 200
+        }
+      }
+    }
   ],
   "cases": [
     {
@@ -63,67 +165,147 @@
     },
     {
       "name": "with one component",
-      "query": { "with": ["place"] },
+      "query": {
+        "with": ["place"]
+      },
       "expect": ["hall", "cellar"]
     },
     {
       "name": "with two components",
-      "query": { "with": ["thing", "location"] },
+      "query": {
+        "with": ["thing", "location"]
+      },
       "expect": ["lamp", "box", "coin"]
     },
     {
       "name": "with an undefined component finds nothing",
-      "query": { "with": ["nothing"] },
+      "query": {
+        "with": ["nothing"]
+      },
       "expect": []
     },
     {
       "name": "equality",
-      "query": { "where": [["thing", "label", "box"]] },
+      "query": {
+        "where": [["thing", "label", "box"]]
+      },
       "expect": ["box"]
     },
     {
       "name": "equality on a Reference",
-      "query": { "where": [["location", "in", { "$ref": "hall" }]] },
+      "query": {
+        "where": [
+          [
+            "location",
+            "in",
+            {
+              "$ref": "hall"
+            }
+          ]
+        ]
+      },
       "expect": ["lamp", "box"]
     },
     {
       "name": "null equals a missing value",
-      "query": { "where": [["location", "in", null]] },
+      "query": {
+        "where": [["location", "in", null]]
+      },
       "expect": ["ghost"]
     },
     {
       "name": "boolean equality",
-      "query": { "where": [["thing", "open", true]] },
+      "query": {
+        "where": [["thing", "open", true]]
+      },
       "expect": ["box"]
     },
     {
       "name": "explicit ==",
-      "query": { "where": [["thing", "open", "==", false]] },
+      "query": {
+        "where": [["thing", "open", "==", false]]
+      },
       "expect": ["lamp", "coin"]
     },
     {
       "name": "!= keeps missing values",
-      "query": { "where": [["location", "in", "!=", { "$ref": "hall" }]] },
+      "query": {
+        "where": [
+          [
+            "location",
+            "in",
+            "!=",
+            {
+              "$ref": "hall"
+            }
+          ]
+        ]
+      },
       "expect": ["coin", "ghost"]
     },
     {
+      "name": "!= null matches every value but null",
+      "query": {
+        "where": [["location", "in", "!=", null]]
+      },
+      "expect": ["lamp", "box", "coin"]
+    },
+    {
+      "name": "in never matches null",
+      "query": {
+        "where": [["location", "in", "in", [null]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a condition on an undefined component finds nothing",
+      "query": {
+        "where": [["nothing", "x", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "order_by puts a missing component first",
+      "query": {
+        "order_by": [["thing", "weight"]],
+        "with": ["location"]
+      },
+      "expect": ["ghost", "coin", "lamp", "box"]
+    },
+    {
+      "name": "order_by descending puts a missing component last",
+      "query": {
+        "order_by": [["thing", "weight", "desc"]],
+        "with": ["location"]
+      },
+      "expect": ["box", "lamp", "coin", "ghost"]
+    },
+    {
       "name": "<",
-      "query": { "where": [["thing", "weight", "<", 2]] },
+      "query": {
+        "where": [["thing", "weight", "<", 2]]
+      },
       "expect": ["coin"]
     },
     {
       "name": "<=",
-      "query": { "where": [["thing", "weight", "<=", 2]] },
+      "query": {
+        "where": [["thing", "weight", "<=", 2]]
+      },
       "expect": ["lamp", "coin"]
     },
     {
       "name": ">",
-      "query": { "where": [["thing", "weight", ">", 2]] },
+      "query": {
+        "where": [["thing", "weight", ">", 2]]
+      },
       "expect": ["box"]
     },
     {
       "name": ">=",
-      "query": { "where": [["thing", "weight", ">=", 2]] },
+      "query": {
+        "where": [["thing", "weight", ">=", 2]]
+      },
       "expect": ["lamp", "box"]
     },
     {
@@ -135,7 +317,9 @@
     },
     {
       "name": "in an empty list finds nothing",
-      "query": { "where": [["thing", "label", "in", []]] },
+      "query": {
+        "where": [["thing", "label", "in", []]]
+      },
       "expect": []
     },
     {
@@ -143,29 +327,47 @@
       "query": {
         "where": [
           ["thing", "weight", ">", 1],
-          ["location", "in", { "$ref": "hall" }]
+          [
+            "location",
+            "in",
+            {
+              "$ref": "hall"
+            }
+          ]
         ]
       },
       "expect": ["lamp", "box"]
     },
     {
       "name": "eids",
-      "query": { "eids": ["coin", "hall", "t2"], "with": ["thing"] },
+      "query": {
+        "eids": ["coin", "hall", "t2"],
+        "with": ["thing"]
+      },
       "expect": ["coin"]
     },
     {
       "name": "order_by ascending",
-      "query": { "order_by": [["timer", "at"]], "with": ["timer"] },
+      "query": {
+        "order_by": [["timer", "at"]],
+        "with": ["timer"]
+      },
       "expect": ["t2", "t3", "t1"]
     },
     {
       "name": "order_by descending",
-      "query": { "order_by": [["thing", "weight", "desc"]], "with": ["thing"] },
+      "query": {
+        "order_by": [["thing", "weight", "desc"]],
+        "with": ["thing"]
+      },
       "expect": ["box", "lamp", "coin"]
     },
     {
       "name": "entity id breaks ties",
-      "query": { "order_by": [["thing", "open"]], "with": ["thing"] },
+      "query": {
+        "order_by": [["thing", "open"]],
+        "with": ["thing"]
+      },
       "expect": ["lamp", "coin", "box"]
     },
     {
@@ -178,12 +380,26 @@
     },
     {
       "name": "limit",
-      "query": { "order_by": [["timer", "at"]], "with": ["timer"], "limit": 1 },
+      "query": {
+        "order_by": [["timer", "at"]],
+        "with": ["timer"],
+        "limit": 1
+      },
       "expect": ["t2"]
     },
     {
       "name": "select reads data with the results",
-      "query": { "where": [["location", "in", { "$ref": "hall" }]] },
+      "query": {
+        "where": [
+          [
+            "location",
+            "in",
+            {
+              "$ref": "hall"
+            }
+          ]
+        ]
+      },
       "select": ["thing", "place"],
       "expect": [
         [
@@ -212,16 +428,36 @@
     },
     {
       "name": "select lists entities without a selected component",
-      "query": { "eids": ["hall", "coin"] },
+      "query": {
+        "eids": ["hall", "coin"]
+      },
       "select": ["location", "place"],
       "expect": [
-        ["hall", { "place": { "title": "Hall" } }],
-        ["coin", { "location": { "in": { "$ref": "cellar" } } }]
+        [
+          "hall",
+          {
+            "place": {
+              "title": "Hall"
+            }
+          }
+        ],
+        [
+          "coin",
+          {
+            "location": {
+              "in": {
+                "$ref": "cellar"
+              }
+            }
+          }
+        ]
       ]
     },
     {
       "name": "select ignores an undefined component",
-      "query": { "eids": ["hall"] },
+      "query": {
+        "eids": ["hall"]
+      },
       "select": ["nothing"],
       "expect": [["hall", {}]]
     }

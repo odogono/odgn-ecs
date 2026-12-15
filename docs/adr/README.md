@@ -6,3 +6,4 @@ Architecture decisions about the libraries, numbered in order. Decisions made wh
 - [0002](0002-the-storage-format-is-versioned-apart-from-the-packages.md): The storage format is versioned apart from the packages
 - [0003](0003-package-the-store-edl-and-engine-together.md) covers packaging the store, EDL and engine together
 - [0004](0004-separate-worlds-from-storage-backends.md) separates Worlds from storage backends
+- [0005](0005-the-store-backend-contract-is-synchronous-and-checks-before-the-backend.md): The Store backend contract is synchronous and checks before the backend

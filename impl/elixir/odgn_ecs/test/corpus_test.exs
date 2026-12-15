@@ -1,29 +1,29 @@
 # Runs the shared EDL cases in corpus/edl (corpus/README.md), as
-# impl/ts/ecs/src/edl/__test__/corpus.test.ts does.
+# impl/ts/ecs/src/edl/__test__/corpus.test.ts does, once per backend.
 defmodule OdgnEdl.CorpusTest do
   use ExUnit.Case, async: true
 
-  alias OdgnEcs.{Column, Component}
+  alias OdgnEcs.{Column, Component, CorpusBackends}
 
   @moduletag :tmp_dir
 
-  for {file, label, spec} <- OdgnEcs.Corpus.suite!("edl") do
+  for backend <- CorpusBackends.names(), {file, label, spec} <- OdgnEcs.Corpus.suite!("edl") do
     @external_resource file
 
-    describe label do
+    describe "#{backend} #{label}" do
       for c <- spec["cases"] do
         test c["name"], %{tmp_dir: dir} do
-          run_case(unquote(Macro.escape(spec)), unquote(Macro.escape(c)), dir)
+          run_case(unquote(backend), unquote(Macro.escape(spec)), unquote(Macro.escape(c)), dir)
         end
       end
     end
   end
 
-  defp run_case(spec, c, dir) do
+  defp run_case(backend, spec, c, dir) do
     write_files(dir, spec["files"])
-    {:ok, world} = OdgnEcs.open(":memory:")
+    {:ok, world} = CorpusBackends.open(backend)
     world = Enum.reduce(spec["components"], world, &elem(OdgnEcs.define(&2, component(&1)), 1))
-    run = %{dir: dir, spec: spec, world: world, labels: %{}}
+    run = %{backend: backend, dir: dir, spec: spec, world: world, labels: %{}}
     run = Enum.reduce(c["steps"], run, &step/2)
     OdgnEcs.close(run.world)
   end
@@ -173,8 +173,7 @@ defmodule OdgnEdl.CorpusTest do
   defp read(run) do
     played = Map.new(run.labels, fn {label, eid} -> {eid, label} end)
 
-    for [eid] <- OdgnEcs.SQL.all!(run.world.conn, "SELECT eid FROM entities ORDER BY eid"),
-        reduce: {%{}, %{}} do
+    for eid <- CorpusBackends.entities(run.backend, run.world), reduce: {%{}, %{}} do
       {ids, state} ->
         {definition, data} = Map.pop(OdgnEcs.components(run.world, eid), "edl_definition")
         label = (definition && definition["name"]) || played[eid] || "##{eid}"

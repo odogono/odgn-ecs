@@ -2,27 +2,63 @@
   "components": [
     {
       "name": "npc",
-      "columns": [{ "name": "active", "type": "boolean", "default": true }]
+      "columns": [
+        {
+          "name": "active",
+          "type": "boolean",
+          "default": true
+        }
+      ]
     }
   ],
   "entities": [
-    { "id": "a", "components": { "npc": { "active": true } } },
-    { "id": "b", "components": { "npc": { "active": false } } }
+    {
+      "id": "a",
+      "components": {
+        "npc": {
+          "active": true
+        }
+      }
+    },
+    {
+      "id": "b",
+      "components": {
+        "npc": {
+          "active": false
+        }
+      }
+    }
   ],
   "systems": [
     {
       "name": "heartbeat",
       "every": 45,
-      "query": { "where": [["npc", "active", true]] }
+      "query": {
+        "where": [["npc", "active", true]]
+      }
     },
     {
       "name": "census",
       "every": 45,
-      "query": { "with": ["npc"] },
+      "query": {
+        "with": ["npc"]
+      },
       "select": ["npc"]
     },
-    { "name": "fast", "every": 10, "query": { "with": ["npc"] } },
-    { "name": "slow", "every": 100, "query": { "with": ["npc"] } }
+    {
+      "name": "fast",
+      "every": 10,
+      "query": {
+        "with": ["npc"]
+      }
+    },
+    {
+      "name": "slow",
+      "every": 100,
+      "query": {
+        "with": ["npc"]
+      }
+    }
   ],
   "cases": [
     {
@@ -59,8 +95,22 @@
           "census",
           0,
           [
-            ["a", { "npc": { "active": true } }],
-            ["b", { "npc": { "active": false } }]
+            [
+              "a",
+              {
+                "npc": {
+                  "active": true
+                }
+              }
+            ],
+            [
+              "b",
+              {
+                "npc": {
+                  "active": false
+                }
+              }
+            ]
           ]
         ]
       ]
@@ -100,6 +150,72 @@
         ["next_due", ["fast", "slow"], 100],
         ["arm", ["fast"], 5],
         ["next_due", ["fast", "slow"], 15]
+      ]
+    },
+    {
+      "name": "runs over entities created and data defined since the World was built",
+      "ops": [
+        ["create", "c"],
+        [
+          "put",
+          "c",
+          "npc",
+          {
+            "active": true
+          }
+        ],
+        ["run", "heartbeat", 0, ["a", "c"]],
+        [
+          "define",
+          {
+            "name": "npc",
+            "columns": [
+              {
+                "name": "active",
+                "type": "boolean"
+              },
+              {
+                "name": "mood",
+                "type": "string",
+                "default": "calm"
+              }
+            ]
+          }
+        ],
+        [
+          "run",
+          "census",
+          0,
+          [
+            [
+              "a",
+              {
+                "npc": {
+                  "active": true,
+                  "mood": "calm"
+                }
+              }
+            ],
+            [
+              "b",
+              {
+                "npc": {
+                  "active": false,
+                  "mood": "calm"
+                }
+              }
+            ],
+            [
+              "c",
+              {
+                "npc": {
+                  "active": true,
+                  "mood": "calm"
+                }
+              }
+            ]
+          ]
+        ]
       ]
     }
   ]

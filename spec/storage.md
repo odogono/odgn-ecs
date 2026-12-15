@@ -1,6 +1,6 @@
 # Storage
 
-A World is one SQLite database ([Hero World ADR 0017](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0017-the-world-is-one-sqlite-database-with-one-writer.md)). This chapter is the contract every implementation keeps with a World file. A file written by one implementation opens in every other, and [`tools/interchange`](../tools/interchange) checks that in both directions.
+The SQLite backend holds a World in one SQLite database ([Hero World ADR 0017](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0017-the-world-is-one-sqlite-database-with-one-writer.md)), which is also the portable World file ([ADR 0004](../docs/adr/0004-separate-worlds-from-storage-backends.md#moving-a-world-between-backends)). This chapter is the contract every implementation keeps with a World file: its tables, encodings and ranges. How the Store behaves, whatever the backend, is in [`store.md`](store.md). A file written by one implementation opens in every other, and [`tools/interchange`](../tools/interchange) checks that in both directions.
 
 The layout below is **format 1**. A file names its format in its header ([The format](#the-format)), apart from the packages' versions ([ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md)).
 
@@ -86,7 +86,7 @@ CREATE TABLE ecs_components (name TEXT PRIMARY KEY, columns TEXT NOT NULL);
 CREATE TABLE ecs_systems (name TEXT PRIMARY KEY, last_run INTEGER NOT NULL);
 ```
 
-**Entity ids.** An id is `INTEGER PRIMARY KEY` without `AUTOINCREMENT`, so a new entity gets the largest id plus one. Ids below the largest are never reused. When the entity with the largest id is deleted, its id is reused.
+**Entity ids.** An id is `INTEGER PRIMARY KEY` without `AUTOINCREMENT`, which gives the id rule in [`store.md`](store.md#entities).
 
 **A component table** has one typed column per property:
 
@@ -100,8 +100,7 @@ CREATE TABLE "c_stats" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELE
 - **A `case_insensitive` property** is `COLLATE NOCASE`.
 - **A Reference** (`eid`) also gets the clause `REFERENCES entities(eid) ON DELETE RESTRICT`, `SET NULL` or `CASCADE`, for `on_delete` `restrict`, `nullify` or `cascade`. Every Reference is indexed, as is every `index` property, unless it is `unique`.
 - **A `cascade` Reference** also gets a `BEFORE DELETE` trigger on `entities`. When the entity it refers to is deleted, the trigger deletes the holder: the whole entity, not just its row.
-- **Names:** component and property names match `[A-Za-z_][A-Za-z0-9_]*`. `id` and `eid` can't be property names.
-- **Writing a component** upserts its row (`INSERT … ON CONFLICT(eid) DO UPDATE`). A write replaces the whole component: a property it leaves out takes its default, or null.
+- **Writing a component** upserts its row (`INSERT … ON CONFLICT(eid) DO UPDATE`), replacing the whole component as [`store.md`](store.md#writing-and-reading-components) says.
 
 ### EDL
 
@@ -150,7 +149,7 @@ CREATE INDEX ecs_engine_timers_at ON ecs_engine_timers (at);
 
 ### Column types
 
-Every implementation accepts the same thirteen types:
+The [types](store.md#types) are stored like this:
 
 | Type | SQLite column | Written | Read |
 | --- | --- | --- | --- |
@@ -163,8 +162,6 @@ Every implementation accepts the same thirteen types:
 | `string`, `email`, `enum`, `datetime`, `date`, `time`, `timestamp` | `TEXT` | a string, unchecked | the string |
 
 - **Null:** a null property is SQL `NULL` in every type. A `json` property holding JSON `null` is stored as `NULL` too, so a null JSON value and an unset one read back alike.
-- **Required properties:** an optional property may be null. A required one with no value and no default is refused.
-- **Unknown properties:** the store refuses data with a property its definition doesn't have.
 - **Floats:** JSON text may write a whole-number float as `2` or `2.0`. A reader must treat the two as the same number (see `edl_value` below).
 
 ### Component Definitions
@@ -182,27 +179,13 @@ Readers also accept the older forms:
 - a bare JSON array of columns, from before `play_state`;
 - columns missing `buildable`, `play_state`, `index`, `case_insensitive` or `on_delete`, which read as `false` or `restrict`.
 
-**Redefining a component:** if the new definition's JSON equals the stored one, nothing happens. Otherwise compatible changes are made in place, and the row is rewritten. The compatible changes are:
-
-- adding a column that is optional or has a default;
-- dropping a column;
-- making a column optional;
-- making a column required where it has a default, which fills the nulls;
-- changing `unique` or `case_insensitive`, which rebuilds the table, unless its data breaks the new rule.
-
-Anything else is refused as `incompatible_change`, and the World is left as it was. That includes:
-
-- changing a column's type;
-- making a column required with no default.
+**Redefining a component** follows [`store.md`](store.md#redefinition). If the new definition's JSON equals the stored one, nothing happens. Otherwise the compatible changes are made to the component table in place, and the `ecs_components` row is rewritten. Changing `unique` or `case_insensitive` rebuilds the table.
 
 A World must therefore be opened with definitions its file can follow. A World that the pre-extraction TypeScript wrote stores every Reference optional: open it with the Reference declared optional.
 
 ### Defaults
 
-- **Where a default lives:** in the definition (`default`), never in SQL.
-- **On write:** it is applied when a write leaves the property out. An explicit null is kept: it is refused if the property is required.
-- **On a definition change:** when a column is added, or made required, its default fills the column.
-- **Time defaults:** `current_timestamp`, `current_date` and `current_time` are resolved when the row is written, to UTC ISO-8601 text.
+A default lives in the definition (`default`), never in SQL. The library applies it when it writes a row, as [`store.md`](store.md#writing-and-reading-components) says, and fills a column with it when the column is added or made required.
 
 ### Other values
 

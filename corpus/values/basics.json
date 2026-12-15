@@ -1,0 +1,423 @@
+{
+  "components": [
+    {
+      "name": "stats",
+      "columns": [
+        {
+          "name": "hp",
+          "type": "int",
+          "optional": false
+        },
+        {
+          "name": "speed",
+          "type": "float",
+          "default": 1.5
+        },
+        {
+          "name": "alive",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "name": "tags",
+          "type": "array"
+        },
+        {
+          "name": "data",
+          "type": "json"
+        },
+        {
+          "name": "name",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "handle",
+      "columns": [
+        {
+          "name": "name",
+          "type": "string",
+          "unique": true,
+          "case_insensitive": true
+        }
+      ]
+    },
+    {
+      "name": "tag",
+      "columns": []
+    }
+  ],
+  "entities": [
+    {
+      "id": "a",
+      "components": {
+        "handle": {
+          "name": "Ann"
+        }
+      }
+    },
+    {
+      "id": "b"
+    }
+  ],
+  "cases": [
+    {
+      "name": "a property left out takes its default, or null",
+      "ops": [
+        [
+          "put",
+          "b",
+          "stats",
+          {
+            "hp": 1
+          }
+        ],
+        [
+          "get",
+          "b",
+          "stats",
+          {
+            "hp": 1,
+            "speed": 1.5,
+            "alive": true,
+            "tags": null,
+            "data": null,
+            "name": null
+          }
+        ]
+      ]
+    },
+    {
+      "name": "an explicit null is kept on an optional property with a default",
+      "ops": [
+        [
+          "put",
+          "b",
+          "stats",
+          {
+            "hp": 1,
+            "speed": null,
+            "alive": null
+          }
+        ],
+        [
+          "get",
+          "b",
+          "stats",
+          {
+            "hp": 1,
+            "speed": null,
+            "alive": null,
+            "tags": null,
+            "data": null,
+            "name": null
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a write replaces the whole component",
+      "ops": [
+        [
+          "put",
+          "b",
+          "stats",
+          {
+            "hp": 1,
+            "speed": 3,
+            "name": "Bo"
+          }
+        ],
+        [
+          "put",
+          "b",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        [
+          "get",
+          "b",
+          "stats",
+          {
+            "hp": 2,
+            "speed": 1.5,
+            "alive": true,
+            "tags": null,
+            "data": null,
+            "name": null
+          }
+        ]
+      ]
+    },
+    {
+      "name": "booleans, lists and JSON read back as written",
+      "ops": [
+        [
+          "put",
+          "b",
+          "stats",
+          {
+            "hp": 1,
+            "speed": 0.25,
+            "alive": false,
+            "tags": ["x", 1, true],
+            "data": {
+              "k": [
+                1,
+                null,
+                {
+                  "n": "v"
+                }
+              ]
+            }
+          }
+        ],
+        [
+          "get",
+          "b",
+          "stats",
+          {
+            "hp": 1,
+            "speed": 0.25,
+            "alive": false,
+            "tags": ["x", 1, true],
+            "data": {
+              "k": [
+                1,
+                null,
+                {
+                  "n": "v"
+                }
+              ]
+            },
+            "name": null
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a component with no properties",
+      "ops": [
+        ["put", "b", "tag", {}],
+        ["get", "b", "tag", {}]
+      ]
+    },
+    {
+      "name": "a component the entity doesn't have reads as null",
+      "ops": [["get", "b", "tag", null]]
+    },
+    {
+      "name": "a required property left out, with no default, is missing_value",
+      "ops": [
+        ["fails", "missing_value", ["put", "b", "stats", {}]],
+        ["get", "b", "stats", null]
+      ]
+    },
+    {
+      "name": "an explicit null on a required property is missing_value",
+      "ops": [
+        [
+          "fails",
+          "missing_value",
+          [
+            "put",
+            "b",
+            "stats",
+            {
+              "hp": null
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "a value of the wrong type is invalid_value",
+      "ops": [
+        [
+          "fails",
+          "invalid_value",
+          [
+            "put",
+            "b",
+            "stats",
+            {
+              "hp": "x"
+            }
+          ]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          [
+            "put",
+            "b",
+            "stats",
+            {
+              "hp": 1.5
+            }
+          ]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          [
+            "put",
+            "b",
+            "stats",
+            {
+              "hp": 1,
+              "alive": 1
+            }
+          ]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          [
+            "put",
+            "b",
+            "stats",
+            {
+              "hp": 1,
+              "tags": {
+                "k": 1
+              }
+            }
+          ]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          [
+            "put",
+            "b",
+            "stats",
+            {
+              "hp": 1,
+              "name": 5
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "a property the definition doesn't have is unknown_property",
+      "ops": [
+        [
+          "fails",
+          "unknown_property",
+          [
+            "put",
+            "b",
+            "stats",
+            {
+              "hp": 1,
+              "mp": 2
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "a component that isn't defined is unknown_component",
+      "ops": [["fails", "unknown_component", ["put", "b", "nope", {}]]]
+    },
+    {
+      "name": "a unique property refuses a value another entity has",
+      "ops": [
+        [
+          "fails",
+          "constraint",
+          [
+            "put",
+            "b",
+            "handle",
+            {
+              "name": "Ann"
+            }
+          ]
+        ]
+      ],
+      "expect": []
+    },
+    {
+      "name": "a case-insensitive unique property ignores case",
+      "ops": [
+        [
+          "fails",
+          "constraint",
+          [
+            "put",
+            "b",
+            "handle",
+            {
+              "name": "ANN"
+            }
+          ]
+        ],
+        [
+          "put",
+          "b",
+          "handle",
+          {
+            "name": "Bo"
+          }
+        ]
+      ],
+      "expect": [
+        [
+          "b",
+          "handle",
+          "added",
+          {
+            "name": "Bo"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "an entity may write its own unique value again",
+      "ops": [
+        [
+          "put",
+          "a",
+          "handle",
+          {
+            "name": "Ann"
+          }
+        ]
+      ],
+      "expect": []
+    },
+    {
+      "name": "removing a component the entity doesn't have changes nothing",
+      "ops": [["remove", "b", "tag"]],
+      "expect": []
+    },
+    {
+      "name": "a case-only rewrite of a case-insensitive property is no change",
+      "ops": [
+        [
+          "put",
+          "a",
+          "handle",
+          {
+            "name": "ANN"
+          }
+        ],
+        [
+          "get",
+          "a",
+          "handle",
+          {
+            "name": "ANN"
+          }
+        ]
+      ],
+      "expect": []
+    }
+  ]
+}

@@ -2,16 +2,21 @@
 
 Language-neutral cases that every implementation runs. A case states its input and expected result as data, so neither implementation is the reference. The rules the cases check are in [`spec/`](../spec). A change to shared behaviour changes the rule, the case and every implementation in one PR ([ADR 0001](../docs/adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md)).
 
-| Suite | What it checks | TypeScript runner | Elixir runner |
-| --- | --- | --- | --- |
-| [`query/`](query) | queries | `impl/ts/ecs/src/store/__test__/conformance.test.ts` | `impl/elixir/odgn_ecs/test/conformance_test.exs` |
-| [`changes/`](changes) | transactions and change sets | the same | the same |
-| [`systems/`](systems) | System schedules and runs | the same | the same |
-| [`steps/`](steps) | the engine's Steps | `impl/ts/ecs-talk/src/__test__/steps.test.ts` | `impl/elixir/odgn_ecs_talk/test/steps_test.exs` |
-| [`steps/`](steps) | Steps without an adapter, also run in the core | `impl/ts/ecs/src/engine/__test__/steps.test.ts` | `impl/elixir/odgn_ecs/test/steps_test.exs` |
-| [`edl/`](edl) | EDL's includes, inheritance, References, Build, Migration and rollback | `impl/ts/ecs/src/edl/__test__/corpus.test.ts` | `impl/elixir/odgn_ecs/test/corpus_test.exs` |
-| [`format/`](format) | a World file's storage format, on open | `impl/ts/ecs/src/store/__test__/format.test.ts` | `impl/elixir/odgn_ecs/test/format_test.exs` |
-| [`interchange/`](interchange) | World files passed between languages | [`tools/interchange`](../tools/interchange), across both | the same |
+| Suite                         | What it checks                                                         | TypeScript runner                                        | Elixir runner                                    |
+| ----------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------ |
+| [`query/`](query)             | queries                                                                | `impl/ts/ecs/src/store/__test__/conformance.test.ts`     | `impl/elixir/odgn_ecs/test/conformance_test.exs` |
+| [`changes/`](changes)         | transactions, savepoints and change sets                               | the same                                                 | the same                                         |
+| [`references/`](references)   | Reference actions on delete                                            | the same                                                 | the same                                         |
+| [`definitions/`](definitions) | Component Definitions and redefinition                                 | the same                                                 | the same                                         |
+| [`values/`](values)           | writing and reading values, defaults and their errors                  | the same                                                 | the same                                         |
+| [`systems/`](systems)         | System schedules and runs                                              | the same                                                 | the same                                         |
+| [`steps/`](steps)             | the engine's Steps                                                     | `impl/ts/ecs-talk/src/__test__/steps.test.ts`            | `impl/elixir/odgn_ecs_talk/test/steps_test.exs`  |
+| [`steps/`](steps)             | Steps without an adapter, also run in the core                         | `impl/ts/ecs/src/engine/__test__/steps.test.ts`          | `impl/elixir/odgn_ecs/test/steps_test.exs`       |
+| [`edl/`](edl)                 | EDL's includes, inheritance, References, Build, Migration and rollback | `impl/ts/ecs/src/edl/__test__/corpus.test.ts`            | `impl/elixir/odgn_ecs/test/corpus_test.exs`      |
+| [`format/`](format)           | a World file's storage format, on open                                 | `impl/ts/ecs/src/store/__test__/format.test.ts`          | `impl/elixir/odgn_ecs/test/format_test.exs`      |
+| [`interchange/`](interchange) | World files passed between languages                                   | [`tools/interchange`](../tools/interchange), across both | the same                                         |
+
+The rules the store suites check are in [`spec/store.md`](../spec/store.md). Their runners, and the EDL runners, repeat every suite once per storage backend, from the list in `impl/ts/ecs/src/__test__/support/backends.ts` and `OdgnEcs.CorpusBackends` in `impl/elixir/odgn_ecs/test/test_helper.exs`. A new backend joins the corpus by being added to both.
 
 Every runner reads its suites from this directory by relative path. A suite with no files, or a file with no cases, fails the run, so a moved or emptied directory can't pass by testing nothing.
 
@@ -45,13 +50,26 @@ Each file builds one World and runs cases against it:
   - `limit`: a number.
 - **`select`** (optional): component names to read with each result. `expect` is then a list of `[label, {component: data}]`, holding only the selected components the entity has. Without `select`, `expect` lists labels in order.
 
-## Change-set cases (`changes/*.json`)
+## Store-op cases (`changes/`, `references/`, `definitions/`, `values/`)
 
 Each case builds the World from `components` and `entities`, as the query cases do, and takes its change set. It then runs `ops` in order, takes the change set again, and compares it with `expect`.
 
-- **`ops`**: `["create", label]`, `["put", label, component, data]`, `["put_many", component, [[label, data], …]]`, `["remove", label, component]`, `["delete", label]`, `["begin"]`, `["commit"]`, `["rollback"]`, `["savepoint", name]` and `["rollback_to", name]`.
-  `["fails", kind, op]` runs `op` and expects it to fail with that error kind, such as `unknown_entity` or `constraint`.
-- **`expect`**: `[label, component, kind, data]` in entity then component order. `kind` is `added`, `changed` or `removed`. `data` is the component's data now, or `null` when removed.
+- **`ops`**, which change the World:
+  - `["create", label]`
+  - `["define", component]`, with a component as in `components`. It defines a new component or redefines one.
+  - `["put", label, component, data]`
+  - `["put_many", component, [[label, data], …]]`
+  - `["remove", label, component]`
+  - `["delete", label]`
+  - `["begin"]`, `["commit"]` and `["rollback"]`
+  - `["savepoint", name]`, `["release", name]` and `["rollback_to", name]`. `rollback_to` also ends the savepoint.
+- **`ops`**, which check it:
+  - `["fails", kind, op]` runs `op` and expects it to fail with that error kind, such as `unknown_entity` or `constraint` ([the codes](../spec/store.md#errors)).
+  - `["get", label, component, data]`: the entity's component, or `null` when it hasn't one.
+  - `["exists", label, true | false]`
+  - `["entities", [label, …]]`: every entity in the World, in ascending id order.
+  - `["changes", [[label, component, kind, data], …]]`: takes the change set now, as `expect` below describes, which starts the next one.
+- **`expect`** (optional): `[label, component, kind, data]` in entity then component order. `kind` is `added`, `changed` or `removed`. `data` is the component's data now, or `null` when removed. Without `expect`, the change set isn't checked.
 
 ## System cases (`systems/*.json`)
 
@@ -61,7 +79,7 @@ Each file builds the World from `components` and `entities`, as the query cases 
 - **`["due", names, now, expect]`**: the names of the Systems due at `now`, in the order given.
 - **`["next_due", names, expect]`**: when the first armed one is next due, or `null`.
 - **`["run", name, now, expect]`**: runs it at `now`. `expect` lists labels, or `[label, data]` with `select`.
-- **`["savepoint", name]`** and **`["rollback_to", name]`**, as in the change-set cases.
+- Any store op, as in the store-op cases.
 
 ## Step cases (`steps/*.json`)
 
@@ -91,7 +109,7 @@ A Step's expectation checks only the keys it has:
 - **`result`**: the input's result. An outcome is `{"replied": value}`, `"passed"`, `{"vetoed": reason}`, `"failed"` or `"waiting"`.
 - **`answered`**: the outcome a waiting input was given in this Step.
 - **`output`**: `[label, text]` for each `show`, in order. Output is kept in the World's transaction, as a Host's outbox is, so a Segment or Step that rolls back sends none.
-- **`changes`**: the Step's change set, as in the change-set cases.
+- **`changes`**: the Step's change set, as in the store-op cases.
 - **`world_time`**: the Step's World time.
 - **`world`**: `{label: {component: data | null}}`, read after the Step.
 - **`next_deadline`**: when the engine next has work, after the Step, or `null`.
@@ -130,12 +148,14 @@ A `parse`, `build` or `migrate` step may have an `expect`. It checks only the ke
   - `store`, for a value or definition the store refuses
 
   Where TypeScript collects several errors, the first one's kind counts.
+
 - **`world`**: every entity in the World, as `{label: {component: data}}`. An entity is labelled by:
   - its Definition name;
   - the label a `play` step gave it;
   - `#id`, its id, when it has neither.
 
   `edl_definition` is left out of the data, as the label holds it. `{"$ref": label}` stands for that entity's id.
+
 - **`plan`**: the Migration plan. Entities are named, not numbered, and every list is sorted:
   - `atoms`: `{added, changed, removed}`
   - `created`
@@ -147,6 +167,7 @@ A `parse`, `build` or `migrate` step may have an `expect`. It checks only the ke
   - `pruned`
 
   A key left out of `plan` is expected empty, or `false`.
+
 - **`names`**: every Definition name with its entity's id, including the names of entities deleted in play.
 - **`components`**: the names of the World's components, sorted, less `edl_definition`.
 - **`definitions`**, for `parse`: the definitions in order, includes expanded:

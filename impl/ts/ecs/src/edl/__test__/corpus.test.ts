@@ -1,5 +1,5 @@
 // Runs the shared EDL cases in corpus/edl (corpus/README.md), as
-// impl/elixir/odgn_ecs/test/corpus_test.exs does.
+// impl/elixir/odgn_ecs/test/corpus_test.exs does, once per backend.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -13,10 +13,10 @@ import {
   type EDLExecutionError,
   type MigrationPlan
 } from '..';
+import { backends, type CorpusBackend } from '../../__test__/support/backends';
 import { suite } from '../../__test__/support/corpus';
 import { addComponents, defineComponent, s } from '../../component';
 import { removeComponent } from '../../component/remove';
-import { DatabaseType } from '../../db';
 import { components as componentsOf, type Eid } from '../../store';
 import type { Components, GenericEntity } from '../../types';
 import { createWorld, type World } from '../../world';
@@ -158,6 +158,7 @@ const expectedPlan = (p: Json) =>
   } as unknown as MigrationPlan);
 
 type Run = {
+  backend: CorpusBackend;
   dir: string;
   labels: Map<string, Eid>;
   spec: Spec;
@@ -185,11 +186,9 @@ const edlOptions = ({ dir, spec }: Run) => ({
  * Every entity, labelled by its Definition name, the label play gave it, or
  * `#eid`, with its components less the Definition name
  */
-const read = ({ labels, world }: Run) => {
+const read = ({ backend, labels, world }: Run) => {
   const played = new Map([...labels].map(([label, eid]) => [eid, label]));
-  const eids = (
-    world.db.query('SELECT eid FROM entities ORDER BY eid') as { eid: Eid }[]
-  ).map(r => r.eid);
+  const eids = backend.entities(world.store);
   const state: Record<string, Json> = {};
   const ids = new Map<string, Eid>();
   for (const eid of eids) {
@@ -345,35 +344,40 @@ afterAll(() => {
   }
 });
 
-for (const [file, spec] of suite<Spec>('edl')) {
-  describe(`edl/${file}`, () => {
-    for (const c of spec.cases) {
-      test(c.name, async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'odgn-ecs-edl-'));
-        dirs.push(dir);
-        writeFiles(dir, spec.files);
-        const world = await createWorld(
-          spec.components.map(comp =>
-            defineComponent({
-              id: comp.name,
-              ...(comp.play_state ? { playState: true } : {}),
-              schema: Object.fromEntries(
-                comp.columns.map(col => [col.name, column(col)])
-              )
-            })
-          ),
-          { path: ':memory:', type: DatabaseType.BUN }
-        );
-        const run: Run = {
-          dir,
-          labels: new Map(),
-          spec,
-          world: world as unknown as World<Components>
-        };
-        for (const step of c.steps) {
-          runStep(run, step);
+for (const backend of backends) {
+  describe(backend.name, () => {
+    for (const [file, spec] of suite<Spec>('edl')) {
+      describe(`edl/${file}`, () => {
+        for (const c of spec.cases) {
+          test(c.name, async () => {
+            const dir = mkdtempSync(join(tmpdir(), 'odgn-ecs-edl-'));
+            dirs.push(dir);
+            writeFiles(dir, spec.files);
+            const world = await createWorld(
+              spec.components.map(comp =>
+                defineComponent({
+                  id: comp.name,
+                  ...(comp.play_state ? { playState: true } : {}),
+                  schema: Object.fromEntries(
+                    comp.columns.map(col => [col.name, column(col)])
+                  )
+                })
+              ),
+              backend.worldOptions
+            );
+            const run: Run = {
+              backend,
+              dir,
+              labels: new Map(),
+              spec,
+              world: world as unknown as World<Components>
+            };
+            for (const step of c.steps) {
+              runStep(run, step);
+            }
+            await world.close();
+          });
         }
-        await world.close();
       });
     }
   });

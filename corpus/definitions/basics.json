@@ -1,0 +1,682 @@
+{
+  "components": [
+    {
+      "name": "stats",
+      "columns": [
+        {
+          "name": "hp",
+          "type": "int"
+        }
+      ]
+    }
+  ],
+  "entities": [
+    {
+      "id": "a",
+      "components": {
+        "stats": {
+          "hp": 5
+        }
+      }
+    },
+    {
+      "id": "b",
+      "components": {
+        "stats": {
+          "hp": null
+        }
+      }
+    }
+  ],
+  "cases": [
+    {
+      "name": "defining the same definition again changes nothing",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "stats",
+            "columns": [
+              {
+                "name": "hp",
+                "type": "int"
+              }
+            ]
+          }
+        ],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 5
+          }
+        ]
+      ],
+      "expect": []
+    },
+    {
+      "name": "a new component",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "tag",
+            "columns": []
+          }
+        ],
+        ["put", "a", "tag", {}]
+      ],
+      "expect": [["a", "tag", "added", {}]]
+    },
+    {
+      "name": "an optional property added later reads as null",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "stats",
+            "columns": [
+              {
+                "name": "hp",
+                "type": "int"
+              },
+              {
+                "name": "name",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 5,
+            "name": null
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a property added with a default is filled with it",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "stats",
+            "columns": [
+              {
+                "name": "hp",
+                "type": "int"
+              },
+              {
+                "name": "speed",
+                "type": "float",
+                "optional": false,
+                "default": 2
+              }
+            ]
+          }
+        ],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 5,
+            "speed": 2
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a required property added with no default is incompatible_change",
+      "ops": [
+        [
+          "fails",
+          "incompatible_change",
+          [
+            "define",
+            {
+              "name": "stats",
+              "columns": [
+                {
+                  "name": "hp",
+                  "type": "int"
+                },
+                {
+                  "name": "mp",
+                  "type": "int",
+                  "optional": false
+                }
+              ]
+            }
+          ]
+        ],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 5
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a dropped property is gone",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "stats",
+            "columns": []
+          }
+        ],
+        ["get", "a", "stats", {}],
+        [
+          "fails",
+          "unknown_property",
+          [
+            "put",
+            "a",
+            "stats",
+            {
+              "hp": 1
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "making a property required with a default fills its nulls",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "stats",
+            "columns": [
+              {
+                "name": "hp",
+                "type": "int",
+                "optional": false,
+                "default": 1
+              }
+            ]
+          }
+        ],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 5
+          }
+        ],
+        [
+          "get",
+          "b",
+          "stats",
+          {
+            "hp": 1
+          }
+        ]
+      ]
+    },
+    {
+      "name": "making a property required with no default is incompatible_change",
+      "ops": [
+        [
+          "fails",
+          "incompatible_change",
+          [
+            "define",
+            {
+              "name": "stats",
+              "columns": [
+                {
+                  "name": "hp",
+                  "type": "int",
+                  "optional": false
+                }
+              ]
+            }
+          ]
+        ],
+        ["put", "a", "stats", {}],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": null
+          }
+        ]
+      ]
+    },
+    {
+      "name": "changing a property's type is incompatible_change",
+      "ops": [
+        [
+          "fails",
+          "incompatible_change",
+          [
+            "define",
+            {
+              "name": "stats",
+              "columns": [
+                {
+                  "name": "hp",
+                  "type": "string"
+                }
+              ]
+            }
+          ]
+        ],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 5
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a property made unique refuses a clash afterwards",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "stats",
+            "columns": [
+              {
+                "name": "hp",
+                "type": "int",
+                "unique": true
+              }
+            ]
+          }
+        ],
+        [
+          "fails",
+          "constraint",
+          [
+            "put",
+            "b",
+            "stats",
+            {
+              "hp": 5
+            }
+          ]
+        ],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 5
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a property can't be made unique while its values clash",
+      "ops": [
+        [
+          "put",
+          "b",
+          "stats",
+          {
+            "hp": 5
+          }
+        ],
+        [
+          "fails",
+          "incompatible_change",
+          [
+            "define",
+            {
+              "name": "stats",
+              "columns": [
+                {
+                  "name": "hp",
+                  "type": "int",
+                  "unique": true
+                }
+              ]
+            }
+          ]
+        ],
+        [
+          "put",
+          "b",
+          "stats",
+          {
+            "hp": 5
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a component name must be an identifier",
+      "ops": [
+        [
+          "fails",
+          "invalid_component",
+          [
+            "define",
+            {
+              "name": "bad-name",
+              "columns": []
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "a property name must be an identifier",
+      "ops": [
+        [
+          "fails",
+          "invalid_component",
+          [
+            "define",
+            {
+              "name": "odd",
+              "columns": [
+                {
+                  "name": "1st",
+                  "type": "int"
+                }
+              ]
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "id and eid can't be property names",
+      "ops": [
+        [
+          "fails",
+          "reserved_column",
+          [
+            "define",
+            {
+              "name": "odd",
+              "columns": [
+                {
+                  "name": "id",
+                  "type": "int"
+                }
+              ]
+            }
+          ]
+        ],
+        [
+          "fails",
+          "reserved_column",
+          [
+            "define",
+            {
+              "name": "odd",
+              "columns": [
+                {
+                  "name": "eid",
+                  "type": "int"
+                }
+              ]
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "a property can't be named twice",
+      "ops": [
+        [
+          "fails",
+          "invalid_component",
+          [
+            "define",
+            {
+              "name": "odd",
+              "columns": [
+                {
+                  "name": "p",
+                  "type": "int"
+                },
+                {
+                  "name": "p",
+                  "type": "int"
+                }
+              ]
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "a failed definition defines nothing",
+      "ops": [
+        [
+          "fails",
+          "reserved_column",
+          [
+            "define",
+            {
+              "name": "odd",
+              "columns": [
+                {
+                  "name": "id",
+                  "type": "int"
+                }
+              ]
+            }
+          ]
+        ],
+        ["fails", "unknown_component", ["put", "a", "odd", {}]]
+      ]
+    },
+    {
+      "name": "a unique property can't be added, even an optional one",
+      "ops": [
+        [
+          "fails",
+          "incompatible_change",
+          [
+            "define",
+            {
+              "name": "stats",
+              "columns": [
+                {
+                  "name": "hp",
+                  "type": "int"
+                },
+                {
+                  "name": "tag",
+                  "type": "string",
+                  "unique": true
+                }
+              ]
+            }
+          ]
+        ],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 5
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a changed default applies to later writes only",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "stats",
+            "columns": [
+              {
+                "name": "hp",
+                "type": "int",
+                "default": 7
+              }
+            ]
+          }
+        ],
+        [
+          "get",
+          "b",
+          "stats",
+          {
+            "hp": null
+          }
+        ],
+        ["put", "b", "stats", {}],
+        [
+          "get",
+          "b",
+          "stats",
+          {
+            "hp": 7
+          }
+        ],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 5
+          }
+        ]
+      ]
+    },
+    {
+      "name": "index can be changed",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "stats",
+            "columns": [
+              {
+                "name": "hp",
+                "type": "int",
+                "index": true
+              }
+            ]
+          }
+        ],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 5
+          }
+        ]
+      ],
+      "expect": []
+    },
+    {
+      "name": "a type the store doesn't know is invalid_component",
+      "ops": [
+        [
+          "fails",
+          "invalid_component",
+          [
+            "define",
+            {
+              "name": "odd",
+              "columns": [
+                {
+                  "name": "p",
+                  "type": "bogus_type"
+                }
+              ]
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "an on_delete the store doesn't know is invalid_component",
+      "ops": [
+        [
+          "fails",
+          "invalid_component",
+          [
+            "define",
+            {
+              "name": "odd",
+              "columns": [
+                {
+                  "name": "p",
+                  "type": "eid",
+                  "on_delete": "bogus_action"
+                }
+              ]
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "on_delete can be changed",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "link",
+            "columns": [
+              {
+                "name": "to",
+                "type": "eid"
+              }
+            ]
+          }
+        ],
+        [
+          "put",
+          "b",
+          "link",
+          {
+            "to": {
+              "$ref": "a"
+            }
+          }
+        ],
+        [
+          "define",
+          {
+            "name": "link",
+            "columns": [
+              {
+                "name": "to",
+                "type": "eid",
+                "on_delete": "nullify"
+              }
+            ]
+          }
+        ],
+        ["delete", "a"],
+        [
+          "get",
+          "b",
+          "link",
+          {
+            "to": null
+          }
+        ]
+      ]
+    }
+  ]
+}
