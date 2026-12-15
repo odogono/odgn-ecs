@@ -13,6 +13,7 @@ import {
 import {
   LAUNCH,
   getCastle,
+  rebound,
   regeneration,
   snapshotRings,
   spawnCastle,
@@ -39,10 +40,18 @@ const CELL = 64;
 
 export type InputState = { fire: boolean; thrust: boolean; turn: number };
 
+export type ShieldImpact = {
+  kind: 'hit' | 'break' | 'rebound';
+  time: number;
+  x: number;
+  y: number;
+};
+
 export type SimOptions = {
   dbType?: DatabaseType;
   /** Benchmark only: the ship never loses a life */
   godMode?: boolean;
+  onImpact?: (impact: ShieldImpact) => void;
   /** A database file; in memory without one */
   path?: string;
   scenario?: 'castle' | 'asteroids';
@@ -70,6 +79,7 @@ export type SnapshotEntry = {
 
 export type Snapshot = {
   entities: SnapshotEntry[];
+  explosionAt?: number;
   lives: number;
   rings?: RingState[];
   score: number;
@@ -83,6 +93,7 @@ export const createSim = async (options: SimOptions = {}) => {
   const {
     dbType,
     godMode = false,
+    onImpact,
     path,
     scenario = 'castle',
     seed = 1,
@@ -236,13 +247,24 @@ export const createSim = async (options: SimOptions = {}) => {
         if (!hit) {
           continue;
         }
-        w.delete(b);
         if (hit.plate) {
+          // Project back to the actual face or corner even if the shot
+          // travelled several pixels into the plate during this Frame.
+          const { depth, nx, ny } = hit.contact;
+          const offset = depth - b.collider.radius;
           target.damagePlate(hit.plate);
+          onImpact?.({
+            kind: hit.plate.health.current ? 'hit' : 'break',
+            time: w.time,
+            x: b.transform.x + nx * offset,
+            y: b.transform.y + ny * offset
+          });
           if (hit.plate.health.current === 0) {
             s.ship.score += 10;
           }
-        } else if (--hit.core.health.current === 0) {
+        }
+        w.delete(b);
+        if (hit.core && --hit.core.health.current === 0) {
           s.ship.score += hit.core.castle.points;
           target.destroy();
           s.velocity.x = 0;
@@ -250,15 +272,26 @@ export const createSim = async (options: SimOptions = {}) => {
           for (const shot of w.queryAll({ with: ['bullet'] })) {
             w.delete(shot);
           }
-          scheduleEvent(w, 'wave:start', {}, w.time + WAVE_DELAY_MS);
+          const nextWave = scheduleEvent(
+            w,
+            'wave:start',
+            {},
+            w.time + WAVE_DELAY_MS
+          );
+          nextWave.explosion = { startedAt: w.time };
           return;
         }
       }
-      if (
-        !godMode &&
-        !s.ship.invulnerable &&
-        target.hit(s.transform, SHIP_RADIUS)
-      ) {
+      const impact = target.hit(s.transform, SHIP_RADIUS);
+      if (impact?.plate) {
+        rebound(s.transform, s.velocity, impact.ring, impact.contact);
+        onImpact?.({
+          kind: 'rebound',
+          time: w.time,
+          x: s.transform.x - impact.contact.nx * SHIP_RADIUS,
+          y: s.transform.y - impact.contact.ny * SHIP_RADIUS
+        });
+      } else if (impact?.core && !godMode && !s.ship.invulnerable) {
         loseLife(s);
       }
     }
@@ -501,8 +534,11 @@ export const createSim = async (options: SimOptions = {}) => {
     if (s && s.ship.lives > 0) {
       push('ship', { ...s, collider: { radius: SHIP_RADIUS } });
     }
+    const rings = castle ? snapshotRings(world) : undefined;
+    const blast = rings?.length === 0 && world.query({ with: ['explosion'] });
     return {
-      ...(castle ? { rings: snapshotRings(world) } : {}),
+      ...(rings && { rings }),
+      ...(blast && { explosionAt: blast.explosion.startedAt }),
       entities,
       lives: s?.ship.lives ?? 0,
       score: s?.ship.score ?? 0,

@@ -37,42 +37,41 @@ afterAll(async () => {
   server?.stop(true);
 });
 
-const hudNumber = (hud: string, label: string) =>
-  Number(new RegExp(String.raw`${label} (\d+)`).exec(hud)?.[1] ?? Number.NaN);
-
 test('the ship breaches the shields and destroys the castle in the Worker', async () => {
   const page = await browser.newPage({
     viewport: { height: 720, width: 1280 }
   });
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (message.type() === 'error') {
+      errors.push(message.text());
+    }
+  });
 
   await page.goto(server.url.href);
   await page.waitForFunction(
-    () => /shields 42/.test(document.querySelector('#hud')!.textContent!),
-    undefined,
-    { timeout: 30_000 }
+    () => document.querySelector('#shields')!.textContent === '42'
   );
-
+  expect(await page.textContent('#score')).toBe('00000');
+  expect(await page.getAttribute('#lives', 'aria-label')).toBe('3 lives');
   await page.keyboard.down('Space');
   await page.waitForFunction(
-    () => /score [1-9]/.test(document.querySelector('#hud')!.textContent!),
-    undefined,
-    { timeout: 30_000 }
+    () => Number(document.querySelector('#score')!.textContent) > 0
   );
-  expect(hudNumber((await page.textContent('#hud'))!, 'shields')).toBeLessThan(
-    42
-  );
+  expect(Number(await page.textContent('#shields'))).toBeLessThan(42);
   await page.waitForFunction(
-    () => /wave 2/.test(document.querySelector('#hud')!.textContent!),
-    undefined,
-    { timeout: 30_000 }
+    () =>
+      document.querySelector('#shields')!.textContent === '0' &&
+      !document.querySelector('#banner')!.textContent
   );
   await page.keyboard.up('Space');
-
-  const hud = (await page.textContent('#hud'))!;
-  expect(hudNumber(hud, 'score')).toBeGreaterThanOrEqual(530);
-  expect(hudNumber(hud, 'wave')).toBe(2);
+  await page.getByText('Castle destroyed').waitFor();
+  await page.waitForFunction(
+    () => document.querySelector('#wave')!.textContent === '02'
+  );
+  expect(Number(await page.textContent('#score'))).toBeGreaterThanOrEqual(530);
+  expect(await page.textContent('#shields')).toBe('42');
   expect(await page.textContent('#banner')).toBe('');
   expect(errors).toEqual([]);
 

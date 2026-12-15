@@ -4,7 +4,13 @@
  * World does (ADR 0023), so Frames never block rendering. It runs Frames at
  * a fixed 60 a second of real time and posts a snapshot after each batch.
  */
-import { FRAME_MS, createSim, type InputState, type Sim } from '../sim/sim';
+import {
+  FRAME_MS,
+  createSim,
+  type InputState,
+  type ShieldImpact,
+  type Sim
+} from '../sim/sim';
 import { KIND, STRIDE, type FromWorker, type ToWorker } from './protocol';
 
 /** Never run more than this many Frames to catch up, so a stall can't spiral */
@@ -19,12 +25,18 @@ let input: InputState = { fire: false, thrust: false, turn: 0 };
 let last = performance.now();
 let owed = 0;
 const recent: number[] = [];
+const impacts: ShieldImpact[] = [];
 
 const start = async (seed: number) => {
   const old = sim;
   sim = undefined;
   old?.world.db.close();
-  sim = await createSim({ dbType: 'wasm', seed });
+  impacts.length = 0;
+  sim = await createSim({
+    dbType: 'wasm',
+    onImpact: impact => impacts.push(impact),
+    seed
+  });
   last = performance.now();
   owed = 0;
 };
@@ -42,7 +54,9 @@ const post = (current: Sim) => {
   send(
     {
       entities,
+      explosionAt: snap.explosionAt ?? null,
       frameMs: sorted[Math.floor(sorted.length / 2)] ?? 0,
+      impacts: impacts.splice(0),
       lives: snap.lives,
       rings: snap.rings ?? [],
       score: snap.score,

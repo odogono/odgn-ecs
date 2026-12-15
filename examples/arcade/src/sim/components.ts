@@ -8,6 +8,12 @@ export const castleComponent = defineComponent({
   schema: { points: s.int() }
 });
 
+/** Lives on the Event that starts the next castle wave. */
+export const explosionComponent = defineComponent({
+  id: 'explosion' as const,
+  schema: { startedAt: s.float() }
+});
+
 export const ringComponent = defineComponent({
   id: 'ring' as const,
   schema: { castle: s.entityId().required(), index: s.int() }
@@ -82,6 +88,7 @@ export const arcadeComponents = [
   inputComponent,
   eventComponent,
   castleComponent,
+  explosionComponent,
   ringComponent,
   shieldPlateComponent,
   healthComponent,

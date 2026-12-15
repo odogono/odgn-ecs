@@ -4,86 +4,42 @@
  * keyboard each time it changes, and draws each snapshot with Three.js.
  * The simulation is 2D; only the presentation is 3D.
  */
-import {
-  AmbientLight,
-  Color,
-  ConeGeometry,
-  DirectionalLight,
-  DynamicDrawUsage,
-  InstancedMesh,
-  Matrix4,
-  MeshBasicMaterial,
-  MeshStandardMaterial,
-  Quaternion,
-  Scene,
-  SphereGeometry,
-  Vector3,
-  WebGLRenderer
-} from 'three';
+import { Color, Scene, WebGLRenderer } from 'three';
 
-import {
-  HEIGHT,
-  WIDTH,
-  forEachWrappedPosition,
-  wrappedLerp
-} from '../sim/arena';
+import { HEIGHT, WIDTH, wrappedLerp } from '../sim/arena';
 import { FRAME_MS, type InputState } from '../sim/sim';
 import { createCamera } from './camera';
 import { createCastle } from './castle';
+import { createGlow } from './glow';
 import { KIND, STRIDE, type FromWorker, type ToWorker } from './protocol';
 import { createSky } from './sky';
-
-// At a corner an entity can occupy all four corners at once.
-const MAX_COPIES = 4;
+import { createSparks } from './sparks';
+import { createVectors, drawBullet, drawShip } from './vectors';
 
 type FrameMessage = Extract<FromWorker, { type: 'frame' }>;
 
 const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
-const hud = document.querySelector<HTMLDivElement>('#hud')!;
 const banner = document.querySelector<HTMLDivElement>('#banner')!;
 
-const renderer = new WebGLRenderer({ antialias: true, canvas });
+const renderer = new WebGLRenderer({ canvas });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-
+const render = createGlow(renderer);
 const scene = new Scene();
-scene.background = new Color(0x05_07_10);
-
+scene.background = new Color(0x01_00_08);
 const camera = createCamera();
-
-scene.add(new AmbientLight(0xff_ff_ff, 0.35));
-const sun = new DirectionalLight(0xff_f1_e0, 2.2);
-sun.position.set(-600, 900, 300);
-scene.add(sun);
-
 const castle = createCastle();
-scene.add(createSky(), castle.model);
-
-const bullets = new InstancedMesh(
-  new SphereGeometry(1, 6, 4),
-  new MeshBasicMaterial({ color: 0xff_e0_66 }),
-  512 * MAX_COPIES
-);
-
-// The cone points along +x, the direction a rotation of 0 faces.
-const shipGeometry = new ConeGeometry(10, 30, 4);
-shipGeometry.rotateZ(-Math.PI / 2);
-const ship = new InstancedMesh(
-  shipGeometry,
-  new MeshStandardMaterial({
-    color: 0x5c_d6_ff,
-    emissive: 0x0a_30_40,
-    flatShading: true
-  }),
-  MAX_COPIES
-);
-const meshes = [bullets, ship];
-for (const mesh of meshes) {
-  mesh.geometry.computeBoundingSphere();
-  mesh.instanceMatrix.setUsage(DynamicDrawUsage);
-  mesh.frustumCulled = false;
-  mesh.count = 0;
-  scene.add(mesh);
-}
+const sky = createSky();
+const sparks = createSparks();
+const actors = createVectors(512, 110);
+scene.add(sky.model, castle.model, sparks.model, actors.model);
+const glowLevels = [1.5, 2.5, 0];
+let glowIndex = 0;
+let tunnel = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const score = document.querySelector('#score')!;
+const wave = document.querySelector('#wave')!;
+const lives = document.querySelector<HTMLElement>('#lives')!;
+const shieldCount = document.querySelector('#shields')!;
+const timing = document.querySelector('#timing')!;
 
 // Keep the entire arena in view, including both ends of each wrap.
 const resize = new ResizeObserver(([entry]) => {
@@ -109,6 +65,7 @@ worker.addEventListener('message', (event: MessageEvent<FromWorker>) => {
     ({ message: error } = message);
     return;
   }
+  sparks.add(message.impacts);
   previous = current;
   current = message;
   currentAt = performance.now();
@@ -120,13 +77,14 @@ worker.addEventListener('error', event => {
 // --- input ---
 
 const held = new Set<string>();
+const thrustHeld = () => held.has('ArrowUp') || held.has('KeyW');
 let sent = '';
 const sendInput = () => {
   const left = held.has('ArrowLeft') || held.has('KeyA');
   const right = held.has('ArrowRight') || held.has('KeyD');
   const input: InputState = {
     fire: held.has('Space'),
-    thrust: held.has('ArrowUp') || held.has('KeyW'),
+    thrust: thrustHeld(),
     turn: (right ? 1 : 0) - (left ? 1 : 0)
   };
   const key = JSON.stringify(input);
@@ -136,7 +94,16 @@ const sendInput = () => {
   }
 };
 window.addEventListener('keydown', event => {
+  if (event.code === 'KeyG' && !event.repeat) {
+    glowIndex = (glowIndex + 1) % glowLevels.length;
+    return;
+  }
+  if (event.code === 'KeyT' && !event.repeat) {
+    tunnel = !tunnel;
+    return;
+  }
   if (event.code === 'KeyR') {
+    sparks.clear();
     previous = undefined;
     current = undefined;
     post({ seed: Date.now() % 100_000, type: 'restart' });
@@ -159,11 +126,6 @@ window.addEventListener('blur', () => {
 
 // --- drawing ---
 
-const matrix = new Matrix4();
-const position = new Vector3();
-const quaternion = new Quaternion();
-const scale = new Vector3();
-const up = new Vector3(0, 1, 0);
 /** Each entity's index in the previous snapshot, by id */
 const previousIndex = (frame: FrameMessage | undefined) => {
   const index = new Map<number, number>();
@@ -178,30 +140,13 @@ const previousIndex = (frame: FrameMessage | undefined) => {
 let indexed: FrameMessage | undefined;
 let index = new Map<number, number>();
 
-const drawWrapped = (
-  mesh: InstancedMesh,
-  x: number,
-  y: number,
-  size: number
-) => {
-  // The ship's tail and the enlarged bullets extend beyond their colliders.
-  const radius = mesh.geometry.boundingSphere!.radius * size;
-  scale.setScalar(size);
-  forEachWrappedPosition(x, y, radius, (px, py) => {
-    if (mesh.count >= mesh.instanceMatrix.count) {
-      return;
-    }
-    position.set(px - WIDTH / 2, 0, py - HEIGHT / 2);
-    matrix.compose(position, quaternion, scale);
-    mesh.setMatrixAt(mesh.count++, matrix);
-  });
-};
-
 const draw = () => {
   requestAnimationFrame(draw);
   if (!current) {
+    castle.model.visible = false;
+    actors.model.count = 0;
     banner.textContent = error ?? 'Starting the World…';
-    renderer.render(scene, camera);
+    render(scene, camera, glowLevels[glowIndex]!);
     return;
   }
   if (indexed !== previous) {
@@ -214,23 +159,30 @@ const draw = () => {
   const t = Math.min(1, (performance.now() - currentAt) / FRAME_MS);
   const { entities } = current;
   const old = previous?.entities;
+  const now = current.time - (1 - t) * FRAME_MS;
+  const seconds = now / 1000;
+  sky.update(seconds, tunnel);
+  sparks.update(now);
+  const blastAge =
+    current.explosionAt === null
+      ? null
+      : Math.max(0, now - current.explosionAt) / 1000;
   const shields = castle.update(
     current.rings,
     previous?.rings,
     t,
-    current.time
+    seconds,
+    blastAge,
+    current.wave
   );
-  for (const mesh of meshes) {
-    mesh.count = 0;
-  }
-
+  actors.model.count = 0;
   for (let i = 0; i < entities.length; i += STRIDE) {
     const kind = entities[i]!;
     const id = entities[i + 1]!;
     let x = entities[i + 2]!;
     let y = entities[i + 3]!;
     let rotation = entities[i + 4]!;
-    const radius = entities[i + 5]!;
+
     const j = index.get(id);
     const reset =
       kind === KIND.ship &&
@@ -241,31 +193,33 @@ const draw = () => {
       rotation = old[j + 4]! + (rotation - old[j + 4]!) * t;
     }
     if (kind === KIND.ship) {
-      quaternion.setFromAxisAngle(up, -rotation);
-      drawWrapped(ship, x, y, 1);
+      drawShip(
+        actors,
+        x,
+        y,
+        rotation,
+        seconds,
+        blastAge === null && thrustHeld()
+      );
     } else if (kind === KIND.bullet) {
-      quaternion.identity();
-      drawWrapped(bullets, x, y, radius * 1.5);
+      drawBullet(actors, x, y, rotation);
     }
   }
-  for (const mesh of meshes) {
-    if (mesh.count > 0) {
-      mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16);
-      mesh.instanceMatrix.needsUpdate = true;
-    }
-  }
-
-  hud.textContent =
-    `score ${current.score}   lives ${current.lives}   wave ${current.wave}` +
-    `   ·   shields ${shields}   Frame ${current.frameMs.toFixed(2)} ms`;
+  actors.finish();
+  score.textContent = String(current.score).padStart(5, '0');
+  wave.textContent = String(current.wave).padStart(2, '0');
+  lives.style.width = 3 * current.lives + 'em';
+  lives.setAttribute('aria-label', current.lives + ' lives');
+  shieldCount.textContent = String(shields);
+  timing.textContent = current.frameMs.toFixed(2);
   banner.textContent =
     error ??
     (current.lives <= 0
       ? 'Game over. Press R to play again.'
-      : current.rings.length === 0
+      : blastAge !== null && blastAge >= 0.9
         ? 'Castle destroyed'
         : '');
-  renderer.render(scene, camera);
+  render(scene, camera, glowLevels[glowIndex]!);
 };
 
 requestAnimationFrame(draw);

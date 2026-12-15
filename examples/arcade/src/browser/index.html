@@ -3,14 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Arcade</title>
+    <title>Arcade · Afterglow</title>
     <style>
       html,
       body {
         margin: 0;
         height: 100%;
         overflow: hidden;
-        background: #05070f;
+        background: #010008;
         color: #cfe8ff;
         font:
           14px/1.4 ui-monospace,
@@ -20,40 +20,99 @@
       }
       body {
         display: grid;
-        grid-template-rows: auto minmax(0, 1fr) auto;
+        grid-template-rows: minmax(0, 1fr) auto;
       }
       #arena {
         display: grid;
         place-items: center;
         overflow: hidden;
       }
-      #hud,
-      #help {
+      #field {
+        position: relative;
+        line-height: 0;
+      }
+      #game {
+        display: block;
+      }
+      header {
+        position: absolute;
+        inset: 4.5% 2.7% auto;
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        pointer-events: none;
+        color: #abc6ff;
+        font:
+          300 min(1.65vw, 2.8vh)/1 system-ui,
+          sans-serif;
+        letter-spacing: 0.16em;
+        text-shadow:
+          0 0 0.23em #687aff,
+          0 0 0.7em #1232bd;
+      }
+      header span {
+        color: #e5ffff;
+        font-variant-numeric: tabular-nums;
+        text-shadow:
+          0 0 0.24em #3ff4ff,
+          0 0 0.6em #009dff;
+      }
+      #lives {
+        justify-self: end;
+        height: 1.5em;
+        filter: drop-shadow(0 0 0.2em #28dcff);
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 24'%3E%3Cpath fill='none' stroke='%23baffff' stroke-width='1.6' d='M34 2L25 22L34 17L43 22ZM34 2V17M25 22L34 12L43 22'/%3E%3C/svg%3E")
+          right center/3em 1.5em repeat-x;
+      }
+      footer {
+        display: flex;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 4px;
         padding: 8px 16px;
+        color: #8b9ac6;
+        font-size: clamp(10px, 1.1vw, 13px);
       }
-      #hud {
-        white-space: pre-wrap;
-      }
-      #help {
-        opacity: 0.6;
+      #stats {
+        white-space: nowrap;
       }
       #banner {
-        position: fixed;
+        position: absolute;
         inset: 0;
         display: grid;
         place-items: center;
-        font-size: 22px;
+        font-size: clamp(14px, 2vw, 28px);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
         pointer-events: none;
+        text-shadow:
+          0 0 4px #180530,
+          0 0 10px #ff168c;
       }
     </style>
   </head>
   <body>
-    <div id="hud"></div>
-    <div id="arena"><canvas id="game"></canvas></div>
-    <div id="banner"></div>
-    <div id="help">
-      ←/→ or A/D turn · ↑ or W thrust · space fire · R restart
+    <div id="arena">
+      <div id="field">
+        <canvas id="game"></canvas>
+        <header id="hud">
+          <div>SCORE <span id="score"></span></div>
+          <div>WAVE <span id="wave"></span></div>
+          <div id="lives" role="img"></div>
+        </header>
+        <div id="banner"></div>
+      </div>
     </div>
+    <footer>
+      <span
+        >←/→ or A/D turn · ↑ or W thrust · space fire · G glow · T tunnel · R
+        restart</span
+      >
+      <span id="stats"
+        ><span id="shields"></span> shields ·
+        <span id="timing"></span> ms/frame</span
+      >
+    </footer>
     <script type="module" src="./main.js"></script>
   </body>
 </html>

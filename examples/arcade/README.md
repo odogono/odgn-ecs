@@ -2,7 +2,7 @@
 
 A top-down space game running on the ECS at 60 Frames a second. Shoot through three rotating shield rings to destroy the castle in the centre. The middle ring turns against the other two.
 
-Each shield plate takes three hits to break. Its lights show how many hits remain. Breaking a plate earns 10 points and leaves a rotating opening. A hit on the core earns 500 points and starts a new wave after 1.5 seconds. Flying into a solid plate or the core costs a life.
+Each shield plate takes three hits to break. Its lights show how many hits remain. Breaking a plate earns 10 points and leaves a rotating opening. A hit on the core earns 500 points and starts a new wave after 1.5 seconds. The ship bounces off solid plates without taking or dealing damage. Hitting the core still costs a life.
 
 A plate recovers one hit point every four seconds without damage. A broken plate becomes solid again on its first repair, waiting if the ship is in the opening.
 
@@ -34,6 +34,7 @@ The World holds the game state. Each Frame runs the Systems in order and commits
 | `transform`    | `x`, `y`, `rotation`                                 | where it is and which way it faces                             |
 | `velocity`     | `x`, `y`, `spin`                                     | how it moves and turns each second                             |
 | `collider`     | `radius`                                             | a circle for hit tests                                         |
+| `explosion`    | `startedAt`                                          | World time of the hit that destroyed the castle                |
 | `castle`       | `points`                                             | score for destroying the core                                  |
 | `ring`         | `castle`, `index`                                    | Reference to the core and position in the ring layout          |
 | `shieldPlate`  | `ring`, `index`                                      | Reference to the ring and slot around its circumference        |
@@ -55,7 +56,7 @@ The World holds the game state. Each Frame runs the Systems in order and commits
 | Shield plate | `shieldPlate`, `health`, `regeneration`              | 10 inner, 14 middle, 18 outer                                      |
 | Asteroid     | `transform`, `velocity`, `collider`, `asteroid`      | benchmark only                                                     |
 | Bullet       | `transform`, `velocity`, `collider`, `bullet`        | a few at a time, short-lived                                       |
-| Event        | `event`                                              | wave start, end of invulnerability or one repair per damaged plate |
+| Event        | `event`, optionally `explosion`                      | wave start, end of invulnerability or one repair per damaged plate |
 
 ### Querying shields
 
@@ -89,7 +90,7 @@ if (outer) {
 2. **control** turns and thrusts the ship and creates bullets from the current input.
 3. **movement** spins the rings using `velocity.spin` and wraps the ship and bullets around the playfield.
 4. **bullets** counts down each bullet's lifetime and deletes expired bullets.
-5. **siege** resolves impacts and schedules a `shield:repair` Event on the first hit to a plate. Further hits move that plate's repair deadline back. When the core falls, the System removes the plates, rings, core and pending repairs, then schedules the next wave.
+5. **siege** reflects the ship’s velocity relative to the rotating plate at contact. It preserves the ship’s heading and motion along the surface. The first bullet hit on a plate schedules a `shield:repair` Event. Further hits move that plate's repair deadline back. When the core falls, the System removes the plates, rings, core and pending repairs, then schedules the next wave.
 6. **regeneration** runs due repair Events. It checks the deadline and waits for the ship to clear a gap before restoring a plate. It reuses the Event until the plate reaches full health.
 
 The benchmark selects `scenario: 'asteroids'` and runs the grid-based **collision** and **waves** Systems in place of **siege** and **regeneration**. It uses `godMode` and `steadyAsteroids` to hold the load steady and `wrapCollisions: false` to preserve the original collision grid and recorded results.
@@ -98,8 +99,12 @@ The benchmark selects `scenario: 'asteroids'` and runs the grid-based **collisio
 
 In the browser the World runs in a Web Worker on in-memory sqlite-wasm. Each frame, the page sends the keyboard state, which the game writes into `input` before the next Frame. After each batch of Frames, the Worker posts a snapshot of the ship, bullets and shield rings, and the page draws it with Three.js, blending between the last two snapshots. `scripts/bundle.ts` builds the page, the Worker and the sqlite-wasm files into one folder, which must be served cross-origin isolated (COOP and COEP).
 
-A fixed orthographic camera looks straight down on the 3D scene. The entire 1600 × 900 arena fits between the score and controls, so you can see where objects wrap around the edges.
+A fixed orthographic camera looks straight down on the 3D scene. The entire 1600 × 900 arena stays visible. Only the wireframe keep tilts, so the shield outlines follow their collision arcs. The Afterglow renderer batches vector strokes as instanced quads and adds glow from a blurred copy of the scene.
+
+The Worker sends shield contacts from every Frame in the batch, including hits that happen between snapshots. The page uses their positions and World times to draw sparks. Damage, repairs and gaps still come from each plate’s health.
+
+The `wave:start` Event after a core hit also carries an `explosion` component. Its start time drives the flash and shockwave during the 1.5 seconds before the next wave. The renderer uses the last shield snapshot to scatter debris as the shockwave reaches each ring. Fragments have no colliders and use a separate random sequence from the simulation.
 
 The ship and bullets straddle opposite edges as they cross. At a corner, parts of one object can appear in all four corners.
 
-Controls: ←/→ or A/D turn, ↑ or W thrust, space fire, R restart.
+Controls: ←/→ or A/D turn, ↑ or W thrust, space fire, R restart. G cycles normal, bright and no glow. T toggles the tunnel, which starts off if the browser requests reduced motion.

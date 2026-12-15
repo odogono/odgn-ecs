@@ -55,7 +55,7 @@ const ringsOf = (world: ArcadeWorld, castle: number) =>
   world.queryAll({
     orderBy: [['ring', 'index']],
     where: [['ring', 'castle', castle]],
-    with: ['ring', 'transform']
+    with: ['ring', 'transform', 'velocity']
   });
 
 const platesOf = (world: ArcadeWorld, ring: number) =>
@@ -86,37 +86,74 @@ export const snapshotRings = (world: ArcadeWorld): RingState[] => {
 export const halfArc = (ring: Ring) =>
   Math.PI / ring.segments - 1.8 / ring.radius;
 
-/** Circle vs annular sector, including both radial ends. */
-const touchesPlate = (
-  ring: Ring,
-  segment: number,
-  angle: number,
-  distance: number,
-  radius: number
-) => {
-  const delta = Math.abs(
-    wrappedDelta((segment * TAU) / ring.segments, angle, TAU)
-  );
-  const offset = Math.max(0, delta - halfArc(ring));
-  const along = distance * Math.cos(offset);
-  const beyond = Math.max(0, Math.abs(along - ring.radius) - SHIELD_WIDTH / 2);
-  return Math.hypot(beyond, distance * Math.sin(offset)) <= radius;
-};
-
 type Position = { x: number; y: number };
+type Contact = { depth: number; nx: number; ny: number };
 
 const ringContact = (ring: ShieldRing, position: Position, radius: number) => {
   const shape = RINGS[ring.ring.index]!;
   const dx = position.x - ring.transform.x;
   const dy = position.y - ring.transform.y;
   const distance = Math.hypot(dx, dy);
-  if (Math.abs(distance - shape.radius) > SHIELD_WIDTH / 2 + radius) {
+  const radial = distance - shape.radius;
+  const halfWidth = SHIELD_WIDTH / 2;
+  if (Math.abs(radial) > halfWidth + radius) {
     return;
   }
-  const relative = Math.atan2(dy, dx) - ring.transform.rotation;
-  const angle = ((relative % TAU) + TAU) % TAU;
-  return (segment: number) =>
-    touchesPlate(shape, segment, angle, distance, radius);
+  const theta = Math.atan2(dy, dx);
+  const angle = (((theta - ring.transform.rotation) % TAU) + TAU) % TAU;
+  const half = halfArc(shape);
+  const side = radial < 0 ? -1 : 1;
+  const face = {
+    depth: halfWidth + radius - Math.abs(radial),
+    nx: (side * dx) / distance,
+    ny: (side * dy) / distance
+  };
+  const at = (segment: number): Contact | undefined => {
+    const delta = wrappedDelta((segment * TAU) / shape.segments, angle, TAU);
+    if (Math.abs(delta) <= half) {
+      return face;
+    }
+
+    // Outside the arc, the closest point lies on the radial end or a corner.
+    const offset = delta - Math.sign(delta) * half;
+    const along = Math.max(
+      shape.radius - halfWidth,
+      Math.min(shape.radius + halfWidth, distance * Math.cos(offset))
+    );
+    const x = dx - along * Math.cos(theta - offset);
+    const y = dy - along * Math.sin(theta - offset);
+    const separation = Math.hypot(x, y);
+    if (separation <= radius && separation > 0) {
+      return {
+        depth: radius - separation,
+        nx: x / separation,
+        ny: y / separation
+      };
+    }
+  };
+  return { at, face };
+};
+
+/** Reflect only the incoming velocity normal to the rotating plate. */
+export const rebound = (
+  position: Position,
+  velocity: Position,
+  ring: ShieldRing,
+  { depth, nx, ny }: Contact
+) => {
+  const { spin } = ring.velocity;
+  const relativeX =
+    velocity.x - ring.velocity.x + spin * (position.y - ring.transform.y);
+  const relativeY =
+    velocity.y - ring.velocity.y - spin * (position.x - ring.transform.x);
+  const approach = relativeX * nx + relativeY * ny;
+  if (approach < 0) {
+    velocity.x -= 2 * approach * nx;
+    velocity.y -= 2 * approach * ny;
+  }
+  // Clear the overlap even if the ship is already moving away.
+  position.x += (depth + 0.01) * nx;
+  position.y += (depth + 0.01) * ny;
 };
 
 export const getCastle = (world: ArcadeWorld) => {
@@ -136,15 +173,27 @@ export const getCastle = (world: ArcadeWorld) => {
       return { core };
     }
     for (const ring of rings) {
-      const touches = ringContact(ring, position, radius);
-      if (!touches) {
+      const arc = ringContact(ring, position, radius);
+      if (!arc) {
         continue;
       }
-      const plate = platesOf(world, ring.id).find(
-        p => p.health.current > 0 && touches(p.shieldPlate.index)
-      );
-      if (plate) {
-        return { plate };
+      let first: { contact: Contact; plate: Plate } | undefined;
+      for (const plate of platesOf(world, ring.id)) {
+        if (plate.health.current <= 0) {
+          continue;
+        }
+        const contact = arc.at(plate.shieldPlate.index);
+        if (!contact) {
+          continue;
+        }
+        // A ship spanning an intact seam should leave both plates together.
+        if (first) {
+          return { contact: arc.face, plate: first.plate, ring };
+        }
+        first = { contact, plate };
+      }
+      if (first) {
+        return { ...first, ring };
       }
     }
   };
@@ -191,12 +240,13 @@ const shipInOpening = (plate: Plate) => {
   const ship = world.query({ with: ['ship', 'transform', 'collider'] });
   const parent = world.get(shieldPlate.ring);
   const ring =
-    parent && world.query({ entity: parent, with: ['ring', 'transform'] });
+    parent &&
+    world.query({ entity: parent, with: ['ring', 'transform', 'velocity'] });
   if (!ship || !ring) {
     return false;
   }
-  const touches = ringContact(ring, ship.transform, ship.collider.radius);
-  return touches?.(shieldPlate.index);
+  const arc = ringContact(ring, ship.transform, ship.collider.radius);
+  return !!arc?.at(shieldPlate.index);
 };
 
 // Keep one repair Event per damaged plate. A later hit pushes its deadline
