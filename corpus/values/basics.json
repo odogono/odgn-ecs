@@ -3,12 +3,33 @@
     {
       "name": "stats",
       "columns": [
-        { "name": "hp", "type": "int", "optional": false },
-        { "name": "speed", "type": "float", "default": 1.5 },
-        { "name": "alive", "type": "boolean", "default": true },
-        { "name": "tags", "type": "array" },
-        { "name": "data", "type": "json" },
-        { "name": "name", "type": "string" }
+        {
+          "name": "hp",
+          "type": "int",
+          "optional": false
+        },
+        {
+          "name": "speed",
+          "type": "float",
+          "default": 1.5
+        },
+        {
+          "name": "alive",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "name": "tags",
+          "type": "array"
+        },
+        {
+          "name": "data",
+          "type": "json"
+        },
+        {
+          "name": "name",
+          "type": "string"
+        }
       ]
     },
     {
@@ -22,17 +43,36 @@
         }
       ]
     },
-    { "name": "tag", "columns": [] }
+    {
+      "name": "tag",
+      "columns": []
+    }
   ],
   "entities": [
-    { "id": "a", "components": { "handle": { "name": "Ann" } } },
-    { "id": "b" }
+    {
+      "id": "a",
+      "components": {
+        "handle": {
+          "name": "Ann"
+        }
+      }
+    },
+    {
+      "id": "b"
+    }
   ],
   "cases": [
     {
       "name": "a property left out takes its default, or null",
       "ops": [
-        ["put", "b", "stats", { "hp": 1 }],
+        [
+          "put",
+          "b",
+          "stats",
+          {
+            "hp": 1
+          }
+        ],
         [
           "get",
           "b",
@@ -51,7 +91,16 @@
     {
       "name": "an explicit null is kept on an optional property with a default",
       "ops": [
-        ["put", "b", "stats", { "hp": 1, "speed": null, "alive": null }],
+        [
+          "put",
+          "b",
+          "stats",
+          {
+            "hp": 1,
+            "speed": null,
+            "alive": null
+          }
+        ],
         [
           "get",
           "b",
@@ -70,8 +119,24 @@
     {
       "name": "a write replaces the whole component",
       "ops": [
-        ["put", "b", "stats", { "hp": 1, "speed": 3, "name": "Bo" }],
-        ["put", "b", "stats", { "hp": 2 }],
+        [
+          "put",
+          "b",
+          "stats",
+          {
+            "hp": 1,
+            "speed": 3,
+            "name": "Bo"
+          }
+        ],
+        [
+          "put",
+          "b",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
         [
           "get",
           "b",
@@ -99,7 +164,15 @@
             "speed": 0.25,
             "alive": false,
             "tags": ["x", 1, true],
-            "data": { "k": [1, null, { "n": "v" }] }
+            "data": {
+              "k": [
+                1,
+                null,
+                {
+                  "n": "v"
+                }
+              ]
+            }
           }
         ],
         [
@@ -111,7 +184,15 @@
             "speed": 0.25,
             "alive": false,
             "tags": ["x", 1, true],
-            "data": { "k": [1, null, { "n": "v" }] },
+            "data": {
+              "k": [
+                1,
+                null,
+                {
+                  "n": "v"
+                }
+              ]
+            },
             "name": null
           }
         ]
@@ -137,27 +218,88 @@
     },
     {
       "name": "an explicit null on a required property is missing_value",
-      "ops": [["fails", "missing_value", ["put", "b", "stats", { "hp": null }]]]
+      "ops": [
+        [
+          "fails",
+          "missing_value",
+          [
+            "put",
+            "b",
+            "stats",
+            {
+              "hp": null
+            }
+          ]
+        ]
+      ]
     },
     {
       "name": "a value of the wrong type is invalid_value",
       "ops": [
-        ["fails", "invalid_value", ["put", "b", "stats", { "hp": "x" }]],
-        ["fails", "invalid_value", ["put", "b", "stats", { "hp": 1.5 }]],
         [
           "fails",
           "invalid_value",
-          ["put", "b", "stats", { "hp": 1, "alive": 1 }]
+          [
+            "put",
+            "b",
+            "stats",
+            {
+              "hp": "x"
+            }
+          ]
         ],
         [
           "fails",
           "invalid_value",
-          ["put", "b", "stats", { "hp": 1, "tags": { "k": 1 } }]
+          [
+            "put",
+            "b",
+            "stats",
+            {
+              "hp": 1.5
+            }
+          ]
         ],
         [
           "fails",
           "invalid_value",
-          ["put", "b", "stats", { "hp": 1, "name": 5 }]
+          [
+            "put",
+            "b",
+            "stats",
+            {
+              "hp": 1,
+              "alive": 1
+            }
+          ]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          [
+            "put",
+            "b",
+            "stats",
+            {
+              "hp": 1,
+              "tags": {
+                "k": 1
+              }
+            }
+          ]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          [
+            "put",
+            "b",
+            "stats",
+            {
+              "hp": 1,
+              "name": 5
+            }
+          ]
         ]
       ]
     },
@@ -167,7 +309,15 @@
         [
           "fails",
           "unknown_property",
-          ["put", "b", "stats", { "hp": 1, "mp": 2 }]
+          [
+            "put",
+            "b",
+            "stats",
+            {
+              "hp": 1,
+              "mp": 2
+            }
+          ]
         ]
       ]
     },
@@ -178,26 +328,95 @@
     {
       "name": "a unique property refuses a value another entity has",
       "ops": [
-        ["fails", "constraint", ["put", "b", "handle", { "name": "Ann" }]]
+        [
+          "fails",
+          "constraint",
+          [
+            "put",
+            "b",
+            "handle",
+            {
+              "name": "Ann"
+            }
+          ]
+        ]
       ],
       "expect": []
     },
     {
       "name": "a case-insensitive unique property ignores case",
       "ops": [
-        ["fails", "constraint", ["put", "b", "handle", { "name": "ANN" }]],
-        ["put", "b", "handle", { "name": "Bo" }]
+        [
+          "fails",
+          "constraint",
+          [
+            "put",
+            "b",
+            "handle",
+            {
+              "name": "ANN"
+            }
+          ]
+        ],
+        [
+          "put",
+          "b",
+          "handle",
+          {
+            "name": "Bo"
+          }
+        ]
       ],
-      "expect": [["b", "handle", "added", { "name": "Bo" }]]
+      "expect": [
+        [
+          "b",
+          "handle",
+          "added",
+          {
+            "name": "Bo"
+          }
+        ]
+      ]
     },
     {
       "name": "an entity may write its own unique value again",
-      "ops": [["put", "a", "handle", { "name": "Ann" }]],
+      "ops": [
+        [
+          "put",
+          "a",
+          "handle",
+          {
+            "name": "Ann"
+          }
+        ]
+      ],
       "expect": []
     },
     {
       "name": "removing a component the entity doesn't have changes nothing",
       "ops": [["remove", "b", "tag"]],
+      "expect": []
+    },
+    {
+      "name": "a case-only rewrite of a case-insensitive property is no change",
+      "ops": [
+        [
+          "put",
+          "a",
+          "handle",
+          {
+            "name": "ANN"
+          }
+        ],
+        [
+          "get",
+          "a",
+          "handle",
+          {
+            "name": "ANN"
+          }
+        ]
+      ],
       "expect": []
     }
   ]

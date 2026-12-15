@@ -18,7 +18,16 @@
   "cases": [
     {
       "name": "put_many adds and changes in one call",
-      "ops": [["put_many", "stats", [["a", { "hp": 4 }], ["b", { "hp": 1 }]]]],
+      "ops": [
+        [
+          "put_many",
+          "stats",
+          [
+            ["a", { "hp": 4 }],
+            ["b", { "hp": 1 }]
+          ]
+        ]
+      ],
       "expect": [
         ["a", "stats", "changed", { "hp": 4 }],
         ["b", "stats", "added", { "hp": 1 }]
@@ -44,7 +53,14 @@
         [
           "fails",
           "unknown_entity",
-          ["put_many", "stats", [["a", { "hp": 9 }], ["b", { "hp": 1 }]]]
+          [
+            "put_many",
+            "stats",
+            [
+              ["a", { "hp": 9 }],
+              ["b", { "hp": 1 }]
+            ]
+          ]
         ]
       ],
       "expect": [["b", "tag", "removed", null]]
@@ -55,7 +71,14 @@
         [
           "fails",
           "constraint",
-          ["put_many", "handle", [["b", { "name": "y" }], ["c", { "name": "x" }]]]
+          [
+            "put_many",
+            "handle",
+            [
+              ["b", { "name": "y" }],
+              ["c", { "name": "x" }]
+            ]
+          ]
         ]
       ],
       "expect": []

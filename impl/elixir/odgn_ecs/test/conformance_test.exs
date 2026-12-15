@@ -8,51 +8,22 @@ defmodule OdgnEcs.ConformanceTest do
   # The suites whose cases are store ops, checked against a change set
   @op_suites ~w(changes references definitions values)
 
-  for backend <- CorpusBackends.names() do
-    for {file, label, spec} <- OdgnEcs.Corpus.suite!("query") do
-      @external_resource file
+  # Each suite is read once, then its cases run once per backend
+  for {suite, runner} <-
+        [{"query", :run_case}] ++
+          Enum.map(@op_suites, &{&1, :run_ops}) ++ [{"systems", :run_systems}],
+      {file, label, spec} <- OdgnEcs.Corpus.suite!(suite),
+      backend <- CorpusBackends.names() do
+    @external_resource file
 
-      describe "#{backend} #{label}" do
-        for c <- spec["cases"] do
-          test c["name"] do
-            run_case(
-              unquote(backend),
-              unquote(Macro.escape(spec)),
-              unquote(Macro.escape(c))
-            )
-          end
-        end
-      end
-    end
-
-    for suite <- @op_suites, {file, label, spec} <- OdgnEcs.Corpus.suite!(suite) do
-      @external_resource file
-
-      describe "#{backend} #{label}" do
-        for c <- spec["cases"] do
-          test c["name"] do
-            run_ops(
-              unquote(backend),
-              unquote(Macro.escape(spec)),
-              unquote(Macro.escape(c))
-            )
-          end
-        end
-      end
-    end
-
-    for {file, label, spec} <- OdgnEcs.Corpus.suite!("systems") do
-      @external_resource file
-
-      describe "#{backend} #{label}" do
-        for c <- spec["cases"] do
-          test c["name"] do
-            run_systems(
-              unquote(backend),
-              unquote(Macro.escape(spec)),
-              unquote(Macro.escape(c))
-            )
-          end
+    describe "#{backend} #{label}" do
+      for c <- spec["cases"] do
+        test c["name"] do
+          unquote(runner)(
+            unquote(backend),
+            unquote(Macro.escape(spec)),
+            unquote(Macro.escape(c))
+          )
         end
       end
     end
@@ -76,22 +47,25 @@ defmodule OdgnEcs.ConformanceTest do
       end)
 
     named = fn names -> Enum.map(names, &Map.fetch!(systems, &1)) end
-    labels = Map.new(ids, fn {label, eid} -> {eid, label} end)
 
+    # Ops may define components and create entities, so each System op uses
+    # the World and labels as they are now
     Enum.reduce(c["ops"], {world, ids}, fn
-      ["arm", names, now], acc ->
+      ["arm", names, now], {world, _} = acc ->
         :ok = System.arm(world, named.(names), now)
         acc
 
-      ["due", names, now, expected], acc ->
+      ["due", names, now, expected], {world, _} = acc ->
         assert Enum.map(System.due(world, named.(names), now), & &1.name) == expected
         acc
 
-      ["next_due", names, expected], acc ->
+      ["next_due", names, expected], {world, _} = acc ->
         assert System.next_due(world, named.(names)) == expected
         acc
 
-      ["run", name, now, expected], acc ->
+      ["run", name, now, expected], {world, ids} = acc ->
+        labels = Map.new(ids, fn {label, eid} -> {eid, label} end)
+
         ran =
           for e <- System.run(world, Map.fetch!(systems, name), now, nil) do
             case e do
@@ -116,16 +90,18 @@ defmodule OdgnEcs.ConformanceTest do
     {world, ids} = Enum.reduce(c["ops"], {world, ids}, &op(backend, &1, &2))
 
     if expect = c["expect"] do
-      actual =
-        for {eid, name, kind, data} <- OdgnEcs.take_changes(world),
-            do: [eid, name, Atom.to_string(kind), data]
-
-      expected =
-        for [label, name, kind, data] <- expect,
-            do: [Map.fetch!(ids, label), name, kind, resolve(data, ids)]
-
-      assert actual == expected
+      assert changes(world) == expected_changes(expect, ids)
     end
+  end
+
+  defp changes(world) do
+    for {eid, name, kind, data} <- OdgnEcs.take_changes(world),
+        do: [eid, name, Atom.to_string(kind), data]
+  end
+
+  defp expected_changes(expect, ids) do
+    for [label, name, kind, data] <- expect,
+        do: [Map.fetch!(ids, label), name, kind, resolve(data, ids)]
   end
 
   # One store op (corpus/README.md, "Store-op cases"), on `{world, ids}`
@@ -153,6 +129,12 @@ defmodule OdgnEcs.ConformanceTest do
 
   defp op(_backend, ["exists", l, expected], {world, ids} = acc) do
     assert OdgnEcs.exists?(world, ids[l]) == expected
+    acc
+  end
+
+  # `["changes", expect]`: takes the change set now, which starts the next
+  defp op(_backend, ["changes", expect], {world, ids} = acc) do
+    assert changes(world) == expected_changes(expect, ids)
     acc
   end
 
@@ -248,16 +230,24 @@ defmodule OdgnEcs.ConformanceTest do
         for col <- columns do
           %Column{
             name: col["name"],
-            type: String.to_existing_atom(col["type"]),
+            type: known_atom(col["type"]),
             optional: Map.get(col, "optional", true),
             unique: Map.get(col, "unique", false),
             default: col["default"],
             index: Map.get(col, "index", false),
             case_insensitive: Map.get(col, "case_insensitive", false),
-            on_delete: String.to_existing_atom(Map.get(col, "on_delete", "restrict"))
+            on_delete: known_atom(Map.get(col, "on_delete", "restrict"))
           }
         end
     }
+  end
+
+  # A name the store knows becomes its atom. Any other stays a string, so the
+  # store refuses it as it would any bad definition.
+  defp known_atom(name) do
+    String.to_existing_atom(name)
+  rescue
+    ArgumentError -> name
   end
 
   # `{"$ref": label}` anywhere becomes that entity's id

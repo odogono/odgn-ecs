@@ -179,6 +179,19 @@ const runOp = (
     case 'exists':
       expect(exists(store, eid())).toBe(b as unknown as boolean);
       break;
+    case 'changes': {
+      // `["changes", expect]`: takes the change set now, which starts the next
+      const expected = (
+        a as unknown as [string, string, string, unknown][]
+      ).map(([label, comp, k, data]) => [
+        ids.get(label),
+        comp,
+        k,
+        resolve(data, ids)
+      ]);
+      expect(takeChanges(store)).toEqual(expected as never);
+      break;
+    }
     case 'entities':
       expect(backend.entities(store)).toEqual(
         (a as unknown as string[]).map(label => ids.get(label)!)
@@ -291,9 +304,9 @@ for (const backend of backends) {
               ])
             );
             const named = (names: string[]) => names.map(n => systems.get(n)!);
-            const labels = new Map(
-              [...ids].map(([label, eid]) => [eid, label])
-            );
+            // Ops may create entities, so labels are looked up when used
+            const labelOf = (eid: number) =>
+              [...ids].find(([, id]) => id === eid)?.[0];
             for (const op of c.ops) {
               const [kind, a, b, d] = op as [string, unknown, unknown, unknown];
               switch (kind) {
@@ -321,9 +334,7 @@ for (const backend of backends) {
                   ) as (number | [number, unknown])[];
                   expect(
                     ran.map(e =>
-                      Array.isArray(e)
-                        ? [labels.get(e[0]), e[1]]
-                        : labels.get(e)
+                      Array.isArray(e) ? [labelOf(e[0]), e[1]] : labelOf(e)
                     )
                   ).toEqual(resolve(d, ids) as never);
                   break;

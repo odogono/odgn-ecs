@@ -2,19 +2,19 @@
 
 Language-neutral cases that every implementation runs. A case states its input and expected result as data, so neither implementation is the reference. The rules the cases check are in [`spec/`](../spec). A change to shared behaviour changes the rule, the case and every implementation in one PR ([ADR 0001](../docs/adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md)).
 
-| Suite | What it checks | TypeScript runner | Elixir runner |
-| --- | --- | --- | --- |
-| [`query/`](query) | queries | `impl/ts/ecs/src/store/__test__/conformance.test.ts` | `impl/elixir/odgn_ecs/test/conformance_test.exs` |
-| [`changes/`](changes) | transactions, savepoints and change sets | the same | the same |
-| [`references/`](references) | Reference actions on delete | the same | the same |
-| [`definitions/`](definitions) | Component Definitions and redefinition | the same | the same |
-| [`values/`](values) | writing and reading values, defaults and their errors | the same | the same |
-| [`systems/`](systems) | System schedules and runs | the same | the same |
-| [`steps/`](steps) | the engine's Steps | `impl/ts/ecs-talk/src/__test__/steps.test.ts` | `impl/elixir/odgn_ecs_talk/test/steps_test.exs` |
-| [`steps/`](steps) | Steps without an adapter, also run in the core | `impl/ts/ecs/src/engine/__test__/steps.test.ts` | `impl/elixir/odgn_ecs/test/steps_test.exs` |
-| [`edl/`](edl) | EDL's includes, inheritance, References, Build, Migration and rollback | `impl/ts/ecs/src/edl/__test__/corpus.test.ts` | `impl/elixir/odgn_ecs/test/corpus_test.exs` |
-| [`format/`](format) | a World file's storage format, on open | `impl/ts/ecs/src/store/__test__/format.test.ts` | `impl/elixir/odgn_ecs/test/format_test.exs` |
-| [`interchange/`](interchange) | World files passed between languages | [`tools/interchange`](../tools/interchange), across both | the same |
+| Suite                         | What it checks                                                         | TypeScript runner                                        | Elixir runner                                    |
+| ----------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------ |
+| [`query/`](query)             | queries                                                                | `impl/ts/ecs/src/store/__test__/conformance.test.ts`     | `impl/elixir/odgn_ecs/test/conformance_test.exs` |
+| [`changes/`](changes)         | transactions, savepoints and change sets                               | the same                                                 | the same                                         |
+| [`references/`](references)   | Reference actions on delete                                            | the same                                                 | the same                                         |
+| [`definitions/`](definitions) | Component Definitions and redefinition                                 | the same                                                 | the same                                         |
+| [`values/`](values)           | writing and reading values, defaults and their errors                  | the same                                                 | the same                                         |
+| [`systems/`](systems)         | System schedules and runs                                              | the same                                                 | the same                                         |
+| [`steps/`](steps)             | the engine's Steps                                                     | `impl/ts/ecs-talk/src/__test__/steps.test.ts`            | `impl/elixir/odgn_ecs_talk/test/steps_test.exs`  |
+| [`steps/`](steps)             | Steps without an adapter, also run in the core                         | `impl/ts/ecs/src/engine/__test__/steps.test.ts`          | `impl/elixir/odgn_ecs/test/steps_test.exs`       |
+| [`edl/`](edl)                 | EDL's includes, inheritance, References, Build, Migration and rollback | `impl/ts/ecs/src/edl/__test__/corpus.test.ts`            | `impl/elixir/odgn_ecs/test/corpus_test.exs`      |
+| [`format/`](format)           | a World file's storage format, on open                                 | `impl/ts/ecs/src/store/__test__/format.test.ts`          | `impl/elixir/odgn_ecs/test/format_test.exs`      |
+| [`interchange/`](interchange) | World files passed between languages                                   | [`tools/interchange`](../tools/interchange), across both | the same                                         |
 
 The rules the store suites check are in [`spec/store.md`](../spec/store.md). Their runners, and the EDL runners, repeat every suite once per storage backend, from the list in `impl/ts/ecs/src/__test__/support/backends.ts` and `OdgnEcs.CorpusBackends` in `impl/elixir/odgn_ecs/test/test_helper.exs`. A new backend joins the corpus by being added to both.
 
@@ -68,6 +68,7 @@ Each case builds the World from `components` and `entities`, as the query cases 
   - `["get", label, component, data]`: the entity's component, or `null` when it hasn't one.
   - `["exists", label, true | false]`
   - `["entities", [label, …]]`: every entity in the World, in ascending id order.
+  - `["changes", [[label, component, kind, data], …]]`: takes the change set now, as `expect` below describes, which starts the next one.
 - **`expect`** (optional): `[label, component, kind, data]` in entity then component order. `kind` is `added`, `changed` or `removed`. `data` is the component's data now, or `null` when removed. Without `expect`, the change set isn't checked.
 
 ## System cases (`systems/*.json`)
@@ -147,12 +148,14 @@ A `parse`, `build` or `migrate` step may have an `expect`. It checks only the ke
   - `store`, for a value or definition the store refuses
 
   Where TypeScript collects several errors, the first one's kind counts.
+
 - **`world`**: every entity in the World, as `{label: {component: data}}`. An entity is labelled by:
   - its Definition name;
   - the label a `play` step gave it;
   - `#id`, its id, when it has neither.
 
   `edl_definition` is left out of the data, as the label holds it. `{"$ref": label}` stands for that entity's id.
+
 - **`plan`**: the Migration plan. Entities are named, not numbered, and every list is sorted:
   - `atoms`: `{added, changed, removed}`
   - `created`
@@ -164,6 +167,7 @@ A `parse`, `build` or `migrate` step may have an `expect`. It checks only the ke
   - `pruned`
 
   A key left out of `plan` is expected empty, or `false`.
+
 - **`names`**: every Definition name with its entity's id, including the names of entities deleted in play.
 - **`components`**: the names of the World's components, sorted, less `edl_definition`.
 - **`definitions`**, for `parse`: the definitions in order, includes expanded:

@@ -2,11 +2,11 @@
 
 What a World file holds after it has passed between languages, as [`tools/interchange`](../../tools/interchange) runs it. Every path must produce these, whichever language wrote, migrated and read the World. The files are:
 
-| File | What it is |
-| --- | --- |
-| [`play.json`](play.json) | The `play` stage's report. It covers what the reopened World started with: an empty change set, one input left waiting, and World time 3000. It also covers the edits, and the Steps the engine ran to 6500. |
-| [`read.json`](read.json) | The `read` stage's report: every entity's components and the Definition names as the first language reads them back, then the Step at 7500 |
-| [`world.json`](world.json) | The file after `read`: each schema object, by type and name, and every row of every table |
+| File                       | What it is                                                                                                                                                                                                   |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`play.json`](play.json)   | The `play` stage's report. It covers what the reopened World started with: an empty change set, one input left waiting, and World time 3000. It also covers the edits, and the Steps the engine ran to 6500. |
+| [`read.json`](read.json)   | The `read` stage's report: every entity's components and the Definition names as the first language reads them back, then the Step at 7500                                                                   |
+| [`world.json`](world.json) | The file after `read`: each schema object, by type and name, and every row of every table                                                                                                                    |
 
 Entity ids are numbers here, as the file holds them. The scenario's ids are listed in [the baseline's README](../../spec/ecs-baseline/README.md#the-scenario). The `play` stage creates entity 12.
 

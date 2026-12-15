@@ -481,6 +481,202 @@
         ],
         ["fails", "unknown_component", ["put", "a", "odd", {}]]
       ]
+    },
+    {
+      "name": "a unique property can't be added, even an optional one",
+      "ops": [
+        [
+          "fails",
+          "incompatible_change",
+          [
+            "define",
+            {
+              "name": "stats",
+              "columns": [
+                {
+                  "name": "hp",
+                  "type": "int"
+                },
+                {
+                  "name": "tag",
+                  "type": "string",
+                  "unique": true
+                }
+              ]
+            }
+          ]
+        ],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 5
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a changed default applies to later writes only",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "stats",
+            "columns": [
+              {
+                "name": "hp",
+                "type": "int",
+                "default": 7
+              }
+            ]
+          }
+        ],
+        [
+          "get",
+          "b",
+          "stats",
+          {
+            "hp": null
+          }
+        ],
+        ["put", "b", "stats", {}],
+        [
+          "get",
+          "b",
+          "stats",
+          {
+            "hp": 7
+          }
+        ],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 5
+          }
+        ]
+      ]
+    },
+    {
+      "name": "index can be changed",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "stats",
+            "columns": [
+              {
+                "name": "hp",
+                "type": "int",
+                "index": true
+              }
+            ]
+          }
+        ],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 5
+          }
+        ]
+      ],
+      "expect": []
+    },
+    {
+      "name": "a type the store doesn't know is invalid_component",
+      "ops": [
+        [
+          "fails",
+          "invalid_component",
+          [
+            "define",
+            {
+              "name": "odd",
+              "columns": [
+                {
+                  "name": "p",
+                  "type": "bogus_type"
+                }
+              ]
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "an on_delete the store doesn't know is invalid_component",
+      "ops": [
+        [
+          "fails",
+          "invalid_component",
+          [
+            "define",
+            {
+              "name": "odd",
+              "columns": [
+                {
+                  "name": "p",
+                  "type": "eid",
+                  "on_delete": "bogus_action"
+                }
+              ]
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "on_delete can be changed",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "link",
+            "columns": [
+              {
+                "name": "to",
+                "type": "eid"
+              }
+            ]
+          }
+        ],
+        [
+          "put",
+          "b",
+          "link",
+          {
+            "to": {
+              "$ref": "a"
+            }
+          }
+        ],
+        [
+          "define",
+          {
+            "name": "link",
+            "columns": [
+              {
+                "name": "to",
+                "type": "eid",
+                "on_delete": "nullify"
+              }
+            ]
+          }
+        ],
+        ["delete", "a"],
+        [
+          "get",
+          "b",
+          "link",
+          {
+            "to": null
+          }
+        ]
+      ]
     }
   ]
 }
