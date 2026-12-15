@@ -46,7 +46,14 @@ const post = (current: Sim) => {
   const entities = new Float32Array(snap.entities.length * STRIDE);
   snap.entities.forEach((e, i) => {
     entities.set(
-      [KIND[e.kind], e.id, e.x, e.y, e.rotation, e.radius],
+      [
+        e.homing ? KIND.homingMine : KIND[e.kind],
+        e.id,
+        e.x,
+        e.y,
+        e.rotation,
+        e.radius
+      ],
       i * STRIDE
     );
   });

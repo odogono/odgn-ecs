@@ -195,7 +195,9 @@ describe('castle', () => {
         })
       ).toHaveLength(1);
       expect(sim.snapshot().score).toBe(remaining ? 0 : 10);
-      expect(sim.snapshot().entities.map(e => e.kind)).toEqual(['ship']);
+      expect(sim.snapshot().entities.some(e => e.kind === 'bullet')).toBe(
+        false
+      );
       for (let i = 0; i < 30; i++) {
         sim.frame();
       }
@@ -311,6 +313,8 @@ describe('castle', () => {
     expect(nextWave.event.at - destroyedAt).toBeCloseTo(1500);
     for (const component of [
       'castle',
+      'mineSpawner',
+      'mine',
       'shieldPlate',
       'ring',
       'health',

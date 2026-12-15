@@ -8,6 +8,8 @@ The castle can only fire through aligned gaps in the rings between you and the c
 
 The castle can fire one second into a wave and every 1.4 seconds after that if the path stays clear. Bolts launch from the rim of the core and slow at the outer ring, giving you time to dodge sideways. They wrap around the arena and expire after 4.8 seconds. A hit costs a life. The blue ring around the ship shows two seconds of protection after respawning.
 
+The core launches a green mine 0.65 seconds into each wave, then every 2.5 seconds while fewer than three are active. Mines ride the inside of each rotating plate for 0.45 to 1.15 seconds, reversing direction on the middle ring. They skip gaps, and breaking a plate releases its rider early. Once clear of the outer ring, mines extend their spines, turn their eyes pink and chase the ship across wrapped edges. Shoot one for 25 points or dodge it. Contact costs a life unless the ship is protected.
+
 A plate recovers one hit point every four seconds without damage. A broken plate becomes solid again on its first repair, waiting if the ship is in the opening.
 
 The simulation (`src/sim/`) is 2D, seeded and deterministic. A Frame (`@odgn/ecs/loop`) advances World time, runs every due System through the World, and commits once. Events on World time start waves, repair plates and end the ship's invulnerability.
@@ -40,6 +42,8 @@ The World holds the game state. Each Frame runs the Systems in order and commits
 | `collider`     | `radius`                                             | a circle for hit tests                                               |
 | `explosion`    | `startedAt`                                          | World time of the hit that destroyed the castle                      |
 | `castle`       | `points`, `charging`, `fireAt`                       | score, charge state and next launch time in World time               |
+| `mineSpawner`  | `nextAt`, `side`                                     | earliest next launch in World time and which side to launch from     |
+| `mine`         | `level`, `leaveAt`, `homing`                         | next ring, departure time (0 in transit) and pursuit state           |
 | `ring`         | `castle`, `index`                                    | Reference to the core and position in the ring layout                |
 | `shieldPlate`  | `ring`, `index`                                      | Reference to the ring and slot around its circumference              |
 | `health`       | `current`, `max`                                     | hit points of a plate or the core                                    |
@@ -52,15 +56,16 @@ The World holds the game state. Each Frame runs the Systems in order and commits
 
 ### Entities
 
-| Entity       | Components                                           | How many                                                           |
-| ------------ | ---------------------------------------------------- | ------------------------------------------------------------------ |
-| Ship         | `transform`, `velocity`, `collider`, `ship`, `input` | one                                                                |
-| Castle       | `transform`, `collider`, `castle`, `health`          | one at the centre during each wave                                 |
-| Ring         | `transform`, `velocity`, `ring`                      | three per castle                                                   |
-| Shield plate | `shieldPlate`, `health`, `regeneration`              | 10 inner, 14 middle, 18 outer                                      |
-| Asteroid     | `transform`, `velocity`, `collider`, `asteroid`      | benchmark only                                                     |
-| Bullet       | `transform`, `velocity`, `collider`, `bullet`        | a few at a time, short-lived                                       |
-| Event        | `event`, optionally `explosion`                      | wave start, end of invulnerability or one repair per damaged plate |
+| Entity       | Components                                                 | How many                                                           |
+| ------------ | ---------------------------------------------------------- | ------------------------------------------------------------------ |
+| Ship         | `transform`, `velocity`, `collider`, `ship`, `input`       | one                                                                |
+| Castle       | `transform`, `collider`, `castle`, `health`, `mineSpawner` | one at the centre during each wave                                 |
+| Mine         | `transform`, `velocity`, `collider`, `mine`                | up to three per castle                                             |
+| Ring         | `transform`, `velocity`, `ring`                            | three per castle                                                   |
+| Shield plate | `shieldPlate`, `health`, `regeneration`                    | 10 inner, 14 middle, 18 outer                                      |
+| Asteroid     | `transform`, `velocity`, `collider`, `asteroid`            | benchmark only                                                     |
+| Bullet       | `transform`, `velocity`, `collider`, `bullet`              | a few at a time, short-lived                                       |
+| Event        | `event`, optionally `explosion`                            | wave start, end of invulnerability or one repair per damaged plate |
 
 ### Querying shields
 
@@ -92,17 +97,18 @@ if (outer) {
 
 1. **events** runs due Events. `wave:start` creates the castle with fresh shields and positions the ship below it. `ship:vulnerable` ends the two seconds of protection after losing a life.
 2. **control** turns and thrusts the ship and creates bullets from the current input.
-3. **movement** spins the rings using `velocity.spin` and wraps the ship and bullets around the playfield.
+3. **movement** spins the rings using `velocity.spin` and wraps the ship, mines and bullets around the playfield.
 4. **bullets** counts down each bullet's lifetime and deletes expired bullets.
-5. **siege** reflects the ship’s velocity relative to the rotating plate at contact. It preserves the ship’s heading and motion along the surface. The first player hit on a plate schedules a `shield:repair` Event. Further hits move that plate's repair deadline back. When the core falls, the System clears all shots, removes the plates, rings, core and pending repairs, then schedules the next wave. Otherwise it checks hostile bullets against the shields and the ship.
+5. **siege** reflects the ship’s velocity relative to the rotating plate at contact. It preserves the ship’s heading and motion along the surface. The first player hit on a plate schedules a `shield:repair` Event. Further hits move that plate's repair deadline back. When the core falls, the System clears all shots, removes the plates, rings, core and pending repairs, then schedules the next wave. Player shots can also destroy mines. The System checks hostile bullets against the shields, then resolves bolt and mine contacts with the ship.
 6. **regeneration** runs due repair Events. It checks the deadline and waits for the ship to clear a gap before restoring a plate. It reuses the Event until the plate reaches full health.
 7. **castleFire** checks that the bolt fits through every intervening ring after repairs. The castle locks its direction in `transform.rotation` when the charge starts. It creates a bullet entity with `hostile` set to true only if the opening stays clear until launch.
+8. **mines** launches mines on alternating sides of the line to the ship. During the climb, each mine matches the spin of the plate at its angle until its departure time or the plate breaks. Once a mine clears the outer ring, it steers towards the ship along the shortest wrapped route. The System clears mines when the core falls or the game ends.
 
-The benchmark selects `scenario: 'asteroids'` and runs the grid-based **collision** and **waves** Systems in place of **siege**, **regeneration** and **castleFire**. It uses `godMode` and `steadyAsteroids` to hold the load steady and `wrapCollisions: false` to preserve the original collision grid and recorded results.
+The benchmark selects `scenario: 'asteroids'` and runs the grid-based **collision** and **waves** Systems in place of **siege**, **regeneration**, **castleFire** and **mines**. It uses `godMode` and `steadyAsteroids` to hold the load steady and `wrapCollisions: false` to preserve the original collision grid and recorded results.
 
 ## In the browser
 
-In the browser the World runs in a Web Worker on in-memory sqlite-wasm. Each frame, the page sends the keyboard state, which the game writes into `input` before the next Frame. After each batch of Frames, the Worker posts a snapshot of the ship, bullets and shield rings, and the page draws it with Three.js, blending between the last two snapshots. `scripts/bundle.ts` builds the page, the Worker and the sqlite-wasm files into one folder, which must be served cross-origin isolated (COOP and COEP).
+In the browser the World runs in a Web Worker on in-memory sqlite-wasm. Each frame, the page sends the keyboard state, which the game writes into `input` before the next Frame. After each batch of Frames, the Worker posts a snapshot of the ship, mines, bullets and shield rings, and the page draws it with Three.js, blending between the last two snapshots. `scripts/bundle.ts` builds the page, the Worker and the sqlite-wasm files into one folder, which must be served cross-origin isolated (COOP and COEP).
 
 A fixed orthographic camera looks straight down on the 3D scene. The entire 1600 × 900 arena stays visible. Only the wireframe keep tilts, so the shield outlines follow their collision arcs. The Afterglow renderer batches vector strokes as instanced quads and adds glow from a blurred copy of the scene.
 
@@ -110,6 +116,6 @@ The Worker sends shield contacts and ship impacts from every Frame in the batch,
 
 The `wave:start` Event after a core hit also carries an `explosion` component. Its start time drives the flash and shockwave during the 1.5 seconds before the next wave. The renderer uses the last shield snapshot to scatter debris as the shockwave reaches each ring. Fragments have no colliders and use a separate random sequence from the simulation.
 
-The ship and bullets straddle opposite edges as they cross. At a corner, parts of one object can appear in all four corners.
+The ship, mines and bullets straddle opposite edges as they cross. At a corner, parts of one object can appear in all four corners.
 
 Controls: ←/→ or A/D turn, ↑ or W thrust, space fire, R restart. G cycles normal, bright and no glow. T toggles the tunnel, which starts off if the browser requests reduced motion.

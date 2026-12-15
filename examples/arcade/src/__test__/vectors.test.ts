@@ -2,7 +2,12 @@ import { expect, test } from 'bun:test';
 import { Matrix4 } from 'three';
 
 import { createSparks } from '../browser/sparks';
-import { createVectors, drawBullet, drawShip } from '../browser/vectors';
+import {
+  createVectors,
+  drawBullet,
+  drawMine,
+  drawShip
+} from '../browser/vectors';
 import { HEIGHT, WIDTH } from '../sim/arena';
 
 test('the exhaust disappears when thrust stops, leaving the hull visible', () => {
@@ -38,6 +43,16 @@ test('exhaust and bullet trails wrap even while the nose is inside the arena', (
   drawBullet(batch, 15, HEIGHT / 2, 0);
   expect(model.count).toBe(4);
   expect(x(2) - x(0)).toBeCloseTo(WIDTH);
+});
+
+test('the extended spines of a homing mine wrap across both edges at a corner', () => {
+  const batch = createVectors(128, 0);
+  drawMine(batch, WIDTH / 2, HEIGHT / 2, 0, 14, true);
+  const strokes = batch.model.count;
+  expect(strokes).toBeGreaterThan(0);
+  batch.model.count = 0;
+  drawMine(batch, 18, 18, 0, 14, true);
+  expect(batch.model.count).toBe(strokes * 4);
 });
 
 test('sparks survive intervening Worker messages and expire on World time', () => {

@@ -22,6 +22,7 @@ import {
   type RingState
 } from './castle';
 import { arcadeComponents } from './components';
+import { createMines } from './mines';
 import { createRng } from './rng';
 
 export const FRAME_MS = 1000 / 60;
@@ -43,7 +44,7 @@ const CELL = 64;
 export type InputState = { fire: boolean; thrust: boolean; turn: number };
 
 export type ArcadeImpact = {
-  kind: 'hit' | 'break' | 'rebound' | 'ship';
+  kind: 'hit' | 'break' | 'rebound' | 'ship' | 'mine';
   time: number;
   x: number;
   y: number;
@@ -68,9 +69,10 @@ export type SimOptions = {
   wrapCollisions?: boolean;
 };
 
-export type EntityKind = 'asteroid' | 'bolt' | 'bullet' | 'ship';
+export type EntityKind = 'asteroid' | 'bolt' | 'bullet' | 'mine' | 'ship';
 
 export type SnapshotEntry = {
+  homing?: boolean;
   id: number;
   kind: EntityKind;
   radius: number;
@@ -90,6 +92,22 @@ export type Snapshot = {
   time: number;
   wave: number;
 };
+
+type Position = { x: number; y: number };
+
+const overlaps = (
+  {
+    collider,
+    transform
+  }: { collider: { radius: number }; transform: Position },
+  position: Position,
+  radius: number
+) =>
+  Math.hypot(
+    wrappedDelta(transform.x, position.x, WIDTH),
+    wrappedDelta(transform.y, position.y, HEIGHT)
+  ) <
+  collider.radius + radius;
 
 const cellKey = (gx: number, gy: number) => gy * 1024 + gx;
 
@@ -257,6 +275,9 @@ export const createSim = async (options: SimOptions = {}) => {
         with: ['bullet', 'collider', 'transform', 'velocity']
       });
       const bolts: typeof shots = [];
+      const activeMines = w.queryAll({
+        with: ['mine', 'transform', 'collider']
+      });
       for (const b of shots) {
         if (b.bullet.hostile) {
           bolts.push(b);
@@ -264,6 +285,22 @@ export const createSim = async (options: SimOptions = {}) => {
         }
         const hit = target.hit(b.transform, b.collider.radius);
         if (!hit) {
+          const index = activeMines.findIndex(m =>
+            overlaps(m, b.transform, b.collider.radius)
+          );
+          if (index >= 0) {
+            // Remove it from this Frame's collision list as well as the World.
+            const mine = activeMines.splice(index, 1)[0]!;
+            onImpact?.({
+              kind: 'mine',
+              time: w.time,
+              x: mine.transform.x,
+              y: mine.transform.y
+            });
+            s.ship.score += 25;
+            w.delete(mine);
+            w.delete(b);
+          }
           continue;
         }
         if (hit.plate) {
@@ -313,8 +350,17 @@ export const createSim = async (options: SimOptions = {}) => {
       } else if (impact?.core && !godMode && !s.ship.invulnerable) {
         loseLife(s);
       }
-      // Resolve castle fire last so a core hit clears even a bolt that
-      // would reach the player in this same Frame.
+      // A core hit takes priority over a simultaneous bolt or mine hit.
+      const checkContact = (
+        enemy: (typeof bolts)[number] | (typeof activeMines)[number]
+      ) => {
+        if (overlaps(enemy, s.transform, SHIP_RADIUS)) {
+          w.delete(enemy);
+          if (!godMode && !s.ship.invulnerable) {
+            loseLife(s);
+          }
+        }
+      };
       for (const b of bolts) {
         // A moving or repaired plate can close the gap after launch.
         if (target.hit(b.transform, b.collider.radius)?.plate) {
@@ -328,14 +374,10 @@ export const createSim = async (options: SimOptions = {}) => {
           continue;
         }
         slowBolt(b.transform, b.velocity);
-        const dx = wrappedDelta(b.transform.x, s.transform.x, WIDTH);
-        const dy = wrappedDelta(b.transform.y, s.transform.y, HEIGHT);
-        if (Math.hypot(dx, dy) < SHIP_RADIUS + b.collider.radius) {
-          w.delete(b);
-          if (!godMode && !s.ship.invulnerable) {
-            loseLife(s);
-          }
-        }
+        checkContact(b);
+      }
+      for (const mine of activeMines) {
+        checkContact(mine);
       }
     }
   };
@@ -506,6 +548,8 @@ export const createSim = async (options: SimOptions = {}) => {
       )
   };
 
+  // Mine timing must not change the starting angles of later waves.
+  const mines = createMines(createRng(seed + 1));
   const loop = createFrameLoop(
     world,
     [
@@ -513,7 +557,9 @@ export const createSim = async (options: SimOptions = {}) => {
       control,
       movement,
       bullets,
-      ...(castle ? [siege, regeneration, castleFire] : [collision, waves])
+      ...(castle
+        ? [siege, regeneration, castleFire, mines]
+        : [collision, waves])
     ],
     { frameMs: FRAME_MS }
   );
@@ -551,9 +597,11 @@ export const createSim = async (options: SimOptions = {}) => {
         collider: { radius: number };
         id: number;
         transform: { rotation: number; x: number; y: number };
-      }
+      },
+      homing?: boolean
     ) =>
       entities.push({
+        ...(homing !== undefined && { homing }),
         id: e.id,
         kind,
         radius: e.collider.radius,
@@ -561,7 +609,13 @@ export const createSim = async (options: SimOptions = {}) => {
         x: e.transform.x,
         y: e.transform.y
       });
-    if (!castle) {
+    if (castle) {
+      for (const e of world.queryAll({
+        with: ['mine', 'collider', 'transform']
+      })) {
+        push('mine', e, e.mine.homing);
+      }
+    } else {
       for (const e of world.queryAll({
         with: ['asteroid', 'collider', 'transform']
       })) {

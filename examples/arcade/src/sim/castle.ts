@@ -39,6 +39,7 @@ export const spawnCastle = (world: ArcadeWorld, rng: Rng) => {
     castle: { charging: false, fireAt: world.time + 1000, points: 500 },
     collider: { radius: CORE_RADIUS },
     health: { current: 1, max: 1 },
+    mineSpawner: { nextAt: world.time + 650, side: 1 },
     transform: { ...CASTLE, rotation: 0 }
   });
   RINGS.forEach(({ segments, spin }, index) => {
@@ -109,6 +110,33 @@ export const slowBolt = (position: Position, velocity: Position) => {
 
 const localAngle = (ring: ShieldRing, angle: number) =>
   (((angle - ring.transform.rotation) % TAU) + TAU) % TAU;
+
+/** A broken slot has no plate to carry a mine. A stationary plate has spin 0. */
+export const plateSpinAt = (
+  world: ArcadeWorld,
+  castleId: number,
+  level: number,
+  angle: number
+) => {
+  const ring = world.query({
+    where: [
+      ['ring', 'castle', castleId],
+      ['ring', 'index', level]
+    ],
+    with: ['ring', 'transform', 'velocity']
+  })!;
+  const { segments } = RINGS[level]!;
+  const index =
+    Math.round((localAngle(ring, angle) * segments) / TAU) % segments;
+  const plate = world.query({
+    where: [
+      ['shieldPlate', 'ring', ring.id],
+      ['shieldPlate', 'index', index]
+    ],
+    with: ['shieldPlate', 'health']
+  });
+  return plate && plate.health.current > 0 ? ring.velocity.spin : undefined;
+};
 
 const ringContact = (ring: ShieldRing, position: Position, radius: number) => {
   const shape = RINGS[ring.ring.index]!;

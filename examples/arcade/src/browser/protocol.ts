@@ -4,7 +4,14 @@ import type { ArcadeImpact, InputState, Snapshot } from '../sim/sim';
 /** Floats per entity in a Frame message: kind, id, x, y, rotation, radius */
 export const STRIDE = 6;
 
-export const KIND = { asteroid: 0, bolt: 3, bullet: 1, ship: 2 } as const;
+export const KIND = {
+  asteroid: 0,
+  bolt: 3,
+  bullet: 1,
+  homingMine: 5,
+  mine: 4,
+  ship: 2
+} as const;
 
 /** What the page posts to the Worker */
 export type ToWorker =

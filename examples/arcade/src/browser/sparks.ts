@@ -10,7 +10,9 @@ export const createSparks = () => {
   const random = createRng(61);
   const { finish, line, model } = createVectors(1024, 100);
   const burst = ({ kind, time, x, y }: ArcadeImpact) => {
-    const count = { break: 84, hit: 40, rebound: 18, ship: 100 }[kind];
+    const count = { break: 84, hit: 40, mine: 58, rebound: 18, ship: 100 }[
+      kind
+    ];
     const particles = Array.from({ length: count }, () => {
       const a = random() * TAU;
       const speed = (0.24 + random() ** 2) * (kind === 'break' ? 460 : 305);

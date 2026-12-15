@@ -49,6 +49,9 @@ const firstPlate = (sim: Sim, index: number) =>
 
 const openLane = (sim: Sim) => {
   sim.frame();
+  // Isolate bolt damage and respawn timing from the independent mine spawner.
+  sim.world.query({ with: ['mineSpawner'] })!.mineSpawner.nextAt =
+    sim.world.time + 10_000;
   for (const i of RINGS.keys()) {
     const ring = ringAt(sim, i);
     ring.transform.rotation = Math.PI / 2;
@@ -120,7 +123,7 @@ test('solid shields, misaligned gaps and a plate with one hit left all block fir
   const idle = advance(sim, 3200);
   expect(idle.lives).toBe(3);
   expect(idle.charge).toBeUndefined();
-  expect(idle.entities.map(e => e.kind)).toEqual(['ship']);
+  expect(idle.entities.some(e => e.kind === 'bolt')).toBe(false);
   openLane(sim);
   ringAt(sim, 1).transform.rotation += Math.PI;
   expect(advance(sim, 500).charge).toBeUndefined();
@@ -132,7 +135,7 @@ test('solid shields, misaligned gaps and a plate with one hit left all block fir
   firstPlate(sim, 1).health.current = 1;
   const blocked = advance(sim, 500);
   expect(blocked.charge).toBeUndefined();
-  expect(blocked.entities.map(e => e.kind)).toEqual(['ship']);
+  expect(blocked.entities.some(e => e.kind === 'bolt')).toBe(false);
   firstPlate(sim, 1).health.current = 0;
   const clear = advance(sim, FRAME_MS);
   expect(clear.charge!.fireAt - clear.time).toBeCloseTo(CHARGE_MS);

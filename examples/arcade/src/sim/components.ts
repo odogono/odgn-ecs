@@ -8,6 +8,20 @@ export const castleComponent = defineComponent({
   schema: { charging: s.boolean(), fireAt: s.float(), points: s.int() }
 });
 
+export const mineSpawnerComponent = defineComponent({
+  id: 'mineSpawner' as const,
+  schema: { nextAt: s.float(), side: s.int() }
+});
+
+export const mineComponent = defineComponent({
+  id: 'mine' as const,
+  schema: {
+    homing: s.boolean(),
+    leaveAt: s.float().default(0),
+    level: s.int().default(0)
+  }
+});
+
 /** Lives on the Event that starts the next castle wave. */
 export const explosionComponent = defineComponent({
   id: 'explosion' as const,
@@ -88,6 +102,8 @@ export const arcadeComponents = [
   inputComponent,
   eventComponent,
   castleComponent,
+  mineSpawnerComponent,
+  mineComponent,
   explosionComponent,
   ringComponent,
   shieldPlateComponent,

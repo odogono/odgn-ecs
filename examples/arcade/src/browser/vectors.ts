@@ -194,6 +194,52 @@ export const drawCharge = (
   }
 };
 
+// The spines unfold and the eye turns hot pink when the mine starts chasing.
+export const drawMine = (
+  vectors: Vectors,
+  x: number,
+  y: number,
+  rotation: number,
+  radius: number,
+  homing: boolean
+) => {
+  const reach = radius * (homing ? 1.35 : 1);
+  const body = radius * 0.68;
+  const eye = homing ? 0xff_18_65 : 0xbb_ff_48;
+  forEachWrappedPosition(x, y, reach + 3, (px, py) => {
+    const cx = px - WIDTH / 2;
+    const cy = py - HEIGHT / 2;
+    for (let i = 0; i < 8; i++) {
+      const a = rotation + (i * TAU) / 8;
+      const dx = Math.cos(a);
+      const dy = Math.sin(a);
+      const u = cx + body * dx;
+      const v = cy + body * dy;
+      vectors.line(
+        u,
+        v,
+        cx + body * Math.cos(a + TAU / 8),
+        cy + body * Math.sin(a + TAU / 8),
+        0xba_ff_36,
+        2.3
+      );
+      vectors.line(u, v, cx + reach * dx, cy + reach * dy, 0x84_ff_19, 2.7);
+      if (i % 2 === 0) {
+        vectors.line(
+          cx + reach * dx - 2 * dy,
+          cy + reach * dy + 2 * dx,
+          cx + reach * dx + 2 * dy,
+          cy + reach * dy - 2 * dx,
+          0xf2_ff_99,
+          3
+        );
+      }
+    }
+    vectors.line(cx - 4, cy, cx + 4, cy, eye, homing ? 8 : 4);
+    vectors.line(cx, cy - 2, cx, cy + 2, 0xff_ff_dc, 2);
+  });
+};
+
 export const drawBolt = (
   vectors: Vectors,
   x: number,

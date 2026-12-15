@@ -20,6 +20,7 @@ import {
   drawBolt,
   drawBullet,
   drawCharge,
+  drawMine,
   drawShip
 } from './vectors';
 
@@ -37,7 +38,7 @@ const camera = createCamera();
 const castle = createCastle();
 const sky = createSky();
 const sparks = createSparks();
-const actors = createVectors(512, 110);
+const actors = createVectors(1024, 110);
 scene.add(sky.model, castle.model, sparks.model, actors.model);
 const glowLevels = [1.5, 2.5, 0];
 let glowIndex = 0;
@@ -217,6 +218,15 @@ const draw = () => {
       drawBullet(actors, x, y, rotation);
     } else if (kind === KIND.bolt) {
       drawBolt(actors, x, y, rotation, entities[i + 5]!);
+    } else if (kind === KIND.mine || kind === KIND.homingMine) {
+      drawMine(
+        actors,
+        x,
+        y,
+        rotation,
+        entities[i + 5]!,
+        kind === KIND.homingMine
+      );
     }
   }
   actors.finish();
