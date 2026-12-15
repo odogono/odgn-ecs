@@ -66,8 +66,10 @@ export const portableBackend = (
     takeWaiting: () => inner.engine.takeWaiting(),
     worldTime: () => inner.engine.worldTime()
   },
+  ensureEntity: eid => inner.ensureEntity(eid),
   entities: () => inner.entities(),
   exists: eid => inner.exists(eid),
+  frameTime: () => inner.frameTime(),
   name: 'portable',
   recordSystemRun: (name, at) => inner.recordSystemRun(name, at),
   release: name => inner.release(name),
@@ -76,6 +78,7 @@ export const portableBackend = (
   rollbackTo: name => inner.rollbackTo(name),
   savepoint: name => inner.savepoint(name),
   select: (q, selected) => inner.select(q, selected),
+  setFrameTime: time => inner.setFrameTime(time),
   systemRuns: () => inner.systemRuns(),
   takeChanges: () =>
     options.onTakeChanges

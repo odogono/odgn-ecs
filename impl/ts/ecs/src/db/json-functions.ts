@@ -1,10 +1,10 @@
 import {
   createEntity,
-  exists,
+  ensureEntity,
+  inSavepoint,
   put,
   select,
-  type Data,
-  type Store
+  type Data
 } from '../store';
 import type { Components } from '../types';
 import type { World } from '../world';
@@ -23,13 +23,6 @@ export const saveAsComponents = <T extends Components>(world: World<T>) =>
 /** Save the World as `[{ id, [component]: data }]`, one per entity */
 export const saveAsEntities = <T extends Components>(world: World<T>) =>
   readAll(world).map(([id, components]) => ({ id, ...components }));
-
-/** Makes entity `eid` if the World has no such entity */
-const ensureEntity = (store: Store, eid: number) => {
-  if (!exists(store, eid)) {
-    store.db.exec('INSERT INTO entities (eid) VALUES (?1)', [eid]);
-  }
-};
 
 /** Puts a component, keeping only the properties its definition has */
 const putKnown = <T extends Components>(
@@ -58,7 +51,7 @@ export const loadFromComponents = <T extends Components>(
   if (!Array.isArray(json)) {
     throw new TypeError('Expected array of components');
   }
-  world.db.transaction(() => {
+  inSavepoint(world.store, 'ecs_load_json', () => {
     for (const component of json as unknown[]) {
       if (
         typeof component !== 'object' ||
@@ -87,7 +80,7 @@ export const loadFromEntities = <T extends Components>(
   if (!Array.isArray(json)) {
     throw new TypeError('Expected array of entities');
   }
-  world.db.transaction(() => {
+  inSavepoint(world.store, 'ecs_load_json', () => {
     for (const entity of json as unknown[]) {
       if (typeof entity !== 'object' || entity === null || !('id' in entity)) {
         throw new Error(

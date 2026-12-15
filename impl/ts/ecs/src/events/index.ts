@@ -1,4 +1,5 @@
 import { defineComponent, s, type InferComponentType } from '../component';
+import { get as getFromStore, type Condition } from '../store';
 import type { Components, EntityWithComponents } from '../types';
 import type { World } from '../world';
 
@@ -29,16 +30,97 @@ type EventExecProps<
 
 type EventWorld = World<Components & { event: EventComponent }>;
 
-/** Events of `type` whose time has come, earliest first */
-const dueEvents = (world: EventWorld, type: string | string[]) => {
-  const { args, clause } = buildTypeWhereClause(type);
-  return world.queryAll({
-    args: [...args, world.time],
+const isWildcard = (pattern: string) =>
+  pattern.includes('*') || pattern.includes('?') || pattern === '%';
+
+const asciiLower = (s: string) =>
+  s.replaceAll(/[A-Z]/g, ch => ch.toLowerCase());
+
+/**
+ * Matches an event type against a pattern:
+ * - Wildcard patterns (`*` / `?`) preserve SQLite LIKE's ASCII case folding
+ *   and match `?` by Unicode code point (`/su`).
+ * - Literal entries stay case-sensitive, even when mixed with wildcards.
+ */
+const compileMatcher = (pattern: string): ((value: string) => boolean) => {
+  if (!isWildcard(pattern)) {
+    return value => value === pattern;
+  }
+  const escaped = asciiLower(pattern).replaceAll(
+    /[$()+.[\\\]^{|}]/g,
+    String.raw`\$&`
+  );
+  const source = escaped.replaceAll('*', '.*').replaceAll('?', '.');
+  const re = new RegExp(`^${source}$`, 'su');
+  return value => re.test(asciiLower(value));
+};
+
+const storedEventType = (
+  world: EventWorld,
+  eid: number,
+  fallback: string
+): string => {
+  if (!world.dirtyEntities.get(eid)?.has('event')) {
+    return fallback;
+  }
+  return (
+    (getFromStore(world.store, eid, 'event')?.type as string | undefined) ??
+    fallback
+  );
+};
+
+const queryEvents = (
+  world: EventWorld,
+  type: string | string[],
+  { asProxy, dueOnly }: { asProxy: boolean; dueOnly: boolean }
+) => {
+  const types = Array.isArray(type) ? type : [type];
+  if (types.length === 0) {
+    return [];
+  }
+
+  const where: Condition[] = [];
+  if (dueOnly) {
+    where.push(['event', 'at', '<=', world.time]);
+  }
+
+  const catchAll = types.some(t => t === '*' || t === '%');
+  const hasWildcard = !catchAll && types.some(isWildcard);
+
+  // Push exact type filters into StoreQuery.where so indexes are used;
+  // only filter types in TypeScript when wildcards are present.
+  if (!catchAll && !hasWildcard) {
+    where.push(
+      types.length === 1
+        ? ['event', 'type', '==', types[0]!]
+        : ['event', 'type', 'in', types]
+    );
+  }
+
+  const results = world.queryAll({
+    asProxy,
     orderBy: [['event', 'at']],
-    where: `${clause} AND event.at <= ?`,
+    where,
     with: ['event'] as const
   });
+
+  if (!hasWildcard) {
+    return results;
+  }
+
+  const matchers = types.map(compileMatcher);
+  return results.filter(e => {
+    const storedType = storedEventType(world, e.id, e.event.type);
+    return matchers.some(match => match(storedType));
+  });
 };
+
+/** Events of `type` whose time has come, earliest first */
+const dueEvents = (
+  world: EventWorld,
+  type: string | string[],
+  asProxy = true
+) => queryEvents(world, type, { asProxy, dueOnly: true });
 
 /**
  * Runs `exec` on each event of `type` that is due by World time, earliest
@@ -106,7 +188,7 @@ export const getEvents = <
 >(
   world: World<TComponents>,
   type: string | string[]
-) => toEvents<TPayload>(dueEvents(world as unknown as EventWorld, type));
+) => toEvents<TPayload>(dueEvents(world as unknown as EventWorld, type, false));
 
 /** The events of `type` that are due; the same as `getEvents` */
 export const getPendingEvents = getEvents;
@@ -120,56 +202,10 @@ export const getAllEvents = <
 >(
   world: World<TComponents>,
   type: string | string[]
-) => {
-  const { args, clause } = buildTypeWhereClause(type);
-  return toEvents<TPayload>(
-    (world as unknown as EventWorld).queryAll({
-      args,
-      orderBy: [['event', 'at']],
-      where: clause,
-      with: ['event'] as const
+) =>
+  toEvents<TPayload>(
+    queryEvents(world as unknown as EventWorld, type, {
+      asProxy: false,
+      dueOnly: false
     })
   );
-};
-
-// Build a WHERE clause (and args) that supports:
-// - exact type match (event.type = ?)
-// - wildcard patterns using * and ? (converted to SQL LIKE with % and _)
-// - '*' (or '%') as a catch-all that skips type filtering
-const buildTypeWhereClause = (
-  type: string | string[]
-): {
-  args: string[];
-  clause: string;
-} => {
-  const types = Array.isArray(type) ? type : [type];
-
-  // If any entry is a full wildcard, skip type filtering
-  if (types.some(t => t === '*' || t === '%')) {
-    return { args: [], clause: '1=1' };
-  }
-
-  const clauses: string[] = [];
-  const args: string[] = [];
-
-  for (const t of types) {
-    if (t.includes('*') || t.includes('?')) {
-      const pattern = t.replaceAll('*', '%').replaceAll('?', '_');
-      clauses.push('event.type LIKE ?');
-      args.push(pattern);
-    } else {
-      clauses.push('event.type = ?');
-      args.push(t);
-    }
-  }
-
-  // Combine with OR across patterns/literals
-  // no types given: match no events
-  const clause =
-    clauses.length === 0
-      ? '0'
-      : clauses.length > 1
-        ? `(${clauses.join(' OR ')})`
-        : clauses[0]!;
-  return { args, clause };
-};
