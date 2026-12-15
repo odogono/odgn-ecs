@@ -217,15 +217,15 @@ export type ResolvedEDL = {
  */
 export const resolveEDL = (
   compiled: CompiledEDL,
-  ids: readonly number[]
+  ids: readonly (number | undefined)[]
 ): ResolvedEDL => {
   const { atoms: rawAtoms, entities } = compiled;
   const errors: EDLResolutionError[] = [];
 
-  const entityIdsByName = new Map<string, number>();
+  const entityIdsByName = new Map<string, number | undefined>();
   for (const [i, entity] of entities.entries()) {
     if (entity.name) {
-      entityIdsByName.set(entity.name, ids[i]!);
+      entityIdsByName.set(entity.name, ids[i]);
     }
   }
 
@@ -298,13 +298,17 @@ export const resolveEDL = (
     seen.add(ref);
     const path = ref.slice(1).split('.');
     const [entityName = '', componentName = '', ...propPath] = path;
-    const targetId = entityIdsByName.get(entityName);
-    if (targetId === undefined) {
+    if (!entityIdsByName.has(entityName)) {
       errors.push(new EDLUnknownEntityReferenceError(entityName, { ref }));
       return undefined;
     }
+    const targetId = entityIdsByName.get(entityName);
     if (!componentName) {
-      return targetId; // $name resolves to entity id
+      if (targetId === undefined) {
+        errors.push(new EDLUnknownEntityReferenceError(entityName, { ref }));
+        return undefined;
+      }
+      return targetId; // $name resolves to live entity id
     }
     const plan = plannedByName.get(entityName);
     if (!plan) {
@@ -360,6 +364,8 @@ export const resolveEDL = (
     return value;
   };
 
-  const components = planned.map(plan => resolveValue(plan) as ComponentData);
+  const components = planned.map((plan, i) =>
+    ids[i] === undefined ? {} : (resolveValue(plan) as ComponentData)
+  );
   return { components, errors, planned };
 };

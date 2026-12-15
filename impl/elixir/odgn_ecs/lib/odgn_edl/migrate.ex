@@ -75,16 +75,19 @@ defmodule OdgnEdl.Migrate do
 
     plan = %Plan{atoms: plan_atoms(world, atoms, atom_map)}
 
-    # Match each EDL entity to the entity it made, if it is still in play
-    {stored, existing, plan} =
-      Enum.reduce(named, {Record.definition_names(world), %{}, plan}, fn %Entity{
-                                                                           name: name,
-                                                                           was: was
-                                                                         },
-                                                                         {stored, existing, plan} ->
-        {eid, stored, plan} =
-          case {Map.get(stored, name), was} do
-            {nil, was} when is_binary(was) ->
+    # Match each EDL entity to the live entity it made, or its deleted name
+    {live_names, deleted_names, existing, renamed_deleted, plan} =
+      Enum.reduce(
+        named,
+        {Record.live_definition_names(world), Record.deleted_definition_names(world), %{},
+         MapSet.new(), plan},
+        fn %Entity{name: name, was: was},
+           {live_names, deleted_names, existing, renamed_deleted, plan} ->
+          live_eid = Map.get(live_names, name)
+          deleted_eid = if live_eid == nil, do: Map.get(deleted_names, name)
+
+          {live_eid, deleted_eid, live_names, deleted_names, renamed_deleted, plan} =
+            if live_eid == nil and deleted_eid == nil and is_binary(was) do
               if MapSet.member?(edl_names, was),
                 do:
                   fail(
@@ -92,32 +95,53 @@ defmodule OdgnEdl.Migrate do
                     "'#{name}' was '#{was}', but the EDL still defines '#{was}'"
                   )
 
-              case Map.fetch(stored, was) do
+              case Map.fetch(live_names, was) do
                 {:ok, eid} ->
                   renamed = %{eid: eid, from: was, to: name}
 
-                  {eid, stored |> Map.delete(was) |> Map.put(name, eid),
-                   %{plan | renamed: plan.renamed ++ [renamed]}}
+                  {eid, nil, live_names |> Map.delete(was) |> Map.put(name, eid), deleted_names,
+                   renamed_deleted, %{plan | renamed: plan.renamed ++ [renamed]}}
 
                 :error ->
-                  {nil, stored, plan}
+                  case Map.fetch(deleted_names, was) do
+                    {:ok, eid} ->
+                      renamed = %{eid: eid, from: was, to: name}
+
+                      {nil, eid, live_names,
+                       deleted_names |> Map.delete(was) |> Map.put(name, eid),
+                       MapSet.put(renamed_deleted, name),
+                       %{plan | renamed: plan.renamed ++ [renamed]}}
+
+                    :error ->
+                      {nil, nil, live_names, deleted_names, renamed_deleted, plan}
+                  end
               end
+            else
+              {live_eid, deleted_eid, live_names, deleted_names, renamed_deleted, plan}
+            end
 
-            {eid, _} ->
-              {eid, stored, plan}
+          cond do
+            live_eid != nil ->
+              {live_names, deleted_names, Map.put(existing, name, live_eid), renamed_deleted,
+               plan}
+
+            deleted_eid != nil ->
+              {live_names, deleted_names, existing, renamed_deleted,
+               %{plan | missing: plan.missing ++ [%{eid: deleted_eid, name: name}]}}
+
+            true ->
+              {live_names, deleted_names, existing, renamed_deleted,
+               %{plan | created: plan.created ++ [name]}}
           end
-
-        cond do
-          eid == nil -> {stored, existing, %{plan | created: plan.created ++ [name]}}
-          OdgnEcs.exists?(world, eid) -> {stored, Map.put(existing, name, eid), plan}
-          true -> {stored, existing, %{plan | missing: plan.missing ++ [%{eid: eid, name: name}]}}
         end
-      end)
+      )
 
     gone =
-      for {name, eid} <- Enum.sort_by(stored, &elem(&1, 1)),
-          not MapSet.member?(edl_names, name),
-          do: %{eid: eid, name: name}
+      deleted_names
+      |> Map.merge(live_names)
+      |> Enum.sort_by(&elem(&1, 1))
+      |> Enum.reject(fn {name, _} -> MapSet.member?(edl_names, name) end)
+      |> Enum.map(fn {name, eid} -> %{eid: eid, name: name} end)
 
     plan = %{plan | gone: gone}
     to_create = MapSet.new(plan.created)
@@ -163,8 +187,7 @@ defmodule OdgnEdl.Migrate do
           :created ->
             desired = resolve(planned, by_name, MapSet.new())
             for {name, data} <- desired, do: ecs!(OdgnEcs.put(world, eid, name, data))
-            Record.put_lineage(world, "entity", eid, entity.extends)
-            Record.replace_entity_script(world, eid, script_src(entity.components, path))
+            Record.put_entity_lineage(world, eid, entity.extends)
             if entity.name, do: Record.put_definition_name(world, entity.name, eid)
             record_values(world, entity, eid, desired)
             plan
@@ -172,30 +195,47 @@ defmodule OdgnEdl.Migrate do
           :existing ->
             desired = resolve(planned, by_name, MapSet.new())
             plan = update(world, entity, eid, desired, plan)
-            Record.replace_entity_script(world, eid, script_src(entity.components, path))
             record_values(world, entity, eid, desired)
             plan
         end
       end)
 
     for %{eid: eid, from: from, to: to} <- plan.renamed do
-      Record.delete_definition_name(world, from)
-      Record.put_definition_name(world, to, eid)
+      if MapSet.member?(renamed_deleted, to) do
+        Record.rename_deleted_definition_name(world, from, to, eid)
+      else
+        Record.delete_definition_name(world, from)
+        Record.put_definition_name(world, to, eid)
+      end
     end
 
-    # Atoms' Lineage and Script owners are written again from the EDL
-    Record.clear_atoms(world)
+    # Atoms' Lineage and Script owners are rewritten in EDL declaration order
+    Record.replace_atoms(
+      world,
+      Enum.map(atoms, fn atom ->
+        %{name: atom.name, bases: atom.extends, src: script_src(atom.components, path)}
+      end)
+    )
 
-    for atom <- atoms do
-      Record.put_lineage(world, "atom", atom.name, atom.extends)
-      Record.put_script(world, "atom", atom.name, script_src(atom.components, path))
-    end
+    # Entity Script owners follow EDL declaration order, keeping surviving
+    # unmentioned entity owners in their previous relative order
+    script_entries =
+      for {entity, {how, eid}} <- Enum.zip(entities, ids),
+          how in [:created, :existing],
+          do: {eid, script_src(entity.components, path)}
+
+    Record.sync_entity_scripts(world, script_entries)
 
     plan =
       case opts[:prune] do
         prune when is_function(prune, 1) and gone != [] ->
           for %{eid: eid, name: name} <- gone do
-            prune.(eid)
+            # Recheck live ownership before each callback (e.g. deleted in play
+            # or cascade-deleted by an earlier prune callback)
+            if Record.entity_named(world, name) == eid do
+              prune.(eid)
+            end
+
             Record.delete_definition_name(world, name)
           end
 
@@ -250,7 +290,7 @@ defmodule OdgnEdl.Migrate do
   # removed; Play state ones stay.
   defp update(world, %Entity{name: name} = entity, eid, desired, plan) do
     current = OdgnEcs.components(world, eid)
-    last_set = Record.edl_values(world, eid)
+    last_set = Record.edl_value_maps(world, eid)
 
     {added, changed, kept} =
       desired
@@ -262,13 +302,12 @@ defmodule OdgnEdl.Migrate do
 
           {:ok, now} ->
             {:ok, wanted} = Component.normalise(OdgnEcs.component(world, component), data)
-            stored = Record.stable_json(now)
 
             cond do
-              Record.stable_json(wanted) == stored ->
+              wanted == now ->
                 {added, changed, kept}
 
-              untouched?(world, component, Map.get(last_set, component), stored) ->
+              untouched?(world, component, Map.get(last_set, component), now) ->
                 {added, changed ++ [component], kept}
 
               true ->
@@ -292,7 +331,7 @@ defmodule OdgnEdl.Migrate do
         do: ecs!(OdgnEcs.put(world, eid, component, desired[component]))
 
     for component <- removed, do: ecs!(OdgnEcs.remove(world, eid, component))
-    if lineage_change, do: Record.put_lineage(world, "entity", eid, entity.extends)
+    if lineage_change, do: Record.put_entity_lineage(world, eid, entity.extends)
 
     plan =
       if kept != [],
@@ -315,12 +354,10 @@ defmodule OdgnEdl.Migrate do
     end
   end
 
-  defp untouched?(world, component, nil, _stored), do: not play_state?(world, component)
-  # Compared as values, not text: another implementation may have saved the
-  # value, writing a whole-number float as `1` or ordering keys its own way,
-  # and == takes 1 and 1.0 as equal
-  defp untouched?(_world, _component, saved, stored),
-    do: JSON.decode!(saved) == JSON.decode!(stored)
+  defp untouched?(world, component, nil, _now), do: not play_state?(world, component)
+  # Compared as Elixir values, not text: key order doesn't matter and `==`
+  # treats 1 and 1.0 as equal.
+  defp untouched?(_world, _component, saved, now), do: saved == now
 
   defp play_state?(world, component) do
     case OdgnEcs.component(world, component) do
@@ -454,6 +491,9 @@ defmodule OdgnEdl.Migrate do
     case {Map.fetch(by_name, name), path} do
       {:error, _} ->
         fail(:unknown_reference, "#{show(ref)} refers to '#{name}', which is not a named entity")
+
+      {{:ok, {nil, _}}, []} ->
+        fail(:unknown_reference, "#{show(ref)} refers to '#{name}', which is not a live entity")
 
       {{:ok, {eid, _}}, []} ->
         eid

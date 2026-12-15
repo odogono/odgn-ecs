@@ -7,8 +7,10 @@
  */
 export type {
   ChangeNote,
+  ScriptOwner,
   StoreBackend,
   StoreCondition,
+  StoreEdlBackend,
   StoreOrder,
   StoreQuery
 } from './backend';

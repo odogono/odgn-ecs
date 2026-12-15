@@ -16,9 +16,9 @@ defmodule OdgnEcs.SQLite do
   alias OdgnEcs.{Column, Component, Error, Format, SQL}
   alias Exqlite.Sqlite3
 
-  defstruct conn: nil
+  defstruct conn: nil, edl_ready: nil
 
-  @type t :: %__MODULE__{conn: Sqlite3.db()}
+  @type t :: %__MODULE__{conn: Sqlite3.db(), edl_ready: :atomics.atomics_ref() | nil}
 
   @schema """
   CREATE TABLE IF NOT EXISTS entities (eid INTEGER PRIMARY KEY);
@@ -29,6 +29,28 @@ defmodule OdgnEcs.SQLite do
   """
 
   @systems "CREATE TABLE IF NOT EXISTS ecs_systems (name TEXT PRIMARY KEY, last_run INTEGER NOT NULL)"
+
+  @edl_schema """
+  CREATE TABLE IF NOT EXISTS edl_lineage (kind TEXT NOT NULL, name TEXT NOT NULL, bases TEXT NOT NULL, PRIMARY KEY (kind, name));
+  CREATE TABLE IF NOT EXISTS edl_script_owner (kind TEXT NOT NULL, name TEXT NOT NULL, src TEXT NOT NULL, PRIMARY KEY (kind, name));
+  CREATE TABLE IF NOT EXISTS edl_value (eid INTEGER NOT NULL, component TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (eid, component));
+  CREATE TABLE IF NOT EXISTS edl_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS edl_deleted_name (name TEXT PRIMARY KEY, eid INTEGER NOT NULL);
+  CREATE TRIGGER IF NOT EXISTS edl_definition_deleted BEFORE DELETE ON entities BEGIN
+    INSERT OR REPLACE INTO edl_deleted_name (name, eid)
+    SELECT name, eid FROM "c_edl_definition" WHERE eid = OLD.eid;
+  END;
+  """
+
+  # Temp trigger that clears stale entity-specific EDL rows atomically when an
+  # entity ID is reused, without altering the format 1 schema in main.sqlite_master.
+  @edl_reuse_trigger """
+  CREATE TEMP TRIGGER IF NOT EXISTS ecs_edl_reuse_cleanup AFTER INSERT ON main.entities BEGIN
+    DELETE FROM main.edl_lineage WHERE kind = 'entity' AND name = CAST(NEW.eid AS TEXT);
+    DELETE FROM main.edl_script_owner WHERE kind = 'entity' AND name = CAST(NEW.eid AS TEXT);
+    DELETE FROM main.edl_value WHERE eid = NEW.eid;
+  END;
+  """
 
   @doc """
   The SQLite connection of a World on this backend. Raises for a World on
@@ -64,7 +86,7 @@ defmodule OdgnEcs.SQLite do
                ),
              :ok <- open_world(conn),
              :ok <- SQL.exec(conn, "PRAGMA journal_mode = WAL"),
-             do: {:ok, %__MODULE__{conn: conn}}
+             do: {:ok, %__MODULE__{conn: conn, edl_ready: :atomics.new(1, [])}}
 
       with {:error, _} <- result, do: Sqlite3.close(conn)
       result
@@ -78,6 +100,7 @@ defmodule OdgnEcs.SQLite do
       SQL.exec!(conn, "SAVEPOINT odgn_ecs_open")
       SQL.exec!(conn, @schema)
       for c <- read_definitions(conn), do: SQL.exec!(conn, change_sql(c))
+      if table_exists?(conn, "edl_lineage"), do: SQL.exec!(conn, @edl_reuse_trigger)
       Format.mark(conn)
       SQL.exec!(conn, "RELEASE odgn_ecs_open")
       :ok
@@ -588,7 +611,12 @@ defmodule OdgnEcs.SQLite do
   def commit(%__MODULE__{conn: conn}), do: SQL.exec(conn, "COMMIT")
 
   @impl true
-  def rollback(%__MODULE__{conn: conn}), do: SQL.exec(conn, "ROLLBACK")
+  def rollback(%__MODULE__{conn: conn, edl_ready: flag}) do
+    with :ok <- SQL.exec(conn, "ROLLBACK") do
+      if flag, do: :atomics.put(flag, 1, 0)
+      :ok
+    end
+  end
 
   @impl true
   def savepoint(%__MODULE__{conn: conn}, name),
@@ -598,9 +626,12 @@ defmodule OdgnEcs.SQLite do
   def release(%__MODULE__{conn: conn}, name), do: SQL.exec(conn, "RELEASE #{SQL.ident(name)}")
 
   @impl true
-  def rollback_to(%__MODULE__{conn: conn}, name) do
+  def rollback_to(%__MODULE__{conn: conn, edl_ready: flag}, name) do
     with :ok <- SQL.exec(conn, "ROLLBACK TO #{SQL.ident(name)}"),
-         do: SQL.exec(conn, "RELEASE #{SQL.ident(name)}")
+         :ok <- SQL.exec(conn, "RELEASE #{SQL.ident(name)}") do
+      if flag, do: :atomics.put(flag, 1, 0)
+      :ok
+    end
   end
 
   # Runs `fun` in a savepoint: released on `:ok`, rolled back otherwise
@@ -649,6 +680,272 @@ defmodule OdgnEcs.SQLite do
       [name, at]
     )
   end
+
+  # -- EDL history ------------------------------------------------------------
+
+  defp table_exists?(conn, name) do
+    SQL.one!(conn, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1", [name]) !=
+      nil
+  end
+
+  defp has_edl_table?(%__MODULE__{conn: conn, edl_ready: flag}, name) do
+    (flag != nil and :atomics.get(flag, 1) == 1) or table_exists?(conn, name)
+  end
+
+  @impl true
+  def edl_ensure(%__MODULE__{conn: conn, edl_ready: flag}) do
+    if flag == nil or :atomics.get(flag, 1) == 0 do
+      SQL.exec!(conn, @edl_schema)
+      SQL.exec!(conn, @edl_reuse_trigger)
+      if flag, do: :atomics.put(flag, 1, 1)
+    end
+
+    migrate_legacy_definition_names(conn)
+    :ok
+  end
+
+  defp migrate_legacy_definition_names(conn) do
+    if table_exists?(conn, "edl_definition_name") do
+      table = SQL.ident(table("edl_definition"))
+
+      SQL.exec!(
+        conn,
+        "INSERT INTO #{table} (eid, name) " <>
+          "SELECT eid, name FROM edl_definition_name WHERE eid IN (SELECT eid FROM entities) " <>
+          "ON CONFLICT DO NOTHING; " <>
+          "INSERT OR IGNORE INTO edl_deleted_name (name, eid) " <>
+          "SELECT name, eid FROM edl_definition_name WHERE eid NOT IN (SELECT eid FROM entities); " <>
+          "DROP TABLE edl_definition_name"
+      )
+    end
+  end
+
+  @impl true
+  def edl_hash(%__MODULE__{conn: conn} = state) do
+    if has_edl_table?(state, "edl_meta") do
+      case SQL.one!(conn, "SELECT value FROM edl_meta WHERE key = 'hash'") do
+        [hash] -> hash
+        nil -> nil
+      end
+    end
+  end
+
+  @impl true
+  def edl_put_hash(%__MODULE__{conn: conn} = state, hash) do
+    edl_ensure(state)
+    SQL.run!(conn, "INSERT OR REPLACE INTO edl_meta (key, value) VALUES ('hash', ?1)", [hash])
+  end
+
+  @impl true
+  def edl_atom_names(%__MODULE__{conn: conn} = state) do
+    if has_edl_table?(state, "edl_lineage") do
+      for [name] <-
+            SQL.all!(conn, "SELECT name FROM edl_lineage WHERE kind = 'atom' ORDER BY rowid"),
+          do: name
+    else
+      []
+    end
+  end
+
+  @impl true
+  def edl_atom_lineage(%__MODULE__{conn: conn} = state, name) do
+    if has_edl_table?(state, "edl_lineage") do
+      case SQL.one!(conn, "SELECT bases FROM edl_lineage WHERE kind = 'atom' AND name = ?1", [
+             name
+           ]) do
+        [bases] -> JSON.decode!(bases)
+        nil -> nil
+      end
+    end
+  end
+
+  @impl true
+  def edl_replace_atoms(%__MODULE__{conn: conn} = state, atoms) do
+    edl_ensure(state)
+
+    SQL.exec!(
+      conn,
+      "DELETE FROM edl_lineage WHERE kind = 'atom'; DELETE FROM edl_script_owner WHERE kind = 'atom'"
+    )
+
+    for %{name: name, bases: bases, src: src} <- atoms do
+      SQL.run!(
+        conn,
+        "INSERT OR REPLACE INTO edl_lineage (kind, name, bases) VALUES ('atom', ?1, ?2)",
+        [name, JSON.encode!(bases)]
+      )
+
+      if src do
+        SQL.run!(
+          conn,
+          "INSERT OR REPLACE INTO edl_script_owner (kind, name, src) VALUES ('atom', ?1, ?2)",
+          [name, src]
+        )
+      end
+    end
+
+    :ok
+  end
+
+  @impl true
+  def edl_entity_lineage(%__MODULE__{conn: conn} = state, eid) do
+    if has_edl_table?(state, "edl_lineage") do
+      case SQL.one!(
+             conn,
+             "SELECT bases FROM edl_lineage WHERE kind = 'entity' AND name = ?1 " <>
+               "AND EXISTS (SELECT 1 FROM entities WHERE eid = ?2)",
+             [Integer.to_string(eid), eid]
+           ) do
+        [bases] -> JSON.decode!(bases)
+        nil -> []
+      end
+    else
+      []
+    end
+  end
+
+  @impl true
+  def edl_put_entity_lineage(%__MODULE__{conn: conn} = state, eid, bases) do
+    edl_ensure(state)
+
+    SQL.run!(
+      conn,
+      "INSERT OR REPLACE INTO edl_lineage (kind, name, bases) VALUES ('entity', ?1, ?2)",
+      [Integer.to_string(eid), JSON.encode!(bases)]
+    )
+  end
+
+  @impl true
+  def edl_script_owners(%__MODULE__{conn: conn} = state) do
+    if has_edl_table?(state, "edl_script_owner") do
+      conn
+      |> SQL.all!(
+        "SELECT kind, name, src FROM edl_script_owner " <>
+          "WHERE kind = 'atom' OR CAST(name AS INTEGER) IN (SELECT eid FROM entities) " <>
+          "ORDER BY kind = 'entity', rowid"
+      )
+      |> Enum.map(fn
+        ["atom", name, src] -> %{kind: :atom, name: name, src: src}
+        ["entity", eid, src] -> %{kind: :entity, eid: String.to_integer(eid), src: src}
+      end)
+    else
+      []
+    end
+  end
+
+  @impl true
+  def edl_sync_entity_scripts(%__MODULE__{conn: conn} = state, entries) do
+    edl_ensure(state)
+
+    existing =
+      for [eid, src] <-
+            SQL.all!(
+              conn,
+              "SELECT CAST(name AS INTEGER), src FROM edl_script_owner " <>
+                "WHERE kind = 'entity' AND CAST(name AS INTEGER) IN (SELECT eid FROM entities) " <>
+                "ORDER BY rowid"
+            ),
+          do: {eid, src}
+
+    mentioned = MapSet.new(entries, &elem(&1, 0))
+
+    ordered =
+      for({eid, src} <- entries, src != nil, do: {eid, src}) ++
+        for({eid, src} <- existing, not MapSet.member?(mentioned, eid), do: {eid, src})
+
+    SQL.exec!(conn, "DELETE FROM edl_script_owner WHERE kind = 'entity'")
+
+    for {eid, src} <- ordered do
+      SQL.run!(
+        conn,
+        "INSERT OR REPLACE INTO edl_script_owner (kind, name, src) VALUES ('entity', ?1, ?2)",
+        [Integer.to_string(eid), src]
+      )
+    end
+
+    :ok
+  end
+
+  @impl true
+  def edl_deleted_names(%__MODULE__{conn: conn} = state) do
+    migrate_legacy_definition_names(conn)
+
+    if has_edl_table?(state, "edl_deleted_name") do
+      for [name, eid] <- SQL.all!(conn, "SELECT name, eid FROM edl_deleted_name"),
+          into: %{},
+          do: {name, eid}
+    else
+      %{}
+    end
+  end
+
+  @impl true
+  def edl_put_deleted_name(%__MODULE__{conn: conn} = state, name, eid) do
+    edl_ensure(state)
+
+    SQL.run!(
+      conn,
+      "INSERT OR REPLACE INTO edl_deleted_name (name, eid) VALUES (?1, ?2)",
+      [name, eid]
+    )
+  end
+
+  @impl true
+  def edl_delete_deleted_name(%__MODULE__{conn: conn} = state, name) do
+    if has_edl_table?(state, "edl_deleted_name") do
+      SQL.run!(conn, "DELETE FROM edl_deleted_name WHERE name = ?1", [name])
+    else
+      :ok
+    end
+  end
+
+  @impl true
+  def edl_values(%__MODULE__{conn: conn} = state, eid) do
+    if has_edl_table?(state, "edl_value") do
+      conn
+      |> SQL.all!(
+        "SELECT component, value FROM edl_value WHERE eid = ?1 " <>
+          "AND EXISTS (SELECT 1 FROM entities WHERE eid = ?1)",
+        [eid]
+      )
+      |> Map.new(fn [c, v] -> {c, JSON.decode!(v)} end)
+    else
+      %{}
+    end
+  end
+
+  @impl true
+  def edl_replace_values(%__MODULE__{conn: conn} = state, eid, values) do
+    edl_ensure(state)
+    SQL.run!(conn, "DELETE FROM edl_value WHERE eid = ?1", [eid])
+
+    for {component, data} <- values do
+      SQL.run!(
+        conn,
+        "INSERT OR REPLACE INTO edl_value (eid, component, value) VALUES (?1, ?2, ?3)",
+        [eid, component, stable_json(data)]
+      )
+    end
+
+    :ok
+  end
+
+  defp stable_json(value), do: value |> sorted() |> IO.iodata_to_binary()
+
+  defp sorted(map) when is_map(map) do
+    pairs =
+      map
+      |> Enum.sort_by(&elem(&1, 0))
+      |> Enum.map(fn {k, v} -> [JSON.encode!(to_string(k)), ":", sorted(v)] end)
+      |> Enum.intersperse(",")
+
+    ["{", pairs, "}"]
+  end
+
+  defp sorted(list) when is_list(list),
+    do: ["[", list |> Enum.map(&sorted/1) |> Enum.intersperse(","), "]"]
+
+  defp sorted(v), do: JSON.encode!(v)
 
   # -- Values -----------------------------------------------------------------
 

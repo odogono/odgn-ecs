@@ -61,6 +61,65 @@ export type StoreQuery = {
  */
 export type ChangeNote = { eid: Eid; existed: boolean; name: string };
 
+/** An atom or entity that owns a Script, with the Script's source path */
+export type ScriptOwner =
+  | { kind: 'atom'; name: string; src: string }
+  | { eid: Eid; kind: 'entity'; src: string };
+
+/**
+ * The EDL history operations a storage backend provides: Lineage, Script
+ * owners, deleted Definition names, saved EDL values and the EDL hash.
+ * Live Definition names live in the ordinary `edl_definition` component.
+ *
+ * Values cross this contract as structured ECS values; each backend owns its
+ * own storage encoding. Deleting an entity preserves its deleted Definition
+ * name (including through cascades) and ensures it has no live Lineage,
+ * Script owner or saved EDL values; a newly allocated entity starts with
+ * none, even when an entity ID is reused.
+ */
+export type StoreEdlBackend = {
+  /** The ordered base atoms an atom extends, or undefined if no such atom */
+  atomLineage: (name: string) => string[] | undefined;
+  /** Every recorded atom name, in EDL declaration order */
+  atomNames: () => string[];
+  /** Forgets a deleted Definition name */
+  deleteDeletedName: (name: string) => void;
+  /** Every deleted Definition name with the entity ID it previously held */
+  deletedNames: () => Map<string, Eid>;
+  /** Ensures EDL storage and deleted-name tracking are ready */
+  ensure: () => void;
+  /** The ordered base atoms a live entity was built from (empty if none or deleted) */
+  entityLineage: (eid: Eid) => string[];
+  /** The hash of the EDL the World was last built or migrated from */
+  hash: () => string | undefined;
+  /** Records a deleted Definition name with its historical entity ID */
+  putDeletedName: (name: string, eid: Eid) => void;
+  /** Replaces all atoms' Lineage and Script ownership in declaration order */
+  replaceAtoms: (
+    atoms: readonly { bases: readonly string[]; name: string; src?: string }[]
+  ) => void;
+  /**
+   * Live Script owners: current Atoms in declaration order, then current
+   * entities in declaration order, then surviving unmentioned entities in
+   * their previous relative order. Deleted entities are excluded.
+   */
+  scriptOwners: () => ScriptOwner[];
+  /** Records an entity's ordered base atoms */
+  setEntityLineage: (eid: Eid, bases: readonly string[]) => void;
+  /** Records the EDL hash */
+  setHash: (hash: string) => void;
+  /** Replaces the normalised component values the EDL last set on an entity */
+  setValues: (eid: Eid, values: Readonly<Record<string, Data>>) => void;
+  /**
+   * Updates Script ownership for the mentioned entities in declaration order
+   * (`src: undefined` removes a Script) and appends any surviving unmentioned
+   * entity Script owners in their previous relative order.
+   */
+  syncEntityScripts: (entries: readonly { eid: Eid; src?: string }[]) => void;
+  /** The normalised component values the EDL last set on a live entity */
+  values: (eid: Eid) => Record<string, Data>;
+};
+
 export type StoreBackend = {
   begin: () => void;
   close: () => void;
@@ -83,6 +142,8 @@ export type StoreBackend = {
   definitions: () => Component[];
   /** Deletes the entity, applying Reference actions; throws `referenced` */
   deleteEntity: (eid: Eid) => void;
+  /** EDL history operations */
+  readonly edl: StoreEdlBackend;
   /** Every entity, in ascending id order */
   entities: () => Eid[];
   exists: (eid: Eid) => boolean;

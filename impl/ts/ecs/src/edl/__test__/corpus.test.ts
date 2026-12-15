@@ -363,7 +363,7 @@ for (const backend of backends) {
                   )
                 })
               ),
-              backend.worldOptions
+              await backend.worldOptions()
             );
             const run: Run = {
               backend,

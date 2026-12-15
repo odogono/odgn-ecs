@@ -443,9 +443,9 @@ const snapshot = (world: Defs, names: string[]) => {
         defs.map(({ id: c }) => [c, entity[c] && withNames(c, entity[c])])
       );
       const edlValues = Object.fromEntries(
-        [...record.getEDLValues(id)].map(([c, value]) => [
+        Object.entries(record.getEDLValues(id)).map(([c, value]) => [
           c,
-          withNames(c, JSON.parse(value) as Record<string, unknown>)
+          withNames(c, value)
         ])
       );
       return {
@@ -520,7 +520,7 @@ describe('a Migration keeps components edited live (#90)', () => {
     const world = await open();
     world.executeEDL(BEFORE);
     const gate = world.getDefinitionNames().get('gate')!;
-    expect([...edlRecord(world).getEDLValues(gate).keys()].sort()).toEqual([
+    expect(Object.keys(edlRecord(world).getEDLValues(gate)).sort()).toEqual([
       'described',
       'door',
       'location'
@@ -657,7 +657,7 @@ describe('a failed Build or Migration leaves the World as it was', () => {
     const { world } = await played();
     const hash = edlRecord(world).getEDLHash();
     const hall = world.getDefinitionNames().get('hall')!;
-    const saved = edlRecord(world).getEDLValues(hall).get('described');
+    const saved = edlRecord(world).getEDLValues(hall).described;
     const before = entities(world);
 
     expect(() =>
@@ -670,7 +670,7 @@ describe('a failed Build or Migration leaves the World as it was', () => {
 
     expect(entities(world)).toEqual(before);
     expect(named(world, 'hall').described?.name).toBe('Hall');
-    expect(edlRecord(world).getEDLValues(hall).get('described')).toBe(saved);
+    expect(edlRecord(world).getEDLValues(hall).described).toEqual(saved);
     expect(edlRecord(world).getEDLHash()).toBe(hash);
     expect(world.getDefinitionNames().has('extra')).toBe(false);
 
@@ -727,5 +727,132 @@ describe('a failed Build or Migration leaves the World as it was', () => {
 
     expect(world.defs.has('mark')).toBe(false);
     expect(world.store.components.has('mark')).toBe(false);
+  });
+
+  it('restores Lineage and Script owners when an outer savepoint rolls back a Migration', async () => {
+    const world = await open();
+    world.executeEDL(`
+      atom room { script { src: "room.talk" } }
+      entity hall : room { described { name: "Hall" } }
+    `);
+    const hall = world.getDefinitionNames().get('hall')!;
+    expect(world.getEntityLineage(hall)).toEqual(['room']);
+
+    world.inSavepoint(
+      'outer',
+      () => {
+        migrateEDL(
+          world,
+          `
+          atom house { script { src: "house.talk" } }
+          entity hall : house { described { name: "Hall" } }
+        `
+        );
+        expect(world.getEntityLineage(hall)).toEqual(['house']);
+      },
+      { keep: false }
+    );
+
+    expect(world.getEntityLineage(hall)).toEqual(['room']);
+    expect(world.getAtomLineage('room')).toEqual([]);
+    expect(world.getAtomLineage('house')).toBeUndefined();
+    expect(world.getScriptOwners()).toEqual([
+      { kind: 'atom', name: 'room', src: 'room.talk' }
+    ]);
+  });
+
+  it('lists Script owners in EDL declaration order with surviving unmentioned entities after', async () => {
+    const world = await open();
+    world.executeEDL(`
+      atom base { script { src: "base.talk" } }
+      entity { script { src: "anon1.talk" } }
+      entity a { script { src: "a.talk" } }
+      entity { script { src: "anon2.talk" } }
+    `);
+    const [anon1, a, anon2] = [1, 2, 3];
+    expect(world.getScriptOwners()).toEqual([
+      { kind: 'atom', name: 'base', src: 'base.talk' },
+      { eid: anon1, kind: 'entity', src: 'anon1.talk' },
+      { eid: a, kind: 'entity', src: 'a.talk' },
+      { eid: anon2, kind: 'entity', src: 'anon2.talk' }
+    ]);
+
+    migrateEDL(
+      world,
+      `
+      atom second { script { src: "second.talk" } }
+      atom base { script { src: "base.talk" } }
+      entity b { script { src: "b.talk" } }
+      entity a { script { src: "a.talk" } }
+    `
+    );
+    const b = world.getDefinitionNames().get('b')!;
+    expect(world.getScriptOwners()).toEqual([
+      { kind: 'atom', name: 'second', src: 'second.talk' },
+      { kind: 'atom', name: 'base', src: 'base.talk' },
+      { eid: b, kind: 'entity', src: 'b.talk' },
+      { eid: a, kind: 'entity', src: 'a.talk' },
+      { eid: anon1, kind: 'entity', src: 'anon1.talk' },
+      { eid: anon2, kind: 'entity', src: 'anon2.talk' }
+    ]);
+
+    // Deleting anon1 excludes it from live Script owners
+    world.delete({ id: anon1 });
+    world.flush();
+    expect(world.getScriptOwners().map(o => o.src)).toEqual([
+      'second.talk',
+      'base.talk',
+      'b.talk',
+      'a.talk',
+      'anon2.talk'
+    ]);
+  });
+
+  it('clears stale Lineage and Script ownership when an entity ID is reused', async () => {
+    const world = await open();
+    world.executeEDL(`
+      atom room {}
+      entity hall : room { script { src: "hall.talk" } }
+    `);
+    const hall = world.getDefinitionNames().get('hall')!;
+    expect(world.getEntityLineage(hall)).toEqual(['room']);
+    expect(world.getScriptOwners()).toEqual([
+      { eid: hall, kind: 'entity', src: 'hall.talk' }
+    ]);
+
+    world.delete({ id: hall });
+    world.flush();
+    expect(world.getEntityLineage(hall)).toEqual([]);
+    expect(world.getScriptOwners()).toEqual([]);
+
+    const reused = world.create();
+    world.flush();
+    expect(reused.id).toBe(hall);
+    expect(world.getEntityLineage(reused.id)).toEqual([]);
+    expect(world.getScriptOwners()).toEqual([]);
+  });
+
+  it('skips the prune callback for deleted entities (even after ID reuse) and cascade-deleted entities', async () => {
+    const world = await open();
+    world.executeEDL(`
+      entity keep {}
+      entity gone {}
+    `);
+    const goneId = world.getDefinitionNames().get('gone')!;
+    world.delete({ id: goneId });
+    world.flush();
+    const reused = world.create();
+    world.flush();
+    expect(reused.id).toBe(goneId);
+
+    const pruned: number[] = [];
+    const plan = migrateEDL(world, 'entity keep {}', {
+      prune: eid => {
+        pruned.push(eid);
+      }
+    });
+    expect(plan.pruned).toBe(true);
+    expect(pruned).toEqual([]);
+    expect(world.getDefinitionNames().has('gone')).toBe(false);
   });
 });

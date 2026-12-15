@@ -36,6 +36,7 @@ import {
 } from '../error';
 import { createLog } from '../helpers/log';
 import {
+  closeStore,
   createEntity as createInStore,
   define as defineInStore,
   deleteEntity as deleteInStore,
@@ -52,7 +53,9 @@ import {
   tableName,
   type Store
 } from '../store';
+import type { StoreBackend } from '../store/backend';
 import { cdefToComponent } from '../store/cdef';
+import { isSqlite } from '../store/sqlite';
 import type {
   CDef,
   ComponentDef,
@@ -150,6 +153,8 @@ const proxyEntity = <T extends Components>(
 
 type CreateWorldOptions = Partial<CreateDatabaseOptions> & {
   allowRedefineDefinitions?: boolean;
+  /** An already-opened StoreBackend, instead of opening a SQLite database */
+  backend?: StoreBackend;
   dbType?: DatabaseType;
   /** How an EDL given to createWorld reads its includes and scripts */
   edl?: ExecuteOptions;
@@ -348,7 +353,11 @@ export class World<TComponents extends Components> {
 
   async open() {
     // If already open, do nothing (idempotent)
-    if (this.db) {
+    if (this.db || this.store) {
+      return;
+    }
+
+    if (this.options.backend) {
       return;
     }
 
@@ -366,13 +375,15 @@ export class World<TComponents extends Components> {
   }
 
   async close() {
-    if (this.db) {
+    if (this.store) {
+      closeStore(this.store);
+    } else if (this.db) {
       this.db.close();
     }
   }
 
   isOpen() {
-    return !!this.db;
+    return !!this.store || !!this.db;
   }
 
   create(initialComponents?: {
@@ -699,11 +710,12 @@ const initialiseWorldDb = async <TComponents extends Components>(
   componentDefs: readonly CDef[],
   options?: CreateWorldOptions
 ) => {
-  if (!world.db) {
+  const source = options?.backend ?? world.db;
+  if (!source) {
     throw new Error('Database not open');
   }
   try {
-    world.store = openStore(world.db);
+    world.store = openStore(source);
   } catch (error) {
     // such as a file from a newer storage format, which is left unchanged
     await world.close();
@@ -712,16 +724,17 @@ const initialiseWorldDb = async <TComponents extends Components>(
   const allowRedefineDefinitions = options?.allowRedefineDefinitions ?? true;
 
   // TypeScript-only for now: World time, which Events are scheduled on
-  world.db.exec(
-    'CREATE TABLE IF NOT EXISTS ecs_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)'
-  );
-  const time = world.db.query(
-    "SELECT value FROM ecs_meta WHERE key = 'time'"
-  )[0] as { value: string } | undefined;
-  world.time = time ? (JSON.parse(time.value) as number) : 0;
-
-  // The EDL record's tables, and its Lineage and Script owners
-  edlRecord(world);
+  if (isSqlite(world.store.backend)) {
+    world.db.exec(
+      'CREATE TABLE IF NOT EXISTS ecs_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)'
+    );
+    const time = world.db.query(
+      "SELECT value FROM ecs_meta WHERE key = 'time'"
+    )[0] as { value: string } | undefined;
+    world.time = time ? (JSON.parse(time.value) as number) : 0;
+  } else {
+    world.time = 0;
+  }
 
   // Check for duplicate component definitions
   const seenIds = new Set<string>();
