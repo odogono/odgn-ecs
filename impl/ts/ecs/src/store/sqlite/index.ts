@@ -13,7 +13,10 @@ import type {
   StoreBackend,
   StoreCondition,
   StoreEdlBackend,
-  StoreQuery
+  StoreEngineBackend,
+  StoreQuery,
+  StoredTimer,
+  StoredWaiting
 } from '../backend';
 import {
   fromJSON,
@@ -49,6 +52,32 @@ CREATE TEMP TABLE IF NOT EXISTS ecs_changes (
 
 const SYSTEMS_SCHEMA =
   'CREATE TABLE IF NOT EXISTS ecs_systems (name TEXT PRIMARY KEY, last_run INTEGER NOT NULL)';
+
+const ENGINE_SCHEMA = `CREATE TABLE IF NOT EXISTS ecs_engine_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ecs_engine_waiting (id INTEGER PRIMARY KEY, actor INTEGER, input TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ecs_engine_timers (
+  id INTEGER PRIMARY KEY,
+  owner INTEGER NOT NULL REFERENCES entities (eid) ON DELETE CASCADE,
+  script TEXT NOT NULL,
+  name TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  message TEXT NOT NULL,
+  args TEXT NOT NULL,
+  UNIQUE (owner, script, name)
+);
+CREATE INDEX IF NOT EXISTS ecs_engine_timers_at ON ecs_engine_timers (at);`;
+
+const TIMER_COLUMNS = 'id, owner, script, name, at, message, args';
+
+const readTimer = (row: Record<string, unknown>): StoredTimer => ({
+  args: String(row.args),
+  at: Number(row.at),
+  id: Number(row.id),
+  message: String(row.message),
+  name: String(row.name),
+  owner: Number(row.owner),
+  script: String(row.script)
+});
 
 const EDL_SCHEMA = `CREATE TABLE IF NOT EXISTS edl_lineage (kind TEXT NOT NULL, name TEXT NOT NULL, bases TEXT NOT NULL, PRIMARY KEY (kind, name));
 CREATE TABLE IF NOT EXISTS edl_script_owner (kind TEXT NOT NULL, name TEXT NOT NULL, src TEXT NOT NULL, PRIMARY KEY (kind, name));
@@ -328,6 +357,7 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
       db.exec(`ROLLBACK TO ${sp}`);
       db.exec(`RELEASE ${sp}`);
       edlReady = false;
+      engineReady = false;
       throw error;
     }
   };
@@ -558,12 +588,166 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
     ).length > 0;
 
   let edlReady = false;
+  let engineReady = false;
+  // Seed the monotonic timer ID floor from existing rows before any deletion
+  // so reopening a World never reuses a cancelled/removed timer's id
+  let nextTimerId = tableExists('ecs_engine_timers')
+    ? Number(
+        all<{ max_id: number | null }>(
+          db,
+          'SELECT max(id) AS max_id FROM ecs_engine_timers'
+        )[0]?.max_id ?? 0
+      )
+    : 0;
 
   // If the file already holds EDL tables, install the temp reuse-cleanup
   // trigger now so ID reuse clears stale rows even before any EDL call
   if (!db.readonly && tableExists('edl_lineage')) {
     db.exec(EDL_REUSE_TRIGGER);
   }
+
+  const ensureEngine = () => {
+    if (engineReady && tableExists('ecs_engine_timers')) {
+      return;
+    }
+    db.exec(ENGINE_SCHEMA);
+    engineReady = true;
+  };
+
+  const engine: StoreEngineBackend = {
+    cancelTimer: (owner, script, name) => {
+      if (!tableExists('ecs_engine_timers')) {
+        return;
+      }
+      db.exec(
+        'DELETE FROM ecs_engine_timers WHERE owner = ?1 AND script = ?2 AND name = ?3',
+        [owner, script, name]
+      );
+    },
+    deleteWaiting: id => {
+      if (!tableExists('ecs_engine_waiting')) {
+        return;
+      }
+      db.exec('DELETE FROM ecs_engine_waiting WHERE id = ?1', [id]);
+    },
+    ensure: ensureEngine,
+    insertWaiting: (actor, input) => {
+      ensureEngine();
+      db.exec('INSERT INTO ecs_engine_waiting (actor, input) VALUES (?1, ?2)', [
+        actor ?? null,
+        input
+      ]);
+      return Number(
+        all<{ id: number }>(db, 'SELECT last_insert_rowid() AS id')[0]!.id
+      );
+    },
+    listTimers: (filter = {}) => {
+      if (!tableExists('ecs_engine_timers')) {
+        return [];
+      }
+      const conds: string[] = [];
+      const args: unknown[] = [];
+      if (filter.dueAt !== undefined) {
+        conds.push(`at <= ?${args.length + 1}`);
+        args.push(filter.dueAt);
+      }
+      if (filter.id !== undefined) {
+        conds.push(`id = ?${args.length + 1}`);
+        args.push(filter.id);
+      }
+      if (filter.owner !== undefined) {
+        conds.push(`owner = ?${args.length + 1}`);
+        args.push(filter.owner);
+      }
+      if (filter.script !== undefined) {
+        conds.push(`script = ?${args.length + 1}`);
+        args.push(filter.script);
+      }
+      const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')} ` : '';
+      const order =
+        filter.dueAt !== undefined ? 'ORDER BY at, id' : 'ORDER BY id';
+      return all<Record<string, unknown>>(
+        db,
+        `SELECT ${TIMER_COLUMNS} FROM ecs_engine_timers ${where}${order}`,
+        args
+      ).map(readTimer);
+    },
+    nextTimerAt: () => {
+      if (!tableExists('ecs_engine_timers')) {
+        return undefined;
+      }
+      const row = all<{ at: number | null }>(
+        db,
+        'SELECT min(at) AS at FROM ecs_engine_timers'
+      )[0];
+      return row?.at === null || row?.at === undefined
+        ? undefined
+        : Number(row.at);
+    },
+    removeTimer: id => {
+      if (!tableExists('ecs_engine_timers')) {
+        return;
+      }
+      db.exec('DELETE FROM ecs_engine_timers WHERE id = ?1', [id]);
+    },
+    scheduleTimer: t => {
+      ensureEngine();
+      return inSavepoint('ecs_schedule_timer', () => {
+        const currentMax = Number(
+          all<{ max_id: number | null }>(
+            db,
+            'SELECT max(id) AS max_id FROM ecs_engine_timers'
+          )[0]?.max_id ?? 0
+        );
+        // Monotonic floor prevents SQLite from reusing a cancelled/replaced
+        // timer's id within an open engine (even on identical reschedules)
+        const id = Math.max(currentMax, nextTimerId) + 1;
+        nextTimerId = id;
+        db.exec(
+          'DELETE FROM ecs_engine_timers WHERE owner = ?1 AND script = ?2 AND name = ?3',
+          [t.owner, t.script, t.name]
+        );
+        db.exec(
+          'INSERT INTO ecs_engine_timers (id, owner, script, name, at, message, args) ' +
+            'VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)',
+          [id, t.owner, t.script, t.name, t.at, t.message, t.args]
+        );
+        return id;
+      });
+    },
+    setWorldTime: ms => {
+      ensureEngine();
+      db.exec(
+        "INSERT INTO ecs_engine_meta (key, value) VALUES ('world_time', ?1) " +
+          'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+        [String(ms)]
+      );
+    },
+    takeWaiting: (): StoredWaiting[] => {
+      if (!tableExists('ecs_engine_waiting')) {
+        return [];
+      }
+      const rows = all<{ actor: Eid | null; input: string }>(
+        db,
+        'SELECT actor, input FROM ecs_engine_waiting ORDER BY id'
+      ).map(({ actor, input }) => ({
+        actor: actor === null ? null : Number(actor),
+        input
+      }));
+      db.exec('DELETE FROM ecs_engine_waiting');
+      return rows;
+    },
+    worldTime: () => {
+      if (!tableExists('ecs_engine_meta')) {
+        return 0;
+      }
+      const row = all<{ value: string }>(
+        db,
+        "SELECT value FROM ecs_engine_meta WHERE key = 'world_time'"
+      )[0];
+      return row ? Number(row.value) : 0;
+    }
+  };
 
   const ensureEdl = () => {
     if (edlReady && tableExists('edl_lineage')) {
@@ -775,6 +959,7 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
       }
     },
     edl,
+    engine,
     entities: () =>
       all<{ eid: Eid }>(db, 'SELECT eid FROM entities ORDER BY eid').map(r =>
         Number(r.eid)
@@ -795,11 +980,13 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
     rollback: () => {
       txn('ROLLBACK');
       edlReady = false;
+      engineReady = false;
     },
     rollbackTo: name => {
       txn(`ROLLBACK TO ${ident(name)}`);
       txn(`RELEASE ${ident(name)}`);
       edlReady = false;
+      engineReady = false;
     },
     savepoint: name => txn(`SAVEPOINT ${ident(name)}`),
     select: (q, selected) => selectSql(q, selected, undefined),

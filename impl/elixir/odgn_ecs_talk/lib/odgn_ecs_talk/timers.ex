@@ -40,7 +40,7 @@ defmodule OdgnEcsTalk.Timers do
          fn [name], call ->
            with {:ok, owner} <- owner(talk, call) do
              :ok = Timers.cancel(world, owner, OdgnEcsTalk.script_name(talk, call.script), name)
-             {:ok, nil}
+             :noreply
            end
          end}
     })

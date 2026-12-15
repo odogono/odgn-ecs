@@ -11,13 +11,13 @@ defmodule OdgnEcsEngine.HostStepsTest do
 
   if files == [], do: raise("corpus/steps has no cases without an adapter")
 
-  for {file, label, spec} <- files do
+  for {file, label, spec} <- files, backend <- OdgnEcs.CorpusBackends.names() do
     @external_resource file
 
-    describe label do
+    describe "#{backend} #{label}" do
       for c <- spec["cases"] do
         test c["name"] do
-          {:ok, world} = OdgnEcs.open(":memory:")
+          {:ok, world} = OdgnEcs.CorpusBackends.open(unquote(backend))
           {:ok, world} = OdgnEdl.build(world, unquote(spec["edl"]))
           steps = unquote(Macro.escape(c["steps"]))
           Enum.reduce(steps, OdgnEcsEngine.new(world), &run_step/2)

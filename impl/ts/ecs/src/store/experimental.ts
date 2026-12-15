@@ -7,11 +7,16 @@
  */
 export type {
   ChangeNote,
+  NewStoredTimer,
   ScriptOwner,
   StoreBackend,
   StoreCondition,
   StoreEdlBackend,
+  StoreEngineBackend,
   StoreOrder,
-  StoreQuery
+  StoreQuery,
+  StoredTimer,
+  StoredWaiting,
+  TimerFilter
 } from './backend';
 export { isSqlite, sqliteBackend, type SqliteBackend } from './sqlite';

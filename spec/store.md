@@ -159,6 +159,18 @@ The Store keeps the EDL history a Build or Migration records: atom and entity Li
 - **Deleted entities and ID reuse:** deleted entities are excluded from live Lineage, Script owner and saved EDL value lookups. A newly allocated entity starts with no Lineage, Script ownership or saved EDL values, even when it reuses a previously deleted entity's id.
 - **Script owner order:** listing Script owners returns current atoms first in EDL declaration order, then current EDL entities in declaration order, then surviving unmentioned entity owners in their previous relative order, excluding deleted entities.
 
+## Engine state
+
+The Store keeps the engine's persistent state: World time (in milliseconds), scheduled timers and Waiting inputs. Every engine record takes part in transactions and savepoints like any other state.
+
+- **World time:** defaults to `0` in an empty World and updates atomically inside the active transaction or savepoint.
+- **Timers:** each timer belongs to an existing `owner` entity and is identified by a backend-assigned integer `id`, plus `(owner, script, name)`, fire instant `at` (microseconds since the Unix epoch), `message` and JSON `args` text.
+  - Scheduling a timer replaces any existing timer with the same `(owner, script, name)` atomically and assigns a strictly increasing `id` within the open backend (so a cancelled or replaced timer's `id` is not reused during the same session).
+  - Deleting an entity removes every timer whose `owner` is that entity.
+  - Listing due timers (`at <= cutoff`) returns them ordered by `(at, id)` ascending. Listing all timers, or timers for a `script` or `owner`, returns them ordered by `id` ascending.
+  - Querying the next timer instant returns the smallest `at` across all timers, or none.
+- **Waiting inputs:** inserting records `(actor, input)` and returns its row id; deleting removes a row by id; taking returns all remaining rows in insertion order and clears them.
+
 ## Errors
 
 A failed operation reports one of these codes. Every backend reports the same code for the same failure.

@@ -1,6 +1,7 @@
 import {
   begin,
   commit,
+  discardChanges,
   dueSystems,
   nextDue,
   rollback,
@@ -19,7 +20,13 @@ import {
   putWorldTime,
   storedWorldTime
 } from './tables';
-import { dueTimers, fireTimer, nextTimerAt, type Timer } from './timers';
+import {
+  dueTimers,
+  fireTimer,
+  nextTimerAt,
+  timerExists,
+  type Timer
+} from './timers';
 
 /** World time 0, 2000-01-01T00:00:00Z, in microseconds since the Unix epoch */
 export const EPOCH_US = 946_684_800_000_000;
@@ -153,6 +160,16 @@ export const createEngine = <V = unknown>(
   let deadline: number | undefined;
   const waiting = new Map<number, WaitingEntry<V>>();
   let nextKey = 0;
+  let stopped: { reason: unknown } | undefined;
+
+  const ensureRunning = () => {
+    if (stopped) {
+      throw new Error(
+        'Engine has stopped and must be restarted from committed World state',
+        { cause: stopped.reason }
+      );
+    }
+  };
 
   const adapter = () => {
     if (!talk) {
@@ -231,7 +248,10 @@ export const createEngine = <V = unknown>(
   // Every input still waiting whose Run has now ended gets its outcome, in
   // this Step; any still waiting keeps or gains its row. Inputs that start
   // waiting in a continuation are seen by the next Step.
-  const settleWaiting = async (step: Step<V>) => {
+  const settleWaiting = async (
+    step: Step<V>,
+    onConsumedCommitted: () => void
+  ) => {
     // a snapshot: inputs that start waiting in a continuation wait for the
     // next Step
     for (const [key, w] of new Map(waiting)) {
@@ -240,17 +260,21 @@ export const createEngine = <V = unknown>(
         w.row ??= insertWaiting(store, w.actor, w.input);
       } else {
         if (w.row !== undefined) {
+          onConsumedCommitted();
           deleteWaiting(store, w.row);
         }
         waiting.delete(key);
         await w.then(step, result);
       }
     }
+    // Persist any Waiting inputs added by continuations before commit
+    for (const w of waiting.values()) {
+      w.row ??= insertWaiting(store, w.actor, w.input);
+    }
   };
 
-  // After a rollback the inputs waiting before the Step carry on. Any that
-  // started waiting in it are dropped with its work; any it settled had
-  // their answer, whose work is gone, so their rows go too.
+  // After a recoverable rollback the inputs waiting before the Step carry on,
+  // and any that started waiting in it are dropped with its work.
   const restoreWaiting = (before: Map<number, WaitingEntry<V>>) => {
     for (const [key, w] of waiting) {
       if (!before.has(key)) {
@@ -261,8 +285,6 @@ export const createEngine = <V = unknown>(
     for (const [key, w] of before) {
       if (waiting.has(key)) {
         waiting.set(key, w);
-      } else if (w.row !== undefined) {
-        deleteWaiting(store, w.row);
       }
     }
   };
@@ -275,42 +297,68 @@ export const createEngine = <V = unknown>(
     input: Input<R, V>,
     stepOptions: { at?: number } = {}
   ): Promise<StepResult<R>> => {
+    ensureRunning();
     if (stepOptions.at !== undefined) {
       worldTime = stepOptions.at;
     }
     const now = worldTime;
     begin(store);
-    // Changes made since the last Step, outside one, are not this Step's
-    takeChanges(store);
-    putWorldTime(store, now);
     const before = new Map(
       [...waiting].map(([key, w]) => [key, { ...w }] as const)
     );
     const h = handle(now);
 
-    let result: StepResult<R>;
+    let value: R;
+    let output: unknown;
+    let consumedCommittedWaiting = false;
     try {
-      const value = await runInput(h, input);
-      pump(now);
-      await settleWaiting(h);
+      // Changes made since the last Step, outside one, are not this Step's
+      discardChanges(store);
       putWorldTime(store, now);
-      const output = options.output?.();
-      commit(store);
-      result = {
-        ok: true,
-        output: {
-          changes: takeChanges(store),
-          output,
-          result: value,
-          world_time: now
-        }
-      };
+      value = await runInput(h, input);
+      pump(now);
+      await settleWaiting(h, () => {
+        consumedCommittedWaiting = true;
+      });
+      putWorldTime(store, now);
+      output = options.output?.();
     } catch (error) {
+      if (consumedCommittedWaiting) {
+        // The adapter already released the reply to a previously committed
+        // Waiting input and cannot rewind it (ADR 0006). Mark stopped before
+        // cleanup so a rollback/discard failure cannot leave the engine running.
+        stopped = { reason: error };
+      }
       rollback(store);
-      takeChanges(store);
+      discardChanges(store);
+      if (consumedCommittedWaiting) {
+        throw error;
+      }
       restoreWaiting(before);
-      result = { error, ok: false };
+      const failed: StepResult<R> = { error, ok: false };
+      options.onStep?.(failed);
+      return failed;
     }
+
+    try {
+      commit(store);
+    } catch (error) {
+      // Unrecoverable commit failure: do not assume rollback or publish success
+      // (ADR 0006). Stop the engine and propagate to the Host.
+      stopped = { reason: error };
+      throw error;
+    }
+
+    // Post-commit: any failure here propagates with the commit preserved
+    const result: StepResult<R> = {
+      ok: true,
+      output: {
+        changes: takeChanges(store),
+        output,
+        result: value,
+        world_time: now
+      }
+    };
     options.onStep?.(result);
     return result;
   };
@@ -325,9 +373,15 @@ export const createEngine = <V = unknown>(
    * World time is kept even when nothing is due.
    */
   const advance = async (ms: number) => {
+    ensureRunning();
     worldTime = ms;
     putWorldTime(store, ms);
     for (const timer of dueTimers(store, instantUs(ms))) {
+      // Skip any timer cancelled, replaced or owner-deleted by an earlier Step
+      // in this advance, even if its rowid would otherwise have been reused
+      if (!timerExists(store, timer.id)) {
+        continue;
+      }
       await step(s => fire(s, timer));
     }
     if (deadline !== undefined && deadline <= ms) {
@@ -355,6 +409,10 @@ export const createEngine = <V = unknown>(
 
   return {
     advance,
+    /** Whether the engine has stopped after an unrecoverable failure (ADR 0006) */
+    get isStopped() {
+      return stopped !== undefined;
+    },
     nextDeadline,
     step,
     store,

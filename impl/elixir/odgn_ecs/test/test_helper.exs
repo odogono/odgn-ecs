@@ -32,7 +32,11 @@ defmodule OdgnEcs.PortableBackend do
 
   @impl true
   def open(target, opts) do
-    with {:ok, state} <- SQLite.open(target, opts), do: {:ok, %{sqlite: state}}
+    {on_commit, opts} = Keyword.pop(opts, :on_commit)
+    {on_put_world_time, sqlite_opts} = Keyword.pop(opts, :on_put_world_time)
+
+    with {:ok, state} <- SQLite.open(target, sqlite_opts),
+         do: {:ok, %{sqlite: state, on_commit: on_commit, on_put_world_time: on_put_world_time}}
   end
 
   @impl true
@@ -62,7 +66,8 @@ defmodule OdgnEcs.PortableBackend do
   @impl true
   def begin(%{sqlite: s}), do: SQLite.begin(s)
   @impl true
-  def commit(%{sqlite: s}), do: SQLite.commit(s)
+  def commit(%{sqlite: s, on_commit: nil}), do: SQLite.commit(s)
+  def commit(%{sqlite: s, on_commit: fun}), do: fun.(fn -> SQLite.commit(s) end)
   @impl true
   def rollback(%{sqlite: s}), do: SQLite.rollback(s)
   @impl true
@@ -111,6 +116,38 @@ defmodule OdgnEcs.PortableBackend do
   def edl_values(%{sqlite: s}, eid), do: SQLite.edl_values(s, eid)
   @impl true
   def edl_replace_values(%{sqlite: s}, eid, values), do: SQLite.edl_replace_values(s, eid, values)
+
+  @impl true
+  def engine_ensure(%{sqlite: s}), do: SQLite.engine_ensure(s)
+  @impl true
+  def engine_world_time(%{sqlite: s}), do: SQLite.engine_world_time(s)
+  @impl true
+  def engine_put_world_time(%{sqlite: s, on_put_world_time: nil}, ms),
+    do: SQLite.engine_put_world_time(s, ms)
+
+  def engine_put_world_time(%{sqlite: s, on_put_world_time: fun}, ms),
+    do: fun.(ms, fn m -> SQLite.engine_put_world_time(s, m) end)
+
+  @impl true
+  def engine_schedule_timer(%{sqlite: s}, t), do: SQLite.engine_schedule_timer(s, t)
+  @impl true
+  def engine_cancel_timer(%{sqlite: s}, owner, script, name),
+    do: SQLite.engine_cancel_timer(s, owner, script, name)
+
+  @impl true
+  def engine_remove_timer(%{sqlite: s}, id), do: SQLite.engine_remove_timer(s, id)
+  @impl true
+  def engine_list_timers(%{sqlite: s}, filter), do: SQLite.engine_list_timers(s, filter)
+  @impl true
+  def engine_next_timer_at(%{sqlite: s}), do: SQLite.engine_next_timer_at(s)
+  @impl true
+  def engine_insert_waiting(%{sqlite: s}, actor, input),
+    do: SQLite.engine_insert_waiting(s, actor, input)
+
+  @impl true
+  def engine_delete_waiting(%{sqlite: s}, id), do: SQLite.engine_delete_waiting(s, id)
+  @impl true
+  def engine_take_waiting(%{sqlite: s}), do: SQLite.engine_take_waiting(s)
 end
 
 defmodule OdgnEcs.CorpusBackends do

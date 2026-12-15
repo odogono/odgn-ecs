@@ -3,15 +3,30 @@ import { openStore, type Store } from '../../store';
 import type { StoreBackend } from '../../store/backend';
 import { sqliteBackend } from '../../store/sqlite';
 
+export type PortableBackendOptions = {
+  /** Optional commit wrapper for forcing retries or commit failures in tests */
+  onCommit?: (commit: () => void) => void;
+  /** Optional setWorldTime wrapper for testing Step setup failures */
+  onSetWorldTime?: (ms: number, setWorldTime: (ms: number) => void) => void;
+  /** Optional takeChanges wrapper for testing post-rollback cleanup failures */
+  onTakeChanges?: (
+    takeChanges: () => ReturnType<StoreBackend['takeChanges']>
+  ) => ReturnType<StoreBackend['takeChanges']>;
+};
+
 /**
  * Wraps any StoreBackend so callers see only the portable `StoreBackend`
  * contract (no `db`, no `selectSql`, `isSqlite` is false). Proves that
- * Store and EDL operations never reach past the contract into SQLite.
+ * Store, EDL and engine operations never reach past the contract into SQLite.
  */
-export const portableBackend = (inner: StoreBackend): StoreBackend => ({
+export const portableBackend = (
+  inner: StoreBackend,
+  options: PortableBackendOptions = {}
+): StoreBackend => ({
   begin: () => inner.begin(),
   close: () => inner.close(),
-  commit: () => inner.commit(),
+  commit: () =>
+    options.onCommit ? options.onCommit(() => inner.commit()) : inner.commit(),
   createEntity: () => inner.createEntity(),
   define: (prev, next, changes) => inner.define(prev, next, changes),
   definition: name => inner.definition(name),
@@ -34,6 +49,23 @@ export const portableBackend = (inner: StoreBackend): StoreBackend => ({
     syncEntityScripts: entries => inner.edl.syncEntityScripts(entries),
     values: eid => inner.edl.values(eid)
   },
+  engine: {
+    cancelTimer: (owner, script, name) =>
+      inner.engine.cancelTimer(owner, script, name),
+    deleteWaiting: id => inner.engine.deleteWaiting(id),
+    ensure: () => inner.engine.ensure(),
+    insertWaiting: (actor, input) => inner.engine.insertWaiting(actor, input),
+    listTimers: filter => inner.engine.listTimers(filter),
+    nextTimerAt: () => inner.engine.nextTimerAt(),
+    removeTimer: id => inner.engine.removeTimer(id),
+    scheduleTimer: t => inner.engine.scheduleTimer(t),
+    setWorldTime: ms =>
+      options.onSetWorldTime
+        ? options.onSetWorldTime(ms, m => inner.engine.setWorldTime(m))
+        : inner.engine.setWorldTime(ms),
+    takeWaiting: () => inner.engine.takeWaiting(),
+    worldTime: () => inner.engine.worldTime()
+  },
   entities: () => inner.entities(),
   exists: eid => inner.exists(eid),
   name: 'portable',
@@ -45,7 +77,10 @@ export const portableBackend = (inner: StoreBackend): StoreBackend => ({
   savepoint: name => inner.savepoint(name),
   select: (q, selected) => inner.select(q, selected),
   systemRuns: () => inner.systemRuns(),
-  takeChanges: () => inner.takeChanges(),
+  takeChanges: () =>
+    options.onTakeChanges
+      ? options.onTakeChanges(() => inner.takeChanges())
+      : inner.takeChanges(),
   write: (c, rows) => inner.write(c, rows)
 });
 
