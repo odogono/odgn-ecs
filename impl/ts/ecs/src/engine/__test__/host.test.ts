@@ -50,8 +50,8 @@ const openBackendStore = async (
 };
 
 const makeFakeAdapter = () => {
-  let outcome: EngineOutcome<string> = { kind: 'waiting' };
-  let settle: ((o: EngineOutcome<string>) => void) | undefined;
+  const outcomes = new Map<string, EngineOutcome<string>>();
+  const settlers = new Map<string, (o: EngineOutcome<string>) => void>();
   let nextId = 0;
 
   const adapter: EngineAdapter<string> = {
@@ -63,13 +63,16 @@ const makeFakeAdapter = () => {
       throw new Error('unused');
     },
     deliver: () => `d-${++nextId}`,
-    outcome: async () => outcome,
+    outcome: async pending =>
+      outcomes.get(pending.delivery) ?? { kind: 'waiting' },
     pumpUntilIdle: () => undefined,
-    request: (): EnginePending<string> => {
+    request: (_eid, message): EnginePending<string> => {
+      const delivery = `${message}-${++nextId}`;
+      outcomes.set(delivery, { kind: 'waiting' });
       const settled = new Promise<EngineOutcome<string>>(resolve => {
-        settle = resolve;
+        settlers.set(delivery, resolve);
       });
-      return { delivery: `r-${++nextId}`, settled };
+      return { delivery, settled };
     },
     requestService: () => {
       throw new Error('unused');
@@ -79,9 +82,16 @@ const makeFakeAdapter = () => {
 
   return {
     adapter,
-    reply: (value: string) => {
-      outcome = { kind: 'replied', value };
-      settle?.(outcome);
+    reply: (value: string, delivery?: string) => {
+      const target =
+        delivery ??
+        [...outcomes.entries()].find(([, o]) => o.kind === 'waiting')?.[0];
+      if (!target) {
+        return;
+      }
+      const outcome: EngineOutcome<string> = { kind: 'replied', value };
+      outcomes.set(target, outcome);
+      settlers.get(target)?.(outcome);
     }
   };
 };
@@ -391,69 +401,272 @@ for (const kind of ['sqlite', 'portable'] as const) {
       expect(takeWaiting(store)).toEqual([{ actor, input: 'hello' }]);
       closeStore(store);
     });
+
+    test('persists Waiting inputs created by continuations before commit', async () => {
+      const store = await openBackendStore(kind);
+      const actor = createEntity(store);
+      const fake = makeFakeAdapter();
+      const engine = createEngine(store, fake.adapter);
+
+      // Step 1: ask A, which waits -> committed
+      const r1 = await engine.step(async step => {
+        await step.ask(
+          { asks: 'request', message: 'a', to: actor },
+          { actor, input: 'wait-a' },
+          async s => {
+            // A's continuation asks B, which waits
+            await s.ask(
+              { asks: 'request', message: 'b', to: actor },
+              { actor, input: 'wait-b' },
+              () => {
+                throw new Error('b continuation boom');
+              }
+            );
+          }
+        );
+      });
+      expect(r1.ok).toBe(true);
+
+      // Step 2: A replies; continuation asks B -> B must be persisted before commit
+      const r2 = await engine.step(() => {
+        fake.reply('from-a');
+      });
+      expect(r2.ok).toBe(true);
+      expect(engine.isStopped).toBe(false);
+
+      // Step 3: B replies and its continuation throws -> engine stops and B's row stays
+      await expect(
+        engine.step(() => {
+          fake.reply('from-b');
+        })
+      ).rejects.toThrow('b continuation boom');
+
+      expect(engine.isStopped).toBe(true);
+      expect(takeWaiting(store)).toEqual([{ actor, input: 'wait-b' }]);
+      closeStore(store);
+    });
   });
 }
 
-describe('engine commit retries and stop semantics (ADR 0006)', () => {
-  test('backend storage retry succeeds without repeating application code or output callback', async () => {
-    let commitAttempts = 0;
-    const store = await openBackendStore('portable', doCommit => {
-      commitAttempts += 1;
-      if (commitAttempts === 1) {
-        // Simulate a backend-owned retry on transient storage failure
-        try {
-          throw new Error('transient SQLITE_BUSY');
-        } catch {
-          commitAttempts += 1;
-          doCommit();
-          return;
+describe('engine store edge cases and commit semantics (ADR 0006)', () => {
+  test('seeds the timer ID counter on reopen so cancelling B and scheduling C never reuses B id', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'odgn-engine-timer-reopen-'));
+    const path = join(dir, 'world.db');
+    try {
+      const s1 = await openBackendStore('sqlite', undefined, path);
+      const owner = createEntity(s1);
+      scheduleTimer(s1, {
+        at: instantUs(100),
+        message: 'a',
+        name: 'a',
+        owner,
+        script: 'host'
+      });
+      scheduleTimer(s1, {
+        at: instantUs(200),
+        message: 'b',
+        name: 'b',
+        owner,
+        script: 'host'
+      });
+      closeStore(s1);
+
+      const s2 = await openBackendStore('sqlite', undefined, path);
+      const ran: string[] = [];
+      const engine = createEngine(s2, undefined, {
+        timers: {
+          host: (step, timer) => {
+            ran.push(timer.name);
+            if (timer.name === 'a') {
+              cancelTimer(step.store, owner, 'host', 'b');
+              scheduleTimer(step.store, {
+                at: instantUs(500),
+                message: 'c',
+                name: 'c',
+                owner,
+                script: 'host'
+              });
+            }
+            removeTimer(step.store, timer);
+          }
         }
-      }
-      doCommit();
-    });
+      });
 
-    define(store, component('counter', [column({ name: 'n', type: 'int' })]));
-    const eid = createEntity(store);
-    put(store, eid, 'counter', { n: 0 });
+      await engine.advance(300);
+      expect(ran).toEqual(['a']);
+      const remaining = timersOf(s2, 'host');
+      expect(remaining).toHaveLength(1);
+      expect(remaining[0]!.name).toBe('c');
+      expect(remaining[0]!.id).toBe(3);
 
-    let inputRuns = 0;
-    let outputRuns = 0;
-    let systemRuns = 0;
-    const chime = {
-      every: 100,
-      name: 'chime',
-      run: () => {
-        systemRuns += 1;
-      }
-    };
-    const engine = createEngine(store, undefined, {
-      output: () => {
-        outputRuns += 1;
-        return 'out';
-      },
-      systems: [chime]
-    });
-    armSystems(store, [chime], 0);
+      await engine.advance(600);
+      expect(ran).toEqual(['a', 'c']);
+      expect(timersOf(s2, 'host')).toEqual([]);
+      closeStore(s2);
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  });
 
-    const r = await engine.step(step => {
-      inputRuns += 1;
-      put(step.store, eid, 'counter', { n: 7 });
-    });
-    expect(r.ok).toBe(true);
-    expect(inputRuns).toBe(1);
-    expect(outputRuns).toBe(1);
-    expect(commitAttempts).toBe(2);
-    expect(get(store, eid, 'counter')).toEqual({ n: 7 });
+  test('rolls back transaction if Step setup setWorldTime throws', async () => {
+    let failFirst = true;
+    const db = await createDatabase({ type: DatabaseType.BUN });
+    const store = openStore(
+      portableBackend(sqliteBackend(db), {
+        onSetWorldTime: (ms, set) => {
+          if (failFirst) {
+            failFirst = false;
+            throw new Error('setup setWorldTime failed');
+          }
+          set(ms);
+        }
+      })
+    );
+    const engine = createEngine(store);
 
-    // Also verify System step commits once with retry
-    commitAttempts = 0;
-    outputRuns = 0;
-    await engine.advance(100);
-    expect(systemRuns).toBe(1);
-    expect(outputRuns).toBe(1);
-    expect(commitAttempts).toBe(2);
+    const r1 = await engine.step(() => 'first');
+    expect(r1.ok).toBe(false);
+    expect(engine.isStopped).toBe(false);
 
+    const r2 = await engine.step(() => 'second');
+    expect(r2.ok).toBe(true);
     closeStore(store);
+  });
+
+  test('marks engine stopped even if post-rollback cleanup throws after consumed reply', async () => {
+    let failNextTake = false;
+    const db = await createDatabase({ type: DatabaseType.BUN });
+    const store = openStore(
+      portableBackend(sqliteBackend(db), {
+        onTakeChanges: take => {
+          if (failNextTake) {
+            failNextTake = false;
+            throw new Error('cleanup takeChanges failed');
+          }
+          return take();
+        }
+      })
+    );
+    const actor = createEntity(store);
+    const fake = makeFakeAdapter();
+    const engine = createEngine(store, fake.adapter);
+
+    await engine.step(async step => {
+      await step.ask(
+        { asks: 'request', message: 'ping', to: actor },
+        { actor, input: 'hello' },
+        () => {
+          failNextTake = true;
+          throw new Error('continuation boom');
+        }
+      );
+    });
+
+    await expect(
+      engine.step(() => {
+        fake.reply('pong');
+      })
+    ).rejects.toThrow('cleanup takeChanges failed');
+
+    expect(engine.isStopped).toBe(true);
+    await expect(engine.step(() => {})).rejects.toThrow(/stopped/i);
+    closeStore(store);
+  });
+  test('backend storage retry succeeds without repeating application code or output callback', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'odgn-engine-retry-'));
+    const path = join(dir, 'world.db');
+    let blocker: Awaited<ReturnType<typeof createDatabase>> | undefined;
+    try {
+      const db = await createDatabase({ path, type: DatabaseType.BUN });
+      blocker = await createDatabase({ path, type: DatabaseType.BUN });
+      const inner = sqliteBackend(db);
+      // Rollback journal mode (set after sqliteBackend's applyJournalMode)
+      // allows a second connection's SHARED read lock to cause a genuine
+      // SQLITE_BUSY on COMMIT while leaving the staged transaction open.
+      db.exec('PRAGMA journal_mode = DELETE');
+      db.exec('PRAGMA busy_timeout = 0');
+      blocker.exec('PRAGMA busy_timeout = 0');
+
+      let holdLock = false;
+      let commitAttempts = 0;
+      let busyErrors = 0;
+      const store = openStore(
+        portableBackend(inner, {
+          onCommit: doCommit => {
+            if (holdLock) {
+              blocker!.exec('BEGIN');
+              blocker!.exec('SELECT count(*) FROM entities');
+            }
+            for (let attempt = 0; attempt < 2; attempt++) {
+              commitAttempts += 1;
+              try {
+                doCommit();
+                return;
+              } catch {
+                busyErrors += 1;
+                if (holdLock) {
+                  blocker!.exec('ROLLBACK');
+                  holdLock = false;
+                } else {
+                  throw new Error('unexpected commit failure');
+                }
+              }
+            }
+          }
+        })
+      );
+
+      define(store, component('counter', [column({ name: 'n', type: 'int' })]));
+      const eid = createEntity(store);
+      put(store, eid, 'counter', { n: 0 });
+
+      let inputRuns = 0;
+      let outputRuns = 0;
+      let systemRuns = 0;
+      const chime = {
+        every: 100,
+        name: 'chime',
+        run: () => {
+          systemRuns += 1;
+        }
+      };
+      const engine = createEngine(store, undefined, {
+        output: () => {
+          outputRuns += 1;
+          return 'out';
+        },
+        systems: [chime]
+      });
+      armSystems(store, [chime], 0);
+
+      holdLock = true;
+      const r = await engine.step(step => {
+        inputRuns += 1;
+        put(step.store, eid, 'counter', { n: 7 });
+      });
+      expect(r.ok).toBe(true);
+      expect(inputRuns).toBe(1);
+      expect(outputRuns).toBe(1);
+      expect(busyErrors).toBe(1);
+      expect(commitAttempts).toBe(2);
+      expect(get(store, eid, 'counter')).toEqual({ n: 7 });
+
+      // Also verify System step commits once with a real retry
+      commitAttempts = 0;
+      busyErrors = 0;
+      outputRuns = 0;
+      holdLock = true;
+      await engine.advance(100);
+      expect(systemRuns).toBe(1);
+      expect(outputRuns).toBe(1);
+      expect(busyErrors).toBe(1);
+      expect(commitAttempts).toBe(2);
+
+      closeStore(store);
+    } finally {
+      blocker?.close();
+      rmSync(dir, { force: true, recursive: true });
+    }
   });
 
   test('unrecoverable commit failure stops the engine and a fresh engine recovers from committed state', async () => {

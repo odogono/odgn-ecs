@@ -267,6 +267,10 @@ export const createEngine = <V = unknown>(
         await w.then(step, result);
       }
     }
+    // Persist any Waiting inputs added by continuations before commit
+    for (const w of waiting.values()) {
+      w.row ??= insertWaiting(store, w.actor, w.input);
+    }
   };
 
   // After a recoverable rollback the inputs waiting before the Step carry on,
@@ -299,9 +303,6 @@ export const createEngine = <V = unknown>(
     }
     const now = worldTime;
     begin(store);
-    // Changes made since the last Step, outside one, are not this Step's
-    discardChanges(store);
-    putWorldTime(store, now);
     const before = new Map(
       [...waiting].map(([key, w]) => [key, { ...w }] as const)
     );
@@ -311,6 +312,9 @@ export const createEngine = <V = unknown>(
     let output: unknown;
     let consumedCommittedWaiting = false;
     try {
+      // Changes made since the last Step, outside one, are not this Step's
+      discardChanges(store);
+      putWorldTime(store, now);
       value = await runInput(h, input);
       pump(now);
       await settleWaiting(h, () => {
@@ -319,14 +323,15 @@ export const createEngine = <V = unknown>(
       putWorldTime(store, now);
       output = options.output?.();
     } catch (error) {
+      if (consumedCommittedWaiting) {
+        // The adapter already released the reply to a previously committed
+        // Waiting input and cannot rewind it (ADR 0006). Mark stopped before
+        // cleanup so a rollback/discard failure cannot leave the engine running.
+        stopped = { reason: error };
+      }
       rollback(store);
       discardChanges(store);
       if (consumedCommittedWaiting) {
-        // The adapter already released the reply to a previously committed
-        // Waiting input and cannot rewind it (ADR 0006). Retain the restored
-        // Waiting row in the World and stop the engine so restart reports it
-        // abandoned.
-        stopped = { reason: error };
         throw error;
       }
       restoreWaiting(before);

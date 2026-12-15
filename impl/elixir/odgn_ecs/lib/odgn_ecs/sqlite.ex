@@ -105,11 +105,26 @@ defmodule OdgnEcs.SQLite do
                ),
              :ok <- open_world(conn),
              :ok <- SQL.exec(conn, "PRAGMA journal_mode = WAL"),
-             do: {:ok, %__MODULE__{conn: conn, flags: :atomics.new(3, [])}}
+             do: {:ok, %__MODULE__{conn: conn, flags: init_flags(conn)}}
 
       with {:error, _} <- result, do: Sqlite3.close(conn)
       result
     end
+  end
+
+  defp init_flags(conn) do
+    flags = :atomics.new(3, [])
+
+    # Seed the monotonic timer ID floor before any timer deletion so reopening
+    # a World never reuses a cancelled or removed timer's id
+    if table_exists?(conn, "ecs_engine_timers") do
+      case SQL.one!(conn, "SELECT max(id) FROM ecs_engine_timers") do
+        [n] when is_integer(n) and n > 0 -> :atomics.put(flags, 3, n)
+        _ -> :ok
+      end
+    end
+
+    flags
   end
 
   # Makes the tables, reads the definitions and marks the format in one
@@ -715,7 +730,9 @@ defmodule OdgnEcs.SQLite do
       nil
   end
 
-  defp has_edl_table?(%__MODULE__{conn: conn}, name), do: table_exists?(conn, name)
+  defp has_edl_table?(%__MODULE__{conn: conn, flags: flags}, name) do
+    (flags != nil and :atomics.get(flags, 1) == 1) or table_exists?(conn, name)
+  end
 
   @impl true
   def edl_ensure(%__MODULE__{conn: conn, flags: flags}) do

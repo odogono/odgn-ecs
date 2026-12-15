@@ -1,9 +1,13 @@
 // What corpus/steps can't say, adapted from OdgnEcsEngine's
 // odgn_ecs_engine_test.exs and timers_test.exs.
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, expect, test } from 'bun:test';
 
 import { defineComponent, s } from '@odgn/ecs/component';
-import { DatabaseType } from '@odgn/ecs/db';
+import { DatabaseType, createDatabase } from '@odgn/ecs/db';
 import {
   createEngine,
   dueTimers,
@@ -13,7 +17,8 @@ import {
   takeWaiting,
   timersOwnedBy
 } from '@odgn/ecs/engine';
-import { deleteEntity } from '@odgn/ecs/store';
+import { sqliteBackend, type StoreBackend } from '@odgn/ecs/experimental/store';
+import { armSystems, deleteEntity } from '@odgn/ecs/store';
 import { createWorld } from '@odgn/ecs/world';
 
 import {
@@ -154,5 +159,121 @@ describe('Waiting inputs', () => {
       { message: 'x', to: { service: 'nobody' } }
     ]);
     expect(result.ok).toBe(false);
+  });
+});
+
+describe('commit retries with Scripts (ADR 0006)', () => {
+  test('retries a SQLITE_BUSY commit without repeating Script, System, Host input, or output callbacks', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'odgn-talk-retry-'));
+    const path = join(dir, 'world.db');
+    let blocker: Awaited<ReturnType<typeof createDatabase>> | undefined;
+    try {
+      const db = await createDatabase({ path, type: DatabaseType.BUN });
+      blocker = await createDatabase({ path, type: DatabaseType.BUN });
+      const inner = sqliteBackend(db);
+      // Set DELETE mode after sqliteBackend's applyJournalMode so a second
+      // connection's SHARED read lock triggers a genuine SQLITE_BUSY on COMMIT.
+      db.exec('PRAGMA journal_mode = DELETE');
+      db.exec('PRAGMA busy_timeout = 0');
+      blocker.exec('PRAGMA busy_timeout = 0');
+      let holdLock = false;
+      let commitAttempts = 0;
+      let busyErrors = 0;
+      const wrapped: StoreBackend = {
+        ...inner,
+        commit: () => {
+          if (holdLock) {
+            blocker!.exec('BEGIN');
+            blocker!.exec('SELECT count(*) FROM entities');
+          }
+          for (let attempt = 0; attempt < 2; attempt++) {
+            commitAttempts += 1;
+            try {
+              inner.commit();
+              return;
+            } catch {
+              busyErrors += 1;
+              if (holdLock) {
+                blocker!.exec('ROLLBACK');
+                holdLock = false;
+              } else {
+                throw new Error('unexpected commit failure');
+              }
+            }
+          }
+        }
+      };
+
+      const world = await createWorld([location, meta], { backend: wrapped });
+      world.executeEDL(
+        'atom bell {}\nentity tower: bell { meta { props: { id: "tower" } } }'
+      );
+      world.flush();
+      const { store } = world;
+      ensureTables(store);
+
+      const shown: [number, string][] = [];
+      const talk = createEcsTalk(world, {
+        capabilities: [timerCapability(store)],
+        onShow: (eid, text) => shown.push([eid, text])
+      });
+      talk.loadAtomScript('bell', BELL);
+      const tower = world.getDefinitionNames().get('tower')!;
+
+      let inputRuns = 0;
+      let outputRuns = 0;
+      let systemRuns = 0;
+      const chime = {
+        every: 100,
+        name: 'chime',
+        run: (
+          _eids: unknown,
+          step: { deliver: (d: { message: string; to: number }) => unknown }
+        ) => {
+          systemRuns += 1;
+          step.deliver({ message: 'ring', to: tower });
+        }
+      };
+      const engine = createEngine(store, talk, {
+        output: () => {
+          outputRuns += 1;
+          return shown.length;
+        },
+        systems: [chime]
+      });
+      armSystems(store, [chime], 0);
+
+      holdLock = true;
+      const r = await engine.step(step => {
+        inputRuns += 1;
+        step.deliver({ message: 'ring', to: tower });
+      });
+      expect(r.ok).toBe(true);
+      expect(inputRuns).toBe(1);
+      expect(outputRuns).toBe(1);
+      expect(shown).toEqual([[tower, 'ding']]);
+      expect(busyErrors).toBe(1);
+      expect(commitAttempts).toBe(2);
+
+      // System delivering to a Script also runs once across a retried commit
+      commitAttempts = 0;
+      busyErrors = 0;
+      outputRuns = 0;
+      holdLock = true;
+      await engine.advance(100);
+      expect(systemRuns).toBe(1);
+      expect(outputRuns).toBe(1);
+      expect(shown).toEqual([
+        [tower, 'ding'],
+        [tower, 'ding']
+      ]);
+      expect(busyErrors).toBe(1);
+      expect(commitAttempts).toBe(2);
+
+      await world.close();
+    } finally {
+      blocker?.close();
+      rmSync(dir, { force: true, recursive: true });
+    }
   });
 });

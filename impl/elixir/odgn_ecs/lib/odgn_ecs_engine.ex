@@ -176,9 +176,6 @@ defmodule OdgnEcsEngine do
     world = engine.world
     started = System.monotonic_time()
     :ok = OdgnEcs.begin(world)
-    # Changes made since the last Step, outside one, are not this Step's
-    OdgnEcs.discard_changes(world)
-    Tables.put_world_time(world, engine.world_time)
     step = handle(engine)
     before = waiting(engine)
     :ets.delete(engine.table, :consumed_waiting)
@@ -211,15 +208,19 @@ defmodule OdgnEcsEngine do
         {{:ok, output}, %{engine | changes: changes}}
 
       {:error, reason} ->
+        consumed_waiting? = :ets.lookup(engine.table, :consumed_waiting) != []
+
+        if consumed_waiting? do
+          # The adapter already released the reply to a previously committed
+          # Waiting input and cannot rewind it (ADR 0006). Mark stopped before
+          # cleanup so a rollback/discard failure cannot leave the engine running.
+          mark_stopped!(engine, reason)
+        end
+
         :ok = OdgnEcs.rollback(world)
         OdgnEcs.discard_changes(world)
 
-        if :ets.lookup(engine.table, :consumed_waiting) != [] do
-          # The adapter already released the reply to a previously committed
-          # Waiting input and cannot rewind it (ADR 0006). Retain the restored
-          # Waiting row in the World and stop the engine so restart reports it
-          # abandoned.
-          mark_stopped!(engine, reason)
+        if consumed_waiting? do
           exit({:engine_stopped, reason})
         end
 
@@ -232,6 +233,10 @@ defmodule OdgnEcsEngine do
 
   defp run(engine, step, input) do
     try do
+      # Changes made since the last Step, outside one, are not this Step's
+      OdgnEcs.discard_changes(engine.world)
+      Tables.put_world_time(engine.world, engine.world_time)
+
       with {:ok, result} <- run_input(step, input) do
         pump(step)
         settle_waiting(step)
@@ -273,7 +278,24 @@ defmodule OdgnEcsEngine do
   defp hook(%{on_step: on_step}, result), do: on_step.(result)
 
   defp commit!(engine, world) do
-    case OdgnEcs.commit(world) do
+    result =
+      try do
+        OdgnEcs.commit(world)
+      rescue
+        e ->
+          mark_stopped!(engine, e)
+          reraise e, __STACKTRACE__
+      catch
+        :exit, reason ->
+          mark_stopped!(engine, {:exit, reason})
+          exit(reason)
+
+        :throw, value ->
+          mark_stopped!(engine, {:throw, value})
+          throw(value)
+      end
+
+    case result do
       :ok ->
         :ok
 
@@ -287,10 +309,6 @@ defmodule OdgnEcsEngine do
         :telemetry.execute([:odgn_ecs_engine, :commit, :error], %{count: 1}, %{reason: reason})
         exit({:commit_failed, reason})
     end
-  rescue
-    e ->
-      mark_stopped!(engine, e)
-      reraise e, __STACKTRACE__
   end
 
   defp fault(%{fault: point}, point), do: Process.exit(self(), :kill)
@@ -398,6 +416,11 @@ defmodule OdgnEcsEngine do
           :ets.delete(table, key)
           w.then.(step, outcome)
       end
+    end
+
+    # Persist any Waiting inputs added by continuations before commit
+    for {key, %{row: nil} = w} <- :ets.match_object(table, {{:waiting, :_}, :_}) do
+      :ets.insert(table, {key, %{w | row: Tables.insert_waiting(world, w.actor, w.input)}})
     end
 
     :ok

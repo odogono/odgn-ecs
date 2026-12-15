@@ -589,7 +589,16 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
 
   let edlReady = false;
   let engineReady = false;
-  let nextTimerId = 0;
+  // Seed the monotonic timer ID floor from existing rows before any deletion
+  // so reopening a World never reuses a cancelled/removed timer's id
+  let nextTimerId = tableExists('ecs_engine_timers')
+    ? Number(
+        all<{ max_id: number | null }>(
+          db,
+          'SELECT max(id) AS max_id FROM ecs_engine_timers'
+        )[0]?.max_id ?? 0
+      )
+    : 0;
 
   // If the file already holds EDL tables, install the temp reuse-cleanup
   // trigger now so ID reuse clears stale rows even before any EDL call

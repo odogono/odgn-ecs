@@ -230,6 +230,215 @@ defmodule OdgnEcsEngineTest do
     end
   end
 
+  defmodule RetryBackend do
+    @behaviour OdgnEcs.Store
+    alias OdgnEcs.SQLite
+
+    @impl true
+    def open(target, opts) do
+      {on_commit, sqlite_opts} = Keyword.pop(opts, :on_commit)
+
+      with {:ok, s} <- SQLite.open(target, sqlite_opts),
+           do: {:ok, %{sqlite: s, on_commit: on_commit}}
+    end
+
+    @impl true
+    def close(%{sqlite: s}), do: SQLite.close(s)
+    @impl true
+    def definitions(%{sqlite: s}), do: SQLite.definitions(s)
+    @impl true
+    def definition(%{sqlite: s}, name), do: SQLite.definition(s, name)
+    @impl true
+    def define(%{sqlite: s}, p, n, c), do: SQLite.define(s, p, n, c)
+    @impl true
+    def create(%{sqlite: s}), do: SQLite.create(s)
+    @impl true
+    def exists?(%{sqlite: s}, eid), do: SQLite.exists?(s, eid)
+    @impl true
+    def delete(%{sqlite: s}, eid), do: SQLite.delete(s, eid)
+    @impl true
+    def entities(%{sqlite: s}), do: SQLite.entities(s)
+    @impl true
+    def write(%{sqlite: s}, c, rows), do: SQLite.write(s, c, rows)
+    @impl true
+    def remove(%{sqlite: s}, c, eid), do: SQLite.remove(s, c, eid)
+    @impl true
+    def select(%{sqlite: s}, q, sel), do: SQLite.select(s, q, sel)
+    @impl true
+    def take_changes(%{sqlite: s}), do: SQLite.take_changes(s)
+    @impl true
+    def system_runs(%{sqlite: s}), do: SQLite.system_runs(s)
+    @impl true
+    def record_system_run(%{sqlite: s}, n, at), do: SQLite.record_system_run(s, n, at)
+    @impl true
+    def begin(%{sqlite: s}), do: SQLite.begin(s)
+    @impl true
+    def commit(%{sqlite: s, on_commit: nil}), do: SQLite.commit(s)
+    def commit(%{sqlite: s, on_commit: f}), do: f.(fn -> SQLite.commit(s) end)
+    @impl true
+    def rollback(%{sqlite: s}), do: SQLite.rollback(s)
+    @impl true
+    def savepoint(%{sqlite: s}, n), do: SQLite.savepoint(s, n)
+    @impl true
+    def release(%{sqlite: s}, n), do: SQLite.release(s, n)
+    @impl true
+    def rollback_to(%{sqlite: s}, n), do: SQLite.rollback_to(s, n)
+    @impl true
+    def edl_ensure(%{sqlite: s}), do: SQLite.edl_ensure(s)
+    @impl true
+    def edl_hash(%{sqlite: s}), do: SQLite.edl_hash(s)
+    @impl true
+    def edl_put_hash(%{sqlite: s}, h), do: SQLite.edl_put_hash(s, h)
+    @impl true
+    def edl_atom_names(%{sqlite: s}), do: SQLite.edl_atom_names(s)
+    @impl true
+    def edl_atom_lineage(%{sqlite: s}, n), do: SQLite.edl_atom_lineage(s, n)
+    @impl true
+    def edl_replace_atoms(%{sqlite: s}, a), do: SQLite.edl_replace_atoms(s, a)
+    @impl true
+    def edl_entity_lineage(%{sqlite: s}, e), do: SQLite.edl_entity_lineage(s, e)
+    @impl true
+    def edl_put_entity_lineage(%{sqlite: s}, e, b), do: SQLite.edl_put_entity_lineage(s, e, b)
+    @impl true
+    def edl_script_owners(%{sqlite: s}), do: SQLite.edl_script_owners(s)
+    @impl true
+    def edl_sync_entity_scripts(%{sqlite: s}, e), do: SQLite.edl_sync_entity_scripts(s, e)
+    @impl true
+    def edl_deleted_names(%{sqlite: s}), do: SQLite.edl_deleted_names(s)
+    @impl true
+    def edl_put_deleted_name(%{sqlite: s}, n, e), do: SQLite.edl_put_deleted_name(s, n, e)
+    @impl true
+    def edl_delete_deleted_name(%{sqlite: s}, n), do: SQLite.edl_delete_deleted_name(s, n)
+    @impl true
+    def edl_values(%{sqlite: s}, e), do: SQLite.edl_values(s, e)
+    @impl true
+    def edl_replace_values(%{sqlite: s}, e, v), do: SQLite.edl_replace_values(s, e, v)
+    @impl true
+    def engine_ensure(%{sqlite: s}), do: SQLite.engine_ensure(s)
+    @impl true
+    def engine_world_time(%{sqlite: s}), do: SQLite.engine_world_time(s)
+    @impl true
+    def engine_put_world_time(%{sqlite: s}, ms), do: SQLite.engine_put_world_time(s, ms)
+    @impl true
+    def engine_schedule_timer(%{sqlite: s}, t), do: SQLite.engine_schedule_timer(s, t)
+    @impl true
+    def engine_cancel_timer(%{sqlite: s}, o, sc, n), do: SQLite.engine_cancel_timer(s, o, sc, n)
+    @impl true
+    def engine_remove_timer(%{sqlite: s}, id), do: SQLite.engine_remove_timer(s, id)
+    @impl true
+    def engine_list_timers(%{sqlite: s}, f), do: SQLite.engine_list_timers(s, f)
+    @impl true
+    def engine_next_timer_at(%{sqlite: s}), do: SQLite.engine_next_timer_at(s)
+    @impl true
+    def engine_insert_waiting(%{sqlite: s}, a, i), do: SQLite.engine_insert_waiting(s, a, i)
+    @impl true
+    def engine_delete_waiting(%{sqlite: s}, id), do: SQLite.engine_delete_waiting(s, id)
+    @impl true
+    def engine_take_waiting(%{sqlite: s}), do: SQLite.engine_take_waiting(s)
+  end
+
+  describe "commit retries with Scripts (ADR 0006)" do
+    @tag :tmp_dir
+    test "retries a SQLITE_BUSY commit without repeating Script, System, Host input, or output callbacks",
+         %{tmp_dir: dir} do
+      path = Path.join(dir, "talk_retry.db")
+
+      {:ok, counts} =
+        Agent.start_link(fn ->
+          %{commit: 0, busy: 0, input: 0, output: 0, script: 0, system: 0, lock: false}
+        end)
+
+      {:ok, blocker_ref} = Agent.start_link(fn -> nil end)
+
+      on_commit = fn do_commit ->
+        if Agent.get(counts, & &1.lock) do
+          blocker = Agent.get(blocker_ref, & &1)
+          :ok = SQL.exec!(blocker, "BEGIN")
+          _ = SQL.all!(blocker, "SELECT count(*) FROM entities")
+        end
+
+        Agent.update(counts, fn c -> %{c | commit: c.commit + 1} end)
+
+        case do_commit.() do
+          :ok ->
+            :ok
+
+          {:error, _} ->
+            Agent.update(counts, fn c -> %{c | busy: c.busy + 1, lock: false} end)
+            :ok = SQL.exec!(Agent.get(blocker_ref, & &1), "ROLLBACK")
+            Agent.update(counts, fn c -> %{c | commit: c.commit + 1} end)
+            do_commit.()
+        end
+      end
+
+      {:ok, world} = OdgnEcs.open(path, backend: RetryBackend, on_commit: on_commit)
+      :ok = SQL.exec!(world.state.sqlite.conn, "PRAGMA journal_mode = DELETE")
+      :ok = SQL.exec!(world.state.sqlite.conn, "PRAGMA busy_timeout = 0")
+      {:ok, blocker} = Exqlite.Sqlite3.open(path)
+      :ok = SQL.exec!(blocker, "PRAGMA busy_timeout = 0")
+      Agent.update(blocker_ref, fn _ -> blocker end)
+
+      world =
+        Enum.reduce(OdgnEcsTalk.components() ++ @defs, world, fn c, w ->
+          elem(OdgnEcs.define(w, c), 1)
+        end)
+
+      {:ok, world, _} = OdgnEdl.load(world, @edl)
+      bell = OdgnEdl.entity_named(world, "bell")
+
+      {:ok, talk} =
+        OdgnEcsTalk.start(world,
+          on_show: fn _, _text ->
+            Agent.update(counts, fn c -> %{c | script: c.script + 1} end)
+          end,
+          limits: [fuel_per_run: 5_000],
+          capabilities: [&OdgnEcsTalk.Timers.capability/1]
+        )
+
+      :ok = OdgnEcsTalk.load_atom_script(talk, "loud", @loud)
+
+      chime = %OdgnEcs.System{
+        name: "chime",
+        every: 100,
+        run: fn _, step ->
+          Agent.update(counts, fn c -> %{c | system: c.system + 1} end)
+          {:ok, _} = OdgnEcsEngine.deliver(step, %Delivery{to: bell, message: "ring"})
+        end
+      }
+
+      engine =
+        OdgnEcsEngine.new(world, talk,
+          systems: [chime],
+          output: fn ->
+            Agent.update(counts, fn c -> %{c | output: c.output + 1} end)
+            :out
+          end
+        )
+
+      :ok = OdgnEcs.System.arm(world, [chime], 0)
+
+      Agent.update(counts, fn c -> %{c | lock: true} end)
+
+      {{:ok, _}, engine} =
+        OdgnEcsEngine.step(engine, fn step ->
+          Agent.update(counts, fn c -> %{c | input: c.input + 1} end)
+          {:ok, _} = OdgnEcsEngine.deliver(step, %Delivery{to: bell, message: "ring"})
+        end)
+
+      assert Agent.get(counts, &Map.take(&1, [:commit, :busy, :input, :output, :script, :system])) ==
+               %{commit: 2, busy: 1, input: 1, output: 1, script: 1, system: 0}
+
+      Agent.update(counts, fn c -> %{c | commit: 0, busy: 0, output: 0, lock: true} end)
+      _engine = OdgnEcsEngine.advance(engine, 100)
+
+      assert Agent.get(counts, &Map.take(&1, [:commit, :busy, :input, :output, :script, :system])) ==
+               %{commit: 2, busy: 1, input: 1, output: 1, script: 2, system: 1}
+
+      :ok = Exqlite.Sqlite3.close(blocker)
+      :ok = OdgnEcs.close(world)
+    end
+  end
+
   defp waiting_rows(engine) do
     for [actor, input] <-
           SQL.all!(

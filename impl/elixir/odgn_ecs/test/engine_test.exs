@@ -7,38 +7,55 @@ defmodule OdgnEcsEngine.HostTest do
     defstruct [:world, :state]
 
     def new(world) do
-      {:ok, agent} = Agent.start_link(fn -> :waiting end)
+      {:ok, agent} = Agent.start_link(fn -> %{next: 0, outcomes: %{}} end)
       %__MODULE__{world: world, state: agent}
     end
 
-    def reply(%__MODULE__{state: agent}, value) do
-      Agent.update(agent, fn _ -> {:replied, value} end)
+    def reply(%__MODULE__{state: agent}, value, id \\ nil) do
+      Agent.update(agent, fn %{outcomes: outcomes} = s ->
+        target =
+          id ||
+            outcomes
+            |> Enum.sort_by(&elem(&1, 0))
+            |> Enum.find_value(fn {k, v} -> if v == :waiting, do: k end)
+
+        if target, do: %{s | outcomes: Map.put(outcomes, target, {:replied, value})}, else: s
+      end)
+    end
+
+    defp start_request(%__MODULE__{state: agent}) do
+      id =
+        Agent.get_and_update(agent, fn %{next: n, outcomes: outcomes} ->
+          id = n + 1
+          {id, %{next: id, outcomes: Map.put(outcomes, id, :waiting)}}
+        end)
+
+      {:ok, {agent, id}}
     end
 
     @impl true
     def deliver(_talk, _eid, _msg, _args, _opts), do: {:ok, "d-1"}
 
     @impl true
-    def request(%__MODULE__{state: agent}, _eid, _msg, _args, _now, _opts), do: {:ok, agent}
+    def request(talk, _eid, _msg, _args, _now, _opts), do: start_request(talk)
 
     @impl true
-    def request_service(%__MODULE__{state: agent}, _svc, _msg, _args, _now, _opts),
-      do: {:ok, agent}
+    def request_service(talk, _svc, _msg, _args, _now, _opts), do: start_request(talk)
 
     @impl true
-    def decide(%__MODULE__{state: agent}, _eid, _msg, _args, _opts), do: {:ok, agent}
+    def decide(talk, _eid, _msg, _args, _opts), do: start_request(talk)
 
     @impl true
-    def decide_service(%__MODULE__{state: agent}, _svc, _msg, _args, _opts), do: {:ok, agent}
+    def decide_service(talk, _svc, _msg, _args, _opts), do: start_request(talk)
 
     @impl true
     def pump_until_idle(_talk, _now, _opts), do: {:ok, nil}
 
     @impl true
-    def outcome(agent), do: Agent.get(agent, & &1)
+    def outcome({agent, id}), do: Agent.get(agent, &Map.fetch!(&1.outcomes, id))
 
     @impl true
-    def abandon(_agent), do: :ok
+    def abandon(_pending), do: :ok
 
     @impl true
     def timer_args(_json), do: []
@@ -327,29 +344,195 @@ defmodule OdgnEcsEngine.HostTest do
         # Fresh restart sees the retained Waiting row as abandoned
         assert Tables.take_waiting(world) == [%{actor: actor, input: "hello"}]
       end
+
+      test "persists Waiting inputs created by continuations before commit" do
+        {:ok, world} = open_backend(unquote(kind))
+        {:ok, actor} = OdgnEcs.create(world)
+        talk = FakeAdapter.new(world)
+        engine = OdgnEcsEngine.new(world, talk)
+
+        {{:ok, _}, engine} =
+          OdgnEcsEngine.step(engine, fn step ->
+            OdgnEcsEngine.ask(
+              step,
+              %Delivery{to: actor, message: "a", asks: :request},
+              %{actor: actor, input: "wait-a"},
+              fn s, _ ->
+                OdgnEcsEngine.ask(
+                  s,
+                  %Delivery{to: actor, message: "b", asks: :request},
+                  %{actor: actor, input: "wait-b"},
+                  fn _s2, _ -> raise "b continuation boom" end
+                )
+              end
+            )
+          end)
+
+        {{:ok, _}, engine} =
+          OdgnEcsEngine.step(engine, fn _step -> FakeAdapter.reply(talk, "from-a") end)
+
+        refute OdgnEcsEngine.stopped?(engine)
+
+        reason =
+          catch_exit(
+            OdgnEcsEngine.step(engine, fn _step -> FakeAdapter.reply(talk, "from-b") end)
+          )
+
+        assert {:engine_stopped, %RuntimeError{message: "b continuation boom"}} = reason
+        assert OdgnEcsEngine.stopped?(engine)
+        assert Tables.take_waiting(world) == [%{actor: actor, input: "wait-b"}]
+      end
     end
   end
 
-  describe "engine commit retries and stop semantics (ADR 0006)" do
-    test "backend storage retry succeeds without repeating application code or output callback" do
-      {:ok, counts} =
-        Agent.start_link(fn -> %{commit: 0, input: 0, output: 0, system: 0} end)
+  describe "engine store edge cases and commit semantics (ADR 0006)" do
+    @tag :tmp_dir
+    test "seeds timer ID counter on reopen so cancelling B and scheduling C never reuses B id",
+         %{tmp_dir: dir} do
+      path = Path.join(dir, "timers.db")
+      {:ok, w1} = OdgnEcs.open(path)
+      {:ok, owner} = OdgnEcs.create(w1)
 
-      on_commit = fn do_commit ->
-        attempt =
-          Agent.get_and_update(counts, fn c -> {c.commit + 1, %{c | commit: c.commit + 1}} end)
+      for {name, ms} <- [{"a", 100}, {"b", 200}] do
+        :ok =
+          Timers.schedule(w1, %{
+            owner: owner,
+            script: "host",
+            name: name,
+            at: OdgnEcsEngine.instant_us(ms),
+            message: name
+          })
+      end
 
-        if attempt == 1 do
-          # Simulate backend-owned retry on transient storage failure
-          Agent.update(counts, fn c -> %{c | commit: c.commit + 1} end)
-          do_commit.()
+      :ok = OdgnEcs.close(w1)
+
+      {:ok, w2} = OdgnEcs.open(path)
+      test = self()
+
+      engine =
+        OdgnEcsEngine.new(w2,
+          timers: %{
+            "host" => fn step, timer ->
+              send(test, {:ran, timer["name"], step.now})
+
+              if timer["name"] == "a" do
+                :ok = Timers.cancel(step.world, owner, "host", "b")
+
+                :ok =
+                  Timers.schedule(step.world, %{
+                    owner: owner,
+                    script: "host",
+                    name: "c",
+                    at: OdgnEcsEngine.instant_us(500),
+                    message: "c"
+                  })
+              end
+
+              Timers.remove(step.world, timer)
+            end
+          }
+        )
+
+      engine = OdgnEcsEngine.advance(engine, 300)
+      assert collect() == [{"a", 300}]
+      assert [%{"name" => "c", "id" => 3}] = Timers.all(w2)
+
+      _engine = OdgnEcsEngine.advance(engine, 600)
+      assert collect() == [{"c", 600}]
+      assert Timers.all(w2) == []
+      :ok = OdgnEcs.close(w2)
+    end
+
+    test "rolls back transaction if Step setup put_world_time raises" do
+      {:ok, flag} = Agent.start_link(fn -> true end)
+
+      on_put = fn ms, put ->
+        if Agent.get_and_update(flag, &{&1, false}) do
+          raise "setup put_world_time failed"
         else
-          do_commit.()
+          put.(ms)
         end
       end
 
       {:ok, world} =
+        OdgnEcs.open(":memory:", backend: OdgnEcs.PortableBackend, on_put_world_time: on_put)
+
+      engine = OdgnEcsEngine.new(world)
+
+      {{:error, %RuntimeError{message: "setup put_world_time failed"}}, engine} =
+        OdgnEcsEngine.step(engine, fn _ -> :first end)
+
+      refute OdgnEcsEngine.stopped?(engine)
+
+      {{:ok, %{result: :second}}, _engine} = OdgnEcsEngine.step(engine, fn _ -> :second end)
+    end
+
+    test "marks engine stopped on exit from backend commit and blocks stale struct copies" do
+      on_commit = fn do_commit ->
+        :ok = do_commit.()
+        exit(:timeout)
+      end
+
+      {:ok, world} =
         OdgnEcs.open(":memory:", backend: OdgnEcs.PortableBackend, on_commit: on_commit)
+
+      engine = OdgnEcsEngine.new(world)
+      stale = engine
+
+      assert :timeout ==
+               catch_exit(OdgnEcsEngine.step(engine, fn _ -> :ok end, at: 42))
+
+      assert OdgnEcsEngine.stopped?(engine)
+      assert OdgnEcsEngine.stopped?(stale)
+
+      assert {:engine_stopped, {:exit, :timeout}} ==
+               catch_exit(OdgnEcsEngine.step(stale, fn _ -> :ok end))
+    end
+
+    @tag :tmp_dir
+    test "backend storage retry succeeds without repeating application code or output callback",
+         %{tmp_dir: dir} do
+      path = Path.join(dir, "retry.db")
+
+      {:ok, counts} =
+        Agent.start_link(fn ->
+          %{commit: 0, busy: 0, input: 0, output: 0, system: 0, lock: false}
+        end)
+
+      {:ok, blocker_ref} = Agent.start_link(fn -> nil end)
+
+      on_commit = fn do_commit ->
+        if Agent.get(counts, & &1.lock) do
+          blocker = Agent.get(blocker_ref, & &1)
+          :ok = OdgnEcs.SQL.exec!(blocker, "BEGIN")
+          _ = OdgnEcs.SQL.all!(blocker, "SELECT count(*) FROM entities")
+        end
+
+        Agent.update(counts, fn c -> %{c | commit: c.commit + 1} end)
+
+        case do_commit.() do
+          :ok ->
+            :ok
+
+          {:error, _} ->
+            Agent.update(counts, fn c -> %{c | busy: c.busy + 1, lock: false} end)
+            :ok = OdgnEcs.SQL.exec!(Agent.get(blocker_ref, & &1), "ROLLBACK")
+            Agent.update(counts, fn c -> %{c | commit: c.commit + 1} end)
+            do_commit.()
+        end
+      end
+
+      {:ok, world} =
+        OdgnEcs.open(path, backend: OdgnEcs.PortableBackend, on_commit: on_commit)
+
+      # Rollback journal mode allows a second connection's SHARED read lock to
+      # cause a genuine SQLITE_BUSY on COMMIT while leaving the staged
+      # transaction open for retry.
+      :ok = OdgnEcs.SQL.exec!(world.state.sqlite.conn, "PRAGMA journal_mode = DELETE")
+      :ok = OdgnEcs.SQL.exec!(world.state.sqlite.conn, "PRAGMA busy_timeout = 0")
+      {:ok, blocker} = Exqlite.Sqlite3.open(path)
+      :ok = OdgnEcs.SQL.exec!(blocker, "PRAGMA busy_timeout = 0")
+      Agent.update(blocker_ref, fn _ -> blocker end)
 
       {:ok, world} =
         OdgnEcs.define(world, %OdgnEcs.Component{
@@ -379,19 +562,28 @@ defmodule OdgnEcsEngine.HostTest do
 
       :ok = OdgnEcs.System.arm(world, [chime], 0)
 
+      Agent.update(counts, fn c -> %{c | lock: true} end)
+
       {{:ok, _}, engine} =
         OdgnEcsEngine.step(engine, fn step ->
           Agent.update(counts, fn c -> %{c | input: c.input + 1} end)
           :ok = OdgnEcs.put(step.world, eid, "counter", %{"n" => 7})
         end)
 
-      assert Agent.get(counts, & &1) == %{commit: 2, input: 1, output: 1, system: 0}
+      assert Agent.get(counts, &Map.take(&1, [:commit, :busy, :input, :output, :system])) ==
+               %{commit: 2, busy: 1, input: 1, output: 1, system: 0}
+
       assert OdgnEcs.get(world, eid, "counter") == %{"n" => 7}
 
-      # Also verify System step commits once with retry
-      Agent.update(counts, fn c -> %{c | commit: 0, output: 0} end)
+      # Also verify System step commits once with a real retry
+      Agent.update(counts, fn c -> %{c | commit: 0, busy: 0, output: 0, lock: true} end)
       _engine = OdgnEcsEngine.advance(engine, 100)
-      assert Agent.get(counts, & &1) == %{commit: 2, input: 1, output: 1, system: 1}
+
+      assert Agent.get(counts, &Map.take(&1, [:commit, :busy, :input, :output, :system])) ==
+               %{commit: 2, busy: 1, input: 1, output: 1, system: 1}
+
+      :ok = Exqlite.Sqlite3.close(blocker)
+      :ok = OdgnEcs.close(world)
     end
 
     @tag :tmp_dir

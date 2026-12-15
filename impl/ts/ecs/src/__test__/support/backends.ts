@@ -6,6 +6,12 @@ import { sqliteBackend } from '../../store/sqlite';
 export type PortableBackendOptions = {
   /** Optional commit wrapper for forcing retries or commit failures in tests */
   onCommit?: (commit: () => void) => void;
+  /** Optional setWorldTime wrapper for testing Step setup failures */
+  onSetWorldTime?: (ms: number, setWorldTime: (ms: number) => void) => void;
+  /** Optional takeChanges wrapper for testing post-rollback cleanup failures */
+  onTakeChanges?: (
+    takeChanges: () => ReturnType<StoreBackend['takeChanges']>
+  ) => ReturnType<StoreBackend['takeChanges']>;
 };
 
 /**
@@ -53,7 +59,10 @@ export const portableBackend = (
     nextTimerAt: () => inner.engine.nextTimerAt(),
     removeTimer: id => inner.engine.removeTimer(id),
     scheduleTimer: t => inner.engine.scheduleTimer(t),
-    setWorldTime: ms => inner.engine.setWorldTime(ms),
+    setWorldTime: ms =>
+      options.onSetWorldTime
+        ? options.onSetWorldTime(ms, m => inner.engine.setWorldTime(m))
+        : inner.engine.setWorldTime(ms),
     takeWaiting: () => inner.engine.takeWaiting(),
     worldTime: () => inner.engine.worldTime()
   },
@@ -68,7 +77,10 @@ export const portableBackend = (
   savepoint: name => inner.savepoint(name),
   select: (q, selected) => inner.select(q, selected),
   systemRuns: () => inner.systemRuns(),
-  takeChanges: () => inner.takeChanges(),
+  takeChanges: () =>
+    options.onTakeChanges
+      ? options.onTakeChanges(() => inner.takeChanges())
+      : inner.takeChanges(),
   write: (c, rows) => inner.write(c, rows)
 });
 
