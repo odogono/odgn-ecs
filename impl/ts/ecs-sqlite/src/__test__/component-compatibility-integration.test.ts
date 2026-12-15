@@ -1,3 +1,7 @@
+import { rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { beforeEach, describe, expect, test } from 'bun:test';
 
 import { defineComponent, s } from '@odgn/ecs/component';
@@ -10,15 +14,11 @@ beforeEach(() => {
 });
 
 describe('Component Compatibility Integration Tests', () => {
-  const testDbPath = './test-integration-compatibility.db';
+  const testDbPath = join(tmpdir(), 'odgn-test-integration-compatibility.db');
 
   const cleanup = async () => {
-    try {
-      if (await Bun.file(testDbPath).exists()) {
-        await Bun.file(testDbPath).delete();
-      }
-    } catch {
-      // Ignore cleanup errors
+    for (const suffix of ['', '-shm', '-wal']) {
+      rmSync(`${testDbPath}${suffix}`, { force: true });
     }
   };
 

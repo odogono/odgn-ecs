@@ -416,14 +416,11 @@ check(
   quickBun.ok,
   `the core alone runs on Bun without SQLite: ${quickBun.out.trim()}`
 );
-const hasNode = sh(['node', '--version'], alone).ok;
-if (hasNode) {
-  const quickNode = sh(['node', 'quick-start.mjs'], alone);
-  check(
-    quickNode.ok,
-    `the core alone runs on Node.js without SQLite: ${quickNode.out.trim()}`
-  );
-}
+const quickNode = sh(['node', 'quick-start.mjs'], alone);
+check(
+  quickNode.ok,
+  `the core alone runs on Node.js without SQLite: ${quickNode.out.trim()}`
+);
 
 // Pure-memory browser bundle (main thread + Web Worker), zero SQLite
 const aloneSite = join(alone, 'site');

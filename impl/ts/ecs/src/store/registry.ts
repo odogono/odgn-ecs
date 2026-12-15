@@ -8,14 +8,14 @@ import { StoreError } from './error';
 export type SqliteOpenOptions = {
   cacheSize?: number;
   clearExisting?: boolean;
-  dbType?: string;
+  dbType?: 'bun' | 'wasm';
   enableTracing?: boolean;
   journalMode?: string;
   opfs?: boolean;
   pageSize?: number;
   path?: string;
   readonly?: boolean;
-  type?: string;
+  type?: 'bun' | 'wasm';
   walMode?: 'WAL' | 'OFF';
   worldId?: string;
 };
@@ -24,7 +24,8 @@ export type SqliteBackendOpener = (
   options: SqliteOpenOptions
 ) => Promise<StoreBackend>;
 
-let sqliteOpener: SqliteBackendOpener | undefined;
+const OPENER_KEY = Symbol.for('odgn.ecs.sqliteOpener');
+const registry = globalThis as Record<symbol, SqliteBackendOpener | undefined>;
 
 /**
  * Registers the optional SQLite backend opener (called by
@@ -33,13 +34,14 @@ let sqliteOpener: SqliteBackendOpener | undefined;
 export const registerSqliteOpener = (
   opener: SqliteBackendOpener | undefined
 ): void => {
-  sqliteOpener = opener;
+  registry[OPENER_KEY] = opener;
 };
 
 /** Opens a SQLite StoreBackend via the registered opener, or fails clearly */
 export const openRegisteredSqliteBackend = (
   options: SqliteOpenOptions
 ): Promise<StoreBackend> => {
+  const sqliteOpener = registry[OPENER_KEY];
   if (!sqliteOpener) {
     throw new StoreError(
       'unavailable_backend',
