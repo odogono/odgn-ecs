@@ -1,0 +1,140 @@
+{
+  "cases": [
+    {
+      "name": "an empty database is a new World, made in format 1",
+      "setup": [],
+      "format": { "format": null, "marked": false, "status": "new" },
+      "open": { "components": [] },
+      "after": { "marker": 1, "tables": ["ecs_components", "entities"] }
+    },
+    {
+      "name": "a database holding only a Host's tables is a new World",
+      "setup": [
+        "CREATE TABLE host_outbox (id INTEGER PRIMARY KEY, text TEXT NOT NULL)",
+        "INSERT INTO host_outbox (id, text) VALUES (1, 'kept')"
+      ],
+      "format": { "format": null, "marked": false, "status": "new" },
+      "open": { "components": [] },
+      "after": {
+        "marker": 1,
+        "tables": ["ecs_components", "entities", "host_outbox"],
+        "rows": { "host_outbox": [[1, "kept"]] }
+      }
+    },
+    {
+      "name": "an unmarked World is format 1, and opening marks it",
+      "setup": [
+        "CREATE TABLE entities (eid INTEGER PRIMARY KEY)",
+        "CREATE TABLE ecs_components (name TEXT PRIMARY KEY, columns TEXT NOT NULL)",
+        "INSERT INTO ecs_components (name, columns) VALUES ('stats', '{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"hp\",\"on_delete\":\"restrict\",\"optional\":false,\"type\":\"int\",\"unique\":false}],\"play_state\":false}')",
+        "CREATE TABLE \"c_stats\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"hp\" INTEGER)",
+        "INSERT INTO entities (eid) VALUES (1)",
+        "INSERT INTO c_stats (eid, hp) VALUES (1, 5)",
+        "CREATE TABLE host_outbox (id INTEGER PRIMARY KEY, text TEXT NOT NULL)",
+        "INSERT INTO host_outbox (id, text) VALUES (1, 'kept')"
+      ],
+      "format": { "format": 1, "marked": false, "status": "current" },
+      "open": {
+        "components": ["stats"],
+        "get": [[1, "stats", { "hp": 5 }]]
+      },
+      "after": {
+        "marker": 1,
+        "tables": ["c_stats", "ecs_components", "entities", "host_outbox"],
+        "rows": { "c_stats": [[1, 5]], "host_outbox": [[1, "kept"]] }
+      }
+    },
+    {
+      "name": "an unmarked World with a definition in an older form is format 1",
+      "setup": [
+        "CREATE TABLE entities (eid INTEGER PRIMARY KEY)",
+        "CREATE TABLE ecs_components (name TEXT PRIMARY KEY, columns TEXT NOT NULL)",
+        "INSERT INTO ecs_components (name, columns) VALUES ('stats', '[{\"name\":\"hp\",\"type\":\"int\",\"optional\":true,\"unique\":false,\"default\":null}]')",
+        "CREATE TABLE \"c_stats\" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"hp\" INTEGER)",
+        "INSERT INTO entities (eid) VALUES (1)",
+        "INSERT INTO c_stats (eid, hp) VALUES (1, 7)"
+      ],
+      "format": { "format": 1, "marked": false, "status": "current" },
+      "open": {
+        "components": ["stats"],
+        "get": [[1, "stats", { "hp": 7 }]]
+      },
+      "after": {
+        "marker": 1,
+        "tables": ["c_stats", "ecs_components", "entities"],
+        "rows": { "c_stats": [[1, 7]] }
+      }
+    },
+    {
+      "name": "a marked format 1 World opens as it is",
+      "setup": [
+        "CREATE TABLE entities (eid INTEGER PRIMARY KEY)",
+        "CREATE TABLE ecs_components (name TEXT PRIMARY KEY, columns TEXT NOT NULL)",
+        "INSERT INTO entities (eid) VALUES (1)",
+        "PRAGMA user_version = 1"
+      ],
+      "format": { "format": 1, "marked": true, "status": "current" },
+      "open": { "components": [] },
+      "after": {
+        "marker": 1,
+        "tables": ["ecs_components", "entities"],
+        "rows": { "entities": [[1]] }
+      }
+    },
+    {
+      "name": "a newer format is refused, and its file left as it was",
+      "setup": [
+        "CREATE TABLE entities (eid INTEGER PRIMARY KEY)",
+        "CREATE TABLE ecs_components (name TEXT PRIMARY KEY, columns TEXT NOT NULL)",
+        "CREATE TABLE ecs_world (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        "INSERT INTO ecs_world (key, value) VALUES ('id', 'from a later release')",
+        "CREATE TABLE host_outbox (id INTEGER PRIMARY KEY, text TEXT NOT NULL)",
+        "INSERT INTO host_outbox (id, text) VALUES (1, 'kept')",
+        "PRAGMA user_version = 2"
+      ],
+      "format": { "format": 2, "marked": true, "status": "newer" },
+      "open": {
+        "error": "newer_format",
+        "mentions": ["format 2", "format 1"]
+      },
+      "after": {
+        "marker": 2,
+        "journal_mode": "delete",
+        "tables": ["ecs_components", "ecs_world", "entities", "host_outbox"],
+        "rows": {
+          "ecs_world": [["id", "from a later release"]],
+          "host_outbox": [[1, "kept"]]
+        }
+      }
+    },
+    {
+      "name": "a newer format with no tables is refused, not taken for a new World",
+      "setup": ["PRAGMA user_version = 7"],
+      "format": { "format": 7, "marked": true, "status": "newer" },
+      "open": {
+        "error": "newer_format",
+        "mentions": ["format 7", "format 1"]
+      },
+      "after": { "marker": 7, "journal_mode": "delete", "tables": [] }
+    },
+    {
+      "name": "an open that fails leaves an unmarked file as it was",
+      "setup": [
+        "CREATE TABLE ecs_components (name TEXT PRIMARY KEY, columns TEXT NOT NULL)",
+        "INSERT INTO ecs_components (name, columns) VALUES ('broken', 'not json')",
+        "CREATE TABLE host_outbox (id INTEGER PRIMARY KEY, text TEXT NOT NULL)",
+        "INSERT INTO host_outbox (id, text) VALUES (1, 'kept')"
+      ],
+      "format": { "format": 1, "marked": false, "status": "current" },
+      "open": { "error": "invalid_component", "mentions": ["broken"] },
+      "after": {
+        "marker": 0,
+        "tables": ["ecs_components", "host_outbox"],
+        "rows": {
+          "ecs_components": [["broken", "not json"]],
+          "host_outbox": [[1, "kept"]]
+        }
+      }
+    }
+  ]
+}

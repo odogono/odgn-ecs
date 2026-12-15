@@ -702,9 +702,15 @@ const initialiseWorldDb = async <TComponents extends Components>(
   if (!world.db) {
     throw new Error('Database not open');
   }
+  try {
+    world.store = openStore(world.db);
+  } catch (error) {
+    // such as a file from a newer storage format, which is left unchanged
+    await world.close();
+    throw error;
+  }
   const allowRedefineDefinitions = options?.allowRedefineDefinitions ?? true;
 
-  world.store = openStore(world.db);
   // TypeScript-only for now: World time, which Events are scheduled on
   world.db.exec(
     'CREATE TABLE IF NOT EXISTS ecs_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)'

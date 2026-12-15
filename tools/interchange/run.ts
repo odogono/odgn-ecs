@@ -134,6 +134,14 @@ const check = (label: string, actual: unknown, expected: unknown) => {
 
 const readJson = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
 
+/**
+ * The file's storage format marker, `PRAGMA user_version`: read from the
+ * header, a big-endian integer at byte 60, as a read-only connection can't
+ * open a WAL file without its -shm, and any other would write beside it
+ */
+const marker = (file: string) =>
+  Buffer.from(readFileSync(file).subarray(60, 64)).readInt32BE(0);
+
 /** The Host's own table, which the baseline Worlds don't have */
 const HOST = 'host_outbox';
 const HOST_ROW = [1, null, 'written by the Host before the Migration'];
@@ -213,6 +221,7 @@ const write = async (rt: Runtime) => {
   );
   const { migration: _, ...log } = baselineLog(rt);
   check(`${rt} write reports what the pre-extraction run did`, report, log);
+  check(`${rt} marks the new World format 1`, marker(file), 1);
   written[rt] = file;
 };
 
@@ -238,6 +247,13 @@ const roundTrip = async (
   console.log(label);
   const file = fresh(label.replace(/[^a-z0-9]+/gi, '-'));
   copyFileSync(source.file, file);
+  // a pre-extraction World is unmarked format 1; opening it marks it
+  const unmarked = source.file.startsWith(BASELINE);
+  check(
+    `the World starts ${unmarked ? 'unmarked' : 'marked format 1'}`,
+    marker(file),
+    unmarked ? 0 : 1
+  );
   // a World the pre-extraction TypeScript wrote keeps its optional Reference
   const { legacy } = source;
   const options: Options = { optionalReferences: legacy };
@@ -261,8 +277,11 @@ const roundTrip = async (
     baselineLog(second).migration
   );
 
+  check(`${second} leaves it marked format 1`, marker(file), 1);
+
   const played = await run(second, 'play', file, options);
   const read = await run(first, 'read', file, options);
+  check(`${first} reads it back still marked format 1`, marker(file), 1);
   const world = contents(dumpWorld(file));
   if (!expected) {
     expected = {

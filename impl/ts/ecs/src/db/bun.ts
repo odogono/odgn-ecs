@@ -5,6 +5,7 @@ import type {
 } from 'bun:sqlite';
 
 import { createSqliteError } from '../error';
+import { STORAGE_FORMAT } from '../store/format';
 import { parseArgs } from './helpers';
 import type {
   CreateDatabaseOptions,
@@ -240,10 +241,18 @@ export const createBunDatabaseInstance = async (
 
   const db = new Database(path, { readonly, strict: true });
 
-  if (walMode === 'WAL') {
-    db.run('PRAGMA journal_mode = WAL;');
-  } else {
-    db.run('PRAGMA journal_mode = OFF;');
+  // Setting the journal mode writes the file's header, so a read-only
+  // connection, or a file from a newer storage format, which the store will
+  // refuse unchanged, keeps its own
+  const { user_version: marker } = db.query('PRAGMA user_version').get() as {
+    user_version: number;
+  };
+  if (!readonly && marker <= STORAGE_FORMAT) {
+    if (walMode === 'WAL') {
+      db.run('PRAGMA journal_mode = WAL;');
+    } else {
+      db.run('PRAGMA journal_mode = OFF;');
+    }
   }
 
   return new BunDatabaseWrapper(db);
