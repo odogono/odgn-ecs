@@ -16,6 +16,7 @@ import {
 
 import {
   CORE_RADIUS,
+  PLATE_HP,
   RINGS,
   SHIELD_WIDTH,
   TAU,
@@ -126,13 +127,7 @@ const makeRing = (ring: (typeof RINGS)[number], color: number) => {
   ];
 
   // Recessed channel and a luminous strip along the outer rim.
-  const inlay = (
-    radius: number,
-    width: number,
-    arc: number,
-    tint: Color,
-    height = 9.5
-  ) => {
+  const inlay = (radius: number, width: number, arc: number, tint: Color) => {
     const geometry = new RingGeometry(
       radius,
       radius + width,
@@ -142,7 +137,7 @@ const makeRing = (ring: (typeof RINGS)[number], color: number) => {
       arc * 2
     );
     geometry.rotateX(-Math.PI / 2);
-    geometry.translate(0, height, 0);
+    geometry.translate(0, 9.5, 0);
     layers.push(
       new InstancedMesh(
         geometry,
@@ -154,30 +149,56 @@ const makeRing = (ring: (typeof RINGS)[number], color: number) => {
   const bright = new Color(color).lerp(new Color(0xff_ff_ff), 0.62);
   inlay(inner + 5, 6, half * 0.92, new Color(color).multiplyScalar(0.13));
   inlay(outer - 6, 2.5, half * 0.96, bright);
-  inlay(inner + 6, 4, half * 0.13, bright, 10);
-  group.add(...layers);
+  // Each remaining hit point lights one lamp in the recessed channel.
+  const lamps = new InstancedMesh(
+    new BoxGeometry(5, 1, 7).translate(inner + 8, 10.5, 0),
+    light(0xff_ff_ff),
+    ring.segments * PLATE_HP
+  );
+  const meshes = [...layers, lamps];
+  group.add(...meshes);
+  for (const mesh of meshes) {
+    mesh.frustumCulled = false;
+  }
 
   // Spin the entire ring. Only rebuild the instances when a plate changes.
   const rotation = new Matrix4();
-  let lastMask = -1;
-  const update = (angle: number, mask: number) => {
+  const tint = new Color();
+  let last: RingState['plates'] = [];
+  const update = (angle: number, plates: RingState['plates']) => {
     group.rotation.y = -angle;
-    if (mask !== lastMask) {
-      lastMask = mask;
+    if (plates.some(({ hp }, i) => hp !== last[i]?.hp)) {
+      last = plates;
       let count = 0;
-      for (let i = 0; i < ring.segments; i++) {
-        if (mask & (1 << i)) {
-          rotation.makeRotationY((-i * TAU) / ring.segments);
-          for (const layer of layers) {
-            layer.setMatrixAt(count, rotation);
-          }
-          count++;
+      lamps.count = 0;
+      plates.forEach(({ hp }, i) => {
+        if (!hp) {
+          return;
         }
-      }
+        const centre = (-i * TAU) / ring.segments;
+        rotation.makeRotationY(centre);
+        tint.setScalar((hp / PLATE_HP) ** 2);
+        for (const layer of layers) {
+          layer.setMatrixAt(count, rotation);
+          layer.setColorAt(count, tint);
+        }
+        count++;
+        for (let j = 0; j < hp; j++) {
+          const offset = ((j - (hp - 1) / 2) * 11) / ring.radius;
+          lamps.setMatrixAt(
+            lamps.count++,
+            rotation.makeRotationY(centre + offset)
+          );
+        }
+      });
       for (const layer of layers) {
         layer.count = count;
-        layer.instanceMatrix.needsUpdate = true;
-        layer.frustumCulled = false;
+        if (layer.instanceColor) {
+          layer.instanceColor.needsUpdate = true;
+        }
+      }
+      for (const mesh of meshes) {
+        mesh.instanceMatrix.needsUpdate = true;
       }
     }
     return layers[0]!.count;
@@ -204,9 +225,9 @@ export const createCastle = () => {
   ) => {
     model.visible = states.length > 0;
     crystal.rotation.y = time * 0.001;
-    return states.reduce((count, { angle, mask }, i) => {
+    return states.reduce((count, { angle, plates }, i) => {
       const old = previous?.[i]?.angle ?? angle;
-      return count + rings[i]!.update(old + (angle - old) * t, mask);
+      return count + rings[i]!.update(old + (angle - old) * t, plates);
     }, 0);
   };
   return { model, update };

@@ -12,9 +12,10 @@ import {
 } from './arena';
 import {
   LAUNCH,
-  RINGS,
-  castleHit,
-  createRings,
+  getCastle,
+  regeneration,
+  snapshotRings,
+  spawnCastle,
   type RingState
 } from './castle';
 import { arcadeComponents } from './components';
@@ -223,31 +224,27 @@ export const createSim = async (options: SimOptions = {}) => {
 
   const siege: FrameSystem<W> = {
     name: 'siege',
-    run: (w, dtMs) => {
-      const target = w.query({ with: ['castle'] });
+    run: w => {
+      const target = getCastle(w);
       const s = getShip();
       if (!target || !s || s.ship.lives <= 0) {
         return;
       }
-      const rings = target.castle.rings.map(({ angle, mask }, i) => ({
-        angle: angle + (RINGS[i]!.spin * dtMs) / 1000,
-        mask
-      }));
       const shots = w.queryAll({ with: ['bullet', 'collider', 'transform'] });
       for (const b of shots) {
-        const hit = castleHit(
-          rings,
-          b.transform.x,
-          b.transform.y,
-          b.collider.radius
-        );
+        const hit = target.hit(b.transform, b.collider.radius);
         if (!hit) {
           continue;
         }
         w.delete(b);
-        if (hit === 'core') {
-          s.ship.score += 500;
-          w.delete(target);
+        if (hit.plate) {
+          target.damagePlate(hit.plate);
+          if (hit.plate.health.current === 0) {
+            s.ship.score += 10;
+          }
+        } else if (--hit.core.health.current === 0) {
+          s.ship.score += hit.core.castle.points;
+          target.destroy();
           s.velocity.x = 0;
           s.velocity.y = 0;
           for (const shot of w.queryAll({ with: ['bullet'] })) {
@@ -256,14 +253,11 @@ export const createSim = async (options: SimOptions = {}) => {
           scheduleEvent(w, 'wave:start', {}, w.time + WAVE_DELAY_MS);
           return;
         }
-        rings[hit.index]!.mask &= ~hit.bit;
-        s.ship.score += 10;
       }
-      target.castle.rings = rings;
       if (
         !godMode &&
         !s.ship.invulnerable &&
-        castleHit(rings, s.transform.x, s.transform.y, SHIP_RADIUS)
+        target.hit(s.transform, SHIP_RADIUS)
       ) {
         loseLife(s);
       }
@@ -422,7 +416,7 @@ export const createSim = async (options: SimOptions = {}) => {
           } else {
             s.ship.wave += 1;
             if (castle) {
-              w.create({ castle: { rings: createRings(rng) } });
+              spawnCastle(w, rng);
               resetShip(s);
             } else {
               for (let i = 0; i < 3 + s.ship.wave; i++) {
@@ -443,7 +437,7 @@ export const createSim = async (options: SimOptions = {}) => {
       control,
       movement,
       bullets,
-      ...(castle ? [siege] : [collision, waves])
+      ...(castle ? [siege, regeneration] : [collision, waves])
     ],
     { frameMs: FRAME_MS }
   );
@@ -508,9 +502,7 @@ export const createSim = async (options: SimOptions = {}) => {
       push('ship', { ...s, collider: { radius: SHIP_RADIUS } });
     }
     return {
-      ...(castle
-        ? { rings: world.query({ with: ['castle'] })?.castle.rings ?? [] }
-        : {}),
+      ...(castle ? { rings: snapshotRings(world) } : {}),
       entities,
       lives: s?.ship.lives ?? 0,
       score: s?.ship.score ?? 0,

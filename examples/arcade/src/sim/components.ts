@@ -1,11 +1,31 @@
 import { defineComponent, s } from '@odgn/ecs/component';
 import { eventComponent } from '@odgn/ecs/events';
-
-import type { RingState } from './castle';
+import type { InferComponentsFromCDefs } from '@odgn/ecs/types';
+import type { World } from '@odgn/ecs/world';
 
 export const castleComponent = defineComponent({
   id: 'castle' as const,
-  schema: { rings: s.json<RingState[]>() }
+  schema: { points: s.int() }
+});
+
+export const ringComponent = defineComponent({
+  id: 'ring' as const,
+  schema: { castle: s.entityId().required(), index: s.int() }
+});
+
+export const shieldPlateComponent = defineComponent({
+  id: 'shieldPlate' as const,
+  schema: { index: s.int(), ring: s.entityId().required() }
+});
+
+export const healthComponent = defineComponent({
+  id: 'health' as const,
+  schema: { current: s.int(), max: s.int() }
+});
+
+export const regenerationComponent = defineComponent({
+  id: 'regeneration' as const,
+  schema: { interval: s.float(), nextAt: s.float() }
 });
 
 export const transformComponent = defineComponent({
@@ -61,5 +81,13 @@ export const arcadeComponents = [
   shipComponent,
   inputComponent,
   eventComponent,
-  castleComponent
+  castleComponent,
+  ringComponent,
+  shieldPlateComponent,
+  healthComponent,
+  regenerationComponent
 ] as const;
+
+export type ArcadeWorld = World<
+  InferComponentsFromCDefs<typeof arcadeComponents>
+>;
