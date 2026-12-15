@@ -45,7 +45,7 @@ _Avoid_: World, storage backend
 
 **Storage backend**
 
-An implementation of the **Store** that holds a **World** and determines whether its state persists after closing.
+What holds a **World**'s state and carries out the **Store**'s operations on it, after the Store has checked them. It determines whether that state persists after closing.
 _Avoid_: World, engine adapter
 
 **Host data**
