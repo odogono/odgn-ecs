@@ -109,22 +109,28 @@ jobs:
         with:
           otp-version: "28"
           elixir-version: "1.20"
-      # The store first: EDL requires it from Hex, so EDL waits until Hex
-      # serves it
+      # The store first: EDL requires it from Hex. Hex stages a new release
+      # until a package owner approves it on hex.pm, so after each publish
+      # the job waits, up to an hour, until Hex serves it; `published` then
+      # runs only once both are live.
       - name: Publish
+        timeout-minutes: 150
         run: |
           version="${TAG#v}"
           published() { curl -sf "https://hex.pm/api/packages/$1/releases/$version" >/dev/null; }
+          served() {
+            for _ in $(seq 1 360); do published "$1" && return 0; sleep 10; done
+            echo "::error::Hex doesn't serve $1 $version. Approve it at https://hex.pm/dashboard/staged-releases/hexpm/$1/$version, then re-run the failed jobs"
+            return 1
+          }
           for app in odgn_ecs odgn_edl; do
             if published "$app"; then
               echo "$app $version is already published; skipping it"
               continue
             fi
-            if [ "$app" = odgn_edl ]; then
-              for _ in $(seq 1 30); do published odgn_ecs && break; sleep 10; done
-              published odgn_ecs || { echo "::error::Hex doesn't serve odgn_ecs $version"; exit 1; }
-            fi
             (cd "impl/elixir/$app" && (mix deps.get || (sleep 30 && mix deps.get)) && mix hex.publish package --yes)
+            echo "::notice::Approve $app $version at https://hex.pm/dashboard/staged-releases/hexpm/$app/$version"
+            served "$app"
           done
         env:
           TAG: ${{ inputs.tag }}
