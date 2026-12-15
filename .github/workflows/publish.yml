@@ -1,8 +1,7 @@
 name: Publish
 
-# Publishes a release tag's libraries: @odgn/ecs, @odgn/ecs-talk and
-# @odgn/ecs-engine to npm, then odgn_ecs and odgn_edl to Hex. odgn_ecs_talk
-# and odgn_ecs_engine are released by the tag itself, as Git dependencies.
+# Publish @odgn/ecs and @odgn/ecs-talk to npm and odgn_ecs to Hex.
+# The release tag provides odgn_ecs_talk as a Git dependency.
 # Run it by hand, only after the release check passed on the tag
 # (docs/release.md). The `release` environment holds the credentials and
 # asks for approval.
@@ -86,7 +85,7 @@ jobs:
         run: |
           version="${TAG#v}"
           # each package, and the file it is packed in
-          for name in ecs ecs-talk ecs-engine; do
+          for name in ecs ecs-talk; do
             if npm view "@odgn/$name@$version" version >/dev/null 2>&1; then
               echo "@odgn/$name@$version is already published; skipping it"
               continue
@@ -109,10 +108,7 @@ jobs:
         with:
           otp-version: "28"
           elixir-version: "1.20"
-      # The store first: EDL requires it from Hex. Hex stages a new release
-      # until a package owner approves it on hex.pm, so after each publish
-      # the job waits, up to an hour, until Hex serves it; `published` then
-      # runs only once both are live.
+      # Wait for a package owner to approve the staged Hex release.
       - name: Publish
         timeout-minutes: 150
         run: |
@@ -123,15 +119,14 @@ jobs:
             echo "::error::Hex doesn't serve $1 $version. Approve it at https://hex.pm/dashboard/staged-releases/hexpm/$1/$version, then re-run the failed jobs"
             return 1
           }
-          for app in odgn_ecs odgn_edl; do
-            if published "$app"; then
-              echo "$app $version is already published; skipping it"
-              continue
-            fi
-            (cd "impl/elixir/$app" && (mix deps.get || (sleep 30 && mix deps.get)) && mix hex.publish package --yes)
-            echo "::notice::Approve $app $version at https://hex.pm/dashboard/staged-releases/hexpm/$app/$version"
-            served "$app"
-          done
+          app=odgn_ecs
+          if published "$app"; then
+            echo "$app $version is already published; skipping it"
+            exit 0
+          fi
+          (cd "impl/elixir/$app" && (mix deps.get || (sleep 30 && mix deps.get)) && mix hex.publish package --yes)
+          echo "::notice::Approve $app $version at https://hex.pm/dashboard/staged-releases/hexpm/$app/$version"
+          served "$app"
         env:
           TAG: ${{ inputs.tag }}
           ODGN_ECS_DEPS: release
@@ -157,7 +152,7 @@ jobs:
         run: |
           version="${TAG#v}"
           mkdir -p published
-          for name in ecs ecs-talk ecs-engine; do
+          for name in ecs ecs-talk; do
             for _ in $(seq 1 30); do
               npm pack "@odgn/$name@$version" --pack-destination published >/dev/null 2>&1 && break
               sleep 10

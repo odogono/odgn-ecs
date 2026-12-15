@@ -1,7 +1,7 @@
 defmodule OdgnEcsTalk.MixProject do
   use Mix.Project
 
-  @version "0.1.0"
+  @version "0.2.0"
   @source "https://github.com/odogono/odgn-ecs"
 
   def project do
@@ -20,12 +20,11 @@ defmodule OdgnEcsTalk.MixProject do
 
   # NorthTalk's Elixir Host isn't on Hex yet (odogono/odgn-talk#1983), so it
   # is pinned to the commit @northtalk/ts 0.7.0 was released from, which
-  # @odgn/ecs-talk uses too (ADR 0021). It has reactor-v0.24.0, Host Commands and
+  # @odgn/ecs-talk uses too. It has reactor-v0.24.0, Host Commands and
   # Library declarations (odogono/odgn-talk#1993) and `send_request/4` (#2052).
   defp deps do
     [
       sibling(:odgn_ecs),
-      sibling(:odgn_edl),
       {:north_talk,
        github: "odogono/odgn-talk",
        sparse: "impl/elixir",
@@ -33,8 +32,8 @@ defmodule OdgnEcsTalk.MixProject do
     ]
   end
 
-  # The sibling libraries come from this checkout, by path, while you
-  # develop in it, and from their releases everywhere else: when this
+  # The ECS library comes from this checkout, by path, while you
+  # develop in it, and from its release everywhere else: when this
   # project is itself a dependency, and when ODGN_ECS_DEPS=release, which is
   # how a release is built and rehearsed (impl/elixir/README.md).
   defp sibling(app) do
@@ -58,6 +57,6 @@ defmodule OdgnEcsTalk.MixProject do
          else: (_ -> false)
   end
 
-  # The store and EDL, this project's only siblings, are on Hex.
+  # The ECS package is on Hex.
   defp released(app), do: {app, "~> #{@version}"}
 end

@@ -36,7 +36,7 @@ steps:
     environment:
       HEX_HOME: /woodpecker-go-cache/${CI_REPO}/hex
     commands:
-      - (cd impl/elixir/odgn_ecs_engine && (mix deps.get || mix deps.get))
+      - (cd impl/elixir/odgn_ecs_talk && (mix deps.get || mix deps.get))
       - bun run check:interchange
 
   - name: packages

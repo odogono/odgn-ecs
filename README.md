@@ -9,18 +9,16 @@ Use as much of it as you need:
 - **Scripting:** a [NorthTalk](https://github.com/odogono/odgn-talk) Host Adapter, so atoms and entities can have Scripts.
 - **The engine:** Steps, Deliveries, World time, durable timers and Waiting inputs, driven by your Host's clock.
 
-> **Status:** being extracted from [Hero World](https://github.com/odogono/hero-world) for a first release, 0.1.0. See [the plan](docs/plans/ecs-extraction.md). Nothing is published yet, and the package names below are the ones the release will use.
-
 ## Packages
 
 | Part | TypeScript | Elixir |
 | --- | --- | --- |
-| Store | [`@odgn/ecs`](impl/ts/ecs), with EDL as `@odgn/ecs/edl` | [`odgn_ecs`](impl/elixir/odgn_ecs) |
-| EDL | (in `@odgn/ecs`) | [`odgn_edl`](impl/elixir/odgn_edl) |
-| NorthTalk adapter | [`@odgn/ecs-talk`](impl/ts/ecs-talk) | [`odgn_ecs_talk`](impl/elixir/odgn_ecs_talk) |
-| Engine | [`@odgn/ecs-engine`](impl/ts/ecs-engine) | [`odgn_ecs_engine`](impl/elixir/odgn_ecs_engine) |
+| Store, EDL and engine | [`@odgn/ecs`](impl/ts/ecs) | [`odgn_ecs`](impl/elixir/odgn_ecs) |
+| Optional NorthTalk adapter | [`@odgn/ecs-talk`](impl/ts/ecs-talk) | [`odgn_ecs_talk`](impl/elixir/odgn_ecs_talk) |
 
-The store needs neither NorthTalk nor the engine.
+The core runs Steps, Systems and Host timers on its own. Add the adapter when Scripts need to receive Deliveries.
+
+This layout is in the checkout. For the published 0.1.0 packages see the [release record](docs/release.md#010-2026-12-15). The [migration guide](docs/adr/0003-package-the-store-edl-and-engine-together.md) lists the import and dependency changes.
 
 ## Quick start: the store alone
 
@@ -66,10 +64,7 @@ OdgnEcs.select(world, ["position"], where: [{"position", "x", :<, 3}])
 # [{1, %{"position" => %{"x" => 1, "y" => 2}}}]
 ```
 
-Until the release, install from a checkout:
-
-- **TypeScript:** `bun run pack` writes the three packages, as npm will publish them, to `dist/packages/`. `bun add <path>/dist/packages/odgn-ecs-0.1.0.tgz` (the tarball of `@odgn/ecs`) installs one.
-- **Elixir:** depend by path: `{:odgn_ecs, path: ".../impl/elixir/odgn_ecs"}`. [`impl/elixir`](impl/elixir/README.md) shows how the release will install, the store and EDL from Hex, the adapter and engine by Git, and `sh tools/elixir/rehearse.sh` rehearses it.
+To try this checkout, run `bun run pack` and install the core tarball from `dist/packages/`. In Elixir use `{:odgn_ecs, path: ".../impl/elixir/odgn_ecs"}`. See [the Mix projects](impl/elixir/README.md) for adapter setup.
 
 Each TypeScript package is ESM with declarations, for Bun and for browser bundlers. A browser bundle needs sqlite-wasm's two files beside it ([`impl/ts/ecs`](impl/ts/ecs/README.md#databases)).
 
@@ -78,7 +73,7 @@ Each TypeScript package is ESM with declarations, for Bun and for browser bundle
 | Path | What |
 | --- | --- |
 | [`impl/ts/`](impl/ts) | the TypeScript packages, in a Bun workspace |
-| [`impl/elixir/`](impl/elixir) | the four Mix projects, each buildable with Mix alone |
+| [`impl/elixir/`](impl/elixir) | the two Mix projects, each buildable with Mix alone |
 | [`impl/go/`](impl/README.md) | reserved for a future Go implementation |
 | [`spec/`](spec) | the written rules every implementation follows |
 | [`corpus/`](corpus) | the language-neutral cases every implementation runs |

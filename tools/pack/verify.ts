@@ -11,7 +11,7 @@
 //   4. one store: a single @odgn/ecs is installed
 //   5. a browser: a bundle runs the store in a Chromium Worker on sqlite-wasm,
 //      in memory and in OPFS, with its WASM files beside it
-//   6. the store alone installs and runs without NorthTalk or the engine
+//   6. the store alone installs and runs without NorthTalk or the adapter
 //
 //   bun tools/pack/verify.ts [<dir of tarballs>]   (default dist/packages)
 import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
@@ -23,7 +23,7 @@ import { PACKAGES, specifier, tarballPrefix } from './pack';
 const ROOT = resolve(import.meta.dir, '../..');
 const TARBALLS = resolve(process.argv[2] ?? join(ROOT, 'dist/packages'));
 const NAMES = PACKAGES.map(p => p.name);
-/** The @northtalk/ts release the adapter and engine must name, as the workspace does */
+/** The @northtalk/ts release the adapter must name, as the workspace does */
 const NORTHTALK = (
   (await Bun.file(join(ROOT, PACKAGES[1].dir, 'package.json')).json()) as {
     dependencies: Record<string, string>;
@@ -158,8 +158,8 @@ import * as ecs from '@odgn/ecs';
 import { defineComponent, s } from '@odgn/ecs/component';
 import { DatabaseType } from '@odgn/ecs/db';
 import { createWorld } from '@odgn/ecs/world';
-import { createEcsTalk, location, toValue } from '@odgn/ecs-talk';
-import { createEngine, ensureTables, timerCapability, timersOf } from '@odgn/ecs-engine';
+import { createEcsTalk, location, timerCapability, toValue } from '@odgn/ecs-talk';
+import { createEngine, ensureTables, timersOf } from '@odgn/ecs/engine';
 
 const meta = defineComponent({ id: 'meta', schema: { props: s.json().optional() } });
 const world = await createWorld([location, meta], { path: ':memory:', type: DatabaseType.BUN });
@@ -366,14 +366,16 @@ world.create({ position: { x: 1, y: 2 } });
 world.flush();
 const found = world.queryAll({ where: [['position', 'x', '<', 3]], with: ['position'] });
 if (found.length !== 1 || typeof all.createWorld !== 'function') throw new Error('quick start failed');
+const engine = all.createEngine(world.store);
+const result = await engine.step(() => all.parseEDL('entity bell {}').length);
+if (!result.ok || result.output.result !== 1) throw new Error('standalone engine failed');
 console.log('quick start ok');
 `
 );
 check(
   !existsSync(join(alone, 'node_modules/@northtalk')) &&
-    !existsSync(join(alone, 'node_modules/@odgn/ecs-talk')) &&
-    !existsSync(join(alone, 'node_modules/@odgn/ecs-engine')),
-  'the store alone installs neither NorthTalk nor the engine'
+    !existsSync(join(alone, 'node_modules/@odgn/ecs-talk')),
+  'the store alone installs neither NorthTalk nor the adapter'
 );
 const quick = sh(['bun', 'quick-start.ts'], alone);
 check(quick.ok, `the store alone runs the quick start: ${quick.out.trim()}`);

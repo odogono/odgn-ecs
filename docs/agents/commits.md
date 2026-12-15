@@ -15,7 +15,7 @@ type(scope)!: lowercase imperative description (#issue)
   - `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `revert`: no change a user would notice.
 - **scope**, optional: the part of the libraries, in both languages:
   - `store`: `@odgn/ecs` and `odgn_ecs`
-  - `edl`: EDL in `@odgn/ecs/edl` and `odgn_edl`
+  - `edl`: EDL in `@odgn/ecs/edl` and `OdgnEdl` in `odgn_ecs`
   - `talk`: the NorthTalk adapters
   - `engine`: the engines
   - `examples`: `examples/` and `bench/`

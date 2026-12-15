@@ -8,16 +8,16 @@ bun run check:interchange      # from the repository root
 
 It needs:
 
-- **Mix,** with `mix deps.get` already run in `impl/elixir/odgn_ecs_engine` (`bun run setup` does this);
+- **Mix,** with `mix deps.get` already run in `impl/elixir/odgn_ecs_talk` (`bun run setup` does this);
 - **Playwright's Chromium:** `bunx playwright install chromium` in this directory.
 
 ## Runtimes
 
-| Runtime   | Libraries                                                  | SQLite                                    | Stage runner                                                   |
-| --------- | ---------------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------- |
-| `bun`     | `@odgn/ecs`, `@odgn/ecs-talk`, `@odgn/ecs-engine`          | `bun:sqlite`, a file on disk              | [`bun.ts`](bun.ts)                                             |
-| `browser` | the same, bundled                                          | sqlite-wasm in a Chromium Worker, in OPFS | [`worker.ts`](worker.ts), driven by [`browser.ts`](browser.ts) |
-| `elixir`  | `odgn_ecs`, `odgn_edl`, `odgn_ecs_talk`, `odgn_ecs_engine` | exqlite, a file on disk                   | [`elixir.exs`](elixir.exs)                                     |
+| Runtime   | Libraries                     | SQLite                                    | Stage runner                                                   |
+| --------- | ----------------------------- | ----------------------------------------- | -------------------------------------------------------------- |
+| `bun`     | `@odgn/ecs`, `@odgn/ecs-talk` | `bun:sqlite`, a file on disk              | [`bun.ts`](bun.ts)                                             |
+| `browser` | the same, bundled             | sqlite-wasm in a Chromium Worker, in OPFS | [`worker.ts`](worker.ts), driven by [`browser.ts`](browser.ts) |
+| `elixir`  | `odgn_ecs`, `odgn_ecs_talk`   | exqlite, a file on disk                   | [`elixir.exs`](elixir.exs)                                     |
 
 The browser takes a file in as bytes, as loading a save does (`replaceDatabase`), and gives it back as the bytes of the closed file in OPFS. Bun and Elixir open the closed file in place.
 

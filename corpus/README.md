@@ -7,8 +7,9 @@ Language-neutral cases that every implementation runs. A case states its input a
 | [`query/`](query) | queries | `impl/ts/ecs/src/store/__test__/conformance.test.ts` | `impl/elixir/odgn_ecs/test/conformance_test.exs` |
 | [`changes/`](changes) | transactions and change sets | the same | the same |
 | [`systems/`](systems) | System schedules and runs | the same | the same |
-| [`steps/`](steps) | the engine's Steps | `impl/ts/ecs-engine/src/__test__/steps.test.ts` | `impl/elixir/odgn_ecs_engine/test/steps_test.exs` |
-| [`edl/`](edl) | EDL's includes, inheritance, References, Build, Migration and rollback | `impl/ts/ecs/src/edl/__test__/corpus.test.ts` | `impl/elixir/odgn_edl/test/corpus_test.exs` |
+| [`steps/`](steps) | the engine's Steps | `impl/ts/ecs-talk/src/__test__/steps.test.ts` | `impl/elixir/odgn_ecs_talk/test/steps_test.exs` |
+| [`steps/`](steps) | Steps without an adapter, also run in the core | `impl/ts/ecs/src/engine/__test__/steps.test.ts` | `impl/elixir/odgn_ecs/test/steps_test.exs` |
+| [`edl/`](edl) | EDL's includes, inheritance, References, Build, Migration and rollback | `impl/ts/ecs/src/edl/__test__/corpus.test.ts` | `impl/elixir/odgn_ecs/test/corpus_test.exs` |
 | [`interchange/`](interchange) | World files passed between languages | [`tools/interchange`](../tools/interchange), across both | the same |
 
 Every runner reads its suites from this directory by relative path. A suite with no files, or a file with no cases, fails the run, so a moved or emptied directory can't pass by testing nothing.
@@ -63,11 +64,11 @@ Each file builds the World from `components` and `entities`, as the query cases 
 
 ## Step cases (`steps/*.json`)
 
-Cases for the engine ([ADR 0021](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0021-the-engine-is-its-own-package-in-both-languages.md)). Each file builds one World, fresh for each case:
+Cases for the [engine](../spec/engine.md). Each file builds one World, fresh for each case:
 
-- **`components`**: Component Definitions, as above. The adapter's `location` is always defined.
+- **`components`**: Component Definitions, as above. The adapter suites also define `location`.
 - **`edl`**: EDL source, built into the World. Entities are named by their Definition name, which is their label in the case.
-- **`scripts`**: each is `{"atom": name, "source": ...}`, `{"entity": label, ...}` or `{"service": name, ...}`. Scripts get the `world`, `clock` and `timer` Capabilities, with 5000 fuel per Run.
+- **`scripts`** is `null` to start the engine without an adapter. Otherwise each is `{"atom": name, "source": ...}`, `{"entity": label, ...}` or `{"service": name, ...}`. Scripts get the `world`, `clock` and `timer` Capabilities, with 5000 fuel per Run.
 - **`systems`** (optional): each has a `name`, an interval `every`, a `query` (`with` only), and `deliver`, the message it delivers to each entity it selects ([ADR 0020](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0020-systems-schedule-and-scripts-decide.md)). Every System is armed at World time 0.
 
 World time starts at 0, in milliseconds. A case's `steps` run in order. Each entry is one of two kinds.

@@ -2,10 +2,10 @@
 # the TypeScript ones, step for step (README.md lists them). It runs one
 # stage on a World file and writes its report as JSON:
 #
-#   cd impl/elixir/odgn_ecs_engine &&
+#   cd impl/elixir/odgn_ecs_talk &&
 #     mix run ../../../tools/interchange/elixir.exs <stage> <world.db> <report.json>
 #
-# odgn_ecs_engine depends on the other three libraries, so all four are
+# odgn_ecs_talk depends on odgn_ecs, so both libraries are
 # loaded. The inputs are the extraction baseline's.
 # ODGN_INTERCHANGE_OPTIONAL_REFERENCES=1 opens a World the pre-extraction
 # TypeScript wrote (stages.ts's `optionalReferences`).
@@ -82,7 +82,7 @@ defmodule Interchange do
 
     {:ok, talk} =
       OdgnEcsTalk.start(world,
-        capabilities: [&Timers.capability/1],
+        capabilities: [&OdgnEcsTalk.Timers.capability/1],
         on_show: fn eid, text ->
           SQL.run!(world.conn, "INSERT INTO host_outbox (actor, text) VALUES (?1, ?2)", [
             eid,

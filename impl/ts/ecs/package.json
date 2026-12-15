@@ -1,7 +1,7 @@
 {
   "name": "@odgn/ecs",
-  "description": "An entity-component store on SQLite for Bun and the browser, with EDL to describe and migrate a World",
-  "version": "0.1.0",
+  "description": "An entity-component store on SQLite for Bun and the browser, with EDL, transactional Steps, Systems and durable timers",
+  "version": "0.2.0",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -14,6 +14,7 @@
     "./component": "./src/index.ts",
     "./db": "./src/db/index.ts",
     "./edl": "./src/edl/index.ts",
+    "./engine": "./src/engine/index.ts",
     "./entity": "./src/entity/index.ts",
     "./events": "./src/events/index.ts",
     "./loop": "./src/loop/index.ts",

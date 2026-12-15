@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-// Checks that the seven libraries are released as one: the three npm
-// packages and the four Mix projects name the same version, and, for a
+// Checks that the four libraries are released as one: the two npm
+// packages and the two Mix projects name the same version, and, for a
 // release, that the tag and the changelog name it too (docs/release.md).
 //
 //   bun tools/release/versions.ts                    the versions agree
@@ -19,11 +19,8 @@ const ROOT = resolve(import.meta.dir, '../..');
 export const MANIFESTS = [
   'impl/ts/ecs/package.json',
   'impl/ts/ecs-talk/package.json',
-  'impl/ts/ecs-engine/package.json',
   'impl/elixir/odgn_ecs/mix.exs',
-  'impl/elixir/odgn_edl/mix.exs',
-  'impl/elixir/odgn_ecs_talk/mix.exs',
-  'impl/elixir/odgn_ecs_engine/mix.exs'
+  'impl/elixir/odgn_ecs_talk/mix.exs'
 ] as const;
 
 /** A manifest's version: package.json's `version`, or mix.exs's `@version` */

@@ -1,6 +1,6 @@
 # @odgn/ecs-talk
 
-A [NorthTalk](https://github.com/odogono/odgn-talk) Host Adapter for an [`@odgn/ecs`](https://github.com/odogono/odgn-ecs/tree/main/impl/ts/ecs) World: the TypeScript twin of [`odgn_ecs_talk`](https://github.com/odogono/odgn-ecs/tree/main/impl/elixir/odgn_ecs_talk) ([ADR 0021](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0021-the-engine-is-its-own-package-in-both-languages.md)). Its tests follow `odgn_ecs_talk`'s, case for case.
+A [NorthTalk](https://github.com/odogono/odgn-talk) Host Adapter for an [`@odgn/ecs`](https://github.com/odogono/odgn-ecs/tree/main/impl/ts/ecs) World: the TypeScript twin of [`odgn_ecs_talk`](https://github.com/odogono/odgn-ecs/tree/main/impl/elixir/odgn_ecs_talk). Its tests follow `odgn_ecs_talk`'s, case for case.
 
 ```ts
 const talk = createEcsTalk(world, { onShow: (eid, text) => ... });
@@ -22,7 +22,7 @@ The same as from `odgn_ecs_talk`:
 - **`clock`:** `now`, the Pump's Clock reading.
 - **Libraries, Service Scripts, Deliveries:** `addLibrary`, `loadServiceScript`, `putServiceScript`, `requestService` and `decideService`, and the `host` send option that a Capability reads back with `delivery(call)`.
 
-Timers are the engine's, as in Elixir. A Host adds them through the `capabilities` option.
+The engine stores timers. Pass `capabilities: [timerCapability(world.store)]` to give Scripts the timer Capability. Import `timerCapability`, `scheduleScriptTimer` and `timerArgs` from `@odgn/ecs-talk` for NorthTalk Values.
 
 ## How it differs from `odgn_ecs_talk`
 

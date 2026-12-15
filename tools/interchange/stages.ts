@@ -7,19 +7,23 @@
 // first two stages are the baseline scenario, so a candidate's files can be
 // checked against the pre-extraction ones.
 import {
+  createEcsTalk,
+  location,
+  timerCapability,
+  toValue
+} from '@odgn/ecs-talk';
+import { defineComponent, s } from '@odgn/ecs/component';
+import type { DatabaseType } from '@odgn/ecs/db';
+import { migrateEDL } from '@odgn/ecs/edl';
+import {
   createEngine,
   ensureTables,
   storedWorldTime,
   takeWaiting,
-  timerCapability,
   timersOf,
   type Step,
   type StepResult
-} from '@odgn/ecs-engine';
-import { createEcsTalk, location, toValue } from '@odgn/ecs-talk';
-import { defineComponent, s } from '@odgn/ecs/component';
-import type { DatabaseType } from '@odgn/ecs/db';
-import { migrateEDL } from '@odgn/ecs/edl';
+} from '@odgn/ecs/engine';
 import {
   armSystems,
   components as componentsOf,
@@ -148,7 +152,7 @@ const open = (target: Target) =>
 type World = Awaited<ReturnType<typeof open>>;
 
 /** Takes 1 hp from each entity with stats */
-const decay: System<Step> = {
+const decay: System<Pick<Step, 'store'>> = {
   every: 1000,
   name: 'decay',
   query: { with: ['stats'] },

@@ -1,6 +1,6 @@
 # odgn_ecs
 
-An entity-component store in SQLite, in Elixir. Mix builds and tests it without Bun, and it depends on neither Phoenix nor Mua ([ADR 0009](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0009-mua-runs-entirely-on-elixir-with-edl-and-northtalk.md)). [`odgn_edl`](../odgn_edl) builds Worlds in it from EDL.
+An entity-component store in SQLite, in Elixir. Mix builds and tests it without Bun, and it depends on neither Phoenix nor Mua ([ADR 0009](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0009-mua-runs-entirely-on-elixir-with-edl-and-northtalk.md)). The package includes [`OdgnEdl`](EDL.md) for building and migrating Worlds and [`OdgnEcsEngine`](ENGINE.md) for Steps, Systems and timers. Only Script Deliveries need the separate `odgn_ecs_talk` adapter.
 
 ```sh
 mix deps.get

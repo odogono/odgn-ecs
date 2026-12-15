@@ -12,15 +12,13 @@ const ROOT = resolve(import.meta.dir, '../..');
 const TS_DIRS = ['impl/ts', 'examples'];
 
 /**
- * The packages that must pin NorthTalk: the adapter and engine in each
+ * The packages that must pin NorthTalk: the adapter in each
  * language. One that loses its pin fails the check, rather than leaving
  * fewer pins to compare.
  */
 export const EXPECTED = [
   'impl/elixir/odgn_ecs_talk/mix.exs',
-  'impl/elixir/odgn_ecs_engine/mix.exs',
-  'impl/ts/ecs-talk/package.json',
-  'impl/ts/ecs-engine/package.json'
+  'impl/ts/ecs-talk/package.json'
 ];
 
 /** The `north_talk` ref a mix.exs pins, or undefined if it has none */

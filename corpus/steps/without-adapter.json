@@ -1,0 +1,21 @@
+{
+  "components": [],
+  "edl": "entity bell {}",
+  "scripts": null,
+  "cases": [
+    {
+      "name": "without an adapter a Delivery fails and the next Step can commit",
+      "steps": [
+        {
+          "step": { "deliver": [{ "to": "bell", "message": "ring" }] },
+          "expect": { "error": true }
+        },
+        {
+          "step": { "deliver": [] },
+          "at": 42,
+          "expect": { "world_time": 42, "changes": [], "next_deadline": null }
+        }
+      ]
+    }
+  ]
+}

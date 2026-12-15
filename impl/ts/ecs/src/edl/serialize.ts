@@ -11,7 +11,7 @@ type SerializableEntity =
       name?: string;
     };
 
-// EDL keeps names and keys as written, as `odgn_edl` does
+// EDL keeps names and keys as written, as `OdgnEdl` does
 const normalizeIdentifier = (value: string): string => value;
 
 const escapeString = (value: string): string =>

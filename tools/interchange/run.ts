@@ -8,7 +8,7 @@
 //   bun tools/interchange/run.ts --update rewrites corpus/interchange from
 //                                         the first round trip; review the diff
 //
-// It needs Mix (with `mix deps.get` run in impl/elixir/odgn_ecs_engine) and
+// It needs Mix (with `mix deps.get` run in impl/elixir/odgn_ecs_talk) and
 // Playwright's Chromium (`bunx playwright install chromium` here).
 import { spawnSync } from 'node:child_process';
 import {
@@ -31,7 +31,7 @@ import { HOST_TABLE, type Stage } from './stages';
 const ROOT = resolve(import.meta.dir, '../..');
 const BASELINE = join(ROOT, 'spec/ecs-baseline/worlds');
 const EXPECTED = join(ROOT, 'corpus/interchange');
-const ENGINE = join(ROOT, 'impl/elixir/odgn_ecs_engine');
+const ADAPTER = join(ROOT, 'impl/elixir/odgn_ecs_talk');
 const update = process.argv.includes('--update');
 
 type Runtime = 'browser' | 'bun' | 'elixir';
@@ -85,7 +85,7 @@ const run = async (
           file,
           out
         ],
-        ENGINE,
+        ADAPTER,
         envOf(options)
       );
       return JSON.parse(readFileSync(out, 'utf8'));
@@ -299,7 +299,7 @@ const roundTrip = async (
 
 try {
   console.log(`interchange: working in ${work}`);
-  sh(['mix', 'compile'], ENGINE);
+  sh(['mix', 'compile'], ADAPTER);
 
   for (const rt of ['bun', 'elixir', 'browser'] as Runtime[]) {
     await write(rt);

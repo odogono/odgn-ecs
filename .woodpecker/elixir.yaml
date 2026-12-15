@@ -33,14 +33,6 @@ steps:
     <<: *mix
     directory: impl/elixir/odgn_ecs
 
-  - name: odgn-edl
-    <<: *mix
-    directory: impl/elixir/odgn_edl
-
   - name: odgn-ecs-talk
     <<: *mix
     directory: impl/elixir/odgn_ecs_talk
-
-  - name: odgn-ecs-engine
-    <<: *mix
-    directory: impl/elixir/odgn_ecs_engine
