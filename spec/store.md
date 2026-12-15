@@ -1,0 +1,167 @@
+# The Store
+
+The Store is the set of operations a Host uses to query and change a World. This chapter gives the rules every storage backend keeps, whatever holds the World's state. How the SQLite backend lays a World out in a file is in [`storage.md`](storage.md).
+
+[ADR 0004](../docs/adr/0004-separate-worlds-from-storage-backends.md) separates Worlds from storage backends. [ADR 0005](../docs/adr/0005-the-store-backend-contract-is-synchronous-and-checks-before-the-backend.md) divides the work: the Store checks definitions, values and queries the same way for every backend, and each backend carries out References, queries, Change sets and transactions itself. Each backend must give the results and errors below. The store suites in [`corpus/`](../corpus) state these rules as cases, and every backend runs them: `query`, `changes`, `references`, `definitions`, `values` and `systems`.
+
+Where the implementations still differ, [`discrepancies.md`](discrepancies.md) says how.
+
+## Entities
+
+- **An entity** is its id, a positive integer.
+- **Creating one** gives it the largest id in the World plus one, or 1 in an empty World. So ids below the largest are never reused. When the entity with the largest id is deleted, its id is reused.
+- **Deleting one** removes all its components, then applies the [Reference actions](#references) of everything that refers to it.
+- **Listing entities** gives every entity in the World in ascending id order.
+
+## Component Definitions
+
+A definition has a name and a list of properties (columns). A component name and a property name each match `[A-Za-z_][A-Za-z0-9_]*`. A name that doesn't is `invalid_component`. `id` and `eid` can't be property names: `reserved_column`.
+
+A property has a type and these options:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `optional` | `true` | it may be null |
+| `default` | none | the value a write that leaves the property out takes |
+| `unique` | `false` | no two entities hold the same non-null value |
+| `case_insensitive` | `false` | text compares ignoring ASCII case, in queries and for `unique` |
+| `index` | `false` | a hint that queries filter on it. It changes no result |
+| `on_delete` | `restrict` | for an `eid` property, what deleting the entity it refers to does |
+
+### Types
+
+Every backend accepts the same thirteen types:
+
+| Type | Written | Read |
+| --- | --- | --- |
+| `int` | an integer | an integer |
+| `eid` | an entity's id | an id |
+| `float` | any number | a number |
+| `boolean` | `true` or `false` | `true` or `false` |
+| `json` | any JSON value | the value |
+| `array` | a list | the list |
+| `string`, `email`, `enum`, `datetime`, `date`, `time`, `timestamp` | a string, unchecked | the string |
+
+A value of the wrong type is `invalid_value`. A `json` property holding JSON `null` reads back as null, the same as one that is unset.
+
+Integers that both languages share must stay within ±(2<sup>53</sup> − 1). See `storage.md` for the range in a World file.
+
+### Redefinition
+
+Defining a component under a name it already has redefines it. If the new definition equals the old one, nothing happens. Otherwise the compatible changes are made to every entity that has the component:
+
+- adding a property that is optional or has a default. Existing components read it as its default, or null;
+- dropping a property;
+- making a property optional;
+- making a property required when it has a default. Its nulls become the default;
+- changing `unique` or `case_insensitive`, provided the existing values already satisfy the new rule.
+
+Anything else is `incompatible_change`, and the World stays as it was. That includes:
+
+- changing a property's type;
+- making a property required with no default;
+- making a property unique while two entities hold the same value.
+
+## Writing and reading components
+
+- **A write replaces the whole component.** A property the data leaves out takes its default, or null. Writing a component an entity already has, with the same data, is no change.
+- **Defaults** are applied when a write leaves a property out. An explicit null is kept, and is refused if the property is required. The time defaults `current_timestamp`, `current_date` and `current_time` are resolved when the component is written, as UTC ISO-8601 text.
+- **A required property** with no value and no default is `missing_value`. So is an explicit null.
+- **A property the definition doesn't have** is `unknown_property`.
+- **A component that isn't defined** is `unknown_component`.
+- **Writing to an entity that doesn't exist** is `unknown_entity`.
+- **A unique clash** with another entity is `constraint`. An entity may write its own value again.
+- **Writing many** components of one kind at once is atomic. If any row fails, none is written.
+- **Removing** a component the entity doesn't have changes nothing.
+- **Reading** a component the entity doesn't have gives null.
+
+A write that fails changes nothing.
+
+## References
+
+A Reference is an `eid` property. Writing one that refers to an entity that doesn't exist is `constraint`.
+
+When an entity is deleted, each Reference to it acts as its `on_delete` says:
+
+- **`restrict`** refuses the delete as `referenced`.
+- **`nullify`** sets the property to null. The holder keeps the component.
+- **`cascade`** deletes the holder: the whole entity, with all its components, which in turn applies the Reference actions of everything that refers to the holder.
+
+A delete is atomic. If a `restrict` anywhere in the chain of cascades refuses it, nothing is deleted or nullified. Deleting the holder of a Reference never affects the entity it refers to.
+
+## Queries
+
+A query lists entity ids. Its options all have to hold:
+
+- **`with`**: the entity has every named component. A component that isn't defined matches nothing.
+- **`where`**: conditions on properties. A condition implies `with` for its component, and a condition on a component that isn't defined matches nothing.
+  - `[component, property, value]` and the `==` operator test equality, where null equals a null property.
+  - `!=` matches a null property too, as long as the entity has the component.
+  - `<`, `<=`, `>` and `>=` compare numbers numerically and strings by their code points, and never match null.
+  - `in` takes a list and matches any of its values. An empty list matches nothing.
+  - A `case_insensitive` property compares ignoring ASCII case.
+- **`eids`**: only these entities.
+- **`order_by`**: a list of `[component, property]`, each ascending unless `desc` is given. It doesn't filter: a null property, or a missing component, sorts first in ascending order and last in descending order.
+- **`limit`**: at most this many.
+
+Without `order_by` the results come in ascending id order. With `order_by`, ties are broken by ascending id.
+
+**Select** runs the same query and returns, for each entity, the data of each named component it has. A named component that isn't defined is left out.
+
+A malformed query is the caller's mistake, not a Store error. That covers an unknown property, an unknown operator, or `in` without a list. Each language raises its argument error: `TypeError` in TypeScript, `ArgumentError` in Elixir.
+
+## Transactions
+
+Every change the Store makes takes part in transactions: entities, components, definitions and System schedules. A transaction is opened by `begin` and ended by `commit` or `rollback`.
+
+**Savepoints** nest within a transaction or within one another. Each is named.
+
+- **`savepoint(name)`** opens one.
+- **`release(name)`** ends it and keeps its work in whatever encloses it.
+- **`rollback_to(name)`** undoes everything since it opened, including released savepoints opened within it, and ends it.
+
+A released savepoint's work is still undone if anything enclosing it rolls back. Once a savepoint ends, its name can be used again.
+
+The Store never begins or ends a transaction of its own accord, apart from making a single operation atomic (a redefinition, a write of many, a delete). An operation that fails leaves the work before it in the transaction as it was.
+
+## Change sets
+
+A Change set lists the components added, changed and removed since the last Change set was taken. Taking it starts the next one. It belongs to the open World, not to its saved state: a World that has just been opened has an empty Change set.
+
+Each entry is `[eid, component, kind, data]`, in order of entity id, then component name. `data` is the component's data now, or null when it was removed. The set is net:
+
+- **`added`**: the entity didn't have the component when the set began, and has it now.
+- **`removed`**: the entity had it when the set began, and doesn't now.
+- **`changed`**: the entity had it when the set began and has it now, and a write altered it in between, or it was removed and added again. A later write that restores the data doesn't take the entry away.
+- A component added and then removed within the set isn't listed.
+
+Work that is rolled back is not in the Change set. Removals caused by deleting an entity, or by a `cascade`, are listed, and so are the properties a `nullify` empties.
+
+## Systems
+
+The Store keeps, for each System, the World time when it last ran. Those records take part in transactions like any other state.
+
+- **Arming** a System at `now` records it as having run at `now`, unless the World already has a record for it. So it first runs one interval later.
+- **Due**: the Systems among those given whose last run plus their interval is at or before `now`, in the order given. Asking arms any System not seen before.
+- **Next due**: the earliest last run plus interval among the given Systems that have a record, or none.
+- **Running** a System runs its query, records `now` as its last run, and passes the results, with any selected data, to the System. A System that has missed several intervals runs once.
+
+## Errors
+
+A failed operation reports one of these codes. Every backend reports the same code for the same failure.
+
+| Code | When |
+| --- | --- |
+| `unknown_component` | a component name that isn't defined |
+| `unknown_entity` | an entity that doesn't exist |
+| `unknown_property` | data with a property the definition doesn't have |
+| `invalid_value` | a value of the wrong type |
+| `missing_value` | a required property with no value and no default |
+| `invalid_component` | a definition with a bad name, an unknown type, a property named twice, or a bad option |
+| `reserved_column` | a property named `id` or `eid` |
+| `incompatible_change` | a redefinition that isn't one of the compatible changes |
+| `dangling_reference` | a stored Reference to an entity that doesn't exist, found when an older World's References are brought up to date |
+| `referenced` | a delete refused by a `restrict` Reference |
+| `constraint` | a unique clash, or a Reference to an entity that doesn't exist |
+
+A backend reports any other failure under its own name, such as `sqlite`, with the cause. The corpus never asserts those codes.

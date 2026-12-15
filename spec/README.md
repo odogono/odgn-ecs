@@ -6,14 +6,12 @@ The written rules every implementation follows. The cases in [`corpus/`](../corp
 
 | Area | Rules | Cases | Status |
 | --- | --- | --- | --- |
-| **Storage**: tables, ownership, encodings, types, units, ranges, constraints and temporary state | [`storage.md`](storage.md), with versioning in [ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md) | [`corpus/interchange`](../corpus/interchange), run by [`tools/interchange`](../tools/interchange); [`corpus/format`](../corpus/format) | written |
+| **The Store**: entities, Component Definitions and redefinition, values and defaults, References, queries, transactions, Change sets, Systems and errors, for every backend | [`store.md`](store.md), with the split of work in [ADR 0005](../docs/adr/0005-the-store-backend-contract-is-synchronous-and-checks-before-the-backend.md) | [`corpus/query`](../corpus/query), [`corpus/changes`](../corpus/changes), [`corpus/references`](../corpus/references), [`corpus/definitions`](../corpus/definitions), [`corpus/values`](../corpus/values), [`corpus/systems`](../corpus/systems) | written |
+| **Storage**: the SQLite World file's tables, ownership, encodings, units, ranges and temporary state | [`storage.md`](storage.md), with versioning in [ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md) | [`corpus/interchange`](../corpus/interchange), run by [`tools/interchange`](../tools/interchange); [`corpus/format`](../corpus/format) | written |
 | **EDL**: References, inheritance, includes, Build and Migration | [`edl.md`](edl.md) | [`corpus/edl`](../corpus/edl) | written |
-| **Entities, components and types** | in [`storage.md`](storage.md#encodings) | [`corpus/query`](../corpus/query), [`corpus/changes`](../corpus/changes) | the types are written. Definitions and redefinition are in `storage.md` too. |
-| **Queries, transactions and change sets** | not yet | [`corpus/query`](../corpus/query), [`corpus/changes`](../corpus/changes) | **gap:** the cases are the rules |
-| **Systems** | not yet | [`corpus/systems`](../corpus/systems) | **gap:** the cases are the rules |
 | **The engine**: Steps, Deliveries, World time, timers, waiting inputs | [engine.md](engine.md) | [`corpus/steps`](../corpus/steps), [`corpus/interchange`](../corpus/interchange) for what a restart keeps | Adapter use is written. The cases specify Step ordering and outcomes. |
 
-Where a chapter is a gap, the rules are those its cases state, and the decisions they came from. Those decisions are [Hero World's ADRs](https://github.com/odogono/hero-world/tree/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr):
+Where a rule is missing, the rules are those the cases state, and the decisions they came from. Those decisions are [Hero World's ADRs](https://github.com/odogono/hero-world/tree/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr):
 
 - 0004–0008: Builds and Migrations
 - 0011: one writer

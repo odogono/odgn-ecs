@@ -1,0 +1,135 @@
+{
+  "components": [
+    { "name": "place", "columns": [{ "name": "title", "type": "string" }] },
+    {
+      "name": "held",
+      "columns": [{ "name": "by", "type": "eid", "on_delete": "cascade" }]
+    },
+    {
+      "name": "part",
+      "columns": [{ "name": "of", "type": "eid", "on_delete": "cascade" }]
+    },
+    {
+      "name": "mark",
+      "columns": [{ "name": "on", "type": "eid", "on_delete": "nullify" }]
+    },
+    { "name": "pin", "columns": [{ "name": "to", "type": "eid" }] }
+  ],
+  "entities": [
+    { "id": "room", "components": { "place": { "title": "Hall" } } },
+    { "id": "box", "components": { "held": { "by": { "$ref": "room" } } } },
+    { "id": "lid", "components": { "part": { "of": { "$ref": "box" } } } },
+    { "id": "note", "components": { "mark": { "on": { "$ref": "room" } } } }
+  ],
+  "cases": [
+    {
+      "name": "restrict is the default, and refuses to delete a referenced entity",
+      "ops": [
+        ["put", "note", "pin", { "to": { "$ref": "room" } }],
+        ["fails", "referenced", ["delete", "room"]],
+        ["entities", ["room", "box", "lid", "note"]],
+        ["get", "room", "place", { "title": "Hall" }]
+      ],
+      "expect": [["note", "pin", "added", { "to": { "$ref": "room" } }]]
+    },
+    {
+      "name": "restrict allows the delete once the Reference is gone",
+      "ops": [
+        ["put", "note", "pin", { "to": { "$ref": "lid" } }],
+        ["remove", "note", "pin"],
+        ["delete", "lid"],
+        ["entities", ["room", "box", "note"]]
+      ],
+      "expect": [["lid", "part", "removed", null]]
+    },
+    {
+      "name": "cascade deletes the holder, and follows a chain of cascades",
+      "ops": [
+        ["delete", "room"],
+        ["exists", "box", false],
+        ["exists", "lid", false],
+        ["entities", ["note"]]
+      ],
+      "expect": [
+        ["room", "place", "removed", null],
+        ["box", "held", "removed", null],
+        ["lid", "part", "removed", null],
+        ["note", "mark", "changed", { "on": null }]
+      ]
+    },
+    {
+      "name": "cascade deletes the whole holder, with all its components",
+      "ops": [
+        ["put", "box", "place", { "title": "Box" }],
+        ["delete", "room"]
+      ],
+      "expect": [
+        ["room", "place", "removed", null],
+        ["box", "held", "removed", null],
+        ["lid", "part", "removed", null],
+        ["note", "mark", "changed", { "on": null }]
+      ]
+    },
+    {
+      "name": "a cascade from the middle of a chain leaves what it refers to",
+      "ops": [
+        ["delete", "box"],
+        ["entities", ["room", "note"]]
+      ],
+      "expect": [
+        ["box", "held", "removed", null],
+        ["lid", "part", "removed", null]
+      ]
+    },
+    {
+      "name": "nullify empties the property and keeps the component",
+      "ops": [
+        ["delete", "room"],
+        ["exists", "note", true],
+        ["get", "note", "mark", { "on": null }]
+      ]
+    },
+    {
+      "name": "a restrict anywhere in a cascade refuses the whole delete",
+      "ops": [
+        ["put", "note", "pin", { "to": { "$ref": "lid" } }],
+        ["fails", "referenced", ["delete", "room"]],
+        ["entities", ["room", "box", "lid", "note"]],
+        ["get", "note", "mark", { "on": { "$ref": "room" } }]
+      ],
+      "expect": [["note", "pin", "added", { "to": { "$ref": "lid" } }]]
+    },
+    {
+      "name": "deleting the holder leaves the entity it refers to",
+      "ops": [
+        ["delete", "note"],
+        ["exists", "room", true]
+      ],
+      "expect": [["note", "mark", "removed", null]]
+    },
+    {
+      "name": "a Reference to an entity that doesn't exist is refused",
+      "ops": [
+        ["create", "gone"],
+        ["delete", "gone"],
+        [
+          "fails",
+          "constraint",
+          ["put", "note", "pin", { "to": { "$ref": "gone" } }]
+        ]
+      ],
+      "expect": []
+    },
+    {
+      "name": "a rolled back delete brings back what it cascaded and nullified",
+      "ops": [
+        ["begin"],
+        ["delete", "room"],
+        ["rollback"],
+        ["entities", ["room", "box", "lid", "note"]],
+        ["get", "note", "mark", { "on": { "$ref": "room" } }]
+      ],
+      "expect": []
+    }
+  ]
+}

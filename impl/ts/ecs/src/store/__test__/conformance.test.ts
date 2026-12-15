@@ -1,10 +1,10 @@
 // Runs the shared, language-neutral cases in corpus/ (corpus/README.md), as
-// impl/elixir/odgn_ecs/test/conformance_test.exs does.
+// impl/elixir/odgn_ecs/test/conformance_test.exs does, once per backend.
 
 import { describe, expect, test } from 'bun:test';
 
+import { backends, type CorpusBackend } from '../../__test__/support/backends';
 import { suite } from '../../__test__/support/corpus';
-import { DatabaseType, createDatabase } from '../../db';
 import {
   armSystems,
   component,
@@ -12,9 +12,9 @@ import {
   define,
   deleteEntity,
   dueSystems,
-  ident,
+  exists,
+  get,
   nextDue,
-  openStore,
   put,
   putMany,
   query,
@@ -30,6 +30,8 @@ import {
   type System
 } from '../index';
 
+type ComponentSpec = { columns: ColumnInput[]; name: string };
+
 type Spec = {
   cases: {
     expect: unknown[];
@@ -37,7 +39,7 @@ type Spec = {
     query: Record<string, unknown>;
     select?: string[];
   }[];
-  components: { columns: ColumnInput[]; name: string }[];
+  components: ComponentSpec[];
   entities: { components?: Record<string, unknown>; id: string }[];
 };
 
@@ -76,17 +78,16 @@ const columnOf = (c: Record<string, unknown>): ColumnInput => ({
   unique: c.unique as boolean | undefined
 });
 
-const build = async (spec: Omit<Spec, 'cases'>) => {
-  const db = await createDatabase({ type: DatabaseType.BUN });
-  const store = openStore(db);
+const definition = (c: ComponentSpec) =>
+  component(
+    c.name,
+    c.columns.map(col => columnOf(col as Record<string, unknown>))
+  );
+
+const build = async (backend: CorpusBackend, spec: Omit<Spec, 'cases'>) => {
+  const store = await backend.open();
   for (const c of spec.components) {
-    define(
-      store,
-      component(
-        c.name,
-        c.columns.map(col => columnOf(col as Record<string, unknown>))
-      )
-    );
+    define(store, definition(c));
   }
   const ids: Ids = new Map();
   for (const e of spec.entities) {
@@ -115,43 +116,29 @@ const options = (q: Record<string, unknown>, ids: Ids): QueryOptions => ({
   ...(q.limit !== undefined ? { limit: q.limit as number } : {})
 });
 
-for (const [file, spec] of suite<Spec>('query')) {
-  describe(`query/${file}`, () => {
-    for (const c of spec.cases) {
-      test(c.name, async () => {
-        const { ids, store } = await build(spec);
-        const opts = options(resolve(c.query, ids) as never, ids);
-        if (c.select) {
-          const actual = select(store, c.select, opts);
-          const expected = (c.expect as [string, unknown][]).map(
-            ([label, data]) => [ids.get(label), resolve(data, ids)]
-          );
-          expect(actual).toEqual(expected as never);
-        } else {
-          expect(query(store, opts)).toEqual(
-            (c.expect as string[]).map(label => ids.get(label)!)
-          );
-        }
-        store.db.close();
-      });
-    }
-  });
-}
-
-type ChangeSpec = Omit<Spec, 'cases'> & {
+type OpSpec = Omit<Spec, 'cases'> & {
   cases: {
-    expect: [string, string, string, unknown][];
+    expect?: [string, string, string, unknown][];
     name: string;
     ops: unknown[][];
   }[];
 };
 
-const runOp = (store: Store, ids: Ids, op: unknown[]) => {
+/** Runs one store op (corpus/README.md, "Store-op cases") */
+const runOp = (
+  backend: CorpusBackend,
+  store: Store,
+  ids: Ids,
+  op: unknown[]
+) => {
   const [kind, a, b, c] = op as [string, string, string, unknown];
   const eid = () => ids.get(a)!;
   switch (kind) {
     case 'create':
       ids.set(a, createEntity(store));
+      break;
+    case 'define':
+      define(store, definition(a as unknown as ComponentSpec));
       break;
     case 'put':
       put(store, eid(), b, resolve(c, ids) as Record<string, unknown>);
@@ -173,7 +160,7 @@ const runOp = (store: Store, ids: Ids, op: unknown[]) => {
       // `["fails", kind, op]`: the op throws a StoreError of that kind
       let thrown: unknown;
       try {
-        runOp(store, ids, b as unknown as unknown[]);
+        runOp(backend, store, ids, b as unknown as unknown[]);
       } catch (error) {
         thrown = error;
       }
@@ -186,50 +173,39 @@ const runOp = (store: Store, ids: Ids, op: unknown[]) => {
     case 'delete':
       deleteEntity(store, eid());
       break;
+    case 'get':
+      expect(get(store, eid(), b) ?? null).toEqual(resolve(c, ids) as never);
+      break;
+    case 'exists':
+      expect(exists(store, eid())).toBe(b as unknown as boolean);
+      break;
+    case 'entities':
+      expect(backend.entities(store)).toEqual(
+        (a as unknown as string[]).map(label => ids.get(label)!)
+      );
+      break;
     case 'begin':
-      store.db.exec('BEGIN IMMEDIATE');
+      backend.begin(store);
       break;
     case 'commit':
-      store.db.exec('COMMIT');
+      backend.commit(store);
       break;
     case 'rollback':
-      store.db.exec('ROLLBACK');
+      backend.rollback(store);
       break;
     case 'savepoint':
-      store.db.exec(`SAVEPOINT ${ident(a)}`);
+      backend.savepoint(store, a);
+      break;
+    case 'release':
+      backend.release(store, a);
       break;
     case 'rollback_to':
-      store.db.exec(`ROLLBACK TO ${ident(a)}`);
-      store.db.exec(`RELEASE ${ident(a)}`);
+      backend.rollbackTo(store, a);
       break;
     default:
       throw new Error(`Unknown op ${kind}`);
   }
 };
-
-for (const [file, spec] of suite<ChangeSpec>('changes')) {
-  describe(`changes/${file}`, () => {
-    for (const c of spec.cases) {
-      // Builds the World, takes its change set, runs the case's ops, and
-      // takes the change set again
-      test(c.name, async () => {
-        const { ids, store } = await build(spec);
-        takeChanges(store);
-        for (const op of c.ops) {
-          runOp(store, ids, op);
-        }
-        const expected = c.expect.map(([label, name, kind, data]) => [
-          ids.get(label),
-          name,
-          kind,
-          resolve(data, ids)
-        ]);
-        expect(takeChanges(store)).toEqual(expected as never);
-        store.db.close();
-      });
-    }
-  });
-}
 
 type SystemSpec = Omit<Spec, 'cases'> & {
   cases: { name: string; ops: unknown[][] }[];
@@ -241,62 +217,124 @@ type SystemSpec = Omit<Spec, 'cases'> & {
   }[];
 };
 
-for (const [file, spec] of suite<SystemSpec>('systems')) {
-  describe(`systems/${file}`, () => {
-    for (const c of spec.cases) {
-      test(c.name, async () => {
-        const { ids, store } = await build(spec);
-        const systems = new Map<string, System<undefined, unknown>>(
-          spec.systems.map(s => [
-            s.name,
-            {
-              every: s.every,
-              name: s.name,
-              query: options(resolve(s.query, ids) as never, ids),
-              run: entities => entities,
-              ...(s.select ? { select: s.select } : {})
-            }
-          ])
-        );
-        const named = (names: string[]) => names.map(n => systems.get(n)!);
-        const labels = new Map([...ids].map(([label, eid]) => [eid, label]));
-        for (const op of c.ops) {
-          const [kind, a, b, d] = op as [string, unknown, unknown, unknown];
-          switch (kind) {
-            case 'arm':
-              armSystems(store, named(a as string[]), b as number);
-              break;
-            case 'due':
-              expect(
-                dueSystems(store, named(a as string[]), b as number).map(
-                  s => s.name
-                )
-              ).toEqual(d as string[]);
-              break;
-            case 'next_due':
-              expect(nextDue(store, named(a as string[])) ?? null).toEqual(
-                b as number | null
+/** The suites whose cases are store ops, checked against a change set */
+const OP_SUITES = ['changes', 'references', 'definitions', 'values'];
+
+for (const backend of backends) {
+  describe(backend.name, () => {
+    for (const [file, spec] of suite<Spec>('query')) {
+      describe(`query/${file}`, () => {
+        for (const c of spec.cases) {
+          test(c.name, async () => {
+            const { ids, store } = await build(backend, spec);
+            const opts = options(resolve(c.query, ids) as never, ids);
+            if (c.select) {
+              const actual = select(store, c.select, opts);
+              const expected = (c.expect as [string, unknown][]).map(
+                ([label, data]) => [ids.get(label), resolve(data, ids)]
               );
-              break;
-            case 'run': {
-              const ran = runSystem(
-                store,
-                systems.get(a as string)!,
-                b as number,
-                undefined
-              ) as (number | [number, unknown])[];
-              expect(
-                ran.map(e =>
-                  Array.isArray(e) ? [labels.get(e[0]), e[1]] : labels.get(e)
-                )
-              ).toEqual(resolve(d, ids) as never);
-              break;
+              expect(actual).toEqual(expected as never);
+            } else {
+              expect(query(store, opts)).toEqual(
+                (c.expect as string[]).map(label => ids.get(label)!)
+              );
             }
-            default:
-              runOp(store, ids, op);
-          }
+            backend.close(store);
+          });
         }
-        store.db.close();
+      });
+    }
+
+    for (const name of OP_SUITES) {
+      for (const [file, spec] of suite<OpSpec>(name)) {
+        describe(`${name}/${file}`, () => {
+          for (const c of spec.cases) {
+            // Builds the World, takes its change set, runs the case's ops,
+            // and takes the change set again
+            test(c.name, async () => {
+              const { ids, store } = await build(backend, spec);
+              takeChanges(store);
+              for (const op of c.ops) {
+                runOp(backend, store, ids, op);
+              }
+              if (c.expect) {
+                const expected = c.expect.map(([label, comp, kind, data]) => [
+                  ids.get(label),
+                  comp,
+                  kind,
+                  resolve(data, ids)
+                ]);
+                expect(takeChanges(store)).toEqual(expected as never);
+              }
+              backend.close(store);
+            });
+          }
+        });
+      }
+    }
+
+    for (const [file, spec] of suite<SystemSpec>('systems')) {
+      describe(`systems/${file}`, () => {
+        for (const c of spec.cases) {
+          test(c.name, async () => {
+            const { ids, store } = await build(backend, spec);
+            const systems = new Map<string, System<undefined, unknown>>(
+              spec.systems.map(s => [
+                s.name,
+                {
+                  every: s.every,
+                  name: s.name,
+                  query: options(resolve(s.query, ids) as never, ids),
+                  run: entities => entities,
+                  ...(s.select ? { select: s.select } : {})
+                }
+              ])
+            );
+            const named = (names: string[]) => names.map(n => systems.get(n)!);
+            const labels = new Map(
+              [...ids].map(([label, eid]) => [eid, label])
+            );
+            for (const op of c.ops) {
+              const [kind, a, b, d] = op as [string, unknown, unknown, unknown];
+              switch (kind) {
+                case 'arm':
+                  armSystems(store, named(a as string[]), b as number);
+                  break;
+                case 'due':
+                  expect(
+                    dueSystems(store, named(a as string[]), b as number).map(
+                      s => s.name
+                    )
+                  ).toEqual(d as string[]);
+                  break;
+                case 'next_due':
+                  expect(nextDue(store, named(a as string[])) ?? null).toEqual(
+                    b as number | null
+                  );
+                  break;
+                case 'run': {
+                  const ran = runSystem(
+                    store,
+                    systems.get(a as string)!,
+                    b as number,
+                    undefined
+                  ) as (number | [number, unknown])[];
+                  expect(
+                    ran.map(e =>
+                      Array.isArray(e)
+                        ? [labels.get(e[0]), e[1]]
+                        : labels.get(e)
+                    )
+                  ).toEqual(resolve(d, ids) as never);
+                  break;
+                }
+                default:
+                  runOp(backend, store, ids, op);
+              }
+            }
+            backend.close(store);
+          });
+        }
       });
     }
   });

@@ -107,6 +107,24 @@
       "expect": ["coin", "ghost"]
     },
     {
+      "name": "a condition on an undefined component finds nothing",
+      "query": { "where": [["nothing", "x", 1]] },
+      "expect": []
+    },
+    {
+      "name": "order_by puts a missing component first",
+      "query": { "order_by": [["thing", "weight"]], "with": ["location"] },
+      "expect": ["ghost", "coin", "lamp", "box"]
+    },
+    {
+      "name": "order_by descending puts a missing component last",
+      "query": {
+        "order_by": [["thing", "weight", "desc"]],
+        "with": ["location"]
+      },
+      "expect": ["box", "lamp", "coin", "ghost"]
+    },
+    {
       "name": "<",
       "query": { "where": [["thing", "weight", "<", 2]] },
       "expect": ["coin"]

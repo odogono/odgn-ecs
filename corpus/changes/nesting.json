@@ -1,0 +1,113 @@
+{
+  "components": [
+    { "name": "stats", "columns": [{ "name": "hp", "type": "int" }] },
+    { "name": "tag", "columns": [] },
+    {
+      "name": "handle",
+      "columns": [{ "name": "name", "type": "string", "unique": true }]
+    }
+  ],
+  "entities": [
+    {
+      "id": "a",
+      "components": { "stats": { "hp": 5 }, "handle": { "name": "x" } }
+    },
+    { "id": "b", "components": { "tag": {} } }
+  ],
+  "cases": [
+    {
+      "name": "rolling back an inner savepoint keeps the outer one's work",
+      "ops": [
+        ["savepoint", "outer"],
+        ["put", "a", "stats", { "hp": 4 }],
+        ["savepoint", "inner"],
+        ["remove", "b", "tag"],
+        ["rollback_to", "inner"],
+        ["release", "outer"]
+      ],
+      "expect": [["a", "stats", "changed", { "hp": 4 }]]
+    },
+    {
+      "name": "rolling back an outer savepoint discards a released inner one",
+      "ops": [
+        ["savepoint", "outer"],
+        ["put", "a", "stats", { "hp": 4 }],
+        ["savepoint", "inner"],
+        ["remove", "b", "tag"],
+        ["release", "inner"],
+        ["rollback_to", "outer"]
+      ],
+      "expect": []
+    },
+    {
+      "name": "a released savepoint's work commits with its transaction",
+      "ops": [
+        ["begin"],
+        ["savepoint", "s"],
+        ["remove", "b", "tag"],
+        ["release", "s"],
+        ["commit"]
+      ],
+      "expect": [["b", "tag", "removed", null]]
+    },
+    {
+      "name": "rolling back a transaction discards its released savepoints",
+      "ops": [
+        ["begin"],
+        ["savepoint", "s"],
+        ["remove", "b", "tag"],
+        ["release", "s"],
+        ["rollback"]
+      ],
+      "expect": []
+    },
+    {
+      "name": "a savepoint rolled back inside a transaction keeps the rest",
+      "ops": [
+        ["begin"],
+        ["put", "a", "stats", { "hp": 4 }],
+        ["savepoint", "s"],
+        ["remove", "b", "tag"],
+        ["rollback_to", "s"],
+        ["commit"]
+      ],
+      "expect": [["a", "stats", "changed", { "hp": 4 }]]
+    },
+    {
+      "name": "a failed put_many inside a transaction keeps the earlier work",
+      "ops": [
+        ["begin"],
+        ["put", "b", "stats", { "hp": 1 }],
+        [
+          "fails",
+          "constraint",
+          [
+            "put_many",
+            "handle",
+            [
+              ["b", { "name": "y" }],
+              ["a", { "name": "y" }],
+              ["b", { "name": "x" }]
+            ]
+          ]
+        ],
+        ["commit"],
+        ["get", "a", "handle", { "name": "x" }],
+        ["get", "b", "handle", null]
+      ],
+      "expect": [["b", "stats", "added", { "hp": 1 }]]
+    },
+    {
+      "name": "a savepoint's name can be used again after it ends",
+      "ops": [
+        ["savepoint", "s"],
+        ["remove", "b", "tag"],
+        ["rollback_to", "s"],
+        ["savepoint", "s"],
+        ["put", "a", "stats", { "hp": 3 }],
+        ["release", "s"]
+      ],
+      "expect": [["a", "stats", "changed", { "hp": 3 }]]
+    }
+  ]
+}
