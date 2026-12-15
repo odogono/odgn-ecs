@@ -45,7 +45,13 @@ test('the incoming ship pitches from a rear view to screen up as it descends', (
   const ship = createShip(camera.position.y, height);
   const model = ship.model.children[0]!;
   const update = (remaining: number) =>
-    ship.update(LAUNCH.x, LAUNCH.y, -Math.PI / 2, remaining);
+    ship.update(
+      LAUNCH.x,
+      LAUNCH.y,
+      -Math.PI / 2,
+      remaining,
+      FLIGHT_MS - remaining
+    );
   const { x, y } = LAUNCH;
   update(FLIGHT_MS + 1);
   expect(ship.model.visible).toBe(false);
@@ -87,12 +93,15 @@ test('the playable hull follows the heading and straddles wrapped corners', () =
   const model = ship.model.children[0]!;
   const nose = () => new Vector3(0, 0, -1).applyQuaternion(model.quaternion);
   const { x, y } = LAUNCH;
-  ship.update(x, y, 0, 0);
+  ship.update(x, y, 0, 0, 0);
   expect(nose().x).toBeCloseTo(1);
-  ship.update(2, 2, Math.PI / 2, 0);
+  ship.update(2, 2, Math.PI / 2, 0, 400);
   expect(nose().z).toBeCloseTo(1);
   const visible = ship.model.children.filter(copy => copy.visible);
   expect(visible).toHaveLength(4);
+  for (const copy of visible) {
+    expect(copy.quaternion.equals(model.quaternion)).toBe(true);
+  }
   const corners = visible.map(copy => [
     copy.position.x - model.position.x,
     copy.position.z - model.position.z
@@ -103,9 +112,33 @@ test('the playable hull follows the heading and straddles wrapped corners', () =
     [0, HEIGHT],
     [WIDTH, HEIGHT]
   ]);
-  ship.update(x, y, Math.PI, 0);
+  ship.update(x, y, Math.PI, 0, 800);
   expect(nose().x).toBeCloseTo(-1);
   expect(ship.model.children.filter(copy => copy.visible)).toHaveLength(1);
+});
+
+test('the inside wing dips smoothly without deflecting the nose, then levels out', () => {
+  const ship = createShip(1000, 110);
+  const hull = ship.model.children[0]!;
+  const rightWing = (heading: number, time: number) => {
+    ship.update(LAUNCH.x, LAUNCH.y, heading, 0, time);
+    const nose = new Vector3(0, 0, -1).applyQuaternion(hull.quaternion);
+    expect(nose.x).toBeCloseTo(Math.cos(heading));
+    expect(nose.z).toBeCloseTo(Math.sin(heading));
+    return new Vector3(1, 0, 0).applyQuaternion(hull.quaternion).y;
+  };
+  expect(rightWing(0, 0)).toBeCloseTo(0);
+  const start = rightWing(0.08, 20);
+  expect(start).toBeLessThan(0);
+  const right = rightWing(1.2, 300);
+  expect(right).toBeLessThan(start);
+  expect(rightWing(1.12, 320)).toBeLessThan(0);
+  const left = rightWing(0, 600);
+  expect(left).toBeGreaterThan(0);
+  const relaxing = rightWing(0, 700);
+  expect(relaxing).toBeGreaterThan(0);
+  expect(relaxing).toBeLessThan(left);
+  expect(rightWing(0, 1600)).toBeCloseTo(0);
 });
 
 test('the actual hull breaks apart across corners and reassembles at the launch point', () => {
@@ -116,19 +149,26 @@ test('the actual hull breaks apart across corners and reassembles at the launch 
   const vertices = hull.geometry.getAttribute('position');
   const original = Array.from(vertices.array);
   const state = { rotation: 0, time: 1600, x: 3, y: 3 };
+  ship.update(3, 3, -1, 0, 1350);
+  ship.update(3, 3, 0, 0, 1600);
+  const impactBank = hull.rotation.z;
+  expect(impactBank).toBeLessThan(0);
   ship.wreck(state, BREAKUP_MS / 3, true, effects);
+  expect(hull.rotation.z).toBe(impactBank);
   expect(ship.model.children.filter(copy => copy.visible)).toHaveLength(4);
   expect(Array.from(vertices.array)).not.toEqual(original);
   expect(effects.model.count).toBe(0);
   ship.wreck(state, BREAKUP_MS + 150, false, effects);
   expect(ship.model.visible).toBe(false);
   ship.wreck(state, BREAKUP_MS + 150, true, effects);
+  expect(hull.rotation.z).toBe(0);
   expect(ship.model.visible).toBe(true);
   expect(effects.model.count).toBe(16);
   expect(hull.position.x).toBeCloseTo(LAUNCH.x - WIDTH / 2);
   expect(hull.position.z).toBeCloseTo(LAUNCH.y - HEIGHT / 2);
   ship.wreck(state, RESPAWN_MS, true, effects);
   expect(Array.from(vertices.array)).toEqual(original);
-  ship.update(LAUNCH.x, LAUNCH.y, 0, 0);
+  ship.update(LAUNCH.x, LAUNCH.y, 0, 0, state.time + RESPAWN_MS);
+  expect(hull.rotation.z).toBe(0);
   expect(Array.from(vertices.array)).toEqual(original);
 });

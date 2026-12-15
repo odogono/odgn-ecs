@@ -6,6 +6,7 @@ import {
   Group,
   LineBasicMaterial,
   LineSegments,
+  MathUtils,
   Vector3
 } from 'three';
 
@@ -16,6 +17,7 @@ import { BREAKUP_MS, REBUILD_MS, type Snapshot } from '../sim/sim';
 import { drawProtection, type Vectors } from './vectors';
 
 type Point = [number, number, number];
+const MAX_BANK = MathUtils.degToRad(40);
 
 // The nose points along -Z. Give the swept wings some depth and a pair
 // of recessed engine ports so the ship has a silhouette from behind.
@@ -129,7 +131,10 @@ export const createShip = (cameraHeight: number, playHeight: number) => {
   model.add(...copies);
   model.visible = false;
 
-  const update = (
+  let bank = 0;
+  let lastHeading = 0;
+  let lastTime: number | undefined;
+  const placeHull = (
     x: number,
     y: number,
     heading: number,
@@ -153,7 +158,8 @@ export const createShip = (cameraHeight: number, playHeight: number) => {
     const place = (px: number, py: number) => {
       const copy = copies[count++]!;
       copy.position.set(px - WIDTH / 2, altitude, py - HEIGHT / 2);
-      copy.rotation.set(pitch, -heading - Math.PI / 2, 0, 'YXZ');
+      // Roll around the local fuselage so the nose stays on the firing line.
+      copy.rotation.set(pitch, -heading - Math.PI / 2, bank, 'YXZ');
       copy.scale.setScalar(scale);
     };
     if (untilLaunch > 0) {
@@ -166,6 +172,31 @@ export const createShip = (cameraHeight: number, playHeight: number) => {
       copy.visible = i < count;
     });
   };
+  const update = (
+    x: number,
+    y: number,
+    heading: number,
+    untilLaunch: number,
+    now: number
+  ) => {
+    if (untilLaunch > 0 || lastTime === undefined || now < lastTime) {
+      bank = 0;
+    } else if (now > lastTime) {
+      // Heading increases clockwise. Drop the inside wing, then ease
+      // back to level a little more slowly when the turn stops.
+      const turn = Math.sign(heading - lastHeading);
+      bank = MathUtils.damp(
+        bank,
+        -turn * MAX_BANK,
+        turn ? 11 : 8,
+        (now - lastTime) / 1000
+      );
+    }
+    lastTime = now;
+    lastHeading = heading;
+    placeHull(x, y, heading, untilLaunch);
+    return bank;
+  };
   const wreck = (
     state: NonNullable<Snapshot['wreck']>,
     age: number,
@@ -173,9 +204,10 @@ export const createShip = (cameraHeight: number, playHeight: number) => {
     vectors: Vectors
   ) => {
     model.visible = false;
+    lastTime = undefined;
     if (age < BREAKUP_MS) {
       const progress = age / BREAKUP_MS;
-      update(state.x, state.y, state.rotation, 0, 1 - (1 - progress) ** 2);
+      placeHull(state.x, state.y, state.rotation, 0, 1 - (1 - progress) ** 2);
       return;
     }
     if (!rebuilding) {
@@ -183,7 +215,8 @@ export const createShip = (cameraHeight: number, playHeight: number) => {
     }
     const remaining = Math.max(0, 1 - (age - BREAKUP_MS) / REBUILD_MS);
     const spread = remaining ** 2;
-    update(LAUNCH.x, LAUNCH.y, 0, 0, spread);
+    bank = 0;
+    placeHull(LAUNCH.x, LAUNCH.y, 0, 0, spread);
     // Draw the new hull together inside the contracting protection ring.
     drawProtection(
       vectors,

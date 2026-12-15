@@ -117,7 +117,8 @@ export const drawShipEffects = (
   angle: number,
   time: number,
   thrust: boolean,
-  invulnerable = false
+  invulnerable = false,
+  bank = 0
 ) => {
   if (!thrust && !invulnerable) {
     return;
@@ -125,6 +126,8 @@ export const drawShipEffects = (
   const dx = Math.cos(angle),
     dy = Math.sin(angle);
   const tail = 67;
+  // Match the projected width of the engine ports as the hull rolls.
+  const spacing = 1.6 * Math.cos(bank);
   forEachWrappedPosition(x, y, thrust ? tail + 10 : 29, (px, py) => {
     const cx = px - WIDTH / 2,
       cy = py - HEIGHT / 2;
@@ -152,13 +155,13 @@ export const drawShipEffects = (
     }
     SPECTRUM.forEach((color, i) => {
       let a = -8,
-        b = (i - 3) * 1.6;
+        b = (i - 3) * spacing;
       const length =
         tail * (0.87 + 0.13 * Math.sin(30 * time + i) - 0.08 * Math.abs(i - 3));
       for (let j = 1; j <= 6; j++) {
         const u = -8 - (length * j) / 6;
         const v =
-          (i - 3) * (1.6 + j * 0.16) + Math.sin(12 * time - j) * j * 0.47;
+          (i - 3) * (spacing + j * 0.16) + Math.sin(12 * time - j) * j * 0.47;
         stroke(a, b, u, v, color, 2.3 - 0.18 * j);
         a = u;
         b = v;

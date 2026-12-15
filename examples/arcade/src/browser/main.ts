@@ -269,7 +269,7 @@ const draw = () => {
       rotation = old[j + 4]! + (rotation - old[j + 4]!) * t;
     }
     if (kind === KIND.ship) {
-      ship.update(x, y, rotation, untilLaunch);
+      const bank = ship.update(x, y, rotation, untilLaunch, now);
       if (untilLaunch > 0) {
         continue;
       }
@@ -280,7 +280,8 @@ const draw = () => {
         rotation,
         seconds,
         blastAge === null && thrustHeld(),
-        current.invulnerable
+        current.invulnerable,
+        bank
       );
     } else if (kind === KIND.bullet) {
       drawBullet(actors, x, y, rotation);
