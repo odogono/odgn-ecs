@@ -63,6 +63,8 @@ const post = (current: Sim) => {
   send(
     {
       charge: snap.charge,
+      combo: snap.combo,
+      corePoints: snap.corePoints,
       cues: cues.splice(0),
       entities,
       explosionAt: snap.explosionAt ?? null,
@@ -71,6 +73,7 @@ const post = (current: Sim) => {
       invulnerable: !!snap.invulnerable,
       launchAt: snap.launchAt ?? null,
       lives: snap.lives,
+      powerUp: snap.powerUp,
       rings: snap.rings ?? [],
       score: snap.score,
       thrust: input.thrust,

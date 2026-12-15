@@ -10,7 +10,10 @@ export const KIND = {
   bullet: 1,
   homingMine: 5,
   mine: 4,
-  ship: 2
+  rapid: 7,
+  shield: 8,
+  ship: 2,
+  twin: 6
 } as const;
 
 /** What the page posts to the Worker */
@@ -21,6 +24,8 @@ export type ToWorker =
 export type FromWorker =
   | {
       charge: Snapshot['charge'];
+      combo: Snapshot['combo'];
+      corePoints: Snapshot['corePoints'];
       cues: ArcadeCue[];
       /** STRIDE floats per entity */
       entities: Float32Array;
@@ -31,6 +36,7 @@ export type FromWorker =
       invulnerable: boolean;
       launchAt: number | null;
       lives: number;
+      powerUp: Snapshot['powerUp'];
       rings: RingState[];
       score: number;
       thrust: boolean;

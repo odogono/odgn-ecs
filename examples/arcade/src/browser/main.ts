@@ -8,6 +8,7 @@ import { Color, Scene, WebGLRenderer } from 'three';
 
 import { HEIGHT, WIDTH, wrappedLerp } from '../sim/arena';
 import { CHARGE_MS, INTRO_MS } from '../sim/castle';
+import { CHAIN_MS, POWERS, POWER_MS, type Power } from '../sim/rewards';
 import { BREAKUP_MS, FRAME_MS, type InputState } from '../sim/sim';
 import { castleForWave } from '../sim/waves';
 import { createCabinet } from './cabinet';
@@ -22,11 +23,13 @@ import { createSky } from './sky';
 import { createSound } from './sound';
 import { createSparks } from './sparks';
 import {
+  POWER_COLORS,
   createVectors,
   drawBolt,
   drawBullet,
   drawCharge,
   drawMine,
+  drawPickup,
   drawShipEffects
 } from './vectors';
 
@@ -45,7 +48,7 @@ const castle = createCastle();
 const showcase = createShowcase();
 const sky = createSky();
 const sparks = createSparks();
-const actors = createVectors(1024, 110);
+const actors = createVectors(2048, 110);
 const ship = createShip(camera.position.y, actors.model.position.y);
 scene.add(
   sky.model,
@@ -59,6 +62,12 @@ const glowLevels = [1.5, 2.5, 0];
 let glowIndex = 0;
 let tunnel = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const score = document.querySelector('#score')!;
+const combo = document.querySelector<HTMLElement>('#combo')!;
+const power = document.querySelector<HTMLElement>('#power')!;
+const powerNames = { rapid: 'Rapid fire', shield: 'Shield', twin: 'Twin shot' };
+const powerKinds = new Map<number, Power>(
+  POWERS.map(kind => [KIND[kind], kind])
+);
 const wave = document.querySelector('#wave')!;
 const castleName = document.querySelector('#castle-name')!;
 const trait = document.querySelector<HTMLElement>('#trait')!;
@@ -338,7 +347,8 @@ const draw = () => {
         blastAge === null &&
           (cabinet.mode === 'demo' ? current.thrust : thrustHeld()),
         current.invulnerable,
-        bank
+        bank,
+        current.powerUp?.kind === 'shield' && blastAge === null
       );
     } else if (kind === KIND.bullet) {
       drawBullet(actors, x, y, rotation);
@@ -353,10 +363,37 @@ const draw = () => {
         entities[i + 5]!,
         kind === KIND.homingMine
       );
+    } else {
+      const pickup = powerKinds.get(kind);
+      if (pickup) {
+        drawPickup(actors, x, y, rotation, pickup);
+      }
     }
   }
   actors.finish();
   score.textContent = String(current.score).padStart(5, '0');
+  const chain = current.combo;
+  combo.textContent = chain
+    ? '×' + chain.multiplier + ' chain'
+    : current.corePoints
+      ? 'Core +' + current.corePoints
+      : '';
+  combo.style.setProperty(
+    '--fraction',
+    String(chain ? Math.min(1, (chain.expiresAt - now) / CHAIN_MS) : 0)
+  );
+  const active = current.powerUp;
+  power.hidden = !active || untilLaunch > 0 || blastAge !== null;
+  if (active && !power.hidden) {
+    const remaining = active.expiresAt - now;
+    power.textContent =
+      powerNames[active.kind] + ' ' + (remaining / 1000).toFixed(1) + 's';
+    power.style.color = '#' + POWER_COLORS[active.kind].toString(16);
+    power.style.setProperty(
+      '--fraction',
+      String(Math.min(1, remaining / POWER_MS[active.kind]))
+    );
+  }
   if (shownWave !== current.wave) {
     shownWave = current.wave;
     const { name } = castleForWave(shownWave);

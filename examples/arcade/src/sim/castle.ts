@@ -401,7 +401,7 @@ export const getCastle = (world: ArcadeWorld) => {
       world.delete(event);
     }
   };
-  return { damagePlate, destroy, hit, launchAt: core.castle.launchAt };
+  return { castle: core.castle, damagePlate, destroy, hit };
 };
 
 const shipInOpening = (plate: Plate) => {

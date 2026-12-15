@@ -11,6 +11,7 @@ import {
 
 import { HEIGHT, WIDTH, forEachWrappedPosition } from '../sim/arena';
 import { CORE_RADIUS, TAU } from '../sim/castle';
+import type { Power } from '../sim/rewards';
 
 export const SPECTRUM = [
   0xff_22_88, 0xff_68_2a, 0xff_ed_54, 0x45_ff_92, 0x13_ea_ff, 0x67_70_ff,
@@ -94,7 +95,8 @@ export const drawProtection = (
   cy: number,
   rotation: number,
   radius = 27,
-  brightness = 1
+  brightness = 1,
+  color = 0x56_c7_ff
 ) => {
   for (let i = 0; i < 16; i++) {
     const a = rotation + (i * TAU) / 16;
@@ -103,7 +105,7 @@ export const drawProtection = (
       cy + radius * Math.sin(a),
       cx + radius * Math.cos(a + 0.24),
       cy + radius * Math.sin(a + 0.24),
-      0x56_c7_ff,
+      color,
       2,
       brightness
     );
@@ -118,9 +120,10 @@ export const drawShipEffects = (
   time: number,
   thrust: boolean,
   invulnerable = false,
-  bank = 0
+  bank = 0,
+  shielded = false
 ) => {
-  if (!thrust && !invulnerable) {
+  if (!thrust && !invulnerable && !shielded) {
     return;
   }
   const dx = Math.cos(angle),
@@ -147,7 +150,9 @@ export const drawShipEffects = (
         color,
         width
       );
-    if (invulnerable) {
+    if (shielded) {
+      drawProtection(vectors, cx, cy, time * 3, 27, 1.3, POWER_COLORS.shield);
+    } else if (invulnerable) {
       drawProtection(vectors, cx, cy, angle + time * 2);
     }
     if (!thrust) {
@@ -303,5 +308,57 @@ export const drawBullet = (
       0xff_ec_7d,
       5
     );
+  });
+};
+
+export const POWER_COLORS = {
+  rapid: 0xff_bd_25,
+  shield: 0xdd_64_ff,
+  twin: 0x35_fa_ff
+};
+
+// A steady glyph inside a pulsing diamond stays readable as the pickup drifts.
+export const drawPickup = (
+  vectors: Vectors,
+  x: number,
+  y: number,
+  phase: number,
+  power: Power
+) => {
+  const color = POWER_COLORS[power];
+  const r = 19 + 1.5 * Math.sin(phase * 5);
+  forEachWrappedPosition(x, y, 26, (px, py) => {
+    const cx = px - WIDTH / 2,
+      cy = py - HEIGHT / 2;
+    const stroke = (a: number, b: number, u: number, v: number) =>
+      vectors.line(cx + a, cy + b, cx + u, cy + v, 0xff_ff_ff, 2.6);
+    for (const side of [-1, 1]) {
+      for (const vertical of [-1, 1]) {
+        vectors.line(cx + side * r, cy, cx, cy + vertical * r, color, 2.5);
+      }
+      vectors.line(
+        cx + side * (r + 3),
+        cy,
+        cx + side * (r + 6),
+        cy,
+        color,
+        3.5
+      );
+    }
+    if (power === 'twin') {
+      for (const side of [-1, 1]) {
+        stroke(4 * side, 6, 4 * side, -6);
+      }
+    } else if (power === 'rapid') {
+      stroke(3, -9, -5, 1);
+      stroke(-5, 1, 5, -1);
+      stroke(5, -1, -3, 9);
+    } else {
+      for (const side of [-1, 1]) {
+        stroke(0, -7, 6 * side, -5);
+        stroke(6 * side, -5, 5 * side, 3);
+        stroke(5 * side, 3, 0, 8);
+      }
+    }
   });
 };

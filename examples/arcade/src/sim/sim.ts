@@ -1,3 +1,4 @@
+import { removeComponent } from '@odgn/ecs/component';
 import type { DatabaseType } from '@odgn/ecs/db';
 import { runEvents, scheduleEvent } from '@odgn/ecs/events';
 import { createFrameLoop, type FrameSystem } from '@odgn/ecs/loop';
@@ -26,6 +27,16 @@ import {
 } from './castle';
 import { arcadeComponents } from './components';
 import { createMines } from './mines';
+import {
+  POWER_MS,
+  chain,
+  dropFor,
+  pickups,
+  spawnPickup,
+  type Combo,
+  type Power,
+  type PowerUp
+} from './rewards';
 import { createRng } from './rng';
 
 export const FRAME_MS = 1000 / 60;
@@ -60,7 +71,7 @@ export type ArcadeImpact = {
 
 /** Transient actions that can start and finish between Worker snapshots. */
 export type ArcadeCue = {
-  kind: 'shot' | 'charge' | 'bolt' | 'mineLaunch' | 'homing';
+  kind: 'shot' | 'charge' | 'bolt' | 'mineLaunch' | 'homing' | 'pickup';
   time: number;
   x: number;
 };
@@ -85,7 +96,8 @@ export type SimOptions = {
   wrapCollisions?: boolean;
 };
 
-export type EntityKind = 'asteroid' | 'bolt' | 'bullet' | 'mine' | 'ship';
+export type EntityKind =
+  Power | 'asteroid' | 'bolt' | 'bullet' | 'mine' | 'ship';
 
 export type SnapshotEntry = {
   homing?: boolean;
@@ -99,11 +111,14 @@ export type SnapshotEntry = {
 
 export type Snapshot = {
   charge?: { angle: number; fireAt: number };
+  combo?: Combo;
+  corePoints?: number;
   entities: SnapshotEntry[];
   explosionAt?: number;
   invulnerable?: boolean;
   launchAt?: number;
   lives: number;
+  powerUp?: PowerUp;
   rings?: RingState[];
   score: number;
   time: number;
@@ -184,6 +199,7 @@ export const createSim = async (options: SimOptions = {}) => {
   const getShip = () =>
     world.query({
       entity: ship,
+      maybe: castle ? ['powerUp', 'combo'] : [],
       with: ['ship', 'input', 'transform', 'velocity']
     });
 
@@ -214,22 +230,35 @@ export const createSim = async (options: SimOptions = {}) => {
       }
       s.cooldown = Math.max(0, s.cooldown - dtMs);
       if (input.fire && s.cooldown === 0) {
-        s.cooldown = FIRE_COOLDOWN;
+        const power =
+          e.powerUp && e.powerUp.expiresAt > w.time
+            ? e.powerUp.kind
+            : undefined;
+        s.cooldown = power === 'rapid' ? FIRE_COOLDOWN / 2 : FIRE_COOLDOWN;
         onCue?.({ kind: 'shot', time: w.time, x: t.x });
-        w.create({
-          bullet: { ttl: BULLET_TTL },
-          collider: { radius: BULLET_RADIUS },
-          transform: {
-            rotation: t.rotation,
-            x: t.x + Math.cos(t.rotation) * SHIP_RADIUS,
-            y: t.y + Math.sin(t.rotation) * SHIP_RADIUS
-          },
-          velocity: {
-            spin: 0,
-            x: v.x + Math.cos(t.rotation) * BULLET_SPEED,
-            y: v.y + Math.sin(t.rotation) * BULLET_SPEED
-          }
-        });
+        const dx = Math.cos(t.rotation),
+          dy = Math.sin(t.rotation);
+        const fire = (offset: number) =>
+          w.create({
+            bullet: { ttl: BULLET_TTL },
+            collider: { radius: BULLET_RADIUS },
+            transform: {
+              rotation: t.rotation,
+              x: t.x + dx * SHIP_RADIUS - dy * offset,
+              y: t.y + dy * SHIP_RADIUS + dx * offset
+            },
+            velocity: {
+              spin: 0,
+              x: v.x + dx * BULLET_SPEED,
+              y: v.y + dy * BULLET_SPEED
+            }
+          });
+        if (power === 'twin') {
+          fire(-8);
+          fire(8);
+        } else {
+          fire(0);
+        }
       }
     }
   };
@@ -286,6 +315,12 @@ export const createSim = async (options: SimOptions = {}) => {
       respawn(s);
       return;
     }
+    if (s.combo) {
+      removeComponent(s, 'combo');
+    }
+    if (s.powerUp) {
+      removeComponent(s, 'powerUp');
+    }
     // Keep moving the invisible ship so its debris inherits its momentum.
     s.ship.destroyedAt = world.time;
     if (s.ship.lives > 0) {
@@ -299,14 +334,58 @@ export const createSim = async (options: SimOptions = {}) => {
     });
   };
 
+  // Collect and resolve contacts on the same ship proxy. A newly added
+  // shield must protect against a bolt on this very Frame, before flush.
+  const collect = (ship: Player) => {
+    for (const item of pickups(world)) {
+      const { expiresAt, kind } = item.powerUp;
+      if (world.time >= expiresAt) {
+        world.delete(item);
+      } else if (
+        !ship.ship.destroyedAt &&
+        overlaps(item, ship.transform, SHIP_RADIUS)
+      ) {
+        ship.powerUp = { expiresAt: world.time + POWER_MS[kind], kind };
+        onCue?.({ kind: 'pickup', time: world.time, x: item.transform.x });
+        world.delete(item);
+      }
+    }
+  };
+
   const siege: FrameSystem<W> = {
     name: 'siege',
     run: (w, dtMs) => {
       const target = getCastle(w);
       const s = getShip();
-      if (!target || w.time < target.launchAt || !s || s.ship.lives <= 0) {
+      if (
+        !target ||
+        w.time < target.castle.launchAt ||
+        !s ||
+        s.ship.lives <= 0
+      ) {
         return;
       }
+      // Remove expired components on the last ship query that loads them
+      // this Frame, so later queries cannot reload the pre-flush rows.
+      if (s.combo && w.time >= s.combo.expiresAt) {
+        removeComponent(s, 'combo');
+      }
+      if (s.powerUp && w.time >= s.powerUp.expiresAt) {
+        removeComponent(s, 'powerUp');
+      }
+      collect(s);
+      const award = (points: number) => {
+        if (s.ship.destroyedAt) {
+          s.ship.score += points;
+          return;
+        }
+        s.combo ??= { expiresAt: 0, multiplier: 0 };
+        s.ship.score += chain(s.combo, w.time, points);
+      };
+      const protectedShip =
+        godMode || s.ship.invulnerable || s.powerUp?.kind === 'shield';
+      // Defer drops until all shots resolve. A core hit clears the entire field.
+      const drops: { kind: Power; position: Position; spin: number }[] = [];
       const shots = w.queryAll({
         with: ['bullet', 'collider', 'transform', 'velocity']
       });
@@ -357,7 +436,7 @@ export const createSim = async (options: SimOptions = {}) => {
               x: mine.transform.x,
               y: mine.transform.y
             });
-            s.ship.score += 25;
+            award(25);
             w.delete(mine);
             w.delete(b);
           }
@@ -371,12 +450,31 @@ export const createSim = async (options: SimOptions = {}) => {
             hit.plate.health.current ? 'hit' : 'break'
           );
           if (hit.plate.health.current === 0) {
-            s.ship.score += 10;
+            award(10);
+            const kind = dropFor(s.ship.wave, ++target.castle.platesBroken);
+            if (kind) {
+              drops.push({
+                kind,
+                position: b.transform,
+                spin: hit.ring.velocity.spin
+              });
+            }
           }
         }
         w.delete(b);
         if (hit.core && --hit.core.health.current === 0) {
-          s.ship.score += hit.core.castle.points;
+          const points = hit.core.castle.points * (s.combo?.multiplier ?? 1);
+          s.ship.score += points;
+          if (s.combo) {
+            removeComponent(s, 'combo');
+          }
+          // Keep the remaining boost time for the next playable Frame.
+          if (s.powerUp) {
+            s.powerUp.expiresAt += WAVE_DELAY_MS + INTRO_MS;
+          }
+          for (const item of pickups(w)) {
+            w.delete(item);
+          }
           target.destroy();
           s.velocity.x = 0;
           s.velocity.y = 0;
@@ -389,7 +487,7 @@ export const createSim = async (options: SimOptions = {}) => {
             {},
             w.time + WAVE_DELAY_MS
           );
-          nextWave.explosion = { startedAt: w.time };
+          nextWave.explosion = { points, startedAt: w.time };
           return;
         }
       }
@@ -404,7 +502,7 @@ export const createSim = async (options: SimOptions = {}) => {
           x: s.transform.x - impact.contact.nx * SHIP_RADIUS,
           y: s.transform.y - impact.contact.ny * SHIP_RADIUS
         });
-      } else if (impact?.core && !godMode && !s.ship.invulnerable) {
+      } else if (impact?.core && !protectedShip) {
         loseLife(s);
       }
       // A core hit takes priority over a simultaneous bolt or mine hit.
@@ -413,7 +511,7 @@ export const createSim = async (options: SimOptions = {}) => {
       ) => {
         if (!s.ship.destroyedAt && overlaps(enemy, s.transform, SHIP_RADIUS)) {
           w.delete(enemy);
-          if (!godMode && !s.ship.invulnerable) {
+          if (!protectedShip) {
             loseLife(s);
           }
         }
@@ -431,6 +529,15 @@ export const createSim = async (options: SimOptions = {}) => {
       }
       for (const mine of activeMines) {
         checkContact(mine);
+      }
+      if (s.ship.lives > 0) {
+        for (const { kind, position, spin } of drops) {
+          spawnPickup(w, kind, position, spin);
+        }
+      } else {
+        for (const item of pickups(w)) {
+          w.delete(item);
+        }
       }
     }
   };
@@ -677,6 +784,9 @@ export const createSim = async (options: SimOptions = {}) => {
         y: e.transform.y
       });
     if (castle) {
+      for (const item of pickups(world)) {
+        push(item.powerUp.kind, item);
+      }
       for (const e of world.queryAll({
         with: ['mine', 'collider', 'transform']
       })) {
@@ -722,7 +832,12 @@ export const createSim = async (options: SimOptions = {}) => {
           }
         }),
       ...(core && { launchAt: core.castle.launchAt }),
-      ...(blast && { explosionAt: blast.explosion.startedAt }),
+      ...(s?.combo && { combo: { ...s.combo } }),
+      ...(s?.powerUp && { powerUp: { ...s.powerUp } }),
+      ...(blast && {
+        corePoints: blast.explosion.points,
+        explosionAt: blast.explosion.startedAt
+      }),
       entities,
       lives: s?.ship.lives ?? 0,
       score: s?.ship.score ?? 0,

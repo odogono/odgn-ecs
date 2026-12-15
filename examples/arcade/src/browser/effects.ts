@@ -31,6 +31,7 @@ export const durations = {
   intro: INTRO_MS / 1000,
   mine: 0.35,
   mineLaunch: 0.25,
+  pickup: 0.52,
   rebound: 0.29,
   respawn: REBUILD_MS / 1000,
   ship: 0.76,
@@ -108,6 +109,11 @@ export const renderEffect = (effect: Effect) => {
         const pitch = 800 + random() * 1300;
         tone(i * 0.022, 0.2, pitch, pitch * 0.4, 0.095);
       }
+      break;
+    case 'pickup':
+      [523, 784, 1046, 1568].forEach((hz, i) =>
+        tone(i * 0.065, 0.3, hz, hz * 1.02, 0.2, 0.16)
+      );
       break;
     case 'rebound':
       tone(0, duration, 115, 480, 0.28, 0.32);

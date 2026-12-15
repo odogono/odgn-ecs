@@ -58,6 +58,11 @@ test('the ship breaches the shields and destroys the castle in the Worker', asyn
   await page.waitForFunction(
     () => Number(document.querySelector('#score')!.textContent) > 0
   );
+  await page.waitForFunction(
+    () =>
+      document.querySelector('#power')!.textContent!.includes('Twin shot') &&
+      document.querySelector('#combo')!.textContent!.startsWith('×')
+  );
   await page.keyboard.press('Space');
   await page.locator('body[data-mode="play"]').waitFor();
   await page.waitForFunction(() => {
@@ -75,6 +80,8 @@ test('the ship breaches the shields and destroys the castle in the Worker', asyn
   await page.keyboard.press('m');
   expect(await sound.textContent()).toBe('M mute');
   expect(await page.textContent('#score')).toBe('00000');
+  expect(await page.textContent('#combo')).toBe('');
+  expect(await page.locator('#power').isVisible()).toBe(false);
   expect(await page.getAttribute('#lives', 'aria-label')).toBe('3 lives');
   // The fly-in heads up the left side. Let the first mine hit so the
   // ship respawns at rest facing the castle for the sustained-fire test.

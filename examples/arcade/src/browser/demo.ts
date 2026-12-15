@@ -11,7 +11,7 @@ export const demoInput = (frame: number): InputState => {
   if (frame < 680) {
     return {
       fire: t >= 67,
-      thrust: t >= 47 && t < 67,
+      thrust: t >= 47 && t < 66,
       turn: t < 0 ? 0 : t < 47 ? 1 : t >= 67 && t < 86 ? -1 : 0
     };
   }

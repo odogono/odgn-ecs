@@ -3,6 +3,18 @@ import { eventComponent } from '@odgn/ecs/events';
 import type { InferComponentsFromCDefs } from '@odgn/ecs/types';
 import type { World } from '@odgn/ecs/world';
 
+import { POWERS } from './rewards';
+
+export const comboComponent = defineComponent({
+  id: 'combo' as const,
+  schema: { expiresAt: s.float(), multiplier: s.int() }
+});
+
+export const powerUpComponent = defineComponent({
+  id: 'powerUp' as const,
+  schema: { expiresAt: s.float(), kind: s.enum(POWERS) }
+});
+
 export const castleComponent = defineComponent({
   id: 'castle' as const,
   schema: {
@@ -10,6 +22,7 @@ export const castleComponent = defineComponent({
     fireAt: s.float(),
     fireInterval: s.float(),
     launchAt: s.float(),
+    platesBroken: s.int().default(0),
     points: s.int()
   }
 });
@@ -36,7 +49,7 @@ export const mineComponent = defineComponent({
 /** Lives on the Event that starts the next castle wave. */
 export const explosionComponent = defineComponent({
   id: 'explosion' as const,
-  schema: { startedAt: s.float() }
+  schema: { points: s.int(), startedAt: s.float() }
 });
 
 export const ringComponent = defineComponent({
@@ -114,6 +127,8 @@ export const arcadeComponents = [
   inputComponent,
   eventComponent,
   castleComponent,
+  comboComponent,
+  powerUpComponent,
   mineSpawnerComponent,
   mineComponent,
   explosionComponent,
