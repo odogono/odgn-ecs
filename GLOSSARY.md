@@ -1,12 +1,67 @@
 # ODGN ECS
 
-An entity-component store on SQLite, in TypeScript and Elixir, with EDL to describe a World, a NorthTalk Host Adapter and an engine. These terms came from [Hero World's glossary](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/GLOSSARY.md). Terms that belong to a game, such as Player, Account or Verb, stay there.
+An entity-component store in TypeScript and Elixir, with EDL to describe a World, a NorthTalk Host Adapter and an engine. These terms came from [Hero World's glossary](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/GLOSSARY.md). Terms that belong to a game, such as Player, Account or Verb, stay there.
 
 ## The store
 
 **World**:
-The complete, persistent state an application keeps in the store: its entities and their components, in one SQLite database. It has one writer at a time.
+The state a **Host** manages as a unit, including **Entities**, **Components**, **Component Definitions**, **Host data** and execution state such as **World time** and timers. A World has one **Writer** at a time.
 _Avoid_: store, database (for the concept), scene
+
+**World ID**
+
+The stable identity of one **World**, shared by all its **Replicas** and preserved through a **Restore**.
+_Avoid_: file path, node name
+
+**Restore**
+
+Resuming the same **World** from a saved state with its original **World ID** and fresh **Writer** authority.
+_Avoid_: Fork, Migration
+
+**Fork**
+
+An independent **World** created from another World's committed state. It has its own **World ID** and retains the original **Entity** IDs.
+_Avoid_: Replica, Restore
+
+**Writer**
+
+The part of a **Host** authorised to commit changes to a **World** and answer queries about its current state.
+_Avoid_: Owner, primary database
+
+**Writer generation**
+
+The number identifying a **Writer**'s period of authority over a **World**. It advances each time that authority changes hands.
+_Avoid_: World time, World ID
+
+**Replica**
+
+A copy of a **World** kept up to date for recovery. Holding a Replica does not make a **Host** the **Writer**.
+_Avoid_: backup, independent World
+
+**Store**
+
+The operations a **Host** uses to query and change a **World**.
+_Avoid_: World, storage backend
+
+**Storage backend**
+
+An implementation of the **Store** that holds a **World** and determines whether its state persists after closing.
+_Avoid_: World, engine adapter
+
+**Host data**
+
+Application data the **Host** keeps in a **World** alongside its **Entities** and **Components**. It participates in the same commits and rollbacks.
+_Avoid_: temporary Host state, Change set
+
+**Host collection**
+
+A named set of **Host data** records in one **World**. Each collection has one key type.
+_Avoid_: Component Definition, table
+
+**World file**
+
+A portable representation of a **World** at a committed point in its history.
+_Avoid_: World, storage backend
 
 **Entity**:
 A thing that exists in a World and carries components. It is nothing but its id.
@@ -25,7 +80,7 @@ A component property whose value is another entity, such as a Location. Deleting
 _Avoid_: link, pointer, foreign key (for the concept)
 
 **Change set**:
-The components added, changed and removed since it was last taken, recorded by the connection and never kept in the World.
+The **Components** added, changed and removed since the last Change set was taken. It is temporary and belongs to the **Store**.
 _Avoid_: diff, patch, events
 
 **System**:
@@ -73,7 +128,7 @@ _Avoid_: execute, load (for EDL)
 ## Scripts and the engine
 
 **Host**:
-A program that runs a World and any Scripts it uses, such as Hero World's server or a browser Worker. It drives the clock and decides when Steps run.
+A program that runs one or more **Worlds** and their **Scripts**, such as Hero World's server or a browser Worker. It drives the clock and decides when **Steps** run.
 _Avoid_: runtime, backend
 
 **Engine adapter**
@@ -131,6 +186,16 @@ _Avoid_: invocation, execution
 **Step**:
 One input to the World, such as a Delivery, a due timer or a run of a System, and the Script work it causes, ending in one commit.
 _Avoid_: tick, transaction, turn
+
+**Idempotency key**
+
+An optional identifier the **Host** gives a **Step** to recognise a retry within the same **World**.
+_Avoid_: Waiting input, World time
+
+**Step receipt**
+
+The record that a **Step** with an **Idempotency key** committed. It includes the original **World time** and any result the **Host** chose to retain.
+_Avoid_: Change set, Script reply
 
 **Host Step**
 
