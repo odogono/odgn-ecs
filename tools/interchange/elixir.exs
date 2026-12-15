@@ -91,7 +91,9 @@ defmodule Interchange do
         end
       )
 
-    :ok = OdgnEcsTalk.load_atom_script(talk, "bell", input("bell.talk"))
+    # NorthTalk 0.15.0 (ADR 0185) spells `clock.now` with `for`; keep the baseline file untouched.
+    bell = String.replace(input("bell.talk"), "ask clock to now", "ask clock for now")
+    :ok = OdgnEcsTalk.load_atom_script(talk, "bell", bell)
     Process.put(:steps, [])
 
     engine =

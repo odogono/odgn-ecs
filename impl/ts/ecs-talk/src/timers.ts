@@ -55,36 +55,42 @@ const ownerOf = (talk: EcsTalk, call: Call<unknown>) => {
  * delivered to.
  */
 export const timerCapability = (store: Store) => (talk: EcsTalk) =>
-  defineCapability('timer', {
-    cancel: {
-      args: [shape.text],
-      cost: { fuel: 1 },
-      fire: (call, name) =>
-        cancelTimer(
-          store,
-          ownerOf(talk, call),
-          talk.scriptName(call.scriptName),
-          name
-        ),
-      mode: 'fire-and-forget'
-    },
-    schedule: {
-      args: [shape.text, shape.any, shape.text, shape.any],
-      cost: { fuel: 1 },
-      fire: (call, name, at, message, args) => {
-        const us = at.asInstant();
-        if (us === undefined) {
-          throw new ScriptError('invalid value', `${at} is not an Instant`);
-        }
-        scheduleScriptTimer(store, {
-          args: args === nothing ? [] : items(args),
-          at: Number(us),
-          message,
-          name,
-          owner: ownerOf(talk, call),
-          script: talk.scriptName(call.scriptName)
-        });
+  defineCapability(
+    'timer',
+    {
+      cancel: {
+        args: [shape.text],
+        cost: { fuel: 1 },
+        fire: (call, name) =>
+          cancelTimer(
+            store,
+            ownerOf(talk, call),
+            talk.scriptName(call.scriptName),
+            name
+          ),
+        mode: 'fire-and-forget',
+        segmentBound: true
       },
-      mode: 'fire-and-forget'
-    }
-  });
+      schedule: {
+        args: [shape.text, shape.any, shape.text, shape.any],
+        cost: { fuel: 1 },
+        fire: (call, name, at, message, args) => {
+          const us = at.asInstant();
+          if (us === undefined) {
+            throw new ScriptError('invalid value', `${at} is not an Instant`);
+          }
+          scheduleScriptTimer(store, {
+            args: args === nothing ? [] : items(args),
+            at: Number(us),
+            message,
+            name,
+            owner: ownerOf(talk, call),
+            script: talk.scriptName(call.scriptName)
+          });
+        },
+        mode: 'fire-and-forget',
+        segmentBound: true
+      }
+    },
+    { coordinator: () => talk.segmentCoordinator }
+  );

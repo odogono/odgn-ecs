@@ -25,14 +25,17 @@ defmodule OdgnEcsTalk do
     has one parent, so an atom that sits on several paths with different
     atoms above it gets a Host Object for each, owning a copy of its Script
     named `atom@path`. Copies don't share Script Variables.
-  - **`world`:** `change`, `remove`, `moveTo` and `destroy` are Segment-bound:
-    each Segment is a Store savepoint, so a Segment that rolls back leaves no trace.
-    `destroy` deletes the entity and every component it has, and refuses one
-    that another entity's `:restrict` Reference names, such as the Location
-    of something inside it. Its Handle stays, so a rollback that brings the
-    entity back finds it again; until then it reads as gone. `find`,
-    `resolve`, `named` and `show` are not; `show` calls the `:on_show`
-    option. `named` finds an entity by its Definition name.
+  - **`world`:** `change`, `remove`, `moveTo`, `destroy` and `show` are
+    Segment-bound: each Segment is a Store savepoint, so a Segment that rolls
+    back leaves no trace. `destroy` deletes the entity and every component it
+    has, and refuses one that another entity's `:restrict` Reference names,
+    such as the Location of something inside it. Its Handle stays, so a
+    rollback that brings the entity back finds it again; until then it reads
+    as gone. `show` calls the `:on_show` option (which shares the Segment's
+    savepoint when it writes to the Store). `find`, `resolve` and `named` are
+    read-only; `named` finds an entity by its Definition name. Other
+    Store-backed Capabilities (such as `OdgnEcsTalk.Timers`) can join the
+    same Segment Coordinator via `talk.segment_coordinator`.
   - **`clock`:** `now`, the Pump's Clock reading.
   - **Deliveries:** `deliver`, `request` and `decide` (and their Service
     forms) take a `:host` option, a term of the Host's own that a Capability
@@ -57,7 +60,8 @@ defmodule OdgnEcsTalk do
     :grants,
     :limits,
     :location,
-    :naming
+    :naming,
+    :segment_coordinator
   ]
 
   @entity "entity"
@@ -104,7 +108,8 @@ defmodule OdgnEcsTalk do
       table: :ets.new(:odgn_ecs_talk, [:set, :public]),
       location: Keyword.get(opts, :location, {"location", "in"}),
       naming: Keyword.get(opts, :naming, {"meta", ["props", "id"]}),
-      limits: Keyword.get(opts, :limits, [])
+      limits: Keyword.get(opts, :limits, []),
+      segment_coordinator: fn phase, effect -> segment(world, phase, effect.segment) end
     }
 
     group = NorthTalk.new_group!(owner, Keyword.get(opts, :name, "world"), [])
@@ -623,7 +628,7 @@ defmodule OdgnEcsTalk do
 
   defp clock_capability do
     Capability.from_functions("clock", %{
-      "now" => {[result: "any", cost: 1], fn [], call -> {:ok, call_now(call)} end}
+      "now" => {[result: "any", cost: 1, ask: "for"], fn [], call -> {:ok, call_now(call)} end}
     })
   end
 
@@ -704,13 +709,19 @@ defmodule OdgnEcsTalk do
              end
            end},
         "show" =>
-          {[args: [entity, "text"], cost: 1, mode: :fire_and_forget, command: true],
+          {[
+             args: [entity, "text"],
+             cost: 1,
+             mode: :fire_and_forget,
+             segment_bound: true,
+             command: true
+           ],
            fn [actor, text], _ ->
              on_show.(Values.from_value(actor), text)
              :noreply
            end}
       },
-      effect: fn phase, effect -> segment(world, phase, effect.segment) end
+      coordinator: fn _ -> talk.segment_coordinator end
     )
   end
 
@@ -725,7 +736,7 @@ defmodule OdgnEcsTalk do
         :rollback -> OdgnEcs.rollback_to(world, name)
       end
 
-    if result == :ok, do: {:ok, :ok}, else: {:ok, {:failed, inspect(result)}}
+    if result == :ok, do: :ok, else: {:failed, inspect(result)}
   end
 
   defp live(talk, %Object{kind: @entity} = obj) do

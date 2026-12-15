@@ -22,7 +22,7 @@ import {
   type PropDef,
   type PumpResult,
   type Report,
-  type SegmentLifecycle,
+  type SegmentCoordinator,
   type Value
 } from '@northtalk/ts';
 import { defineComponent, s } from '@odgn/ecs/component';
@@ -329,7 +329,7 @@ export const createEcsTalk = <TComponents extends Components>(
       }
     };
 
-  const segments: SegmentLifecycle<void> = {
+  const segmentCoordinator: SegmentCoordinator = {
     begin: segment(savepoint),
     commit: segment(release),
     rollback: segment(rollbackTo)
@@ -433,10 +433,11 @@ export const createEcsTalk = <TComponents extends Components>(
         command: true,
         cost: COST,
         fire: (_call, actor, line) => onShow(actor.native.eid, line),
-        mode: 'fire-and-forget'
+        mode: 'fire-and-forget',
+        segmentBound: true
       }
     },
-    segments
+    { coordinator: () => segmentCoordinator }
   );
 
   /** `clock`'s `now` reads the Pump's Clock */
@@ -867,6 +868,7 @@ export const createEcsTalk = <TComponents extends Components>(
     request,
     requestService,
     scriptName,
+    segmentCoordinator,
     timerArgs,
     worldCapability
   };

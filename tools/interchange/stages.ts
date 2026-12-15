@@ -203,7 +203,11 @@ const start = (world: World, worldTime?: number) => {
         text
       ])
   });
-  talk.loadAtomScript('bell', BELL);
+  // NorthTalk 0.15.0 (ADR 0185) spells `clock.now` with `for`; keep the baseline file untouched.
+  talk.loadAtomScript(
+    'bell',
+    BELL.replace('ask clock to now', 'ask clock for now')
+  );
   const steps: StepResult[] = [];
   const engine = createEngine(store, talk, {
     onStep: r => steps.push(r),
