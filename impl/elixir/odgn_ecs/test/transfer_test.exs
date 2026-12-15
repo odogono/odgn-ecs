@@ -117,33 +117,21 @@ defmodule OdgnEcs.TransferTest do
         case c["mode"] do
           "restore" ->
             opts =
-              if c["writer_authority"],
-                do: [writer_authority: c["writer_authority"]],
+              if c["writer_generation"],
+                do: [writer_generation: c["writer_generation"]],
                 else: []
 
             OdgnEcs.restore(snap, dest, opts)
 
           "fork" ->
             opts =
-              []
-              |> then(fn o ->
-                case c["clear_host_collections"] do
-                  nil ->
-                    o
+              case c["clear_host_collections"] do
+                nil ->
+                  []
 
-                  names ->
-                    Keyword.put(
-                      o,
-                      :transform_host_collections,
-                      Map.new(names, &{&1, :clear})
-                    )
-                end
-              end)
-              |> then(fn o ->
-                if c["reuse_source_world_id"],
-                  do: Keyword.put(o, :world_id, OdgnEcs.world_id(source)),
-                  else: o
-              end)
+                names ->
+                  [transform_host_collections: Map.new(names, &{&1, :clear})]
+              end
 
             OdgnEcs.fork(snap, dest, opts)
         end
@@ -155,10 +143,10 @@ defmodule OdgnEcs.TransferTest do
       nil ->
         exp = c["expect"]
 
-        {target, abandoned} =
+        target =
           case result do
-            {:ok, w, %{abandoned_waiting: aw}} -> {w, aw}
-            {:ok, w} -> {w, nil}
+            {:ok, w, %{writer_generation: _}} -> w
+            {:ok, w} -> w
           end
 
         if exp["same_world_id"] do
@@ -190,7 +178,6 @@ defmodule OdgnEcs.TransferTest do
             }
           end)
 
-        if abandoned != nil, do: assert(abandoned == expected_waiting)
         assert target.backend.engine_take_waiting(target.state) == expected_waiting
 
         expected_cols =
@@ -275,7 +262,7 @@ defmodule OdgnEcs.TransferTest do
         receipt_result: "after"
       )
 
-    {:ok, restored, _} = OdgnEcs.restore(backup, nil, writer_authority: "writer-2")
+    {:ok, restored, _} = OdgnEcs.restore(backup, nil, writer_generation: 2)
     eng_r = OdgnEcsEngine.new(restored)
 
     {{:ok, out}, eng_r} =
@@ -299,5 +286,20 @@ defmodule OdgnEcs.TransferTest do
     OdgnEcs.close(source)
     OdgnEcs.close(restored)
     OdgnEcs.close(forked)
+  end
+
+  test "validates snapshot engine records before writing to destination" do
+    {:ok, source} = OdgnEcs.open()
+    {:ok, snap} = OdgnEcs.snapshot(source)
+
+    bad_snap = %{
+      snap
+      | engine: %{snap.engine | receipts: [%{key: "", world_time: 0, has_result: false}]}
+    }
+
+    assert {:error, %Error{kind: :invalid_value}} =
+             OdgnEcs.restore(bad_snap, nil, writer_generation: 2)
+
+    OdgnEcs.close(source)
   end
 end

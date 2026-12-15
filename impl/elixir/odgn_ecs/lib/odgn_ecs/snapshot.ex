@@ -20,6 +20,7 @@ defmodule OdgnEcs.Snapshot do
             },
             systems: [],
             host: %{collections: %{}, items: %{}},
+            ignored_custom_tables: [],
             engine: %{world_time: 0, timers: [], waiting: [], receipts: []}
 
   @type t :: %__MODULE__{
@@ -41,6 +42,7 @@ defmodule OdgnEcs.Snapshot do
             collections: %{String.t() => OdgnEcs.Store.host_key_type()},
             items: %{String.t() => [{OdgnEcs.Store.host_key(), term()}]}
           },
+          ignored_custom_tables: [String.t()],
           engine: %{
             world_time: integer(),
             timers: [OdgnEcs.Store.stored_timer()],

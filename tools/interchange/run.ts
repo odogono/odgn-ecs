@@ -438,6 +438,7 @@ try {
     await run(second, 'migrate', file);
     await run(second, 'play', file);
     const beforeId = readWorldId(file);
+    const beforeDump = comparable(dumpWorld(file), { host: false });
     const report = (await run(first, 'transfer', file)) as {
       advanced_ok: boolean;
       deduplicated_in_memory: boolean;
@@ -501,11 +502,94 @@ try {
       report.mapped_outbox.length > 0,
       true
     );
-    // The other language reads the memory-round-tripped SQLite file
+    // Compare the canonical SQLite dump of all preserved tables (entities,
+    // components, EDL history, systems, timers) before and after memory round-trip,
+    // and verify the other language reopens and reads the full World losslessly.
+    const afterDump = comparable(dumpWorld(file), { host: false });
+    const liveEids = new Set(
+      (beforeDump.tables.entities?.rows ?? []).map(r => Number(r[0]))
+    );
+    const preservedTableNames = Object.keys(beforeDump.tables).filter(
+      name =>
+        name !== 'ecs_engine_meta' &&
+        name !== 'ecs_engine_receipts' &&
+        name !== 'ecs_host_collections' &&
+        name !== 'ecs_host_items_string' &&
+        name !== 'ecs_host_items_int'
+    );
+    const normalizePreserved = (tables: Dump['tables']) =>
+      Object.fromEntries(
+        preservedTableNames.map(name => {
+          const tbl = tables[name];
+          if (!tbl) {
+            return [name, tbl];
+          }
+          if (name === 'edl_lineage') {
+            return [
+              name,
+              {
+                ...tbl,
+                rows: tbl.rows.filter(
+                  r =>
+                    r[0] !== 'entity' ||
+                    (liveEids.has(Number(r[1])) && r[2] !== '[]')
+                )
+              }
+            ];
+          }
+          if (name === 'edl_value') {
+            return [
+              name,
+              {
+                ...tbl,
+                rows: tbl.rows.filter(r => liveEids.has(Number(r[0])))
+              }
+            ];
+          }
+          return [name, tbl];
+        })
+      );
     check(
-      `${second} sees the same World ID and format 2 after ${first}'s memory round-trip`,
-      { format: marker(file), world_id: readWorldId(file) },
-      { format: 2, world_id: beforeId }
+      `${first} preserves all ECS, EDL, System and timer tables through memory round-trip`,
+      normalizePreserved(afterDump.tables),
+      normalizePreserved(beforeDump.tables)
+    );
+    const reopenedBySecond = (await run(second, 'read', file)) as {
+      entities: Record<string, unknown>;
+      host: {
+        collections: Record<string, string>;
+        notes: [string, unknown][];
+      };
+      names: Record<string, number>;
+      receipts: {
+        deduplicated: boolean;
+        list: { key: string; world_time: number }[];
+      };
+      timers: unknown[];
+    };
+    check(
+      `${second} reopens ${first}'s memory round-trip with matching World ID, format 2, Host collections and receipts`,
+      {
+        deduplicated: reopenedBySecond.receipts.deduplicated,
+        entity_count: Object.keys(reopenedBySecond.entities).length,
+        format: marker(file),
+        has_mapped_outbox:
+          reopenedBySecond.host.collections.mapped_outbox === 'int',
+        has_mem_roundtrip: reopenedBySecond.host.notes.some(
+          ([k, v]) => k === 'mem_roundtrip' && v === true
+        ),
+        receipt_keys: reopenedBySecond.receipts.list.map(r => r.key),
+        world_id: readWorldId(file)
+      },
+      {
+        deduplicated: true,
+        entity_count: liveEids.size,
+        format: 2,
+        has_mapped_outbox: true,
+        has_mem_roundtrip: true,
+        receipt_keys: ['interchange-step-1', 'transfer-mem-step'],
+        world_id: beforeId
+      }
     );
   }
 } finally {

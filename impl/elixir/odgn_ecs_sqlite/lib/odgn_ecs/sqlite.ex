@@ -126,7 +126,6 @@ defmodule OdgnEcs.SQLite do
   @standard_tables MapSet.new([
                      "entities",
                      "ecs_components",
-                     "ecs_meta",
                      "ecs_world_meta",
                      "ecs_systems",
                      "ecs_engine_meta",
@@ -260,7 +259,8 @@ defmodule OdgnEcs.SQLite do
     |> Enum.reject(fn name ->
       String.starts_with?(name, "sqlite_") or
         MapSet.member?(@standard_tables, name) or
-        MapSet.member?(component_tables, name)
+        MapSet.member?(component_tables, name) or
+        (name == "ecs_meta" and SQL.one!(conn, "SELECT 1 FROM ecs_meta LIMIT 1") == nil)
     end)
   end
 

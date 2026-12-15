@@ -78,7 +78,6 @@ type TransferCase = {
   name: string;
   non_empty_destination?: boolean;
   open_transaction?: boolean;
-  reuse_source_world_id?: boolean;
   setup: {
     components: {
       buildable?: boolean;
@@ -110,7 +109,7 @@ type TransferCase = {
     waiting?: { actor: string | null; input: string }[];
     world_time?: number;
   };
-  writer_authority?: string;
+  writer_generation?: number;
 };
 
 const resolveRefs = (val: unknown, ids: Map<string, Eid>): unknown => {
@@ -208,7 +207,7 @@ const runCase = async (backend: CorpusBackend, c: TransferCase) => {
           return {
             kind: 'restore' as const,
             res: restoreWorld(snap, dest, {
-              writerAuthority: c.writer_authority as string
+              writerGeneration: c.writer_generation as number
             })
           };
         }
@@ -220,8 +219,7 @@ const runCase = async (backend: CorpusBackend, c: TransferCase) => {
         return {
           kind: 'fork' as const,
           store: forkWorld(snap, dest, {
-            ...(transforms ? { transformHostCollections: transforms } : {}),
-            ...(c.reuse_source_world_id ? { worldId: worldId(source) } : {})
+            ...(transforms ? { transformHostCollections: transforms } : {})
           })
         };
       };
@@ -272,10 +270,9 @@ const runCase = async (backend: CorpusBackend, c: TransferCase) => {
         actor: w.actor === null ? null : ids.get(w.actor)!,
         input: w.input
       }));
-      if (out.kind === 'restore') {
-        expect(out.res.abandonedWaiting).toEqual(expectedWaiting);
-      }
-      expect(takeWaiting(target)).toEqual(expectedWaiting);
+      expect(
+        takeWaiting(target).map(({ actor, input }) => ({ actor, input }))
+      ).toEqual(expectedWaiting);
 
       expect(Object.fromEntries(hostCollections(target))).toEqual(
         Object.fromEntries(
@@ -347,7 +344,7 @@ describe('World transfer details (memory)', () => {
 
     const snap = snapshotWorld(source.store);
     const { store: restoredStore } = restoreWorld(snap, undefined, {
-      writerAuthority: 'writer-2'
+      writerGeneration: 2
     });
     const restored = await createWorld([described], {
       backend: restoredStore.backend
@@ -402,7 +399,7 @@ describe('World transfer details (memory)', () => {
 
     // Restore from backup: k-before deduplicates, k-after is NOT in saved state
     const { store: restored } = restoreWorld(backup, undefined, {
-      writerAuthority: 'writer-2'
+      writerGeneration: 2
     });
     const engR = createEngine(restored);
     const rBefore = await engR.step(
@@ -437,5 +434,23 @@ describe('World transfer details (memory)', () => {
     closeStore(source);
     closeStore(restored);
     closeStore(forked);
+  });
+
+  test('validates snapshot engine records before writing to destination', async () => {
+    const source = await backends[0]!.open();
+    const snap = snapshotWorld(source);
+    snap.engine.receipts.push({
+      hasResult: false,
+      key: '',
+      worldTime: 0
+    });
+    let code: string | undefined;
+    try {
+      restoreWorld(snap, undefined, { writerGeneration: 2 });
+    } catch (error) {
+      code = (error as StoreError).code;
+    }
+    expect(code).toBe('invalid_value');
+    closeStore(source);
   });
 });

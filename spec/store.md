@@ -198,17 +198,17 @@ A World provides named, transactional collections of Host data records (such as 
 
 A World moves between backends (such as SQLite to memory, memory to SQLite, or between two instances of the same backend) by capturing a committed boundary snapshot and loading it into a fresh, empty destination backend via **Restore** or **Fork** ([ADR 0004](../docs/adr/0004-separate-worlds-from-storage-backends.md#moving-a-world-between-backends)):
 
-- **Committed boundary:** capturing a snapshot (`snapshotWorld` in TypeScript, `OdgnEcs.snapshot/2` in Elixir) refuses to read from an open transaction (`uncommitted_transaction`). Live Runs, uncommitted `World` writes, and Change sets are excluded, and capturing a snapshot never mutates the source (including its Change set and Waiting inputs).
-- **Custom SQL tables:** when snapshotting a SQLite World that contains tables outside the standard format 2 schema, every such table must have an explicit Host mapping (to Host collections or explicitly ignored). Any unmapped custom table refuses the snapshot with `lossy_transfer` without damaging the source.
-- **Empty destination:** loading a snapshot into a non-empty destination fails with `lossy_transfer` without modifying the destination.
+- **Committed boundary:** capturing a snapshot (`snapshotWorld` in TypeScript, `OdgnEcs.snapshot/2` in Elixir) refuses to read from an open transaction (`uncommitted_transaction`) and reads the entire World inside a consistent read transaction so concurrent writers cannot interleave. Live Runs, uncommitted `World` writes, and Change sets are excluded, and capturing a snapshot never mutates the source (including its Change set and Waiting inputs).
+- **Custom SQL tables:** when snapshotting a SQLite World that contains tables outside the standard format 2 schema, every such table must have an explicit Host mapping to Host collections, or an explicit `'ignore'` / `:ignore` opt-out (recorded on the snapshot's `ignoredCustomTables` / `ignored_custom_tables`). Any unmapped custom table refuses the snapshot with `lossy_transfer` without damaging the source.
+- **Empty destination:** loading a snapshot into a destination with an open transaction fails with `uncommitted_transaction`, and loading into a non-empty destination fails with `lossy_transfer` without modifying the destination.
 - **Restore** (`restoreWorld` / `OdgnEcs.restore/3`):
-  - Requires fresh Writer authority (`writerAuthority` / `:writer_authority`); missing or empty authority fails with `authority_required`.
-  - Preserves the World ID, entity IDs (including sparse IDs), component definitions and rows, References, EDL history, World time, System schedules, timers (with IDs and encoded arguments), Host collections, Step receipts in the saved state, and Waiting inputs (reported as abandoned on restart).
-  - Discards Change sets so the restored World starts with a clean Change set.
+  - Requires a fresh positive integer Writer generation (`writerGeneration` / `:writer_generation`); missing or invalid generations fail with `authority_required`. On single-node local backends (memory and SQLite), this gates Restore so the Host explicitly establishes fresh authority after retiring any prior Writer; backend-enforced per-commit fencing against stale Writers belongs to shared/replicated backends.
+  - Preserves the World ID, entity IDs (including sparse IDs), component definitions and rows, References, EDL history, World time, System schedules, timers (with IDs and encoded arguments), Host collections, Step receipts in the saved state, and Waiting inputs (preserved in the destination so the engine's restart path reports them as abandoned once).
+  - Validates snapshot engine records before writing to the destination backend and discards Change sets so the restored World starts with a clean Change set.
 - **Fork** (`forkWorld` / `OdgnEcs.fork/3`):
-  - Generates a fresh World ID (or accepts a Host-supplied UUID that must differ from the source World ID; supplying the source ID fails with `invalid_value`).
+  - Always generates a fresh World ID distinct from the source World ID.
   - Preserves entity IDs, component definitions and rows, References, EDL history, World time, System schedules, and timers.
-  - Copies Host collections with optional Host transformations (such as clearing an outbox collection).
+  - Copies Host collections with optional Host transformations (such as clearing or dropping an outbox collection).
   - Clears Waiting inputs and Step receipts, starts independently of source Writer authority with external services disconnected, and discards Change sets.
 
 ## Errors
@@ -232,7 +232,7 @@ A failed operation reports one of these codes. Every backend reports the same co
 | `newer_format`            | opening a World file whose format is newer than the library reads ([`storage.md`](storage.md#the-format))         |
 | `invalid_format`          | opening a World file whose format marker isn't valid ([`storage.md`](storage.md#the-format))                      |
 | `unavailable_backend`     | requesting a storage backend that is not installed or configured                                                  |
-| `uncommitted_transaction` | capturing a World snapshot while a transaction or savepoint is open                                               |
+| `uncommitted_transaction` | capturing a World snapshot or loading one into a destination while a transaction or savepoint is open             |
 | `lossy_transfer`          | a transfer that would lose data (unmapped custom SQL table or non-empty destination)                              |
 | `authority_required`      | restoring a World without establishing fresh Writer authority                                                     |
 

@@ -4,7 +4,7 @@
     {
       "name": "restore preserves world ID, sparse entity IDs, components, references, timers, host collections, receipts and waiting inputs while discarding changes",
       "mode": "restore",
-      "writer_authority": "writer-2",
+      "writer_generation": 2,
       "setup": {
         "components": [
           {
@@ -158,7 +158,7 @@
     {
       "name": "snapshot inside an open transaction fails with uncommitted_transaction",
       "mode": "restore",
-      "writer_authority": "writer-2",
+      "writer_generation": 2,
       "open_transaction": true,
       "setup": { "components": [], "entities": [] },
       "expect_error": "uncommitted_transaction"
@@ -166,17 +166,10 @@
     {
       "name": "restore into a non-empty destination fails with lossy_transfer",
       "mode": "restore",
-      "writer_authority": "writer-2",
+      "writer_generation": 2,
       "non_empty_destination": true,
       "setup": { "components": [], "entities": [] },
       "expect_error": "lossy_transfer"
-    },
-    {
-      "name": "fork with the source world ID fails with invalid_value",
-      "mode": "fork",
-      "reuse_source_world_id": true,
-      "setup": { "components": [], "entities": [] },
-      "expect_error": "invalid_value"
     }
   ]
 }

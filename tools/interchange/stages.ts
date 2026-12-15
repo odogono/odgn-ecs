@@ -458,6 +458,10 @@ const transfer = async (target: Target) => {
   const sourceId = worldId(store);
   const sourceEntities = entitiesOf(store);
 
+  const outboxBefore = sqliteDb(store).query(
+    'SELECT id, actor, text FROM host_outbox ORDER BY id'
+  ) as { actor: number; id: number; text: string }[];
+
   // 1. Unmapped custom SQL table (`host_outbox`) must fail with lossy_transfer
   let unmappedCode: string | undefined;
   try {
@@ -465,7 +469,7 @@ const transfer = async (target: Target) => {
   } catch (error) {
     unmappedCode = (error as StoreError).code;
   }
-  const outboxBefore = sqliteDb(store).query(
+  const outboxAfter = sqliteDb(store).query(
     'SELECT id, actor, text FROM host_outbox ORDER BY id'
   ) as { actor: number; id: number; text: string }[];
 
@@ -483,7 +487,7 @@ const transfer = async (target: Target) => {
   await world.close();
 
   const restored = restoreWorld(snap, memoryBackend(), {
-    writerAuthority: 'interchange-memory'
+    writerGeneration: 2
   });
   const mem = restored.store;
 
@@ -528,7 +532,7 @@ const transfer = async (target: Target) => {
     ...(target.opfs ? { opfs: true } : {})
   });
   const exported = restoreWorld(memSnap, sqliteBackend(freshDb), {
-    writerAuthority: 'interchange-sqlite'
+    writerGeneration: 3
   });
   const exportedReport = {
     advanced_ok: advanced.ok,
@@ -536,7 +540,9 @@ const transfer = async (target: Target) => {
     fork: forkReport,
     mapped_outbox: hostScan(exported.store, 'mapped_outbox'),
     mem_roundtrip_value: hostGet(exported.store, 'host_notes', 'mem_roundtrip'),
-    outbox_intact: outboxBefore.length > 0,
+    outbox_intact:
+      outboxBefore.length > 0 &&
+      JSON.stringify(outboxAfter) === JSON.stringify(outboxBefore),
     same_world_id:
       worldId(mem) === sourceId && worldId(exported.store) === sourceId,
     unmapped_error: unmappedCode,

@@ -277,7 +277,10 @@ export type StoreBackend = {
   close: () => void;
   commit: () => void;
   createEntity: () => Eid;
-  /** Optional SQLite-only hook for inspecting custom tables outside the ECS schema */
+  /**
+   * Optional hook for backends that may host external tables outside the
+   * standard schema (such as SQLite).
+   */
   readonly customTables?: {
     list: () => string[];
     read: (table: string) => Record<string, unknown>[];

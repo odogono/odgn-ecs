@@ -117,33 +117,21 @@ defmodule OdgnEcsSqlite.TransferTest do
         case c["mode"] do
           "restore" ->
             opts =
-              if c["writer_authority"],
-                do: [writer_authority: c["writer_authority"]],
+              if c["writer_generation"],
+                do: [writer_generation: c["writer_generation"]],
                 else: []
 
             OdgnEcs.restore(snap, dest, opts)
 
           "fork" ->
             opts =
-              []
-              |> then(fn o ->
-                case c["clear_host_collections"] do
-                  nil ->
-                    o
+              case c["clear_host_collections"] do
+                nil ->
+                  []
 
-                  names ->
-                    Keyword.put(
-                      o,
-                      :transform_host_collections,
-                      Map.new(names, &{&1, :clear})
-                    )
-                end
-              end)
-              |> then(fn o ->
-                if c["reuse_source_world_id"],
-                  do: Keyword.put(o, :world_id, OdgnEcs.world_id(source)),
-                  else: o
-              end)
+                names ->
+                  [transform_host_collections: Map.new(names, &{&1, :clear})]
+              end
 
             OdgnEcs.fork(snap, dest, opts)
         end
@@ -155,10 +143,10 @@ defmodule OdgnEcsSqlite.TransferTest do
       nil ->
         exp = c["expect"]
 
-        {target, abandoned} =
+        target =
           case result do
-            {:ok, w, %{abandoned_waiting: aw}} -> {w, aw}
-            {:ok, w} -> {w, nil}
+            {:ok, w, %{writer_generation: _}} -> w
+            {:ok, w} -> w
           end
 
         if exp["same_world_id"] do
@@ -190,7 +178,6 @@ defmodule OdgnEcsSqlite.TransferTest do
             }
           end)
 
-        if abandoned != nil, do: assert(abandoned == expected_waiting)
         assert target.backend.engine_take_waiting(target.state) == expected_waiting
 
         expected_cols =
@@ -261,7 +248,7 @@ defmodule OdgnEcsSqlite.TransferTest do
       {:ok, snap} = OdgnEcs.snapshot(src)
       OdgnEcs.close(src)
 
-      {:ok, mem, _} = OdgnEcs.restore(snap, nil, writer_authority: "mem-writer")
+      {:ok, mem, _} = OdgnEcs.restore(snap, nil, writer_generation: 2)
       engine = OdgnEcsEngine.new(mem)
 
       {{:ok, _}, engine} =
@@ -281,7 +268,7 @@ defmodule OdgnEcsSqlite.TransferTest do
       OdgnEcs.close(mem)
 
       {:ok, dst} = OdgnEcs.open(dst_path)
-      {:ok, dst, _} = OdgnEcs.restore(snap2, dst, writer_authority: "disk-writer")
+      {:ok, dst, _} = OdgnEcs.restore(snap2, dst, writer_generation: 3)
       OdgnEcs.close(dst)
 
       {:ok, reopened} = OdgnEcs.open(dst_path)
@@ -345,16 +332,42 @@ defmodule OdgnEcsSqlite.TransferTest do
         }
       )
 
-    {:ok, mem, _} = OdgnEcs.restore(snap, nil, writer_authority: "writer-2")
+    {:ok, mem, _} = OdgnEcs.restore(snap, nil, writer_generation: 2)
     assert {:ok, [{1, %{"actor" => ^eid, "text" => "hello"}}]} = OdgnEcs.host_scan(mem, "outbox")
 
-    # Explicit :ignore drops the custom table
+    # Explicit :ignore records the ignored table and drops its rows
     {:ok, ignored_snap} = OdgnEcs.snapshot(src, custom_tables: %{"host_outbox" => :ignore})
+    assert ignored_snap.ignored_custom_tables == ["host_outbox"]
+
+    {:ok, restored_ignored, meta} = OdgnEcs.restore(ignored_snap, nil, writer_generation: 3)
+    assert meta.ignored_custom_tables == ["host_outbox"]
+    OdgnEcs.close(restored_ignored)
+
     {:ok, forked} = OdgnEcs.fork(ignored_snap)
     assert OdgnEcs.host_collections(forked) == %{}
 
     OdgnEcs.close(src)
     OdgnEcs.close(mem)
     OdgnEcs.close(forked)
+  end
+
+  test "ignores empty ecs_meta (Discrepancy S1) but rejects non-empty ecs_meta with :lossy_transfer" do
+    {:ok, src} = OdgnEcs.open(":memory:")
+    conn = OdgnEcsSqlite.conn!(src)
+
+    :ok = SQL.exec(conn, "CREATE TABLE ecs_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+
+    # Empty ecs_meta transfers cleanly without mapping
+    assert {:ok, _snap} = OdgnEcs.snapshot(src)
+
+    # Non-empty ecs_meta (e.g., TypeScript Frame time) must not be silently dropped
+    :ok = SQL.run!(conn, "INSERT INTO ecs_meta (key, value) VALUES ('time', '42')", [])
+    assert {:error, %Error{kind: :lossy_transfer}} = OdgnEcs.snapshot(src)
+
+    # Explicit opt-out still succeeds
+    assert {:ok, snap} = OdgnEcs.snapshot(src, custom_tables: %{"ecs_meta" => :ignore})
+    assert snap.ignored_custom_tables == ["ecs_meta"]
+
+    OdgnEcs.close(src)
   end
 end

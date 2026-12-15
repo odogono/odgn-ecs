@@ -317,6 +317,12 @@ defmodule Interchange do
     source_id = OdgnEcs.world_id(world)
     source_entities = OdgnEcs.entities(world)
 
+    outbox_before =
+      OdgnEcs.SQL.all!(
+        OdgnEcsSqlite.conn!(world),
+        "SELECT id, actor, text FROM host_outbox ORDER BY id"
+      )
+
     # 1. Unmapped custom SQL table (`host_outbox`) must fail with :lossy_transfer
     unmapped_error =
       case OdgnEcs.snapshot(world) do
@@ -324,7 +330,7 @@ defmodule Interchange do
         {:ok, _} -> nil
       end
 
-    outbox_before =
+    outbox_after =
       OdgnEcs.SQL.all!(
         OdgnEcsSqlite.conn!(world),
         "SELECT id, actor, text FROM host_outbox ORDER BY id"
@@ -345,7 +351,7 @@ defmodule Interchange do
 
     OdgnEcs.close(world)
 
-    {:ok, mem, _} = OdgnEcs.restore(snap, nil, writer_authority: "interchange-memory")
+    {:ok, mem, _} = OdgnEcs.restore(snap, nil, writer_generation: 2)
 
     # 3. Advance in memory and confirm saved receipt deduplicates
     eng = OdgnEcsEngine.new(mem)
@@ -388,7 +394,7 @@ defmodule Interchange do
     # 5. Export memory -> fresh SQLite file at path
     for suffix <- ["", "-wal", "-shm"], do: File.rm(path <> suffix)
     {:ok, fresh_dst} = OdgnEcs.open(path)
-    {:ok, exported, _} = OdgnEcs.restore(mem_snap, fresh_dst, writer_authority: "interchange-sqlite")
+    {:ok, exported, _} = OdgnEcs.restore(mem_snap, fresh_dst, writer_generation: 3)
 
     {:ok, mapped_outbox} = OdgnEcs.host_scan(exported, "mapped_outbox")
     {:ok, mem_roundtrip_val} = OdgnEcs.host_get(exported, "host_notes", "mem_roundtrip")
@@ -399,7 +405,7 @@ defmodule Interchange do
       "fork" => fork_report,
       "mapped_outbox" => Enum.map(mapped_outbox, fn {k, v} -> [k, v] end),
       "mem_roundtrip_value" => mem_roundtrip_val,
-      "outbox_intact" => outbox_before != [],
+      "outbox_intact" => outbox_before != [] and outbox_after == outbox_before,
       "same_world_id" =>
         OdgnEcs.world_id(mem) == source_id and OdgnEcs.world_id(exported) == source_id,
       "unmapped_error" => unmapped_error,

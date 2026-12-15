@@ -27,11 +27,14 @@ import {
   hostPut,
   openStore,
   putMany,
+  release,
   rollback,
+  savepoint,
   setFrameTime,
   takeChanges,
   type Store
 } from './index';
+import { checkJsonValue } from './json';
 import { memoryBackend } from './memory';
 
 export type SnapshotEdlAtom = {
@@ -70,6 +73,8 @@ export type WorldSnapshot = {
   format: 2;
   frameTime: number;
   host: SnapshotHost;
+  /** Custom tables explicitly opted out with `'ignore'` during snapshot */
+  ignoredCustomTables: string[];
   systems: [string, number][];
   worldId: string;
 };
@@ -99,15 +104,15 @@ export type SnapshotWorldOptions = {
 };
 
 export type RestoreWorldOptions = {
-  /** Fresh Writer authority established by the Host before resuming */
-  writerAuthority: string;
+  /** Fresh positive integer Writer generation established by the Host before resuming */
+  writerGeneration: number;
 };
 
 export type RestoreWorldResult = {
-  /** Saved Waiting inputs reported as abandoned on restart */
-  abandonedWaiting: StoredWaiting[];
+  /** Custom tables that were explicitly ignored when capturing the snapshot */
+  ignoredCustomTables: string[];
   store: Store;
-  writerAuthority: string;
+  writerGeneration: number;
 };
 
 export type HostCollectionTransform =
@@ -121,8 +126,6 @@ export type ForkWorldOptions = {
   transformHostCollections?:
     | Record<string, HostCollectionTransform>
     | ((host: SnapshotHost) => SnapshotHost);
-  /** Optional explicit new World ID (must differ from the source World ID) */
-  worldId?: string;
 };
 
 const deepClone = <T>(value: T): T => structuredClone(value);
@@ -215,6 +218,19 @@ export const snapshotWorld = (
     );
   }
 
+  savepoint(store, 'ecs_snapshot');
+  try {
+    return captureSnapshot(store, options);
+  } finally {
+    release(store, 'ecs_snapshot');
+  }
+};
+
+const captureSnapshot = (
+  store: Store,
+  options: SnapshotWorldOptions
+): WorldSnapshot => {
+  const b = store.backend;
   const hostCollectionsMap = b.host.collections();
   const host: SnapshotHost = {
     collections: Object.fromEntries(hostCollectionsMap),
@@ -227,6 +243,7 @@ export const snapshotWorld = (
       ])
     )
   };
+  const ignoredCustomTables: string[] = [];
 
   // Validate and apply explicit mappings for any custom SQL tables
   if (b.customTables) {
@@ -275,6 +292,7 @@ export const snapshotWorld = (
     for (const table of customNames) {
       const mapping = mappings[table]!;
       if (mapping === 'ignore') {
+        ignoredCustomTables.push(table);
         continue;
       }
       const rows = b.customTables.read(table);
@@ -358,11 +376,110 @@ export const snapshotWorld = (
     format: 2,
     frameTime: b.frameTime(),
     host,
+    ignoredCustomTables,
     systems: [...b.systemRuns().entries()].sort(([a], [b]) =>
       a < b ? -1 : a > b ? 1 : 0
     ),
     worldId: b.worldId()
   };
+};
+
+const checkNonEmptyUtf8 = (value: unknown, label: string): string => {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    !value.isWellFormed()
+  ) {
+    throw new StoreError(
+      'invalid_value',
+      `${label} must be a non-empty valid UTF-8 string.`
+    );
+  }
+  return value;
+};
+
+const checkUtf8 = (value: unknown, label: string): string => {
+  if (typeof value !== 'string' || !value.isWellFormed()) {
+    throw new StoreError(
+      'invalid_value',
+      `${label} must be a valid UTF-8 string.`
+    );
+  }
+  return value;
+};
+
+const validateEngineSnapshot = (
+  engine: SnapshotEngine,
+  includeEngineRecovery: boolean
+) => {
+  if (
+    typeof engine.worldTime !== 'number' ||
+    !Number.isSafeInteger(engine.worldTime) ||
+    engine.worldTime < 0
+  ) {
+    throw new StoreError(
+      'invalid_value',
+      'Snapshot engine.worldTime must be a non-negative safe integer.'
+    );
+  }
+  for (const timer of engine.timers) {
+    if (
+      typeof timer.id !== 'number' ||
+      !Number.isSafeInteger(timer.id) ||
+      timer.id <= 0
+    ) {
+      throw new StoreError(
+        'invalid_value',
+        'Snapshot timer id must be a positive safe integer.'
+      );
+    }
+    if (typeof timer.owner !== 'number' || !Number.isSafeInteger(timer.owner)) {
+      throw new StoreError(
+        'invalid_value',
+        'Snapshot timer owner must be a safe integer.'
+      );
+    }
+    if (typeof timer.at !== 'number' || !Number.isSafeInteger(timer.at)) {
+      throw new StoreError(
+        'invalid_value',
+        'Snapshot timer at must be a safe integer.'
+      );
+    }
+    checkNonEmptyUtf8(timer.script, 'Snapshot timer script');
+    checkNonEmptyUtf8(timer.name, 'Snapshot timer name');
+    checkNonEmptyUtf8(timer.message, 'Snapshot timer message');
+    checkUtf8(timer.args, 'Snapshot timer args');
+  }
+  if (includeEngineRecovery) {
+    for (const receipt of engine.receipts) {
+      checkNonEmptyUtf8(receipt.key, 'Step idempotency key');
+      if (
+        typeof receipt.worldTime !== 'number' ||
+        !Number.isSafeInteger(receipt.worldTime)
+      ) {
+        throw new StoreError(
+          'invalid_value',
+          'Snapshot receipt worldTime must be a safe integer.'
+        );
+      }
+      if (receipt.hasResult) {
+        checkJsonValue(receipt.result);
+      }
+    }
+    for (const waiting of engine.waiting) {
+      if (
+        waiting.actor !== null &&
+        (typeof waiting.actor !== 'number' ||
+          !Number.isSafeInteger(waiting.actor))
+      ) {
+        throw new StoreError(
+          'invalid_value',
+          'Snapshot waiting actor must be null or a safe integer.'
+        );
+      }
+      checkUtf8(waiting.input, 'Snapshot waiting input');
+    }
+  }
 };
 
 const loadSnapshot = (
@@ -372,6 +489,7 @@ const loadSnapshot = (
   host: SnapshotHost,
   includeEngineRecovery: boolean
 ) => {
+  validateEngineSnapshot(snapshot.engine, includeEngineRecovery);
   const b = store.backend;
   begin(store);
   try {
@@ -484,19 +602,24 @@ const loadSnapshot = (
 /**
  * Restores a World from a committed `WorldSnapshot` into an empty destination
  * backend, preserving its World ID, committed state, receipts in the saved
- * state, and saved Waiting inputs (reported as abandoned on restart). Requires
- * fresh Writer authority.
+ * state, and saved Waiting inputs (preserved in the destination so the engine's
+ * restart path reports them as abandoned once). Requires a fresh positive
+ * integer Writer generation.
  */
 export const restoreWorld = (
   snapshot: WorldSnapshot,
   destination: Store | StoreBackend | undefined,
   options: RestoreWorldOptions
 ): RestoreWorldResult => {
-  const authority = options?.writerAuthority;
-  if (typeof authority !== 'string' || authority.trim().length === 0) {
+  const generation = options?.writerGeneration;
+  if (
+    typeof generation !== 'number' ||
+    !Number.isSafeInteger(generation) ||
+    generation < 1
+  ) {
     throw new StoreError(
       'authority_required',
-      'Restoring a World requires a non-empty fresh writerAuthority.'
+      'Restoring a World requires a fresh positive integer writerGeneration.'
     );
   }
   const store = resolveDestination(destination);
@@ -506,15 +629,15 @@ export const restoreWorld = (
   loadSnapshot(snapshot, store, worldId, cloneHost(snapshot.host), true);
 
   return {
-    abandonedWaiting: snapshot.engine.waiting.map(w => ({ ...w })),
+    ignoredCustomTables: [...(snapshot.ignoredCustomTables ?? [])],
     store,
-    writerAuthority: authority
+    writerGeneration: generation
   };
 };
 
 /**
  * Creates an isolated Fork of a World from a committed `WorldSnapshot` into an
- * empty destination backend: assigns a new World ID, preserves entity IDs,
+ * empty destination backend: assigns a fresh World ID, preserves entity IDs,
  * components, References, EDL history, clocks, System schedules and timers,
  * copies Host collections with optional transformations, and clears Waiting
  * inputs, Step receipts and source Writer authority.
@@ -525,20 +648,9 @@ export const forkWorld = (
   options: ForkWorldOptions = {}
 ): Store => {
   const sourceId = normaliseWorldId(snapshot.worldId);
-  let targetId: string;
-  if (options.worldId === undefined) {
+  let targetId = generateWorldId();
+  while (targetId === sourceId) {
     targetId = generateWorldId();
-    while (targetId === sourceId) {
-      targetId = generateWorldId();
-    }
-  } else {
-    targetId = normaliseWorldId(options.worldId);
-    if (targetId === sourceId) {
-      throw new StoreError(
-        'invalid_value',
-        'A Fork must receive a new World ID distinct from the source World ID.'
-      );
-    }
   }
 
   const store = resolveDestination(destination);

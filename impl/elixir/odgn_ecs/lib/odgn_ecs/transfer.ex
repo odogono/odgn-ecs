@@ -20,7 +20,13 @@ defmodule OdgnEcs.Transfer do
          "Cannot snapshot a World while a transaction or savepoint is open."
        )}
     else
-      do_snapshot(world, opts)
+      with :ok <- OdgnEcs.savepoint(world, "ecs_snapshot") do
+        try do
+          do_snapshot(world, opts)
+        after
+          _ = OdgnEcs.release(world, "ecs_snapshot")
+        end
+      end
     end
   end
 
@@ -34,7 +40,8 @@ defmodule OdgnEcs.Transfer do
 
     host = %{collections: host_collections, items: host_items}
 
-    with {:ok, host} <- apply_custom_tables(b, s, host, Keyword.get(opts, :custom_tables, %{})) do
+    with {:ok, host, ignored} <-
+           apply_custom_tables(b, s, host, Keyword.get(opts, :custom_tables, %{})) do
       entities = b.entities(s)
       components = b.definitions(s) |> Enum.sort_by(& &1.name)
 
@@ -100,6 +107,7 @@ defmodule OdgnEcs.Transfer do
         },
         systems: systems,
         host: host,
+        ignored_custom_tables: ignored,
         engine: %{
           world_time: b.engine_world_time(s),
           timers: b.engine_list_timers(s, []),
@@ -124,19 +132,20 @@ defmodule OdgnEcs.Transfer do
            "Unmapped custom SQL table(s) cannot be transferred losslessly: #{Enum.join(unmapped, ", ")}. Supply explicit mappings in :custom_tables."
          )}
       else
-        Enum.reduce_while(tables, {:ok, host}, fn table, {:ok, acc} ->
+        Enum.reduce_while(tables, {:ok, host, []}, fn table, {:ok, acc, ignored} ->
           case apply_one_custom_table(b, s, table, Map.fetch!(mappings, table), acc) do
-            {:ok, next} -> {:cont, {:ok, next}}
+            {:ok, next, :ignored} -> {:cont, {:ok, next, ignored ++ [table]}}
+            {:ok, next} -> {:cont, {:ok, next, ignored}}
             {:error, _} = err -> {:halt, err}
           end
         end)
       end
     else
-      {:ok, host}
+      {:ok, host, []}
     end
   end
 
-  defp apply_one_custom_table(_b, _s, _table, :ignore, host), do: {:ok, host}
+  defp apply_one_custom_table(_b, _s, _table, :ignore, host), do: {:ok, host, :ignored}
 
   defp apply_one_custom_table(b, s, table, fun, host) when is_function(fun, 2) do
     rows = b.read_custom_table(s, table)
@@ -193,22 +202,26 @@ defmodule OdgnEcs.Transfer do
 
   @doc """
   Restores a World from `snapshot` into an empty destination (`%OdgnEcs{}` or
-  `nil` to open a fresh memory World). Requires `:writer_authority`.
+  `nil` to open a fresh memory World). Requires a fresh positive integer
+  `:writer_generation`.
 
-  Returns `{:ok, world, %{abandoned_waiting: [...], writer_authority: authority}}`.
+  Waiting inputs from the snapshot are preserved in the destination so the
+  engine's restart path reports them as abandoned once.
+
+  Returns `{:ok, world, %{ignored_custom_tables: [...], writer_generation: generation}}`.
   """
   @spec restore(Snapshot.t(), OdgnEcs.t() | nil, keyword()) ::
           {:ok, OdgnEcs.t(),
-           %{abandoned_waiting: [OdgnEcs.Store.stored_waiting()], writer_authority: String.t()}}
+           %{ignored_custom_tables: [String.t()], writer_generation: pos_integer()}}
           | {:error, Error.t()}
   def restore(%Snapshot{} = snapshot, destination, opts) do
-    authority = Keyword.get(opts, :writer_authority)
+    generation = Keyword.get(opts, :writer_generation)
 
-    if not (is_binary(authority) and String.trim(authority) != "") do
+    if not (is_integer(generation) and generation >= 1) do
       {:error,
        Error.new(
          :authority_required,
-         "Restoring a World requires a non-empty fresh :writer_authority."
+         "Restoring a World requires a fresh positive integer :writer_generation."
        )}
     else
       with {:ok, world} <- resolve_destination(destination),
@@ -217,8 +230,8 @@ defmodule OdgnEcs.Transfer do
            {:ok, loaded} <- load_snapshot(snapshot, world, target_id, snapshot.host, true) do
         {:ok, loaded,
          %{
-           abandoned_waiting: snapshot.engine.waiting,
-           writer_authority: authority
+           ignored_custom_tables: snapshot.ignored_custom_tables || [],
+           writer_generation: generation
          }}
       end
     end
@@ -228,16 +241,16 @@ defmodule OdgnEcs.Transfer do
   Creates an isolated Fork of a World from `snapshot` into an empty destination
   (`%OdgnEcs{}` or `nil` to open a fresh memory World).
 
-  Assigns a new World ID, preserves entity IDs, components, References, EDL
-  history, World time, System schedules and timers, copies Host collections with
-  optional `:transform_host_collections`, and clears Waiting inputs and Step
-  receipts.
+  Always generates a fresh World ID, preserves entity IDs, components,
+  References, EDL history, World time, System schedules and timers, copies Host
+  collections with optional `:transform_host_collections`, and clears Waiting
+  inputs and Step receipts.
   """
   @spec fork(Snapshot.t(), OdgnEcs.t() | nil, keyword()) ::
           {:ok, OdgnEcs.t()} | {:error, Error.t()}
   def fork(%Snapshot{} = snapshot, destination \\ nil, opts \\ []) do
     with {:ok, source_id} <- Format.normalise_world_id(snapshot.world_id),
-         {:ok, target_id} <- resolve_fork_id(source_id, Keyword.get(opts, :world_id)),
+         target_id = generate_distinct_id(source_id),
          {:ok, world} <- resolve_destination(destination),
          :ok <- assert_empty_destination(world),
          host =
@@ -249,25 +262,6 @@ defmodule OdgnEcs.Transfer do
 
   defp resolve_destination(nil), do: OdgnEcs.open()
   defp resolve_destination(%OdgnEcs{} = world), do: {:ok, world}
-
-  defp resolve_fork_id(source_id, nil) do
-    id = generate_distinct_id(source_id)
-    {:ok, id}
-  end
-
-  defp resolve_fork_id(source_id, supplied) do
-    with {:ok, normalized} <- Format.normalise_world_id(supplied) do
-      if normalized == source_id do
-        {:error,
-         Error.new(
-           :invalid_value,
-           "A Fork must receive a new World ID distinct from the source World ID."
-         )}
-      else
-        {:ok, normalized}
-      end
-    end
-  end
 
   defp generate_distinct_id(source_id) do
     id = Format.generate_world_id()
@@ -325,6 +319,102 @@ defmodule OdgnEcs.Transfer do
     end)
   end
 
+  defp validate_non_empty_utf8(value, _label)
+       when is_binary(value) and byte_size(value) > 0 do
+    if String.valid?(value),
+      do: :ok,
+      else: {:error, Error.new(:invalid_value, "Value must be a valid UTF-8 string.")}
+  end
+
+  defp validate_non_empty_utf8(_value, label),
+    do: {:error, Error.new(:invalid_value, "#{label} must be a non-empty valid UTF-8 string.")}
+
+  defp validate_utf8(value, _label) when is_binary(value) do
+    if String.valid?(value),
+      do: :ok,
+      else: {:error, Error.new(:invalid_value, "Value must be a valid UTF-8 string.")}
+  end
+
+  defp validate_utf8(_value, label),
+    do: {:error, Error.new(:invalid_value, "#{label} must be a valid UTF-8 string.")}
+
+  defp validate_engine(engine, include_recovery) do
+    with :ok <- validate_world_time(engine.world_time),
+         :ok <- validate_timers(engine.timers),
+         :ok <-
+           if(include_recovery, do: validate_receipts(engine.receipts), else: :ok),
+         :ok <-
+           if(include_recovery, do: validate_waiting(engine.waiting), else: :ok) do
+      :ok
+    end
+  end
+
+  defp validate_world_time(t) when is_integer(t) and t >= 0, do: :ok
+
+  defp validate_world_time(_),
+    do:
+      {:error,
+       Error.new(:invalid_value, "Snapshot engine.world_time must be a non-negative integer.")}
+
+  defp validate_timers(timers) do
+    Enum.reduce_while(timers, :ok, fn t, :ok ->
+      with true <- is_integer(t["id"]) and t["id"] > 0,
+           true <- is_integer(t["owner"]),
+           true <- is_integer(t["at"]),
+           :ok <- validate_non_empty_utf8(t["script"], "Snapshot timer script"),
+           :ok <- validate_non_empty_utf8(t["name"], "Snapshot timer name"),
+           :ok <- validate_non_empty_utf8(t["message"], "Snapshot timer message"),
+           :ok <- validate_utf8(t["args"], "Snapshot timer args") do
+        {:cont, :ok}
+      else
+        false ->
+          {:halt,
+           {:error, Error.new(:invalid_value, "Snapshot timer has invalid numeric field.")}}
+
+        {:error, _} = err ->
+          {:halt, err}
+      end
+    end)
+  end
+
+  defp validate_receipts(receipts) do
+    Enum.reduce_while(receipts, :ok, fn r, :ok ->
+      with :ok <- validate_non_empty_utf8(r.key, "Step idempotency key"),
+           true <- is_integer(r.world_time),
+           :ok <-
+             if(Map.get(r, :has_result, false),
+               do: OdgnEcs.validate_json_value(Map.get(r, :result)),
+               else: :ok
+             ) do
+        {:cont, :ok}
+      else
+        false ->
+          {:halt,
+           {:error, Error.new(:invalid_value, "Snapshot receipt world_time must be an integer.")}}
+
+        {:error, _} = err ->
+          {:halt, err}
+      end
+    end)
+  end
+
+  defp validate_waiting(waiting) do
+    Enum.reduce_while(waiting, :ok, fn %{actor: actor, input: input}, :ok ->
+      with true <- is_nil(actor) or is_integer(actor),
+           :ok <- validate_utf8(input, "Snapshot waiting input") do
+        {:cont, :ok}
+      else
+        false ->
+          {:halt,
+           {:error,
+            Error.new(:invalid_value, "Snapshot waiting actor must be nil or an integer.")}}
+
+        {:error, _} = err ->
+          {:halt, err}
+      end
+    end)
+  end
+
   defp load_snapshot(
          %Snapshot{} = snapshot,
          %OdgnEcs{backend: b, state: s} = world,
@@ -332,7 +422,8 @@ defmodule OdgnEcs.Transfer do
          host,
          include_recovery
        ) do
-    with :ok <- OdgnEcs.begin(world) do
+    with :ok <- validate_engine(snapshot.engine, include_recovery),
+         :ok <- OdgnEcs.begin(world) do
       try do
         with :ok <- b.set_world_id(s, target_id),
              :ok <- restore_entities(b, s, snapshot.entities),

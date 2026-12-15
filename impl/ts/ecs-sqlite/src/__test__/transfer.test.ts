@@ -85,7 +85,6 @@ type TransferCase = {
   name: string;
   non_empty_destination?: boolean;
   open_transaction?: boolean;
-  reuse_source_world_id?: boolean;
   setup: {
     components: {
       buildable?: boolean;
@@ -117,7 +116,7 @@ type TransferCase = {
     waiting?: { actor: string | null; input: string }[];
     world_time?: number;
   };
-  writer_authority?: string;
+  writer_generation?: number;
 };
 
 const resolveRefs = (val: unknown, ids: Map<string, Eid>): unknown => {
@@ -213,7 +212,7 @@ const runCase = async (backend: CorpusBackend, c: TransferCase) => {
           return {
             kind: 'restore' as const,
             res: restoreWorld(snap, dest, {
-              writerAuthority: c.writer_authority as string
+              writerGeneration: c.writer_generation as number
             })
           };
         }
@@ -225,8 +224,7 @@ const runCase = async (backend: CorpusBackend, c: TransferCase) => {
         return {
           kind: 'fork' as const,
           store: forkWorld(snap, dest, {
-            ...(transforms ? { transformHostCollections: transforms } : {}),
-            ...(c.reuse_source_world_id ? { worldId: worldId(source) } : {})
+            ...(transforms ? { transformHostCollections: transforms } : {})
           })
         };
       };
@@ -271,10 +269,9 @@ const runCase = async (backend: CorpusBackend, c: TransferCase) => {
         actor: w.actor === null ? null : ids.get(w.actor)!,
         input: w.input
       }));
-      if (out.kind === 'restore') {
-        expect(out.res.abandonedWaiting).toEqual(expectedWaiting);
-      }
-      expect(takeWaiting(target)).toEqual(expectedWaiting);
+      expect(
+        takeWaiting(target).map(({ actor, input }) => ({ actor, input }))
+      ).toEqual(expectedWaiting);
       expect(Object.fromEntries(hostCollections(target))).toEqual(
         Object.fromEntries(
           Object.entries(exp.host_collections).map(([k, v]) => [k, v.key_type])
@@ -336,7 +333,7 @@ describe('SQLite ↔ memory transfer and custom SQL table mappings', () => {
 
       // Load SQLite → Memory
       const { store: mem } = restoreWorld(snapshotWorld(src), memoryBackend(), {
-        writerAuthority: 'mem-writer'
+        writerGeneration: 2
       });
       closeStore(src);
 
@@ -358,7 +355,7 @@ describe('SQLite ↔ memory transfer and custom SQL table mappings', () => {
       const { store: dst } = restoreWorld(
         snapshotWorld(mem),
         sqliteBackend(dstDb),
-        { writerAuthority: 'disk-writer' }
+        { writerGeneration: 3 }
       );
       closeStore(mem);
       closeStore(dst);
@@ -429,16 +426,22 @@ describe('SQLite ↔ memory transfer and custom SQL table mappings', () => {
       }
     });
     const { store: mem } = restoreWorld(snap, memoryBackend(), {
-      writerAuthority: 'writer-2'
+      writerGeneration: 2
     });
     expect(hostScan(mem, 'outbox')).toEqual([
       [1, { actor: eid, text: 'hello' }]
     ]);
 
-    // Explicit 'ignore' drops the custom table
+    // Explicit 'ignore' records the ignored table and drops its rows
     const ignoredSnap = snapshotWorld(src, {
       customTables: { host_outbox: 'ignore' }
     });
+    expect(ignoredSnap.ignoredCustomTables).toEqual(['host_outbox']);
+    const restoredIgnored = restoreWorld(ignoredSnap, memoryBackend(), {
+      writerGeneration: 3
+    });
+    expect(restoredIgnored.ignoredCustomTables).toEqual(['host_outbox']);
+    closeStore(restoredIgnored.store);
     const forked = forkWorld(ignoredSnap, memoryBackend());
     expect(hostCollections(forked).size).toBe(0);
 
