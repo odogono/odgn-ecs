@@ -123,7 +123,7 @@ Every change the Store makes takes part in transactions: entities, components, d
 - **`release(name)`** ends it and keeps its work in whatever encloses it.
 - **`rollback_to(name)`** undoes everything since it opened, including released savepoints opened within it, and ends it.
 
-A released savepoint's work is still undone if anything enclosing it rolls back. Once a savepoint ends, its name can be used again.
+A released savepoint's work is still undone if anything enclosing it rolls back. After `rollback` or `rollback_to`, the Store's definitions match the World's as they were before the transaction or savepoint. Once a savepoint ends, its name can be used again.
 
 The Store never begins or ends a transaction of its own accord, apart from making a single operation atomic (a redefinition, a write of many, a delete). An operation that fails leaves the work before it in the transaction as it was.
 

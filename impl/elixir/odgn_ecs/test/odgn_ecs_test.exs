@@ -659,6 +659,29 @@ defmodule OdgnEcsTest do
       assert OdgnEcs.component(w2, "tag") == nil
       assert OdgnEcs.definitions(w2) == %{"stats" => @stats}
     end
+
+    test "a World opened in a short-lived Task keeps working after the Task exits" do
+      {:ok, w} = Task.async(fn -> OdgnEcs.open(":memory:") end) |> Task.await()
+      assert :ets.info(w.cache) == :undefined
+      assert OdgnEcs.component(w, "x") == nil
+      assert OdgnEcs.definitions(w) == %{}
+
+      {:ok, w} = OdgnEcs.define(w, @stats)
+      assert OdgnEcs.component(w, "stats") == @stats
+      assert OdgnEcs.definitions(w) == %{"stats" => @stats}
+
+      tag = %Component{name: "tag", columns: []}
+      :ok = OdgnEcs.begin(w)
+      {:ok, w2} = OdgnEcs.define(w, tag)
+      assert OdgnEcs.component(w2, "tag") == tag
+
+      :ok = OdgnEcs.rollback(w2)
+      assert OdgnEcs.component(w2, "tag") == nil
+      assert OdgnEcs.definitions(w2) == %{"stats" => @stats}
+
+      {:ok, eid} = OdgnEcs.create(w2)
+      assert {:error, %Error{kind: :unknown_component}} = OdgnEcs.put(w2, eid, "tag", %{})
+    end
   end
 
   describe "a World on disk" do

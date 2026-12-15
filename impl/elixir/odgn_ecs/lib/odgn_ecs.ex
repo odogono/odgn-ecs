@@ -52,8 +52,10 @@ defmodule OdgnEcs do
       defs = backend.definitions(state)
       # Shared across copies of the same open World, including NorthTalk callbacks
       # running in Task processes that read definitions or roll back Segments.
+      # If the opener process exits and ETS reaps the table, lookups fall back to
+      # the backend so the World remains usable without leaking processes or tables.
       cache = :ets.new(:odgn_ecs_definitions, [:set, :public, read_concurrency: true])
-      for c <- defs, do: :ets.insert(cache, {c.name, c})
+      sync_cache(cache, defs)
       components = Map.new(defs, &{&1.name, &1})
       {:ok, %__MODULE__{backend: backend, state: state, components: components, cache: cache}}
     end
@@ -104,7 +106,7 @@ defmodule OdgnEcs do
            :ok <- check_defaults(c, changes),
            :ok <- backend.define(state, previous, c, changes) do
         held = if same?, do: previous, else: c
-        if cache, do: :ets.insert(cache, {name, held})
+        put_cache(cache, name, held)
         {:ok, %{world | components: Map.put(definitions(world), name, held)}}
       end
     end
@@ -145,11 +147,13 @@ defmodule OdgnEcs do
   def component(%__MODULE__{cache: nil, components: components}, name),
     do: Map.get(components, name)
 
-  def component(%__MODULE__{cache: cache}, name) do
+  def component(%__MODULE__{backend: backend, state: state, cache: cache}, name) do
     case :ets.lookup(cache, name) do
       [{^name, c}] -> c
       [] -> nil
     end
+  rescue
+    ArgumentError -> backend.definition(state, name)
   end
 
   @doc """
@@ -161,7 +165,12 @@ defmodule OdgnEcs do
   """
   @spec definitions(t()) :: %{String.t() => Component.t()}
   def definitions(%__MODULE__{cache: nil, components: components}), do: components
-  def definitions(%__MODULE__{cache: cache}), do: Map.new(:ets.tab2list(cache))
+
+  def definitions(%__MODULE__{backend: backend, state: state, cache: cache}) do
+    Map.new(:ets.tab2list(cache))
+  rescue
+    ArgumentError -> Map.new(backend.definitions(state), &{&1.name, &1})
+  end
 
   # -- Entities ---------------------------------------------------------------
 
@@ -446,10 +455,34 @@ defmodule OdgnEcs do
   defp refresh_definitions(%__MODULE__{cache: nil}), do: :ok
 
   defp refresh_definitions(%__MODULE__{backend: backend, state: state, cache: cache}) do
-    defs = backend.definitions(state)
-    :ets.delete_all_objects(cache)
-    for c <- defs, do: :ets.insert(cache, {c.name, c})
+    sync_cache(cache, backend.definitions(state))
+  end
+
+  defp put_cache(nil, _name, _c), do: :ok
+
+  defp put_cache(cache, name, c) do
+    :ets.insert(cache, {name, c})
     :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  # Updates surviving entries in one insert before deleting removed names, so
+  # concurrent readers never observe an empty cache during a refresh.
+  defp sync_cache(cache, defs) do
+    entries = Enum.map(defs, &{&1.name, &1})
+    keep = MapSet.new(defs, & &1.name)
+    existing = for {name, _} <- :ets.tab2list(cache), do: name
+
+    if entries != [], do: :ets.insert(cache, entries)
+
+    for name <- existing, not MapSet.member?(keep, name) do
+      :ets.delete(cache, name)
+    end
+
+    :ok
+  rescue
+    ArgumentError -> :ok
   end
 
   @doc """

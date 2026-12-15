@@ -296,14 +296,12 @@ export class World<TComponents extends Components> {
    */
   inSavepoint<T>(name: string, fn: () => T, { keep = true } = {}): T {
     const before = {
-      components: new Map(this.store.components),
       componentTypes: [...this.componentTypes],
       defs: new Map(this.defs)
     };
     const recording = new PendingRecord(this);
     const rollBack = () => {
       rollbackTo(this.store, name);
-      replaceEntries(this.store.components, before.components);
       replaceEntries(this.defs, before.defs);
       this.componentTypes.splice(0, Infinity, ...before.componentTypes);
       recording.restore();
