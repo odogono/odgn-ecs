@@ -177,14 +177,36 @@ const readWorldId = (file: string): string | undefined => {
   return row ? String(row[1]) : undefined;
 };
 
+const maskWorldId = (dump: Dump): Dump => {
+  const meta = dump.tables.ecs_world_meta;
+  if (!meta) {
+    return dump;
+  }
+  return {
+    ...dump,
+    tables: {
+      ...dump.tables,
+      ecs_world_meta: {
+        ...meta,
+        rows: meta.rows.map(r =>
+          r[0] === 'world_id' ? ['world_id', '<uuid>'] : r
+        )
+      }
+    }
+  };
+};
+
 /**
  * A dump as `compare` sees it. TypeScript adds an `ecs_meta` table that
  * Elixir doesn't use, so an empty one is left out (spec/discrepancies.md).
  * When comparing against a pre-extraction format 1 baseline (`format2: false`),
- * the tables added in format 2 are omitted.
+ * the tables added in format 2 are omitted. When comparing format 2 Worlds
+ * across runtimes (`format2: true`), all format 2 tables are included with
+ * the random `world_id` value masked (and verified separately).
  */
-const comparable = (dump: Dump, { format2 = false, host = true } = {}) => {
-  const tables = { ...dump.tables };
+const comparable = (dump: Dump, { format2 = true, host = true } = {}) => {
+  const masked = format2 ? maskWorldId(dump) : dump;
+  const tables = { ...masked.tables };
   if (tables.ecs_meta?.rows.length === 0) {
     delete tables.ecs_meta;
   }
@@ -196,7 +218,7 @@ const comparable = (dump: Dump, { format2 = false, host = true } = {}) => {
       delete tables[name];
     }
   }
-  return { objects: dump.objects.filter(o => o.tbl in tables), tables };
+  return { objects: masked.objects.filter(o => o.tbl in tables), tables };
 };
 
 /**
@@ -241,8 +263,10 @@ const write = async (rt: Runtime) => {
   const report = await run(rt, 'write', file);
   check(
     `${rt} write matches the pre-extraction ${rt}-played.db`,
-    comparable(dumpWorld(file), { host: false }),
-    comparable(withTether(baselineDump(`${rt}-played`), false))
+    comparable(dumpWorld(file), { format2: false, host: false }),
+    comparable(withTether(baselineDump(`${rt}-played`), false), {
+      format2: false
+    })
   );
   const { migration: _, ...log } = baselineLog(rt);
   check(`${rt} write reports what the pre-extraction run did`, report, log);
@@ -299,8 +323,10 @@ const roundTrip = async (
   );
   check(
     `${second} migrates it as the pre-extraction ${first}-migrated.db was`,
-    comparable(dumpWorld(file), { host: false }),
-    comparable(withTether(baselineDump(`${first}-migrated`), legacy))
+    comparable(dumpWorld(file), { format2: false, host: false }),
+    comparable(withTether(baselineDump(`${first}-migrated`), legacy), {
+      format2: false
+    })
   );
   check(
     `${second}'s Migration plan is the pre-extraction ${second}'s`,

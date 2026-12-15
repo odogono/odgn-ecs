@@ -26,7 +26,7 @@ export const normaliseWorldId = (id: string): string => {
 /** Generates a new RFC 4122 UUIDv4 World ID using Web Crypto. */
 export const generateWorldId = (): string => crypto.randomUUID().toLowerCase();
 
-/** Tables added in format 2: World identity, Host collections and Step receipts */
+/** Store-owned tables added in format 2: World identity and typed Host collections */
 export const FORMAT_2_SCHEMA = `CREATE TABLE IF NOT EXISTS ecs_world_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ecs_host_collections (
   name TEXT PRIMARY KEY,
@@ -43,11 +43,6 @@ CREATE TABLE IF NOT EXISTS ecs_host_items_int (
   key INTEGER NOT NULL,
   value TEXT NOT NULL,
   PRIMARY KEY (collection, key)
-);
-CREATE TABLE IF NOT EXISTS ecs_engine_receipts (
-  key TEXT PRIMARY KEY,
-  world_time INTEGER NOT NULL,
-  result TEXT
 );`;
 
 /**
@@ -96,7 +91,7 @@ export const storageFormat = (db: Database): StorageFormat => {
       ? {
           format: 1,
           marked: false,
-          status: STORAGE_FORMAT > 1 ? 'older' : 'current',
+          status: 'older',
           supported: STORAGE_FORMAT
         }
       : {

@@ -61,6 +61,7 @@ const SYSTEMS_SCHEMA =
 
 const ENGINE_SCHEMA = `CREATE TABLE IF NOT EXISTS ecs_engine_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ecs_engine_waiting (id INTEGER PRIMARY KEY, actor INTEGER, input TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ecs_engine_receipts (key TEXT PRIMARY KEY, world_time INTEGER NOT NULL, result TEXT);
 CREATE TABLE IF NOT EXISTS ecs_engine_timers (
   id INTEGER PRIMARY KEY,
   owner INTEGER NOT NULL REFERENCES entities (eid) ON DELETE CASCADE,
@@ -343,29 +344,17 @@ export const sqliteBackend = (
     options.worldId === undefined
       ? undefined
       : normaliseWorldId(options.worldId);
-  let currentWorldId = suppliedWorldId ?? '';
+  let currentWorldId = '';
   db.exec('PRAGMA foreign_keys = ON');
   db.exec('PRAGMA recursive_triggers = ON');
   db.exec('SAVEPOINT odgn_ecs_open');
   try {
-    if (!db.readonly) {
-      db.exec(SCHEMA);
-    }
-    const hasComponents =
-      all<{ n: number }>(
-        db,
-        "SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'ecs_components'"
-      )[0]!.n > 0;
-    if (hasComponents) {
-      for (const { columns, name } of all<{ columns: string; name: string }>(
-        db,
-        'SELECT name, columns FROM ecs_components'
-      )) {
-        const def = readDefinition(name, columns);
-        if (!db.readonly) {
-          db.exec(changeSql(def));
-        }
-      }
+    db.exec(SCHEMA);
+    for (const { columns, name } of all<{ columns: string; name: string }>(
+      db,
+      'SELECT name, columns FROM ecs_components'
+    )) {
+      db.exec(changeSql(readDefinition(name, columns)));
     }
     if (!db.readonly) {
       db.exec(FORMAT_2_SCHEMA);
@@ -396,14 +385,26 @@ export const sqliteBackend = (
           db,
           "SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'ecs_world_meta'"
         )[0]!.n > 0;
-      if (hasWorldMeta) {
-        const existing = all<{ value: string }>(
-          db,
-          "SELECT value FROM ecs_world_meta WHERE key = 'world_id'"
-        )[0];
-        if (existing) {
-          currentWorldId = normaliseWorldId(existing.value);
+      const existing = hasWorldMeta
+        ? all<{ value: string }>(
+            db,
+            "SELECT value FROM ecs_world_meta WHERE key = 'world_id'"
+          )[0]
+        : undefined;
+      if (existing) {
+        const stored = normaliseWorldId(existing.value);
+        if (suppliedWorldId !== undefined && suppliedWorldId !== stored) {
+          throw new StoreError(
+            'invalid_value',
+            `World already has ID '${stored}', which differs from supplied '${suppliedWorldId}'.`
+          );
         }
+        currentWorldId = stored;
+      } else if (suppliedWorldId !== undefined) {
+        throw new StoreError(
+          'invalid_value',
+          'Cannot supply a World ID when opening a format 1 World read-only.'
+        );
       }
     }
     db.exec('RELEASE odgn_ecs_open');

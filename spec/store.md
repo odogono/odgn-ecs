@@ -10,7 +10,7 @@ The Store is the set of operations a Host uses to query and change a World. This
 - **Lifetime:** closing a memory World discards its state. On Elixir, its state is also discarded automatically when the process that opened it exits.
 - **Explicit SQLite:** passing a path (including `:memory:`) or explicit SQLite options selects SQLite.
 - **Unavailable backend:** requesting a backend that is not available fails clearly rather than falling back to memory.
-- **World ID:** every World has a stable canonical lowercase UUID (`worldId(store)` / `world.worldId` in TypeScript, `OdgnEcs.world_id/1` in Elixir). The Host may supply one at creation (`invalid_value` if not a valid UUID or if it conflicts with an existing persisted ID); otherwise a fresh UUIDv4 is generated. Reopening, EDL Migration and transfer preserve the ID.
+- **World ID:** every World has a stable canonical lowercase UUID (`worldId(store)` / `world.worldId` in TypeScript, `OdgnEcs.world_id/1` in Elixir). The Host may supply one at creation (`invalid_value` if not a valid UUID or if it conflicts with an existing persisted ID); otherwise a fresh UUIDv4 is generated. Reopening, EDL Migration and Restore preserve the ID; a Fork receives a new ID.
 
 Where the implementations still differ, [`discrepancies.md`](discrepancies.md) says how. A rule marked **(gap)** is one the libraries don't keep yet.
 

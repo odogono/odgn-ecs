@@ -32,11 +32,6 @@ defmodule OdgnEcs.Format do
     value TEXT NOT NULL,
     PRIMARY KEY (collection, key)
   );
-  CREATE TABLE IF NOT EXISTS ecs_engine_receipts (
-    key TEXT PRIMARY KEY,
-    world_time INTEGER NOT NULL,
-    result TEXT
-  );
   """
 
   @typedoc """
@@ -129,12 +124,7 @@ defmodule OdgnEcs.Format do
     case marker(conn) do
       0 ->
         if holds_world?(conn),
-          do: %{
-            format: 1,
-            marked: false,
-            status: if(@current > 1, do: :older, else: :current),
-            supported: @current
-          },
+          do: %{format: 1, marked: false, status: :older, supported: @current},
           else: new()
 
       n when n < 0 ->

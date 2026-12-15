@@ -9,7 +9,6 @@
         "marker": 2,
         "tables": [
           "ecs_components",
-          "ecs_engine_receipts",
           "ecs_host_collections",
           "ecs_host_items_int",
           "ecs_host_items_string",
@@ -30,7 +29,6 @@
         "marker": 2,
         "tables": [
           "ecs_components",
-          "ecs_engine_receipts",
           "ecs_host_collections",
           "ecs_host_items_int",
           "ecs_host_items_string",
@@ -63,7 +61,6 @@
         "tables": [
           "c_stats",
           "ecs_components",
-          "ecs_engine_receipts",
           "ecs_host_collections",
           "ecs_host_items_int",
           "ecs_host_items_string",
@@ -94,7 +91,6 @@
         "tables": [
           "c_stats",
           "ecs_components",
-          "ecs_engine_receipts",
           "ecs_host_collections",
           "ecs_host_items_int",
           "ecs_host_items_string",
@@ -105,11 +101,29 @@
       }
     },
     {
-      "name": "a marked format 1 World upgrades to format 2",
+      "name": "a marked format 1 World with EDL, engine and system state upgrades to format 2 without losing data",
       "setup": [
         "CREATE TABLE entities (eid INTEGER PRIMARY KEY)",
         "CREATE TABLE ecs_components (name TEXT PRIMARY KEY, columns TEXT NOT NULL)",
+        "CREATE TABLE ecs_systems (name TEXT PRIMARY KEY, last_run INTEGER NOT NULL)",
+        "CREATE TABLE edl_lineage (kind TEXT NOT NULL, name TEXT NOT NULL, bases TEXT NOT NULL, PRIMARY KEY (kind, name))",
+        "CREATE TABLE edl_script_owner (kind TEXT NOT NULL, name TEXT NOT NULL, src TEXT NOT NULL, PRIMARY KEY (kind, name))",
+        "CREATE TABLE edl_deleted_name (name TEXT PRIMARY KEY, eid INTEGER NOT NULL)",
+        "CREATE TABLE edl_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        "CREATE TABLE edl_value (eid INTEGER NOT NULL, component TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (eid, component))",
+        "CREATE TABLE ecs_engine_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        "CREATE TABLE ecs_engine_waiting (id INTEGER PRIMARY KEY, actor INTEGER, input TEXT NOT NULL)",
+        "CREATE TABLE ecs_engine_timers (id INTEGER PRIMARY KEY, owner INTEGER NOT NULL REFERENCES entities (eid) ON DELETE CASCADE, script TEXT NOT NULL, name TEXT NOT NULL, at INTEGER NOT NULL, message TEXT NOT NULL, args TEXT NOT NULL, UNIQUE (owner, script, name))",
         "INSERT INTO entities (eid) VALUES (1)",
+        "INSERT INTO ecs_systems (name, last_run) VALUES ('decay', 500)",
+        "INSERT INTO edl_lineage (kind, name, bases) VALUES ('atom', 'bell', '[]')",
+        "INSERT INTO edl_script_owner (kind, name, src) VALUES ('atom', 'bell', 'bell.talk')",
+        "INSERT INTO edl_deleted_name (name, eid) VALUES ('old_bell', 2)",
+        "INSERT INTO edl_meta (key, value) VALUES ('hash', 'abc123')",
+        "INSERT INTO edl_value (eid, component, value) VALUES (1, 'stats', '{\"hp\":5}')",
+        "INSERT INTO ecs_engine_meta (key, value) VALUES ('world_time', '1000')",
+        "INSERT INTO ecs_engine_waiting (id, actor, input) VALUES (1, 1, 'ring')",
+        "INSERT INTO ecs_engine_timers (id, owner, script, name, at, message, args) VALUES (1, 1, 'bell', 'chime', 2000000, 'ding', '[]')",
         "PRAGMA user_version = 1"
       ],
       "format": { "format": 1, "marked": true, "status": "older" },
@@ -118,14 +132,33 @@
         "marker": 2,
         "tables": [
           "ecs_components",
-          "ecs_engine_receipts",
+          "ecs_engine_meta",
+          "ecs_engine_timers",
+          "ecs_engine_waiting",
           "ecs_host_collections",
           "ecs_host_items_int",
           "ecs_host_items_string",
+          "ecs_systems",
           "ecs_world_meta",
+          "edl_deleted_name",
+          "edl_lineage",
+          "edl_meta",
+          "edl_script_owner",
+          "edl_value",
           "entities"
         ],
-        "rows": { "entities": [[1]] }
+        "rows": {
+          "ecs_engine_meta": [["world_time", "1000"]],
+          "ecs_engine_timers": [[1, 1, "bell", "chime", 2000000, "ding", "[]"]],
+          "ecs_engine_waiting": [[1, 1, "ring"]],
+          "ecs_systems": [["decay", 500]],
+          "edl_deleted_name": [["old_bell", 2]],
+          "edl_lineage": [["atom", "bell", "[]"]],
+          "edl_meta": [["hash", "abc123"]],
+          "edl_script_owner": [["atom", "bell", "bell.talk"]],
+          "edl_value": [[1, "stats", "{\"hp\":5}"]],
+          "entities": [[1]]
+        }
       }
     },
     {
@@ -144,7 +177,6 @@
         "marker": 2,
         "tables": [
           "ecs_components",
-          "ecs_engine_receipts",
           "ecs_host_collections",
           "ecs_host_items_int",
           "ecs_host_items_string",

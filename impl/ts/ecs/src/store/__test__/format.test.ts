@@ -199,6 +199,23 @@ describe('a World on a newer format', () => {
       })
     ).rejects.toThrow(StoreError);
 
+    // Read-only reopen checks mismatch too
+    await expect(
+      createWorld([], {
+        path,
+        readonly: true,
+        worldId: '660e8400-e29b-41d4-a716-446655440000'
+      })
+    ).rejects.toThrow(StoreError);
+
+    // Explicit StoreBackend checks mismatch too
+    const mem = openStore();
+    expect(() =>
+      openStore(mem.backend, {
+        worldId: '660e8400-e29b-41d4-a716-446655440000'
+      })
+    ).toThrow(StoreError);
+
     // Invalid UUID fails
     await expect(createWorld([], { worldId: 'not-a-uuid' })).rejects.toThrow(
       StoreError

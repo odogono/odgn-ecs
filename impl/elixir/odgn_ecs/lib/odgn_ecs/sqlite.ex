@@ -38,6 +38,7 @@ defmodule OdgnEcs.SQLite do
   @engine_schema """
   CREATE TABLE IF NOT EXISTS ecs_engine_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS ecs_engine_waiting (id INTEGER PRIMARY KEY, actor INTEGER, input TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS ecs_engine_receipts (key TEXT PRIMARY KEY, world_time INTEGER NOT NULL, result TEXT);
   CREATE TABLE IF NOT EXISTS ecs_engine_timers (
     id INTEGER PRIMARY KEY,
     owner INTEGER NOT NULL REFERENCES entities (eid) ON DELETE CASCADE,
@@ -95,18 +96,16 @@ defmodule OdgnEcs.SQLite do
   def open(path, opts) do
     locking = if opts[:exclusive], do: "PRAGMA locking_mode = EXCLUSIVE; ", else: ""
 
-    supplied_result =
-      case Keyword.get(opts, :world_id) do
-        nil -> {:ok, nil}
-        id -> Format.normalise_world_id(id)
-      end
-
-    with {:ok, supplied_id} <- supplied_result,
-         {:ok, conn} <- open_conn(path) do
-      # The journal mode is set last, as it writes the file's header, so a
-      # file refused or failing to open keeps its own
+    with {:ok, conn} <- open_conn(path) do
+      # Check the format marker before validating world_id or writing anything,
+      # matching spec/storage.md and TypeScript. The journal mode is set last.
       result =
         with :ok <- Format.refuse_newer(conn),
+             {:ok, supplied_id} <-
+               (case Keyword.get(opts, :world_id) do
+                  nil -> {:ok, nil}
+                  id -> Format.normalise_world_id(id)
+                end),
              :ok <-
                SQL.exec(
                  conn,

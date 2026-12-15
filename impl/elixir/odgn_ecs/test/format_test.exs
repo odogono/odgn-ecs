@@ -120,6 +120,11 @@ defmodule OdgnEcs.FormatTest do
              OdgnEcs.open(path2, world_id: "660e8400-e29b-41d4-a716-446655440000")
 
     assert {:error, %Error{kind: :invalid_value}} = OdgnEcs.open(world_id: "not-a-uuid")
+
+    # Format check runs before world_id validation (matching spec/storage.md and TypeScript)
+    newer = Path.join(dir, "newer.db")
+    set_up(newer, ["PRAGMA user_version = 3"])
+    assert {:error, %Error{kind: :newer_format}} = OdgnEcs.open(newer, world_id: "not-a-uuid")
   end
 
   test "independent upgrades of two format 1 copies generate distinct World IDs", %{tmp_dir: dir} do

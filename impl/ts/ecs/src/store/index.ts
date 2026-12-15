@@ -29,6 +29,7 @@ import {
   type Component
 } from './component';
 import { StoreError } from './error';
+import { normaliseWorldId } from './format';
 import { memoryBackend } from './memory';
 import { isSqlite, sqliteBackend, type RawSql } from './sqlite';
 
@@ -97,6 +98,20 @@ export const openStore = (
       : 'write' in backend
         ? backend
         : sqliteBackend(backend, options);
+  if (
+    backend !== undefined &&
+    'write' in backend &&
+    options.worldId !== undefined
+  ) {
+    const supplied = normaliseWorldId(options.worldId);
+    const actual = b.worldId();
+    if (supplied !== actual) {
+      throw new StoreError(
+        'invalid_value',
+        `World already has ID '${actual}', which differs from supplied '${supplied}'.`
+      );
+    }
+  }
   const components = new Map(b.definitions().map(c => [c.name, c]));
   return {
     backend: b,
