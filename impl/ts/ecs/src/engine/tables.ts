@@ -73,7 +73,21 @@ export const pruneReceipts = (
   store: Store,
   options: PruneReceiptsOptions = {}
 ): number => {
+  for (const opt of Object.keys(options)) {
+    if (opt !== 'keys' && opt !== 'beforeWorldTime') {
+      throw new StoreError(
+        'invalid_value',
+        `Unknown pruneReceipts option '${opt}'.`
+      );
+    }
+  }
   if (options.keys !== undefined) {
+    if (!Array.isArray(options.keys)) {
+      throw new StoreError(
+        'invalid_value',
+        'pruneReceipts keys must be an array.'
+      );
+    }
     for (const key of options.keys) {
       checkIdempotencyKey(key);
     }

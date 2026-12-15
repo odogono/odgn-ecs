@@ -219,6 +219,104 @@
           }
         }
       ]
+    },
+    {
+      "name": "pruning by before_world_time, combined keys + before_world_time, and prune-all",
+      "steps": [
+        {
+          "step": {
+            "deliver": [{ "to": "hero", "message": "buy", "args": [10] }]
+          },
+          "at": 100,
+          "idempotency_key": "k1",
+          "expect": {
+            "deduplicated": false,
+            "world": { "hero": { "wallet": { "gold": 90 } } }
+          }
+        },
+        {
+          "step": {
+            "deliver": [{ "to": "hero", "message": "buy", "args": [10] }]
+          },
+          "at": 200,
+          "idempotency_key": "k2",
+          "expect": {
+            "deduplicated": false,
+            "world": { "hero": { "wallet": { "gold": 80 } } }
+          }
+        },
+        {
+          "step": {
+            "deliver": [{ "to": "hero", "message": "buy", "args": [10] }]
+          },
+          "at": 300,
+          "idempotency_key": "k3",
+          "expect": {
+            "deduplicated": false,
+            "world": { "hero": { "wallet": { "gold": 70 } } }
+          }
+        },
+        {
+          "prune_receipts": { "keys": ["k2", "k3"], "before_world_time": 250 },
+          "expect": 1
+        },
+        {
+          "step": {
+            "deliver": [{ "to": "hero", "message": "buy", "args": [5] }]
+          },
+          "at": 350,
+          "idempotency_key": "k1",
+          "expect": {
+            "deduplicated": true,
+            "world_time": 100,
+            "world": { "hero": { "wallet": { "gold": 70 } } }
+          }
+        },
+        {
+          "step": {
+            "deliver": [{ "to": "hero", "message": "buy", "args": [5] }]
+          },
+          "at": 350,
+          "idempotency_key": "k3",
+          "expect": {
+            "deduplicated": true,
+            "world_time": 300,
+            "world": { "hero": { "wallet": { "gold": 70 } } }
+          }
+        },
+        {
+          "step": {
+            "deliver": [{ "to": "hero", "message": "buy", "args": [5] }]
+          },
+          "at": 350,
+          "idempotency_key": "k2",
+          "expect": {
+            "deduplicated": false,
+            "world_time": 350,
+            "world": { "hero": { "wallet": { "gold": 65 } } }
+          }
+        },
+        {
+          "prune_receipts": { "before_world_time": 310 },
+          "expect": 2
+        },
+        {
+          "prune_receipts": {},
+          "expect": 1
+        },
+        {
+          "step": {
+            "deliver": [{ "to": "hero", "message": "buy", "args": [5] }]
+          },
+          "at": 400,
+          "idempotency_key": "k2",
+          "expect": {
+            "deduplicated": false,
+            "world_time": 400,
+            "world": { "hero": { "wallet": { "gold": 60 } } }
+          }
+        }
+      ]
     }
   ]
 }

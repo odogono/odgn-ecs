@@ -1,6 +1,5 @@
 import {
   begin,
-  checkJsonValue,
   commit,
   discardChanges,
   dueSystems,
@@ -13,6 +12,7 @@ import {
   type Store,
   type System
 } from '../store';
+import { checkJsonValue } from '../store/json';
 import type { EngineAdapter, EngineOutcome, EnginePending } from './adapter';
 import {
   checkIdempotencyKey,
@@ -343,7 +343,16 @@ export const createEngine = <V = unknown>(
 
     begin(store);
     if (idempotencyKey !== undefined) {
-      const existing = getReceipt(store, idempotencyKey);
+      let existing: StepReceipt | undefined;
+      try {
+        existing = getReceipt(store, idempotencyKey);
+      } catch (error) {
+        rollback(store);
+        discardChanges(store);
+        const failed: StepResult<R> = { error, ok: false };
+        options.onStep?.(failed);
+        return failed;
+      }
       if (existing) {
         rollback(store);
         return {

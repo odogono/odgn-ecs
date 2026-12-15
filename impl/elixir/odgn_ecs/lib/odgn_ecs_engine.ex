@@ -182,20 +182,20 @@ defmodule OdgnEcsEngine do
   """
   def step(%__MODULE__{} = engine, input, opts \\ []) do
     ensure_running!(engine)
-    has_key? = Keyword.has_key?(opts, :idempotency_key)
-    key = Keyword.get(opts, :idempotency_key)
 
-    if has_key? do
-      case Tables.check_idempotency_key(key) do
-        :ok ->
-          run_step(engine, input, opts, key)
+    case Keyword.get(opts, :idempotency_key) do
+      nil ->
+        run_step(engine, input, opts, nil)
 
-        {:error, reason} ->
-          hook(engine, {:error, reason})
-          {{:error, reason}, engine}
-      end
-    else
-      run_step(engine, input, opts, nil)
+      key ->
+        case Tables.check_idempotency_key(key) do
+          :ok ->
+            run_step(engine, input, opts, key)
+
+          {:error, reason} ->
+            hook(engine, {:error, reason})
+            {{:error, reason}, engine}
+        end
     end
   end
 
@@ -218,6 +218,13 @@ defmodule OdgnEcsEngine do
         }
 
         {{:ok, output}, engine}
+
+      {:error, reason} ->
+        :ok = OdgnEcs.rollback(world)
+        OdgnEcs.discard_changes(world)
+        Logger.error("Step failed and rolled back: #{inspect(reason)}", event: :step_failed)
+        hook(engine, {:error, reason})
+        {{:error, reason}, engine}
 
       :not_found ->
         engine =
@@ -290,7 +297,21 @@ defmodule OdgnEcsEngine do
   end
 
   defp check_existing_receipt(_world, nil), do: :not_found
-  defp check_existing_receipt(world, key), do: Tables.get_receipt(world, key)
+
+  defp check_existing_receipt(world, key) do
+    try do
+      case Tables.get_receipt(world, key) do
+        {:ok, receipt} -> {:ok, receipt}
+        :not_found -> :not_found
+        {:error, reason} -> {:error, reason}
+      end
+    rescue
+      e -> {:error, e}
+    catch
+      :exit, reason -> {:error, {:exit, reason}}
+      :throw, value -> {:error, {:throw, value}}
+    end
+  end
 
   defp run(engine, step, input, key, opts) do
     try do
