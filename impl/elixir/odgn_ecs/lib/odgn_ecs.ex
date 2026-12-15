@@ -9,8 +9,10 @@ defmodule OdgnEcs do
   `savepoint/2`, `release/2`, `rollback_to/2`, `commit/1` and `rollback/1`.
 
   The functions here check every operation, then hand it to the World's
-  backend (`OdgnEcs.Store`), which holds its state. `OdgnEcs.SQLite` is the
-  only backend so far. Component and property names are strings.
+  backend (`OdgnEcs.Store`), which holds its state. `OdgnEcs.Memory` is the
+  default when opening a World without a path; passing a path (including
+  `":memory:"`) selects `OdgnEcs.SQLite`. Component and property names are
+  strings.
   """
 
   alias OdgnEcs.{Component, Error, Format}
@@ -29,35 +31,66 @@ defmodule OdgnEcs do
   # -- Opening ----------------------------------------------------------------
 
   @doc """
-  Opens the World at `path` (or `":memory:"`), with the components already
-  defined in it.
+  Opens a World.
 
-  The backend is `OdgnEcs.SQLite` unless `backend:` names another
-  `OdgnEcs.Store`. On SQLite, a file from a newer storage format is refused
-  with a `:newer_format` error before anything is written to it. Otherwise
-  the World's tables are made, its definitions read and the file marked
-  with the current format in one transaction, so a failed open leaves the
-  file as it was. Only then is the journal mode set. `storage_format/1`
-  reads a file's format without opening it.
+  With no arguments (`open/0`) or an options keyword list (`open/1` with no
+  path), opens a fresh private in-memory World backed by `OdgnEcs.Memory`
+  unless `backend:` names another `OdgnEcs.Store`. Passing a `path` string
+  (including `":memory:"`) selects `OdgnEcs.SQLite` unless `backend:` names
+  another `OdgnEcs.Store`. If the requested backend is unavailable, opening
+  fails with `:unavailable_backend` rather than falling back to memory.
+
+  On SQLite, a file from a newer storage format is refused with a
+  `:newer_format` error before anything is written to it. Otherwise the
+  World's tables are made, its definitions read and the file marked with the
+  current format in one transaction, so a failed open leaves the file as it
+  was. Only then is the journal mode set. `storage_format/1` reads a file's
+  format without opening it.
 
   With `exclusive: true`, SQLite's connection keeps its lock once it has
   written, until it closes, so no other process can write the World
   meanwhile, as a World process needs while it runs.
   """
-  @spec open(String.t(), keyword()) :: {:ok, t()} | {:error, Error.t()}
-  def open(path, opts \\ []) do
-    backend = Keyword.get(opts, :backend, OdgnEcs.SQLite)
+  @spec open() :: {:ok, t()} | {:error, Error.t()}
+  def open, do: open(nil, [])
 
-    with {:ok, state} <- backend.open(path, Keyword.delete(opts, :backend)) do
-      defs = backend.definitions(state)
-      # Shared across copies of the same open World, including NorthTalk callbacks
-      # running in Task processes that read definitions or roll back Segments.
-      # If the opener process exits and ETS reaps the table, lookups fall back to
-      # the backend so the World remains usable without leaking processes or tables.
-      cache = :ets.new(:odgn_ecs_definitions, [:set, :public, read_concurrency: true])
-      sync_cache(cache, defs)
-      components = Map.new(defs, &{&1.name, &1})
-      {:ok, %__MODULE__{backend: backend, state: state, components: components, cache: cache}}
+  @spec open(String.t() | keyword() | nil) :: {:ok, t()} | {:error, Error.t()}
+  def open(opts) when is_list(opts), do: open(nil, opts)
+  def open(target), do: open(target, [])
+
+  @spec open(String.t() | nil, keyword()) :: {:ok, t()} | {:error, Error.t()}
+  def open(target, opts) when is_list(opts) do
+    default_backend = if is_binary(target), do: OdgnEcs.SQLite, else: OdgnEcs.Memory
+    backend = Keyword.get(opts, :backend, default_backend)
+
+    cond do
+      not is_atom(backend) or not Code.ensure_loaded?(backend) or
+          not function_exported?(backend, :open, 2) ->
+        {:error,
+         Error.new(
+           :unavailable_backend,
+           "Storage backend #{inspect(backend)} is not available."
+         )}
+
+      backend == OdgnEcs.SQLite and not is_binary(target) ->
+        {:error,
+         Error.new(
+           :unavailable_backend,
+           "OdgnEcs.SQLite requires a path (or \":memory:\")."
+         )}
+
+      true ->
+        with {:ok, state} <- backend.open(target, Keyword.delete(opts, :backend)) do
+          defs = backend.definitions(state)
+          # Shared across copies of the same open World, including NorthTalk callbacks
+          # running in Task processes that read definitions or roll back Segments.
+          # If the opener process exits and ETS reaps the table, lookups fall back to
+          # the backend so the World remains usable without leaking processes or tables.
+          cache = :ets.new(:odgn_ecs_definitions, [:set, :public, read_concurrency: true])
+          sync_cache(cache, defs)
+          components = Map.new(defs, &{&1.name, &1})
+          {:ok, %__MODULE__{backend: backend, state: state, components: components, cache: cache}}
+        end
     end
   end
 

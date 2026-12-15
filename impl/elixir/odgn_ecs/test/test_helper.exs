@@ -157,10 +157,11 @@ defmodule OdgnEcs.CorpusBackends do
   # added to `names/0`.
 
   @doc "The backends' names."
-  def names, do: ["sqlite", "portable"]
+  def names, do: ["sqlite", "memory", "portable"]
 
   @doc "Opens a fresh, empty World on the backend."
   def open("sqlite"), do: OdgnEcs.open(":memory:")
+  def open("memory"), do: OdgnEcs.open()
   def open("portable"), do: OdgnEcs.open(":memory:", backend: OdgnEcs.PortableBackend)
 end
 

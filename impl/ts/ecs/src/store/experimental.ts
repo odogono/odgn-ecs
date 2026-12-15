@@ -19,4 +19,5 @@ export type {
   StoredWaiting,
   TimerFilter
 } from './backend';
+export { memoryBackend } from './memory';
 export { isSqlite, sqliteBackend, type SqliteBackend } from './sqlite';

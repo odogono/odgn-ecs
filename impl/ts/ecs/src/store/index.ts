@@ -29,11 +29,13 @@ import {
   type Component
 } from './component';
 import { StoreError } from './error';
+import { memoryBackend } from './memory';
 import { isSqlite, sqliteBackend, type RawSql } from './sqlite';
 
 export * from './component';
 export { StoreError } from './error';
 export * from './format';
+export { memoryBackend } from './memory';
 export * from './sqlite/sql';
 export { SCHEMA, type RawSql } from './sqlite';
 export type { Data, Eid, Op } from './backend';
@@ -77,10 +79,16 @@ export type Store = {
 
 /**
  * Opens the Store over a backend, with the components already defined in
- * the World. Given a database, it opens the SQLite backend over it.
+ * the World. With no argument, opens a fresh private in-memory World. Given
+ * a SQLite database, opens the SQLite backend over it.
  */
-export const openStore = (backend: Database | StoreBackend): Store => {
-  const b = 'write' in backend ? backend : sqliteBackend(backend);
+export const openStore = (backend?: Database | StoreBackend): Store => {
+  const b =
+    backend === undefined
+      ? memoryBackend()
+      : 'write' in backend
+        ? backend
+        : sqliteBackend(backend);
   const components = new Map(b.definitions().map(c => [c.name, c]));
   return {
     backend: b,

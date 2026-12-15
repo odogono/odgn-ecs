@@ -1,5 +1,5 @@
 import { DatabaseType, createDatabase } from '../../db';
-import { openStore, type Store } from '../../store';
+import { memoryBackend, openStore, type Store } from '../../store';
 import type { StoreBackend } from '../../store/backend';
 import { sqliteBackend } from '../../store/sqlite';
 
@@ -108,6 +108,12 @@ const sqlite: CorpusBackend = {
   worldOptions: async () => ({ path: ':memory:', type: DatabaseType.BUN })
 };
 
+const memory: CorpusBackend = {
+  name: 'memory',
+  open: async () => openStore(),
+  worldOptions: async () => ({ backend: memoryBackend() })
+};
+
 const portable: CorpusBackend = {
   name: 'portable',
   open: async () =>
@@ -123,4 +129,4 @@ const portable: CorpusBackend = {
   })
 };
 
-export const backends: CorpusBackend[] = [sqlite, portable];
+export const backends: CorpusBackend[] = [sqlite, memory, portable];

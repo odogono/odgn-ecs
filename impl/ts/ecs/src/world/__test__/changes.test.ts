@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { ChangeConflictError, createWorld } from '..';
 import { defineComponent, s } from '../../component';
+import { select } from '../../store';
 
 const statsComponent = defineComponent({
   id: 'statsChangeTest',
@@ -59,17 +60,13 @@ describe('change scopes', () => {
     });
     world.flush();
     expect(
-      world.db.query(
-        `SELECT health FROM ${world.defs.get('statsChangeTest')!.tableName}`
-      )
+      select(world.store, ['statsChangeTest']).map(([, d]) => d.statsChangeTest)
     ).toEqual([{ health: 100 }]);
 
     scope.commit();
     world.flush();
     expect(
-      world.db.query(
-        `SELECT health FROM ${world.defs.get('statsChangeTest')!.tableName}`
-      )
+      select(world.store, ['statsChangeTest']).map(([, d]) => d.statsChangeTest)
     ).toEqual([{ health: 30 }]);
   });
 

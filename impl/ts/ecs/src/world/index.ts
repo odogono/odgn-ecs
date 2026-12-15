@@ -43,6 +43,7 @@ import {
   exists as existsInStore,
   get as getFromStore,
   inSavepoint as inStoreSavepoint,
+  memoryBackend,
   onStoreTransaction,
   openStore,
   put as putInStore,
@@ -149,12 +150,26 @@ const proxyEntity = <T extends Components>(
 
 type CreateWorldOptions = Partial<CreateDatabaseOptions> & {
   allowRedefineDefinitions?: boolean;
-  /** An already-opened StoreBackend, instead of opening a SQLite database */
-  backend?: StoreBackend;
+  /**
+   * Storage backend to use: `'memory'` (default when no path or SQLite option
+   * is given), `'sqlite'`, or an already-opened `StoreBackend`. Requesting an
+   * unavailable backend fails rather than falling back to memory.
+   */
+  backend?: StoreBackend | 'memory' | 'sqlite' | (string & {});
   dbType?: DatabaseType;
   /** How an EDL given to createWorld reads its includes and scripts */
   edl?: ExecuteOptions;
 };
+
+const wantsSqlite = (options: CreateWorldOptions): boolean =>
+  options.backend === 'sqlite' ||
+  options.path !== undefined ||
+  options.type !== undefined ||
+  options.dbType !== undefined ||
+  options.opfs !== undefined ||
+  options.readonly !== undefined ||
+  options.walMode !== undefined ||
+  options.clearExisting !== undefined;
 
 const registerComponentDef = <TComponents extends Components>(
   world: World<TComponents>,
@@ -218,8 +233,24 @@ export const defineComponentDefs = <TComponents extends Components>(
 export type { ScriptOwner } from '../edl/record';
 
 export class World<TComponents extends Components> {
-  db!: Database;
+  private _db: Database | undefined;
   options: CreateWorldOptions;
+
+  get db(): Database {
+    if (this._db) {
+      return this._db;
+    }
+    if (this.store) {
+      return this.store.db;
+    }
+    throw new TypeError(
+      'This World has no SQLite connection. Open it with a path or SQLite backend to use SQL APIs.'
+    );
+  }
+
+  set db(value: Database | undefined) {
+    this._db = value;
+  }
 
   componentTypes: (keyof TComponents)[];
   dirtyEntities: Map<number, Set<keyof TComponents>>;
@@ -436,37 +467,47 @@ export class World<TComponents extends Components> {
 
   async open() {
     // If already open, do nothing (idempotent)
-    if (this.db || this.store) {
+    if (this._db || this.store) {
       return;
     }
 
-    if (this.options.backend) {
+    const { backend } = this.options;
+    if (backend !== undefined && typeof backend !== 'string') {
       return;
     }
 
-    this.db = await createDatabase({
+    if (
+      typeof backend === 'string' &&
+      backend !== 'memory' &&
+      backend !== 'sqlite'
+    ) {
+      throw new Error(
+        `Storage backend '${backend}' is not available. Falling back to memory is not allowed.`
+      );
+    }
+
+    if (backend === 'memory' || !wantsSqlite(this.options)) {
+      return;
+    }
+
+    this._db = await createDatabase({
       ...this.options,
       path: this.options.path || ':memory:',
       // `dbType` is the older spelling of `type`
       type: this.options.dbType ?? this.options.type ?? DatabaseType.BUN
     });
-
-    // todo check whether the db contains existing data
-    // if it does, then load the existing definitions
-
-    // if the db is empty, then initialise it
   }
 
   async close() {
     if (this.store) {
       closeStore(this.store);
-    } else if (this.db) {
-      this.db.close();
+    } else if (this._db) {
+      this._db.close();
     }
   }
 
   isOpen() {
-    return !!this.store || !!this.db;
+    return !!this.store || !!this._db;
   }
 
   create(initialComponents?: {
@@ -814,10 +855,14 @@ const initialiseWorldDb = async <TComponents extends Components>(
   componentDefs: readonly CDef[],
   options?: CreateWorldOptions
 ) => {
-  const source = options?.backend ?? world.db;
-  if (!source) {
-    throw new Error('Database not open');
-  }
+  const explicitBackend =
+    options?.backend && typeof options.backend !== 'string'
+      ? options.backend
+      : undefined;
+  const source =
+    explicitBackend ??
+    (world.isOpen() ? world.db : undefined) ??
+    memoryBackend();
   try {
     world.store = openStore(source);
   } catch (error) {
