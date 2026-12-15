@@ -222,6 +222,17 @@ defmodule OdgnEcs.Store do
   @typedoc "A Waiting input as a restart reports it."
   @type stored_waiting :: %{actor: eid() | nil, input: String.t()}
 
+  @typedoc "A committed Step receipt keyed by its Host-supplied Idempotency key."
+  @type engine_receipt :: %{
+          required(:key) => String.t(),
+          required(:world_time) => integer(),
+          required(:has_result) => boolean(),
+          optional(:result) => term()
+        }
+
+  @typedoc "Options for `engine_prune_receipts/2`."
+  @type prune_receipts_opt :: {:keys, [String.t()]} | {:before_world_time, integer()}
+
   @doc "Ensures engine storage is ready."
   @callback engine_ensure(state()) :: :ok
 
@@ -263,6 +274,19 @@ defmodule OdgnEcs.Store do
 
   @doc "Takes all Waiting inputs in insertion order and clears them."
   @callback engine_take_waiting(state()) :: [stored_waiting()]
+
+  @doc "Reads a Step receipt by Idempotency key, or `:not_found`."
+  @callback engine_get_receipt(state(), key :: String.t()) ::
+              {:ok, engine_receipt()} | :not_found
+
+  @doc "Persists a Step receipt atomically in the active transaction."
+  @callback engine_put_receipt(state(), engine_receipt()) :: :ok
+
+  @doc "Lists all committed Step receipts ordered by key ascending."
+  @callback engine_list_receipts(state()) :: [engine_receipt()]
+
+  @doc "Prunes matching Step receipts and returns `{:ok, count}`."
+  @callback engine_prune_receipts(state(), [prune_receipts_opt()]) :: {:ok, non_neg_integer()}
 
   # -- Host collections -------------------------------------------------------
 

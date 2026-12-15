@@ -13,6 +13,7 @@ import type {
   HostKey,
   HostKeyType,
   HostScanOptions,
+  PruneReceiptsOptions,
   ScriptOwner,
   StoreBackend,
   StoreCondition,
@@ -20,6 +21,7 @@ import type {
   StoreEngineBackend,
   StoreHostBackend,
   StoreQuery,
+  StoredReceipt,
   StoredTimer,
   StoredWaiting
 } from '../backend';
@@ -716,6 +718,21 @@ export const sqliteBackend = (
       db.exec('DELETE FROM ecs_engine_waiting WHERE id = ?1', [id]);
     },
     ensure: ensureEngine,
+    getReceipt: key => {
+      if (!tableExists('ecs_engine_receipts')) {
+        return undefined;
+      }
+      const row = all<{
+        key: string;
+        result: string | null;
+        world_time: number;
+      }>(
+        db,
+        'SELECT key, world_time, result FROM ecs_engine_receipts WHERE key = ?1',
+        [key]
+      )[0];
+      return row ? readReceipt(row) : undefined;
+    },
     insertWaiting: (actor, input) => {
       ensureEngine();
       db.exec('INSERT INTO ecs_engine_waiting (actor, input) VALUES (?1, ?2)', [
@@ -725,6 +742,15 @@ export const sqliteBackend = (
       return Number(
         all<{ id: number }>(db, 'SELECT last_insert_rowid() AS id')[0]!.id
       );
+    },
+    listReceipts: () => {
+      if (!tableExists('ecs_engine_receipts')) {
+        return [];
+      }
+      return all<{ key: string; result: string | null; world_time: number }>(
+        db,
+        'SELECT key, world_time, result FROM ecs_engine_receipts ORDER BY key ASC'
+      ).map(readReceipt);
     },
     listTimers: (filter = {}) => {
       if (!tableExists('ecs_engine_timers')) {
@@ -768,6 +794,38 @@ export const sqliteBackend = (
       return row?.at === null || row?.at === undefined
         ? undefined
         : Number(row.at);
+    },
+    pruneReceipts: (options: PruneReceiptsOptions = {}) => {
+      if (!tableExists('ecs_engine_receipts')) {
+        return 0;
+      }
+      if (options.keys !== undefined && options.keys.length === 0) {
+        return 0;
+      }
+      const conds: string[] = [];
+      const args: unknown[] = [];
+      if (options.keys !== undefined) {
+        args.push(JSON.stringify(options.keys));
+        conds.push(`key IN (SELECT value FROM json_each(?${args.length}))`);
+      }
+      if (options.beforeWorldTime !== undefined) {
+        args.push(options.beforeWorldTime);
+        conds.push(`world_time < ?${args.length}`);
+      }
+      const where = conds.length > 0 ? ` WHERE ${conds.join(' AND ')}` : '';
+      db.exec(`DELETE FROM ecs_engine_receipts${where}`, args);
+      return Number(all<{ n: number }>(db, 'SELECT changes() AS n')[0]?.n ?? 0);
+    },
+    putReceipt: receipt => {
+      ensureEngine();
+      db.exec(
+        'INSERT INTO ecs_engine_receipts (key, world_time, result) VALUES (?1, ?2, ?3)',
+        [
+          receipt.key,
+          receipt.worldTime,
+          receipt.hasResult ? stableJson(receipt.result) : null
+        ]
+      );
     },
     removeTimer: id => {
       if (!tableExists('ecs_engine_timers')) {
@@ -1249,3 +1307,17 @@ export const sqliteBackend = (
 
 const hostTableName = (keyType: HostKeyType): string =>
   keyType === 'int' ? 'ecs_host_items_int' : 'ecs_host_items_string';
+
+const readReceipt = (row: {
+  key: string;
+  result: string | null;
+  world_time: number;
+}): StoredReceipt =>
+  row.result === null
+    ? { hasResult: false, key: row.key, worldTime: Number(row.world_time) }
+    : {
+        hasResult: true,
+        key: row.key,
+        result: JSON.parse(row.result),
+        worldTime: Number(row.world_time)
+      };

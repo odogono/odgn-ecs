@@ -194,6 +194,20 @@
   "waiting": [],
   "world_time": 6500
  },
+ "receipts": {
+  "deduplicated": true,
+  "list": [
+   {
+    "has_result": true,
+    "key": "interchange-step-1",
+    "result": {
+     "ok": true,
+     "stage": "play"
+    },
+    "world_time": 6500
+   }
+  ]
+ },
  "steps": [
   {
    "changes": [

@@ -38,7 +38,7 @@ If any step fails, such as on a definition that can't be read (`invalid_componen
 
 **An upgrade step** goes from format N to N + 1 inside one transaction, and sets `user_version` to N + 1 as its last statement, so a step that fails leaves the file at N. Upgrading format 1 (marked or unmarked) to format 2 creates `ecs_world_meta`, `ecs_host_collections`, `ecs_host_items_string` and `ecs_host_items_int`, generates a fresh UUIDv4 World ID in `ecs_world_meta`, preserves all existing entities, components, Systems, EDL history, engine state and Host tables, and sets `user_version = 2` last. (`ecs_engine_receipts` is owned by the engine and created lazily with the other engine tables.) Two copies of a format 1 file upgraded independently receive distinct World IDs. A copy made after the upgrade shares the ID (counting as a Restore until explicitly forked; a Fork receives a new World ID). Hosts must back up format 1 files before opening them for upgrade (use `storageFormat` / `OdgnEcs.storage_format/1` to detect `status: older`). Older releases that only know format 1 cannot roll back or open format 2 files and refuse them with `newer_format`. A read-only connection leaves a format 1 file unchanged (and cannot assign or persist a World ID; `worldId` is `""` until opened read-write to upgrade, and passing a `worldId` on read-only open of a format 1 file fails with `invalid_value`). A format change brings its step to every implementation, and a corpus fixture of the older format, in one PR ([ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md)).
 
-[`corpus/format`](../corpus/format) holds the cases: a new World, unmarked and marked format 1 files (including one carrying Systems, EDL history and engine state), marked format 2 files, newer files, failed open/upgrade rollback, and negative markers. Behavioral corpus cases for Host collections and Step receipts follow with their Store and engine APIs (#29 and #30).
+[`corpus/format`](../corpus/format) holds the cases: a new World, unmarked and marked format 1 files (including one carrying Systems, EDL history and engine state), marked format 2 files, newer files, failed open/upgrade rollback, and negative markers. Behavioral corpus cases for Host collections and Step receipts live in [`corpus/host`](../corpus/host) and [`corpus/steps/receipts.json`](../corpus/steps/receipts.json).
 
 ## What a World file holds
 
@@ -169,6 +169,7 @@ CREATE INDEX ecs_engine_timers_at ON ecs_engine_timers (at);
 - **`ecs_engine_meta`** holds one key, `world_time`.
 - **A timer** is scoped to its owner, script name and own name. Storing one with the same three replaces it. Deleting the owner deletes its timers.
 - **A waiting input** is recorded only while its Run hasn't ended at a commit. A restarted Host takes these rows and tells each `actor` its input was abandoned. The Run itself is not kept ([Hero World ADR 0014](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0014-a-restart-keeps-timers-and-abandons-waiting-scripts.md)).
+- **A Step receipt (`ecs_engine_receipts`)** stores the Step's Idempotency `key` (UTF-8 `TEXT`), the committed `world_time` (`INTEGER` ms), and `result`: SQL `NULL` when no Host result was supplied, or canonical JSON text (`"null"` for a stored JSON `null`).
 
 ## Encodings
 

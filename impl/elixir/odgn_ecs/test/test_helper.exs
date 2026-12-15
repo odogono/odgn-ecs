@@ -150,6 +150,14 @@ defmodule OdgnEcs.PortableBackend do
   def engine_delete_waiting(%{sqlite: s}, id), do: SQLite.engine_delete_waiting(s, id)
   @impl true
   def engine_take_waiting(%{sqlite: s}), do: SQLite.engine_take_waiting(s)
+  @impl true
+  def engine_get_receipt(%{sqlite: s}, k), do: SQLite.engine_get_receipt(s, k)
+  @impl true
+  def engine_put_receipt(%{sqlite: s}, r), do: SQLite.engine_put_receipt(s, r)
+  @impl true
+  def engine_list_receipts(%{sqlite: s}), do: SQLite.engine_list_receipts(s)
+  @impl true
+  def engine_prune_receipts(%{sqlite: s}, o), do: SQLite.engine_prune_receipts(s, o)
 
   @impl true
   def host_collections(%{sqlite: s}), do: SQLite.host_collections(s)

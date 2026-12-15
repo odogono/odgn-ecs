@@ -18,6 +18,7 @@ import { migrateEDL } from '@odgn/ecs/edl';
 import {
   createEngine,
   ensureTables,
+  listReceipts,
   storedWorldTime,
   takeWaiting,
   timersOf,
@@ -341,6 +342,11 @@ const play = async (target: Target) => {
   // at 6500 the timer fires with its arguments, and the System catches up
   const { engine, steps } = start(world);
   await engine.advance(6500);
+  // a keyed Step whose receipt survives reopen and deduplicates across languages
+  await engine.step(() => 'committed', {
+    idempotencyKey: 'interchange-step-1',
+    receiptResult: { ok: true, stage: 'play' }
+  });
 
   const report = {
     after: {
@@ -372,6 +378,13 @@ const read = async (target: Target) => {
   );
   const names = sortedNames(world);
   const { engine, steps } = start(world);
+  // retrying the keyed Step from `play` deduplicates without re-running or emitting onStep
+  const retried = await engine.step(
+    () => {
+      throw new Error('interchange retry must not execute');
+    },
+    { idempotencyKey: 'interchange-step-1' }
+  );
   // the System was last run at 6500, so it is next due at 7500
   await engine.advance(7500);
   const report = {
@@ -385,6 +398,15 @@ const read = async (target: Target) => {
     },
     names,
     opened,
+    receipts: {
+      deduplicated: retried.ok && retried.deduplicated === true,
+      list: listReceipts(store).map(r => ({
+        has_result: r.hasResult,
+        key: r.key,
+        ...(r.hasResult ? { result: r.result } : {}),
+        world_time: r.worldTime
+      }))
+    },
     steps: steps.map(stepSummary),
     timers: timers(store)
   };

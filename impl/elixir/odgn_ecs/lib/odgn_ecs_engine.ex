@@ -143,6 +143,19 @@ defmodule OdgnEcsEngine do
   @doc "Whether the engine has stopped after an unrecoverable failure (ADR 0006)."
   def stopped?(%__MODULE__{table: table}), do: :ets.lookup(table, :stopped) != []
 
+  @doc "Reads a committed Step receipt by Idempotency key, or `:not_found`."
+  def get_receipt(%__MODULE__{world: world}, key), do: Tables.get_receipt(world, key)
+  def get_receipt(%OdgnEcs{} = world, key), do: Tables.get_receipt(world, key)
+
+  @doc "Lists all committed Step receipts in the World, ordered by key ascending."
+  def list_receipts(%__MODULE__{world: world}), do: Tables.list_receipts(world)
+  def list_receipts(%OdgnEcs{} = world), do: Tables.list_receipts(world)
+
+  @doc "Explicitly prunes committed Step receipts from the World."
+  def prune_receipts(target, opts \\ [])
+  def prune_receipts(%__MODULE__{world: world}, opts), do: Tables.prune_receipts(world, opts)
+  def prune_receipts(%OdgnEcs{} = world, opts), do: Tables.prune_receipts(world, opts)
+
   defp ensure_running!(%__MODULE__{table: table}) do
     case :ets.lookup(table, :stopped) do
       [{:stopped, reason}] -> exit({:engine_stopped, reason})
@@ -161,77 +174,146 @@ defmodule OdgnEcsEngine do
 
   @doc """
   Runs `input` as one Step. Option `:at` moves World time to that many
-  milliseconds first, without running what is due. Returns
-  `{{:ok, output}, engine}` or `{{:error, reason}, engine}`.
+  milliseconds first, without running what is due. Option `:idempotency_key`
+  deduplicates retries against committed Step receipts in this World, with an
+  optional JSON-compatible `:receipt_result` (value or 1-arity function of the
+  Step's return value). Returns `{{:ok, output}, engine}` or
+  `{{:error, reason}, engine}`.
   """
   def step(%__MODULE__{} = engine, input, opts \\ []) do
     ensure_running!(engine)
 
-    engine =
-      case opts[:at] do
-        nil -> engine
-        ms -> %{engine | world_time: ms}
-      end
+    case Keyword.get(opts, :idempotency_key) do
+      nil ->
+        run_step(engine, input, opts, nil)
 
-    world = engine.world
-    started = System.monotonic_time()
-    :ok = OdgnEcs.begin(world)
-    step = handle(engine)
-    before = waiting(engine)
-    :ets.delete(engine.table, :consumed_waiting)
+      key ->
+        case Tables.check_idempotency_key(key) do
+          :ok ->
+            run_step(engine, input, opts, key)
 
-    case run(engine, step, input) do
-      {:ok, result, output} ->
-        fault(engine, :before_commit)
-        commit!(engine, world)
-        changes = OdgnEcs.take_changes(world)
-
-        :telemetry.execute(
-          engine.telemetry ++ [:step, :stop],
-          %{duration: System.monotonic_time() - started},
-          Map.merge(
-            %{changes: length(changes)},
-            if(engine.metadata, do: engine.metadata.(output), else: %{})
-          )
-        )
-
-        fault(engine, :after_commit)
-
-        output = %{
-          result: result,
-          output: output,
-          changes: changes,
-          world_time: engine.world_time
-        }
-
-        hook(engine, {:ok, output})
-        {{:ok, output}, %{engine | changes: changes}}
-
-      {:error, reason} ->
-        consumed_waiting? = :ets.lookup(engine.table, :consumed_waiting) != []
-
-        if consumed_waiting? do
-          # The adapter already released the reply to a previously committed
-          # Waiting input and cannot rewind it (ADR 0006). Mark stopped before
-          # cleanup so a rollback/discard failure cannot leave the engine running.
-          mark_stopped!(engine, reason)
+          {:error, reason} ->
+            hook(engine, {:error, reason})
+            {{:error, reason}, engine}
         end
-
-        :ok = OdgnEcs.rollback(world)
-        OdgnEcs.discard_changes(world)
-
-        if consumed_waiting? do
-          exit({:engine_stopped, reason})
-        end
-
-        restore_waiting(engine, before)
-        Logger.error("Step failed and rolled back: #{inspect(reason)}", event: :step_failed)
-        hook(engine, {:error, reason})
-        {{:error, reason}, engine}
     end
   end
 
-  defp run(engine, step, input) do
+  defp run_step(engine, input, opts, key) do
+    world = engine.world
+    started = System.monotonic_time()
+    :ok = OdgnEcs.begin(world)
+
+    case check_existing_receipt(world, key) do
+      {:ok, receipt} ->
+        :ok = OdgnEcs.rollback(world)
+
+        output = %{
+          result: if(receipt.has_result, do: receipt.result, else: nil),
+          output: nil,
+          changes: [],
+          world_time: receipt.world_time,
+          deduplicated: true,
+          receipt: receipt
+        }
+
+        {{:ok, output}, engine}
+
+      {:error, reason} ->
+        :ok = OdgnEcs.rollback(world)
+        OdgnEcs.discard_changes(world)
+        Logger.error("Step failed and rolled back: #{inspect(reason)}", event: :step_failed)
+        hook(engine, {:error, reason})
+        {{:error, reason}, engine}
+
+      :not_found ->
+        engine =
+          case opts[:at] do
+            nil -> engine
+            ms -> %{engine | world_time: ms}
+          end
+
+        step = handle(engine)
+        before = waiting(engine)
+        :ets.delete(engine.table, :consumed_waiting)
+
+        case run(engine, step, input, key, opts) do
+          {:ok, result, output, receipt} ->
+            fault(engine, :before_commit)
+            commit!(engine, world)
+            changes = OdgnEcs.take_changes(world)
+
+            :telemetry.execute(
+              engine.telemetry ++ [:step, :stop],
+              %{duration: System.monotonic_time() - started},
+              Map.merge(
+                %{changes: length(changes)},
+                if(engine.metadata, do: engine.metadata.(output), else: %{})
+              )
+            )
+
+            fault(engine, :after_commit)
+
+            base = %{
+              result: result,
+              output: output,
+              changes: changes,
+              world_time: engine.world_time
+            }
+
+            out =
+              if receipt do
+                Map.merge(base, %{deduplicated: false, receipt: receipt})
+              else
+                base
+              end
+
+            hook(engine, {:ok, out})
+            {{:ok, out}, %{engine | changes: changes}}
+
+          {:error, reason} ->
+            consumed_waiting? = :ets.lookup(engine.table, :consumed_waiting) != []
+
+            if consumed_waiting? do
+              # The adapter already released the reply to a previously committed
+              # Waiting input and cannot rewind it (ADR 0006). Mark stopped before
+              # cleanup so a rollback/discard failure cannot leave the engine running.
+              mark_stopped!(engine, reason)
+            end
+
+            :ok = OdgnEcs.rollback(world)
+            OdgnEcs.discard_changes(world)
+
+            if consumed_waiting? do
+              exit({:engine_stopped, reason})
+            end
+
+            restore_waiting(engine, before)
+            Logger.error("Step failed and rolled back: #{inspect(reason)}", event: :step_failed)
+            hook(engine, {:error, reason})
+            {{:error, reason}, engine}
+        end
+    end
+  end
+
+  defp check_existing_receipt(_world, nil), do: :not_found
+
+  defp check_existing_receipt(world, key) do
+    try do
+      case Tables.get_receipt(world, key) do
+        {:ok, receipt} -> {:ok, receipt}
+        :not_found -> :not_found
+        {:error, reason} -> {:error, reason}
+      end
+    rescue
+      e -> {:error, e}
+    catch
+      :exit, reason -> {:error, {:exit, reason}}
+      :throw, value -> {:error, {:throw, value}}
+    end
+  end
+
+  defp run(engine, step, input, key, opts) do
     try do
       # Changes made since the last Step, outside one, are not this Step's
       OdgnEcs.discard_changes(engine.world)
@@ -242,13 +324,39 @@ defmodule OdgnEcsEngine do
         settle_waiting(step)
         Tables.put_world_time(engine.world, engine.world_time)
         output = if engine.output, do: engine.output.()
-        {:ok, result, output}
+
+        case build_and_store_receipt(engine.world, key, engine.world_time, result, opts) do
+          {:ok, receipt} -> {:ok, result, output, receipt}
+          {:error, reason} -> {:error, reason}
+        end
       end
     rescue
       e -> {:error, e}
     catch
       :exit, reason -> {:error, {:exit, reason}}
       :throw, value -> {:error, {:throw, value}}
+    end
+  end
+
+  defp build_and_store_receipt(_world, nil, _world_time, _result, _opts), do: {:ok, nil}
+
+  defp build_and_store_receipt(world, key, world_time, result, opts) do
+    if Keyword.has_key?(opts, :receipt_result) do
+      raw =
+        case Keyword.get(opts, :receipt_result) do
+          fun when is_function(fun, 1) -> fun.(result)
+          val -> val
+        end
+
+      with :ok <- OdgnEcs.validate_json_value(raw) do
+        receipt = %{key: key, world_time: world_time, has_result: true, result: raw}
+        :ok = Tables.put_receipt(world, receipt)
+        {:ok, receipt}
+      end
+    else
+      receipt = %{key: key, world_time: world_time, has_result: false}
+      :ok = Tables.put_receipt(world, receipt)
+      {:ok, receipt}
     end
   end
 

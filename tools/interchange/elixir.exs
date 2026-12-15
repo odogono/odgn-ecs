@@ -232,7 +232,13 @@ defmodule Interchange do
 
     # at 6500 the timer fires with its arguments, and the System catches up
     {engine, talk} = start(world)
-    _engine = OdgnEcsEngine.advance(engine, 6500)
+    engine = OdgnEcsEngine.advance(engine, 6500)
+    # a keyed Step whose receipt survives reopen and deduplicates across languages
+    {{:ok, _}, _engine} =
+      OdgnEcsEngine.step(engine, fn _ -> "committed" end,
+        idempotency_key: "interchange-step-1",
+        receipt_result: %{"ok" => true, "stage" => "play"}
+      )
 
     report = %{
       "after" => %{
@@ -261,12 +267,26 @@ defmodule Interchange do
 
     names = names(world)
     {engine, talk} = start(world)
+    # retrying the keyed Step from `play` deduplicates without re-running or emitting on_step
+    {{:ok, retried}, engine} =
+      OdgnEcsEngine.step(
+        engine,
+        fn _ -> raise "interchange retry must not execute" end,
+        idempotency_key: "interchange-step-1"
+      )
+
     # the System was last run at 6500, so it is next due at 7500
     _engine = OdgnEcsEngine.advance(engine, 7500)
 
     {:ok, host_notes} = OdgnEcs.host_scan(world, "host_notes")
     {:ok, host_seq} = OdgnEcs.host_scan(world, "host_seq")
     {:ok, null_value} = OdgnEcs.host_get(world, "host_notes", "b")
+
+    receipts =
+      for r <- OdgnEcsEngine.list_receipts(world) do
+        base = %{"key" => r.key, "world_time" => r.world_time, "has_result" => r.has_result}
+        if r.has_result, do: Map.put(base, "result", r.result), else: base
+      end
 
     report = %{
       "entities" => entities,
@@ -280,6 +300,10 @@ defmodule Interchange do
       },
       "names" => names,
       "opened" => opened,
+      "receipts" => %{
+        "deduplicated" => retried.deduplicated == true,
+        "list" => receipts
+      },
       "steps" => steps(),
       "timers" => timers(world)
     }

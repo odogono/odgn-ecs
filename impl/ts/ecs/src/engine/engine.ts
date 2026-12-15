@@ -12,13 +12,18 @@ import {
   type Store,
   type System
 } from '../store';
+import { checkJsonValue } from '../store/json';
 import type { EngineAdapter, EngineOutcome, EnginePending } from './adapter';
 import {
+  checkIdempotencyKey,
   deleteWaiting,
   ensureTables,
+  getReceipt,
   insertWaiting,
+  putReceipt,
   putWorldTime,
-  storedWorldTime
+  storedWorldTime,
+  type StepReceipt
 } from './tables';
 import {
   dueTimers,
@@ -94,7 +99,32 @@ export type StepOutput<R = unknown> = {
 };
 
 export type StepResult<R = unknown> =
-  { ok: true; output: StepOutput<R> } | { error: unknown; ok: false };
+  | {
+      deduplicated?: boolean;
+      ok: true;
+      output: StepOutput<R>;
+      receipt?: StepReceipt;
+    }
+  | { error: unknown; ok: false };
+
+export type StepOptions<R = unknown> = {
+  /** Move World time to this many milliseconds before running the Step */
+  at?: number;
+  /** Optional World-scoped Idempotency key for deduplicating retried Steps */
+  idempotencyKey?: string;
+  /**
+   * Optional JSON-compatible Host result persisted in the Step receipt.
+   * May be a value or a function of the Step's return value.
+   */
+  receiptResult?:
+    | ((result: R) => unknown)
+    | boolean
+    | null
+    | number
+    | readonly unknown[]
+    | Record<string, unknown>
+    | string;
+};
 
 export type Input<R = unknown, V = unknown> =
   readonly Delivery<V>[] | ((step: Step<V>) => Promise<R> | R);
@@ -291,18 +321,58 @@ export const createEngine = <V = unknown>(
 
   /**
    * Runs `input` as one Step. Option `at` moves World time to that many
-   * milliseconds first, without running what is due.
+   * milliseconds first, without running what is due. Option `idempotencyKey`
+   * deduplicates retries against committed Step receipts in this World.
    */
   const step = async <R = unknown>(
     input: Input<R, V>,
-    stepOptions: { at?: number } = {}
+    stepOptions: StepOptions<R> = {}
   ): Promise<StepResult<R>> => {
     ensureRunning();
+    const hasKey = stepOptions.idempotencyKey !== undefined;
+    let idempotencyKey: string | undefined;
+    if (hasKey) {
+      try {
+        idempotencyKey = checkIdempotencyKey(stepOptions.idempotencyKey);
+      } catch (error) {
+        const failed: StepResult<R> = { error, ok: false };
+        options.onStep?.(failed);
+        return failed;
+      }
+    }
+
+    begin(store);
+    if (idempotencyKey !== undefined) {
+      let existing: StepReceipt | undefined;
+      try {
+        existing = getReceipt(store, idempotencyKey);
+      } catch (error) {
+        rollback(store);
+        discardChanges(store);
+        const failed: StepResult<R> = { error, ok: false };
+        options.onStep?.(failed);
+        return failed;
+      }
+      if (existing) {
+        rollback(store);
+        return {
+          deduplicated: true,
+          ok: true,
+          output: {
+            changes: [],
+            output: undefined,
+            result: (existing.hasResult ? existing.result : undefined) as R,
+            world_time: existing.worldTime
+          },
+          receipt: existing
+        };
+      }
+    }
+
     if (stepOptions.at !== undefined) {
       worldTime = stepOptions.at;
     }
     const now = worldTime;
-    begin(store);
     const before = new Map(
       [...waiting].map(([key, w]) => [key, { ...w }] as const)
     );
@@ -310,6 +380,7 @@ export const createEngine = <V = unknown>(
 
     let value: R;
     let output: unknown;
+    let receipt: StepReceipt | undefined;
     let consumedCommittedWaiting = false;
     try {
       // Changes made since the last Step, outside one, are not this Step's
@@ -322,6 +393,29 @@ export const createEngine = <V = unknown>(
       });
       putWorldTime(store, now);
       output = options.output?.();
+      if (idempotencyKey !== undefined) {
+        if (stepOptions.receiptResult === undefined) {
+          receipt = {
+            hasResult: false,
+            key: idempotencyKey,
+            worldTime: now
+          };
+        } else {
+          const raw =
+            typeof stepOptions.receiptResult === 'function'
+              ? (stepOptions.receiptResult as (r: R) => unknown)(value)
+              : stepOptions.receiptResult;
+          checkJsonValue(raw);
+          const encoded = JSON.stringify(raw);
+          receipt = {
+            hasResult: true,
+            key: idempotencyKey,
+            result: JSON.parse(encoded),
+            worldTime: now
+          };
+        }
+        putReceipt(store, receipt);
+      }
     } catch (error) {
       if (consumedCommittedWaiting) {
         // The adapter already released the reply to a previously committed
@@ -351,6 +445,7 @@ export const createEngine = <V = unknown>(
 
     // Post-commit: any failure here propagates with the commit preserved
     const result: StepResult<R> = {
+      ...(receipt ? { deduplicated: false, receipt } : {}),
       ok: true,
       output: {
         changes: takeChanges(store),

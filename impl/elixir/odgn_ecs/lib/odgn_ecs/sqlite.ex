@@ -1204,6 +1204,88 @@ defmodule OdgnEcs.SQLite do
     end
   end
 
+  @impl true
+  def engine_get_receipt(%__MODULE__{conn: conn}, key) do
+    if table_exists?(conn, "ecs_engine_receipts") do
+      case SQL.one!(
+             conn,
+             "SELECT key, world_time, result FROM ecs_engine_receipts WHERE key = ?1",
+             [key]
+           ) do
+        [k, wt, raw] -> {:ok, decode_receipt(k, wt, raw)}
+        nil -> :not_found
+      end
+    else
+      :not_found
+    end
+  end
+
+  @impl true
+  def engine_put_receipt(%__MODULE__{conn: conn} = state, receipt) do
+    engine_ensure(state)
+    encoded = if receipt.has_result, do: Component.stable_json(receipt.result), else: nil
+
+    SQL.run!(
+      conn,
+      "INSERT INTO ecs_engine_receipts (key, world_time, result) VALUES (?1, ?2, ?3)",
+      [receipt.key, receipt.world_time, encoded]
+    )
+  end
+
+  @impl true
+  def engine_list_receipts(%__MODULE__{conn: conn}) do
+    if table_exists?(conn, "ecs_engine_receipts") do
+      for [k, wt, raw] <-
+            SQL.all!(
+              conn,
+              "SELECT key, world_time, result FROM ecs_engine_receipts ORDER BY key ASC"
+            ) do
+        decode_receipt(k, wt, raw)
+      end
+    else
+      []
+    end
+  end
+
+  @impl true
+  def engine_prune_receipts(%__MODULE__{conn: conn}, opts) do
+    if not table_exists?(conn, "ecs_engine_receipts") or Keyword.get(opts, :keys) == [] do
+      {:ok, 0}
+    else
+      {conds, params} = {[], []}
+
+      {conds, params} =
+        case Keyword.fetch(opts, :keys) do
+          {:ok, keys} ->
+            {conds ++ ["key IN (SELECT value FROM json_each(?#{length(params) + 1}))"],
+             params ++ [JSON.encode!(keys)]}
+
+          :error ->
+            {conds, params}
+        end
+
+      {conds, params} =
+        case Keyword.fetch(opts, :before_world_time) do
+          {:ok, before} ->
+            {conds ++ ["world_time < ?#{length(params) + 1}"], params ++ [before]}
+
+          :error ->
+            {conds, params}
+        end
+
+      where = if conds == [], do: "", else: " WHERE " <> Enum.join(conds, " AND ")
+      SQL.run!(conn, "DELETE FROM ecs_engine_receipts#{where}", params)
+      [deleted] = SQL.one!(conn, "SELECT changes()")
+      {:ok, deleted}
+    end
+  end
+
+  defp decode_receipt(key, world_time, nil),
+    do: %{key: key, world_time: world_time, has_result: false}
+
+  defp decode_receipt(key, world_time, raw),
+    do: %{key: key, world_time: world_time, has_result: true, result: JSON.decode!(raw)}
+
   # -- Host collections -------------------------------------------------------
 
   defp host_table(:string), do: "ecs_host_items_string"

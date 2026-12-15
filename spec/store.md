@@ -178,6 +178,7 @@ The Store keeps the engine's persistent state: World time (in milliseconds), sch
   - Listing due timers (`at <= cutoff`) returns them ordered by `(at, id)` ascending. Listing all timers, or timers for a `script` or `owner`, returns them ordered by `id` ascending.
   - Querying the next timer instant returns the smallest `at` across all timers, or none.
 - **Waiting inputs:** inserting records `(actor, input)` and returns its row id; deleting removes a row by id; taking returns all remaining rows in insertion order and clears them.
+- **Step receipts:** keyed by a World-scoped, non-empty valid UTF-8 Idempotency key, storing the Step's committed `world_time` and an optional JSON-compatible Host result (distinguishing an omitted result from a stored JSON `null`). Listing orders receipts by `key` ascending; pruning deletes receipts matching optional `keys` and/or `world_time < beforeWorldTime` and returns the count removed.
 
 ## Host collections
 
