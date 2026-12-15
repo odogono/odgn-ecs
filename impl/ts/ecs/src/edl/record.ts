@@ -11,7 +11,7 @@ import {
 import type { Components } from '../types';
 import type { World } from '../world';
 
-/** The component that holds an entity's Definition name, as `odgn_edl` has it */
+/** The component that holds an entity's Definition name, as `OdgnEdl` has it */
 export const DEFINITION = component('edl_definition', [
   { name: 'name', optional: false, type: 'string', unique: true }
 ]);

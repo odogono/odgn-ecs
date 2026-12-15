@@ -3,7 +3,7 @@ defmodule OdgnEcsTalk do
   A NorthTalk Host Adapter for an `odgn_ecs` World: one Script Group per
   World, entities as Host Objects of the `entity` Object Kind, atoms with
   Scripts on their Message Path, and the `world` and `clock` Capabilities.
-  Timers are the engine's (`OdgnEcsEngine.Timers`), which a Host adds
+  The engine stores timers. A Host adds `&OdgnEcsTalk.Timers.capability/1`
   through `:capabilities`.
 
   The caller drives it: `pump/2` with a Clock reading, inside its own
@@ -40,6 +40,8 @@ defmodule OdgnEcsTalk do
     forgets a Delivery once NorthTalk's `causal work` report shows its work
     has ended: no live Runs and no queued messages.
   """
+
+  @behaviour OdgnEcsEngine.Adapter
 
   alias NorthTalk.{Capability, Object, ObjectKind}
   alias OdgnEcs.{Column, Component}
@@ -395,6 +397,9 @@ defmodule OdgnEcsTalk do
 
     :ok
   end
+
+  @doc "Decodes a stored timer's arguments for delivery."
+  defdelegate timer_args(encoded), to: Values, as: :decode
 
   # -- Sending ----------------------------------------------------------------
 

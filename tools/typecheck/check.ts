@@ -10,7 +10,6 @@ const ROOT = resolve(import.meta.dir, '../..');
 const PROJECTS = [
   'impl/ts/ecs',
   'impl/ts/ecs-talk',
-  'impl/ts/ecs-engine',
   'examples/arcade',
   'tools',
   'bench'

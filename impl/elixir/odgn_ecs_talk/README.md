@@ -1,6 +1,6 @@
 # odgn_ecs_talk
 
-A [NorthTalk](https://github.com/odogono/odgn-talk) Host Adapter for an [`odgn_ecs`](../odgn_ecs) World built by [`odgn_edl`](../odgn_edl): the Elixir port of [`@odgn/ecs-talk`](../../ts/ecs-talk). Mix builds and tests it without Bun.
+A [NorthTalk](https://github.com/odogono/odgn-talk) Host Adapter for an [`odgn_ecs`](../odgn_ecs) World built by [`OdgnEdl`](../odgn_ecs/EDL.md): the Elixir port of [`@odgn/ecs-talk`](../../ts/ecs-talk). Mix builds and tests it without Bun.
 
 ```sh
 mix deps.get
@@ -25,7 +25,7 @@ The caller drives it: it Pumps with `pump/2` inside its own transaction, as Mua'
   - `show` is a fire-and-forget Host Command that calls the `:on_show` option.
   - `find`, `resolve` (a bare id to its Handle) and `named` (an entity by Definition name) are lookups.
 - **`clock`:** `now`, the Pump's Clock reading.
-- **Timers** are the engine's: `odgn_ecs_engine`'s `OdgnEcsEngine.Timers.capability/1` is a `:capabilities` entry that gives Scripts `timer`. `script_name/2` gives the name a Script's timers are scoped by.
+- **Timers** live in the engine. Add `&OdgnEcsTalk.Timers.capability/1` to `:capabilities` to give Scripts `timer`. `script_name/2` gives the name a Script's timers are scoped by.
 - **Libraries:** `add_library/5` compiles a Library whose functions may call every Capability Scripts are granted, and any Capabilities named, with their caller's Grants.
 - **Service Scripts:** `load_service_script/4` loads a Script that no Message Path reaches. Send to it with `request_service/5` and `decide_service/4`.
 

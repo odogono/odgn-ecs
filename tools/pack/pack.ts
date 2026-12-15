@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Builds the three TypeScript packages and packs each as npm would publish
+// Builds the two TypeScript packages and packs each as npm would publish
 // it: ESM in dist/, declarations beside it, and a manifest whose exports
 // point there and whose workspace dependencies name exact versions.
 //
@@ -15,8 +15,7 @@ const ROOT = resolve(import.meta.dir, '../..');
 /** The packages, in dependency order */
 export const PACKAGES = [
   { dir: 'impl/ts/ecs', name: '@odgn/ecs' },
-  { dir: 'impl/ts/ecs-talk', name: '@odgn/ecs-talk' },
-  { dir: 'impl/ts/ecs-engine', name: '@odgn/ecs-engine' }
+  { dir: 'impl/ts/ecs-talk', name: '@odgn/ecs-talk' }
 ] as const;
 
 type Manifest = {

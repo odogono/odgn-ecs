@@ -17,7 +17,7 @@ import { edlRecord, forgetEDLRecord } from './record';
 
 export type MigrateOptions = ReadOptions & {
   /**
-   * Make the Migration, report it, then roll it all back, as `odgn_edl`
+   * Make the Migration, report it, then roll it all back, as `OdgnEdl`
    * does: the plan, and any error, are the real Migration's. `prune` is
    * called too, inside the rolled-back savepoint.
    */
@@ -105,7 +105,7 @@ type Options = MigrateOptions & { build?: boolean };
  * A Migration, or with `build` a Build: the Migration of an empty world,
  * which also makes the EDL's entities that have no Definition name.
  *
- * It is all or nothing, as `odgn_edl`'s is. It runs in one savepoint, so if
+ * It is all or nothing, as `OdgnEdl`'s is. It runs in one savepoint, so if
  * it fails, or is a dry run, the World is left exactly as it was: its file,
  * its definitions and its EDL record. Writes the World holds pending are
  * flushed first, so they are kept either way.
@@ -116,7 +116,7 @@ export const migrate = <T extends Components>(
   options: Options = {}
 ): MigrationPlan => {
   world.flush();
-  // the record's tables exist before the savepoint, as odgn_edl's do
+  // the record's tables exist before the savepoint, as OdgnEdl's do
   edlRecord(world);
   const keep = !options.dryRun;
   try {

@@ -43,15 +43,6 @@
         "ts-pegjs": "^4.2.3",
       },
     },
-    "impl/ts/ecs-engine": {
-      "name": "@odgn/ecs-engine",
-      "version": "0.1.0",
-      "dependencies": {
-        "@northtalk/ts": "0.7.0",
-        "@odgn/ecs": "workspace:*",
-        "@odgn/ecs-talk": "workspace:*",
-      },
-    },
     "impl/ts/ecs-talk": {
       "name": "@odgn/ecs-talk",
       "version": "0.1.0",
@@ -64,7 +55,6 @@
       "name": "odgn-ecs-interchange",
       "dependencies": {
         "@odgn/ecs": "workspace:*",
-        "@odgn/ecs-engine": "workspace:*",
         "@odgn/ecs-talk": "workspace:*",
         "@sqlite.org/sqlite-wasm": "^3.54.1-build1",
       },
@@ -163,8 +153,6 @@
     "@northtalk/ts": ["@northtalk/ts@0.7.0", "", {}, "sha512-x1ep3zD9hqLGFESbxy1zHlQte1xP2YY9duDxhOnyZq+Z60U8gQCZG35tmGyS15Smc5Ab5IsssWnO6WifJlCveQ=="],
 
     "@odgn/ecs": ["@odgn/ecs@workspace:impl/ts/ecs"],
-
-    "@odgn/ecs-engine": ["@odgn/ecs-engine@workspace:impl/ts/ecs-engine"],
 
     "@odgn/ecs-talk": ["@odgn/ecs-talk@workspace:impl/ts/ecs-talk"],
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Folds the unreleased changelog fragments into CHANGELOG.md, as the
-// release's section, and deletes them: the one changelog for all seven
+// release's section, and deletes them: the one changelog for all four
 // libraries (docs/release.md). Run it in the release PR, after the versions
 // are bumped.
 //

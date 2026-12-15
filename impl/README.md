@@ -4,8 +4,8 @@ Each language implements the same store, EDL, NorthTalk adapter and engine, held
 
 | Directory | Language | Builds with |
 | --- | --- | --- |
-| [`ts/`](ts) | TypeScript: `ecs` (`@odgn/ecs`: store and EDL), `ecs-talk` (`@odgn/ecs-talk`) and `ecs-engine` (`@odgn/ecs-engine`) | the Bun workspace at the root |
-| [`elixir/`](elixir) | Elixir: `odgn_ecs`, `odgn_edl`, `odgn_ecs_talk`, `odgn_ecs_engine` | Mix, in each project, without Bun |
+| [`ts/`](ts) | TypeScript: `ecs` (`@odgn/ecs`: store, EDL and engine) and `ecs-talk` (`@odgn/ecs-talk`) | the Bun workspace at the root |
+| [`elixir/`](elixir) | Elixir: `odgn_ecs` and `odgn_ecs_talk` | Mix, in each project, without Bun |
 | `go/` | Go | reserved, not started |
 
 ## Go, later

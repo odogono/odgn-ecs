@@ -1,5 +1,7 @@
 # Extract the ECS libraries from Hero World
 
+> This plan records the 0.1.0 extraction. [ADR 0003](../adr/0003-package-the-store-edl-and-engine-together.md) describes the subsequent package changes.
+
 **Status** — Planned, 14 December 2026. The 12 implementation issues are open. Start with [Hero World #338](https://github.com/odogono/hero-world/issues/338).
 
 **Goal** — Release ODGN ECS 0.1.0 as an independent MIT-licensed library. A developer can use the SQLite store without NorthTalk, build a World from EDL, or add scripting and the engine. Hero World becomes the first external consumer. Its server and browser must keep opening existing Worlds.

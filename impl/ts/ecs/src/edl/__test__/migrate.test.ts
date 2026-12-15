@@ -565,7 +565,7 @@ describe('a Migration keeps components edited live (#90)', () => {
     });
     world.executeEDL('entity yard { weight { kg: 2 } }');
     const yard = world.getDefinitionNames().get('yard')!;
-    // odgn_edl saves a whole-number float as one, and sorts keys bytewise
+    // OdgnEdl saves a whole-number float as one, and sorts keys bytewise
     world.db.exec('UPDATE edl_value SET value = ?1 WHERE eid = ?2', [
       '{"kg":2.0}',
       yard

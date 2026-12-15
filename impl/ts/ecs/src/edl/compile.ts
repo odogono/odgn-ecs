@@ -325,7 +325,7 @@ export const resolveEDL = (
       if (value == null) {
         break;
       }
-      // a Reference is a token, not a value to step into, as in odgn_edl
+      // a Reference is a token, not a value to step into, as in OdgnEdl
       if (isReference(value)) {
         errors.push(missing());
         return undefined;

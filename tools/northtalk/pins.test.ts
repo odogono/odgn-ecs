@@ -11,7 +11,7 @@ import {
 
 const HEAD = '5bae9a9938925d7609476726b4cc8b5acd33277e';
 const TALK = 'impl/ts/ecs-talk/package.json';
-const ENGINE = 'impl/ts/ecs-engine/package.json';
+const OTHER = 'examples/other/package.json';
 const MIX = new Map([['a/mix.exs', HEAD]]);
 
 test('reads the ref a mix.exs pins', () => {
@@ -30,7 +30,7 @@ test('takes one exact version that every package names', () => {
     tsVersion(
       new Map([
         [TALK, '0.7.0'],
-        [ENGINE, '0.7.0']
+        [OTHER, '0.7.0']
       ])
     )
   ).toEqual({ errors: [], version: '0.7.0' });
@@ -43,12 +43,12 @@ test('fails when two packages name different versions', () => {
   const { errors, version } = tsVersion(
     new Map([
       [TALK, '0.7.0'],
-      [ENGINE, '0.6.0']
+      [OTHER, '0.6.0']
     ])
   );
   expect(version).toBeUndefined();
   expect(errors).toEqual([
-    `the packages name different @northtalk/ts versions: ${TALK} 0.7.0, ${ENGINE} 0.6.0`
+    `the packages name different @northtalk/ts versions: ${TALK} 0.7.0, ${OTHER} 0.6.0`
   ]);
 });
 

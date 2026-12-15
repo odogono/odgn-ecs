@@ -1,5 +1,5 @@
 // Runs the shared EDL cases in corpus/edl (corpus/README.md), as
-// impl/elixir/odgn_edl/test/corpus_test.exs does.
+// impl/elixir/odgn_ecs/test/corpus_test.exs does.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';

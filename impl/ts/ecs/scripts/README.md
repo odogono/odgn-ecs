@@ -8,7 +8,7 @@ Each runs from `impl/ts/ecs`, with `bun run <script>` or the `just` recipe of th
 bun run generate:edl
 ```
 
-[`generate-edl-parser.ts`](generate-edl-parser.ts) compiles the grammar, [`src/edl/edl.peggy`](../src/edl/edl.peggy), with Peggy and ts-pegjs into `src/edl/parser.ts`, then formats it with Prettier. Edit the grammar, never the parser. Regenerating from an unchanged grammar leaves the committed parser byte for byte the same, so a diff in `parser.ts` means the grammar changed. The Elixir parser in `impl/elixir/odgn_edl` is a rule-by-rule port of this grammar and must change with it.
+[`generate-edl-parser.ts`](generate-edl-parser.ts) compiles the grammar, [`src/edl/edl.peggy`](../src/edl/edl.peggy), with Peggy and ts-pegjs into `src/edl/parser.ts`, then formats it with Prettier. Edit the grammar, never the parser. Regenerating from an unchanged grammar leaves the committed parser byte for byte the same, so a diff in `parser.ts` means the grammar changed. The Elixir parser in `impl/elixir/odgn_ecs/lib/odgn_edl` is a rule-by-rule port of this grammar and must change with it.
 
 ## Schema text from definitions
 

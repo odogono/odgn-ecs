@@ -26,6 +26,7 @@ import {
   type Value
 } from '@northtalk/ts';
 import { defineComponent, s } from '@odgn/ecs/component';
+import type { EngineOutcome, EnginePending } from '@odgn/ecs/engine';
 import {
   StoreError,
   deleteEntity,
@@ -44,6 +45,7 @@ import type { Components } from '@odgn/ecs/types';
 import type { World } from '@odgn/ecs/world';
 
 import { linearize } from './message-path';
+import { timerArgs } from './timers';
 import { componentValue, fromScript, type EntityNative } from './values';
 
 export type { EntityNative } from './values';
@@ -92,25 +94,8 @@ export type SendOptions = { host?: unknown };
 /** The Delivery a Capability call is part of (see `delivery`) */
 export type DeliveryEntry = { host: unknown; receiver: Eid | undefined };
 
-/**
- * How a Request or Decision stands: its Handler `replied` with a value,
- * `passed` (no Handler, or a Decision allowed), was `vetoed` with a reason,
- * `failed` with an error, or is still `waiting`.
- */
-export type Outcome =
-  | { kind: 'replied'; value: Value }
-  | { kind: 'passed' }
-  | { kind: 'vetoed'; reason: Value | undefined }
-  | { error: unknown; kind: 'failed' }
-  | { kind: 'waiting' };
-
-/** A Request or Decision the adapter sent, for `outcome` and `abandon` */
-export type Pending = {
-  /** The Delivery's id */
-  readonly delivery: string;
-  /** Settles with its outcome once it is anything but `waiting` */
-  readonly settled: Promise<Outcome>;
-};
+export type Outcome = EngineOutcome<Value>;
+export type Pending = EnginePending<Value>;
 
 type PendingState = {
   done?: Outcome;
@@ -831,6 +816,7 @@ export const createEcsTalk = <TComponents extends Components>(
     call.delivery === undefined ? undefined : deliveries.get(call.delivery);
 
   const talk = {
+    abandon,
     addLibrary,
     atomKind,
     decide,
@@ -848,12 +834,14 @@ export const createEcsTalk = <TComponents extends Components>(
     loadEntityScript,
     loadScripts,
     loadServiceScript,
+    outcome,
     pump,
     pumpUntilIdle,
     putServiceScript,
     request,
     requestService,
     scriptName,
+    timerArgs,
     worldCapability
   };
 

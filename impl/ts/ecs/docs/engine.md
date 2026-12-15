@@ -1,0 +1,32 @@
+# The ECS engine
+
+Use `createEngine(world.store)` to run transactional Steps, Systems and Host timers without NorthTalk. Pass `undefined` as the second argument to supply options without an adapter. The Host provides World time in milliseconds.
+
+For Script Deliveries, install `@odgn/ecs-talk` and pass its adapter to the engine.
+
+```ts
+import { createEcsTalk, timerCapability } from '@odgn/ecs-talk';
+import { createEngine } from '@odgn/ecs/engine';
+
+const talk = createEcsTalk(world, {
+  capabilities: [timerCapability(world.store)]
+});
+const engine = createEngine(world.store, talk, { systems, onStep: publish });
+
+// one Step: a list of Deliveries, or a function of the Step's handle
+const result = await engine.step([{ to: eid, message: 'ring' }], { at: nowMs });
+
+// runs each due timer, NorthTalk's deadline and each due System as a Step of its own
+await engine.advance(nowMs);
+engine.nextDeadline();
+```
+
+The engine keeps no clock: the Host gives it World time, in milliseconds. It keeps its state in the same tables as Elixir: `ecs_engine_meta`, `ecs_engine_timers` and `ecs_engine_waiting` (ADR 0022). A timer's args are stored in NorthTalk's Value Encoding, which both languages write the same way.
+
+`scheduleTimer` from `@odgn/ecs/engine` takes encoded arguments and defaults to the empty list. When passing NorthTalk Values, import `scheduleTimer` from `@odgn/ecs-talk` instead. That package also exports `timerArgs` to decode them.
+
+## How it differs from `OdgnEcsEngine`
+
+- **Async Steps:** `step` and `advance` return promises, because a Request's outcome settles as a promise (see `@odgn/ecs-talk`). Run one Step at a time: the engine is the World's single writer (ADR 0011).
+- **A mutable engine:** `step` and `advance` update the engine in place rather than returning a new one.
+- **No telemetry and no test faults:** there are no `:telemetry`, `:metadata` or `:fault` options, and a failed `COMMIT` throws instead of exiting a process.

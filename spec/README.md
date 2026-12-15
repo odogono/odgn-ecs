@@ -11,7 +11,7 @@ The written rules every implementation follows. The cases in [`corpus/`](../corp
 | **Entities, components and types** | in [`storage.md`](storage.md#encodings) | [`corpus/query`](../corpus/query), [`corpus/changes`](../corpus/changes) | the types are written. Definitions and redefinition are in `storage.md` too. |
 | **Queries, transactions and change sets** | not yet | [`corpus/query`](../corpus/query), [`corpus/changes`](../corpus/changes) | **gap:** the cases are the rules |
 | **Systems** | not yet | [`corpus/systems`](../corpus/systems) | **gap:** the cases are the rules |
-| **The engine**: Steps, Deliveries, World time, timers, waiting inputs | not yet | [`corpus/steps`](../corpus/steps), [`corpus/interchange`](../corpus/interchange) for what a restart keeps | **gap:** the cases are the rules |
+| **The engine**: Steps, Deliveries, World time, timers, waiting inputs | [engine.md](engine.md) | [`corpus/steps`](../corpus/steps), [`corpus/interchange`](../corpus/interchange) for what a restart keeps | Adapter use is written. The cases specify Step ordering and outcomes. |
 
 Where a chapter is a gap, the rules are those its cases state, and the decisions they came from. Those decisions are [Hero World's ADRs](https://github.com/odogono/hero-world/tree/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr):
 

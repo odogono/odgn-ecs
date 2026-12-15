@@ -1,14 +1,14 @@
 #!/usr/bin/env bun
 /* eslint-disable no-console */
-// Rehearses the release of all seven libraries without publishing anything
+// Rehearses the release of all four libraries without publishing anything
 // (docs/release.md). On a clean checkout it:
 //
 //   1. checks the versions agree, and with --tag that they are the tag's;
 //   2. runs `bun run check` and the NorthTalk pins;
-//   3. packs the three npm packages, installs the very tarballs outside the
+//   3. packs the two npm packages, installs the very tarballs outside the
 //      workspace and uses them (tools/pack/verify.ts), and runs
 //      `npm publish --dry-run` on each;
-//   4. builds the two Hex packages in release mode;
+//   4. builds the Hex package in release mode;
 //   5. installs the Elixir release from a throwaway Hex registry and Git
 //      mirror in clean projects (tools/elixir/rehearse.sh);
 //   6. checks no name and version is on npm or Hex yet;
@@ -36,8 +36,8 @@ import { PACKAGES, tarballName } from '../pack/pack';
 import { MANIFESTS, versionOf } from './versions';
 
 const ROOT = resolve(import.meta.dir, '../..');
-const HEX = ['odgn_ecs', 'odgn_edl'] as const;
-const GIT = ['odgn_ecs_talk', 'odgn_ecs_engine'] as const;
+const HEX = ['odgn_ecs'] as const;
+const GIT = ['odgn_ecs_talk'] as const;
 
 const { values } = parseArgs({
   options: {
