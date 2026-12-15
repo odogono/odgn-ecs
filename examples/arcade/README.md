@@ -25,6 +25,8 @@ Follow the pulsing streams or their matching radar traces to find the satellites
 - **Green diamond · Repairs** — The fortress repairs one hit point per damaged plate every 0.75 seconds. Destroy this satellite to cancel pending repairs and make all further damage permanent.
 - **Violet diamond · Mines** — The fortress can launch a mine every 1.35 seconds while in range and below its limit. Destroy this satellite to stop new launches. Mines in flight keep chasing you.
 
+The fortress starts with three core hit points, shown as gold diamonds. Each surviving hit triggers a gold shield for one second. Shots during this pulse do no damage. Destroying either satellite removes one hit point and ends the pulse immediately, but the final hit must come from the ship. Core damage persists even while shield plates regenerate.
+
 Each satellite has two rings of two-hit plates, one active mine at most and no sentries. The fortress always pays double its usual base score. If you take it first, you still have to destroy both satellites. Cutting both links leaves the fortress’s cannon and sentries active. The next sector begins when all three cores fall.
 
 ### Castles and combat
@@ -93,29 +95,29 @@ The World holds the game state. At each wave start, [`src/sim/waves.ts`](src/sim
 
 ### Components (`src/sim/components.ts`)
 
-| Component      | Fields                                                                                        | Meaning                                                                    |
-| -------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `transform`    | `x`, `y`, `rotation`                                                                          | where it is and which way it faces                                         |
-| `velocity`     | `x`, `y`, `spin`                                                                              | how it moves and turns each second                                         |
-| `collider`     | `radius`                                                                                      | a circle for hit tests                                                     |
-| `combo`        | `multiplier`, `expiresAt`                                                                     | active chain and its World time deadline                                   |
-| `powerUp`      | `kind`, `expiresAt`                                                                           | floating pickup or active ship power and its deadline                      |
-| `explosion`    | `source`, `role`, `variant`, `x`, `y`, `startedAt`, `points`                                  | World time of the core hit and its multiplied reward                       |
-| `castle`       | `role`, `variant`, `points`, `platesBroken`, `charging`, `fireAt`, `fireInterval`, `launchAt` | base reward, drop progress, charge state, bolt timing and end of the intro |
-| `powerLink`    | `source`, `target`, `kind`                                                                    | References to the satellite and fortress, plus the defence it powers       |
-| `patrol`       | `castle`, `angle`, `radius`, `spin`, `startsAt`                                               | orbit around the castle and time to start moving                           |
-| `targeting`    | `fireAt`, `interval`, `locked`                                                                | next shot time, minimum interval and aim lock                              |
-| `mineSpawner`  | `interval`, `limit`, `nextAt`, `side`                                                         | launch interval, mine cap, next launch time and side                       |
-| `mine`         | `castle`, `level`, `leaveAt`, `homing`                                                        | next ring, departure time (0 in transit) and pursuit state                 |
-| `ring`         | `castle`, `index`                                                                             | Reference to the core and position in the ring layout                      |
-| `shieldPlate`  | `ring`, `index`                                                                               | Reference to the ring and slot around its circumference                    |
-| `health`       | `current`, `max`                                                                              | hit points of a plate, sentry or core                                      |
-| `regeneration` | `interval`, `nextAt`                                                                          | repair interval (0 disables repairs) and deadline in World time            |
-| `asteroid`     | `size` (3 large, 2 medium, 1 small)                                                           | marks an asteroid and its size                                             |
-| `bullet`       | `source`, `hostile`, `ttl` (ms of World time left)                                            | distinguishes enemy bolts from ship shots and limits their lifetime        |
-| `ship`         | `lives`, `score`, `wave`, `cooldown`, `invulnerable`, `destroyedAt`, `respawnX`, `respawnY`   | the player's state                                                         |
-| `input`        | `thrust`, `turn`, `fire`                                                                      | this Frame's controls                                                      |
-| `event`        | `type`, `at`, `payload`                                                                       | the ECS's Event component, for one-off moments                             |
+| Component      | Fields                                                                                                       | Meaning                                                                    |
+| -------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| `transform`    | `x`, `y`, `rotation`                                                                                         | where it is and which way it faces                                         |
+| `velocity`     | `x`, `y`, `spin`                                                                                             | how it moves and turns each second                                         |
+| `collider`     | `radius`                                                                                                     | a circle for hit tests                                                     |
+| `combo`        | `multiplier`, `expiresAt`                                                                                    | active chain and its World time deadline                                   |
+| `powerUp`      | `kind`, `expiresAt`                                                                                          | floating pickup or active ship power and its deadline                      |
+| `explosion`    | `source`, `role`, `variant`, `x`, `y`, `startedAt`, `points`                                                 | World time of the core hit and its multiplied reward                       |
+| `castle`       | `role`, `variant`, `points`, `platesBroken`, `charging`, `shieldUntil`, `fireAt`, `fireInterval`, `launchAt` | base reward, drop progress, charge state, bolt timing and end of the intro |
+| `powerLink`    | `source`, `target`, `kind`                                                                                   | References to the satellite and fortress, plus the defence it powers       |
+| `patrol`       | `castle`, `angle`, `radius`, `spin`, `startsAt`                                                              | orbit around the castle and time to start moving                           |
+| `targeting`    | `fireAt`, `interval`, `locked`                                                                               | next shot time, minimum interval and aim lock                              |
+| `mineSpawner`  | `interval`, `limit`, `nextAt`, `side`                                                                        | launch interval, mine cap, next launch time and side                       |
+| `mine`         | `castle`, `level`, `leaveAt`, `homing`                                                                       | next ring, departure time (0 in transit) and pursuit state                 |
+| `ring`         | `castle`, `index`                                                                                            | Reference to the core and position in the ring layout                      |
+| `shieldPlate`  | `ring`, `index`                                                                                              | Reference to the ring and slot around its circumference                    |
+| `health`       | `current`, `max`                                                                                             | hit points of a plate, sentry or core                                      |
+| `regeneration` | `interval`, `nextAt`                                                                                         | repair interval (0 disables repairs) and deadline in World time            |
+| `asteroid`     | `size` (3 large, 2 medium, 1 small)                                                                          | marks an asteroid and its size                                             |
+| `bullet`       | `source`, `hostile`, `ttl` (ms of World time left)                                                           | distinguishes enemy bolts from ship shots and limits their lifetime        |
+| `ship`         | `lives`, `score`, `wave`, `cooldown`, `invulnerable`, `destroyedAt`, `respawnX`, `respawnY`                  | the player's state                                                         |
+| `input`        | `thrust`, `turn`, `fire`                                                                                     | this Frame's controls                                                      |
+| `event`        | `type`, `at`, `payload`                                                                                      | the ECS's Event component, for one-off moments                             |
 
 ### Entities
 

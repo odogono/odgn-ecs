@@ -15,6 +15,7 @@ import type { SimOptions } from './sim';
 import { wavePlan } from './waves';
 
 export const CORE_RADIUS = 72;
+export const CORE_SHIELD_MS = 1000;
 export const coreRadius = (role: CastleRole) =>
   role === 'fortress' ? 90 : role === 'satellite' ? 54 : CORE_RADIUS;
 export const SHIELD_WIDTH = 12;
@@ -110,6 +111,7 @@ export const spawnCastle = (
     }
   });
   return {
+    health: core.health,
     id: core.id,
     launchAt,
     sentries: satellite ? 0 : plan.sentries,
@@ -492,6 +494,7 @@ export const getCastles = (world: ArcadeWorld) =>
         damagePlate,
         destroy,
         disableRepairs,
+        health: core.health,
         hit,
         id: core.id,
         mineSpawner: core.mineSpawner,

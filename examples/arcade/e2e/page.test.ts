@@ -198,6 +198,7 @@ test('linked practice starts at the fortress and leaves classic play unchanged',
   expect(await page.textContent('#stage-label')).toBe('PRACTICE');
   expect(await page.textContent('#wave')).toBe('02');
   expect(await page.textContent('#castle-name')).toBe('Fortress · 2 links');
+  expect(await page.textContent('#core-health')).toBe('Core ◆◆◆');
   expect(
     await page.locator('#links span:not(.offline)').allTextContents()
   ).toEqual(['Repairs', 'Mines']);

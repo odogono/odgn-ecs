@@ -253,6 +253,12 @@ body:not([data-mode='demo']) #demo-label,
 #repair-link {
   color: #53ffad;
 }
+#core-health {
+  color: #ffcf65;
+  margin-left: 1.6em;
+  text-shadow: 0 0 0.6em #ffa413;
+  letter-spacing: 0.16em;
+}
 #mine-link {
   color: #d87bff;
   margin-left: 1.6em;

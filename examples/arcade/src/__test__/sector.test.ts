@@ -3,7 +3,14 @@ import { expect, test } from 'bun:test';
 import { connections, linkOrigin } from '../browser/links';
 import { screenPosition } from '../browser/sector';
 import { HEIGHT, SECTOR, WIDTH, type Position } from '../sim/arena';
-import { CASTLE, LAUNCH, OUTPOST, RINGS, getCastles } from '../sim/castle';
+import {
+  CASTLE,
+  CORE_SHIELD_MS,
+  LAUNCH,
+  OUTPOST,
+  RINGS,
+  getCastles
+} from '../sim/castle';
 import { FRAME_MS, RESPAWN_MS, type Sim } from '../sim/sim';
 import { createBattle } from './battle';
 
@@ -255,6 +262,7 @@ test('the mine satellite prevents new fortress launches even on a launch Frame',
   shoot(sim, mines);
   world.flush();
   sim.frame();
+  expect(core().health.current).toBe(2);
   expect(core().mineSpawner.limit).toBe(0);
   expect(world.queryAll({ with: ['mine'] }).map(m => m.id)).toEqual([first.id]);
   expect(
@@ -265,6 +273,7 @@ test('the mine satellite prevents new fortress launches even on a launch Frame',
   sim.frame();
   expect(world.queryAll({ with: ['powerLink'] })).toHaveLength(0);
   expect(sim.snapshot().explosionAt).toBeUndefined();
+  expect(core().health.current).toBe(1);
   expect(sim.snapshot().castles!.filter(c => !c.explosionAt)).toHaveLength(1);
   shoot(sim, fortress);
   world.flush();
@@ -284,6 +293,26 @@ test('the mine satellite prevents new fortress launches even on a launch Frame',
 
 test('destroying the fortress first releases both satellites and their two-ring mines still home', async () => {
   const { fortress, mines, repair, sim, world } = await linked();
+  const armour = () =>
+    sim.snapshot().castles!.find(c => c.id === fortress.id)!.armour!;
+  expect(fortress.armour?.hp).toBe(3);
+  for (const hp of [2, 1]) {
+    // Both bolts of a twin shot can reach the core in the same Frame.
+    shoot(sim, fortress);
+    shoot(sim, fortress);
+    world.flush();
+    sim.frame();
+    const deadline = world.time + CORE_SHIELD_MS;
+    expect(armour()).toEqual({ hp, shieldUntil: deadline });
+    expect(sim.snapshot().score).toBe(0);
+    shoot(sim, fortress);
+    world.flush();
+    sim.frame();
+    expect(armour()).toEqual({ hp, shieldUntil: deadline });
+    while (world.time < deadline) {
+      sim.frame();
+    }
+  }
   shoot(sim, fortress);
   world.flush();
   sim.frame();

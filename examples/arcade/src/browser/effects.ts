@@ -22,6 +22,7 @@ export type Effect =
   | 'sever'
   | 'gameOver';
 export const durations = {
+  armour: 0.52,
   bolt: 0.42,
   break: 0.36,
   castle: 1.48,
@@ -120,6 +121,11 @@ export const renderEffect = (effect: Effect) => {
       [523, 784, 1046, 1568].forEach((hz, i) =>
         tone(i * 0.065, 0.3, hz, hz * 1.02, 0.2, 0.16)
       );
+      break;
+    case 'armour':
+      noise(0, 0.18, 0.4, 0.5);
+      tone(0, duration, 350, 72, 0.32, 0.32);
+      tone(0.08, 0.42, 580, 1190, 0.23, 0.16);
       break;
     case 'rebound':
       tone(0, duration, 115, 480, 0.28, 0.32);

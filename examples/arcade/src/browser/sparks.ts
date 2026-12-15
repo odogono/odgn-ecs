@@ -27,6 +27,7 @@ export const createSparks = () => {
       end = impact.normal + Math.min(Math.PI / 2, impact.deflection + spread);
     }
     const count = {
+      armour: 48,
       break: 50,
       hit: 22,
       mine: 58,

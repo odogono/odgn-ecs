@@ -40,6 +40,7 @@ export const castleComponent = defineComponent({
     platesBroken: s.int().default(0),
     points: s.int(),
     role: s.enum(ROLES),
+    shieldUntil: s.float().default(0),
     variant: s.int()
   }
 });

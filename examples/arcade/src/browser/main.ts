@@ -16,6 +16,7 @@ import {
 } from '../sim/arena';
 import {
   CHARGE_MS,
+  CORE_SHIELD_MS,
   FLIGHT_MS,
   INTRO_MS,
   LAUNCH,
@@ -46,6 +47,7 @@ import {
   drawCharge,
   drawMine,
   drawPickup,
+  drawProtection,
   drawSentry,
   drawShipEffects
 } from './vectors';
@@ -70,6 +72,7 @@ const stageLabel = document.querySelector('#stage-label')!;
 let sector = false;
 let practice = false;
 const linkPanel = document.querySelector<HTMLElement>('#links')!;
+const coreHealth = document.querySelector('#core-health')!;
 const repairLabel = document.querySelector('#repair-link')!;
 const mineLabel = document.querySelector('#mine-link')!;
 const showcase = createShowcase();
@@ -410,6 +413,21 @@ const draw = () => {
       coreRadius(state.role),
       Math.max(0, INTRO_MS - untilLaunch)
     );
+    if (state.armour && state.armour.shieldUntil > now) {
+      const pulse = Math.min(
+        1,
+        (state.armour.shieldUntil - now) / CORE_SHIELD_MS
+      );
+      drawProtection(
+        actors,
+        x,
+        y,
+        seconds * 2,
+        coreRadius(state.role) + 7,
+        Math.min(1, pulse * 4),
+        0xff_ca_50
+      );
+    }
     if (state.charge) {
       const { angle, fireAt } = state.charge;
       drawCharge(
@@ -538,6 +556,9 @@ const draw = () => {
     linkPanel.hidden = !fortress;
     if (fortress) {
       const count = remaining.filter(c => c.feed).length;
+      const hp = fortress.armour!.hp;
+      coreHealth.textContent = 'Core ' + '◆'.repeat(hp) + '◇'.repeat(3 - hp);
+      coreHealth.setAttribute('aria-label', hp + ' core hits remaining');
       castleName.textContent = count
         ? 'Fortress · ' + count + (count === 1 ? ' link' : ' links')
         : 'Fortress · 0 links';

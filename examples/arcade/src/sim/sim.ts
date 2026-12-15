@@ -16,6 +16,7 @@ import {
   type Position
 } from './arena';
 import {
+  CORE_SHIELD_MS,
   FLIGHT_MS,
   INTRO_MS,
   LAUNCH,
@@ -73,7 +74,7 @@ export type ArcadeImpact = {
   y: number;
 } & (
   | { deflection: number; kind: 'hit' | 'break'; normal: number }
-  | { kind: 'rebound' | 'ship' | 'mine' | 'sentry' | 'sentryHit' }
+  | { kind: 'armour' | 'rebound' | 'ship' | 'mine' | 'sentry' | 'sentryHit' }
 );
 
 /** Transient actions that can start and finish between Worker snapshots. */
@@ -121,6 +122,7 @@ export type SnapshotEntry = {
 };
 
 export type CastleState = Position & {
+  armour?: { hp: number; shieldUntil: number };
   charge?: { angle: number; fireAt: number };
   explosionAt?: number;
   feed?: Feed;
@@ -551,7 +553,26 @@ export const createSim = async (options: SimOptions = {}) => {
           }
         }
         w.delete(b);
-        if (hit.core && --hit.core.health.current === 0) {
+        if (hit.core) {
+          if (hit.core.castle.shieldUntil > w.time) {
+            onImpact?.({
+              kind: 'rebound',
+              time: w.time,
+              x: b.transform.x,
+              y: b.transform.y
+            });
+            continue;
+          }
+          if (--hit.core.health.current > 0) {
+            hit.core.castle.shieldUntil = w.time + CORE_SHIELD_MS;
+            onImpact?.({
+              kind: 'armour',
+              time: w.time,
+              x: b.transform.x,
+              y: b.transform.y
+            });
+            continue;
+          }
           const points = hit.core.castle.points * (s.combo?.multiplier ?? 1);
           s.ship.score += points;
           if (s.combo) {
@@ -955,7 +976,7 @@ export const createSim = async (options: SimOptions = {}) => {
       push('ship', { ...s, collider: { radius: SHIP_RADIUS } });
     }
     const cores = castle
-      ? world.queryAll({ with: ['castle', 'transform'] })
+      ? world.queryAll({ with: ['castle', 'health', 'transform'] })
       : [];
     const feeds = new Map<number, Feed>();
     if (sector) {
@@ -966,7 +987,10 @@ export const createSim = async (options: SimOptions = {}) => {
       }
     }
     const castles: CastleState[] = cores.map(
-      ({ castle: state, id, transform }) => ({
+      ({ castle: state, health, id, transform }) => ({
+        ...(state.role === 'fortress' && {
+          armour: { hp: health.current, shieldUntil: state.shieldUntil }
+        }),
         id,
         role: state.role,
         ...(feeds.has(id) && { feed: feeds.get(id)! }),
