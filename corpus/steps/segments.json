@@ -1,0 +1,213 @@
+{
+  "components": [
+    { "name": "meta", "columns": [{ "name": "props", "type": "json" }] },
+    { "name": "mark", "columns": [{ "name": "n", "type": "int" }] }
+  ],
+  "edl": "atom loud {}\nentity bell: loud { meta { props: { id: \"bell\" } } }\n",
+  "scripts": [
+    {
+      "atom": "loud",
+      "source": "on note msg\n  show the target, msg\nend note\n\non mark n\n  change the target, \"mark\", {n: n}\nend mark\n\non arm name, label\n  ask clock for now\n  put it into t\n  tell timer to schedule name, t + 100 ms, \"note\", [label]\nend arm\n\non schedule_before_change_fail\n  ask clock for now\n  put it into t\n  tell timer to schedule \"t\", t + 100 ms, \"note\", [\"ghost\"]\n  change the target, \"mark\", {n: 9}\n  repeat forever\n  end repeat\nend schedule_before_change_fail\n\non schedule_after_change_fail\n  change the target, \"mark\", {n: 9}\n  ask clock for now\n  put it into t\n  tell timer to schedule \"t\", t + 100 ms, \"note\", [\"ghost\"]\n  repeat forever\n  end repeat\nend schedule_after_change_fail\n\non schedule_alone_fail\n  ask clock for now\n  put it into t\n  tell timer to schedule \"t\", t + 100 ms, \"note\", [\"ghost\"]\n  repeat forever\n  end repeat\nend schedule_alone_fail\n\non cancel_alone_fail name\n  tell timer to cancel name\n  repeat forever\n  end repeat\nend cancel_alone_fail\n\non show_before_change_fail\n  show the target, \"dropped\"\n  change the target, \"mark\", {n: 9}\n  repeat forever\n  end repeat\nend show_before_change_fail\n\non show_after_change_fail\n  change the target, \"mark\", {n: 9}\n  show the target, \"dropped\"\n  repeat forever\n  end repeat\nend show_after_change_fail\n\non show_alone_fail\n  show the target, \"dropped\"\n  repeat forever\n  end repeat\nend show_alone_fail\n\non commit_all\n  ask clock for now\n  put it into t\n  change the target, \"mark\", {n: 7}\n  tell timer to schedule \"step_t\", t + 100 ms, \"note\", [\"ghost\"]\n  show the target, \"step_out\"\nend commit_all\n"
+    }
+  ],
+  "cases": [
+    {
+      "name": "timer scheduled before a Component change rolls back with the Segment and keeps earlier Step work",
+      "steps": [
+        {
+          "step": {
+            "deliver": [
+              { "to": "bell", "message": "mark", "args": [1] },
+              { "to": "bell", "message": "note", "args": ["kept"] },
+              { "to": "bell", "message": "schedule_before_change_fail" }
+            ]
+          },
+          "expect": {
+            "output": [["bell", "kept"]],
+            "changes": [["bell", "mark", "added", { "n": 1 }]],
+            "world": { "bell": { "mark": { "n": 1 } } },
+            "next_deadline": null
+          }
+        },
+        {
+          "advance": 500,
+          "expect": []
+        }
+      ]
+    },
+    {
+      "name": "timer scheduled after a Component change rolls back with the Segment and keeps earlier Step work",
+      "steps": [
+        {
+          "step": {
+            "deliver": [
+              { "to": "bell", "message": "mark", "args": [2] },
+              { "to": "bell", "message": "note", "args": ["kept"] },
+              { "to": "bell", "message": "schedule_after_change_fail" }
+            ]
+          },
+          "expect": {
+            "output": [["bell", "kept"]],
+            "changes": [["bell", "mark", "added", { "n": 2 }]],
+            "world": { "bell": { "mark": { "n": 2 } } },
+            "next_deadline": null
+          }
+        },
+        {
+          "advance": 500,
+          "expect": []
+        }
+      ]
+    },
+    {
+      "name": "timer scheduled alone rolls back with the Segment and keeps earlier Step work",
+      "steps": [
+        {
+          "step": {
+            "deliver": [
+              { "to": "bell", "message": "mark", "args": [3] },
+              { "to": "bell", "message": "note", "args": ["kept"] },
+              { "to": "bell", "message": "schedule_alone_fail" }
+            ]
+          },
+          "expect": {
+            "output": [["bell", "kept"]],
+            "changes": [["bell", "mark", "added", { "n": 3 }]],
+            "world": { "bell": { "mark": { "n": 3 } } },
+            "next_deadline": null
+          }
+        },
+        {
+          "advance": 500,
+          "expect": []
+        }
+      ]
+    },
+    {
+      "name": "timer cancelled alone rolls back with the Segment",
+      "steps": [
+        {
+          "step": {
+            "deliver": [
+              { "to": "bell", "message": "arm", "args": ["keep_me", "alive"] }
+            ]
+          },
+          "expect": {
+            "output": [],
+            "next_deadline": 100
+          }
+        },
+        {
+          "step": {
+            "deliver": [
+              {
+                "to": "bell",
+                "message": "cancel_alone_fail",
+                "args": ["keep_me"]
+              }
+            ]
+          },
+          "expect": {
+            "output": [],
+            "next_deadline": 100
+          }
+        },
+        {
+          "advance": 100,
+          "expect": [
+            {
+              "output": [["bell", "alive"]],
+              "world_time": 100
+            }
+          ],
+          "next_deadline": null
+        }
+      ]
+    },
+    {
+      "name": "transactional show before a Component change rolls back with the Segment and keeps earlier Step work",
+      "steps": [
+        {
+          "step": {
+            "deliver": [
+              { "to": "bell", "message": "mark", "args": [1] },
+              { "to": "bell", "message": "note", "args": ["kept"] },
+              { "to": "bell", "message": "show_before_change_fail" }
+            ]
+          },
+          "expect": {
+            "output": [["bell", "kept"]],
+            "changes": [["bell", "mark", "added", { "n": 1 }]],
+            "world": { "bell": { "mark": { "n": 1 } } }
+          }
+        }
+      ]
+    },
+    {
+      "name": "transactional show after a Component change rolls back with the Segment and keeps earlier Step work",
+      "steps": [
+        {
+          "step": {
+            "deliver": [
+              { "to": "bell", "message": "mark", "args": [2] },
+              { "to": "bell", "message": "note", "args": ["kept"] },
+              { "to": "bell", "message": "show_after_change_fail" }
+            ]
+          },
+          "expect": {
+            "output": [["bell", "kept"]],
+            "changes": [["bell", "mark", "added", { "n": 2 }]],
+            "world": { "bell": { "mark": { "n": 2 } } }
+          }
+        }
+      ]
+    },
+    {
+      "name": "transactional show alone rolls back with the Segment and keeps earlier Step work",
+      "steps": [
+        {
+          "step": {
+            "deliver": [
+              { "to": "bell", "message": "mark", "args": [3] },
+              { "to": "bell", "message": "note", "args": ["kept"] },
+              { "to": "bell", "message": "show_alone_fail" }
+            ]
+          },
+          "expect": {
+            "output": [["bell", "kept"]],
+            "changes": [["bell", "mark", "added", { "n": 3 }]],
+            "world": { "bell": { "mark": { "n": 3 } } }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a Step rollback undoes released Segments including timers and transactional show output",
+      "steps": [
+        {
+          "step": {
+            "fail": [{ "to": "bell", "message": "commit_all" }]
+          },
+          "expect": {
+            "error": true,
+            "world": { "bell": { "mark": null } },
+            "next_deadline": null
+          }
+        },
+        {
+          "advance": 500,
+          "expect": []
+        },
+        {
+          "step": {
+            "deliver": [{ "to": "bell", "message": "note", "args": ["fresh"] }]
+          },
+          "expect": {
+            "output": [["bell", "fresh"]],
+            "changes": []
+          }
+        }
+      ]
+    }
+  ]
+}

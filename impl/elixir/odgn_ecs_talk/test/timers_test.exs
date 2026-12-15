@@ -13,7 +13,7 @@ defmodule OdgnEcsEngine.TimersTest do
 
   @bell """
   on arm place, secs
-    ask clock to now
+    ask clock for now
     tell timer to schedule "bell", it + secs * 1 s, "ring", [place]
   end arm
 

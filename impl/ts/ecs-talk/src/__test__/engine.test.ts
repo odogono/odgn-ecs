@@ -36,7 +36,7 @@ const meta = defineComponent({
 });
 
 const BELL = `on arm secs
-  ask clock to now
+  ask clock for now
   tell timer to schedule "bell", it + secs * 1 s, "ring", []
 end arm
 

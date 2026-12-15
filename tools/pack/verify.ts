@@ -168,7 +168,7 @@ world.flush();
 ensureTables(world.store);
 const talk = createEcsTalk(world, { capabilities: [timerCapability(world.store)] });
 talk.loadAtomScript('bell', \`on arm secs
-  ask clock to now
+  ask clock for now
   tell timer to schedule "bell", it + secs * 1 s, "ring", [secs]
 end arm\`);
 const tower = world.getDefinitionNames().get('tower')!;

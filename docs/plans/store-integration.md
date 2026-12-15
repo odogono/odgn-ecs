@@ -51,7 +51,7 @@ Landing PR 5a unblocks [#26](https://github.com/odogono/odgn-ecs/issues/26) (mem
 
 ## 5b. Shared Segment coordinator (depends on NorthTalk #2556)
 
-Once [NorthTalk #2556](https://github.com/odogono/odgn-talk/issues/2556) ships and the pins are updated, join `timer` and transactional output operations into the same Segment coordinator while keeping existing Script syntax.
+Once [NorthTalk #2556](https://github.com/odogono/odgn-talk/issues/2556) ships and the pins are updated, join `timer` and transactional output operations into the same Segment coordinator while keeping existing `timer` and `show` Script syntax. The NorthTalk 0.15.0 pin bump intentionally adopts NorthTalk ADR 0185 for `clock.now` (`ask clock for now`, replacing `ask clock to now`).
 
 Test a Segment that schedules a timer or writes transactional output before a Component change, after it and alone. A Segment rollback must preserve earlier Step work. A Step rollback must also undo released Segments. The Host remains responsible for irreversible external effects.
 

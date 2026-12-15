@@ -19,16 +19,16 @@ defmodule OdgnEcsTalk.MixProject do
   def application, do: [extra_applications: [:logger]]
 
   # NorthTalk's Elixir Host isn't on Hex yet (odogono/odgn-talk#1983), so it
-  # is pinned to the commit @northtalk/ts 0.7.0 was released from, which
-  # @odgn/ecs-talk uses too. It has reactor-v0.24.0, Host Commands and
-  # Library declarations (odogono/odgn-talk#1993) and `send_request/4` (#2052).
+  # is pinned to the commit @northtalk/ts 0.15.0 was released from, which
+  # @odgn/ecs-talk uses too. It has reactor-v0.39.0 and segment-bound
+  # fire-and-forget Operations (odogono/odgn-talk#2556).
   defp deps do
     [
       sibling(:odgn_ecs),
       {:north_talk,
        github: "odogono/odgn-talk",
        sparse: "impl/elixir",
-       ref: "5bae9a9938925d7609476726b4cc8b5acd33277e"}
+       ref: "1df24ea6acda70b5df6d1d30df1fb886997f6f2d"}
     ]
   end
 
