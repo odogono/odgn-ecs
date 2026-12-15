@@ -92,8 +92,8 @@ An entity that the TypeScript Event helpers consume once, possibly at a schedule
 _Avoid_: signal, message (for this)
 
 **Frame**:
-One fixed-length advance of World time in the TypeScript free-running loop, running every due Frame System and ending in one commit. It is never a name for a Step.
-_Avoid_: tick, update
+One fixed-length advance of **World time** in the TypeScript free-running loop. The advance and the **World** changes made by all due Frame Systems commit together or roll back together.
+_Avoid_: Step, tick, update
 
 ## EDL
 
@@ -110,7 +110,7 @@ The ordered list of atoms an entity or atom was built from, kept after building.
 _Avoid_: ancestry, extends chain
 
 **Definition name**:
-The name an entity was given in the EDL, which ties it to that definition for as long as it exists. Entities made during play have none.
+The name the **EDL** gives an **Entity**, which a **Migration** remembers even after play deletes the Entity. An Entity created during play has no Definition name, even if it reuses a named Entity's id.
 _Avoid_: id, key, slug
 
 **Play state**:
@@ -183,8 +183,12 @@ _Avoid_: block, cancel
 One Script's handling of one Delivery. It may wait past the Step it began in.
 _Avoid_: invocation, execution
 
+**Segment**:
+The part of a **Run** from its start or resumption until it next suspends or ends. Its changes to the **World** can roll back without undoing earlier work in the same **Step**.
+_Avoid_: Step, Run
+
 **Step**:
-One input to the World, such as a Delivery, a due timer or a run of a System, and the Script work it causes, ending in one commit.
+One input to the **World**, such as a **Delivery**, a due timer or a run of a **System**, together with the **Script** work it causes. Its changes to the **World** commit together or roll back together.
 _Avoid_: tick, transaction, turn
 
 **Idempotency key**
