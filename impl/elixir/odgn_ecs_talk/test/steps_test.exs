@@ -3,7 +3,7 @@
 defmodule OdgnEcsEngine.StepsTest do
   use ExUnit.Case, async: true
 
-  alias OdgnEcs.{Column, Component, SQL}
+  alias OdgnEcs.{Column, Component}
   alias OdgnEcsEngine.Delivery
 
   for {file, label, spec} <- OdgnEcsEngine.Corpus.suite!("steps"),
@@ -56,7 +56,7 @@ defmodule OdgnEcsEngine.StepsTest do
     {:ok, world} =
       case backend do
         :sqlite -> OdgnEcs.open(":memory:")
-        :memory -> OdgnEcs.open(backend: OdgnEcsTalk.PortableBackend, inner: OdgnEcs.Memory)
+        :memory -> OdgnEcs.open()
         :portable -> OdgnEcs.open(":memory:", backend: OdgnEcsTalk.PortableBackend)
       end
 
@@ -69,38 +69,25 @@ defmodule OdgnEcsEngine.StepsTest do
 
     {:ok, world, _} = OdgnEdl.load(world, spec["edl"])
 
-    # Output goes to a SQLite table (sqlite) or the portable wrapper's
-    # transactional outbox, so a Segment or Step that rolls back sends nothing.
-    {on_show, take_shown} =
-      case backend do
-        :sqlite ->
-          SQL.exec!(
-            OdgnEcs.SQLite.conn!(world),
-            "CREATE TABLE step_output (id INTEGER PRIMARY KEY, actor INTEGER, text TEXT)"
-          )
+    # Output goes to a transactional Host collection in the World, so a Segment
+    # or Step that rolls back sends nothing across every backend.
+    :ok = OdgnEcs.define_collection(world, "step_output", :int)
+    seq = :atomics.new(1, [])
 
-          {fn eid, text ->
-             SQL.run!(
-               OdgnEcs.SQLite.conn!(world),
-               "INSERT INTO step_output (actor, text) VALUES (?1, ?2)",
-               [eid, text]
-             )
-           end,
-           fn ->
-             rows =
-               SQL.all!(
-                 OdgnEcs.SQLite.conn!(world),
-                 "SELECT actor, text FROM step_output ORDER BY id"
-               )
+    on_show = fn eid, text ->
+      key = :atomics.add_get(seq, 1, 1)
+      :ok = OdgnEcs.host_put(world, "step_output", key, [eid, text])
+    end
 
-             SQL.exec!(OdgnEcs.SQLite.conn!(world), "DELETE FROM step_output")
-             rows
-           end}
+    take_shown = fn ->
+      {:ok, rows} = OdgnEcs.host_scan(world, "step_output")
 
-        other when other in [:memory, :portable] ->
-          {fn eid, text -> OdgnEcsTalk.PortableBackend.push_outbox(world, [eid, text]) end,
-           fn -> OdgnEcsTalk.PortableBackend.take_outbox(world) end}
+      for {key, _} <- rows do
+        :ok = OdgnEcs.host_delete(world, "step_output", key)
       end
+
+      for {_, value} <- rows, do: value
+    end
 
     Process.put(:steps, [])
 

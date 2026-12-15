@@ -6,7 +6,7 @@ defmodule OdgnEcs.ConformanceTest do
   alias OdgnEcs.{Column, Component, CorpusBackends, System}
 
   # The suites whose cases are store ops, checked against a change set
-  @op_suites ~w(changes references definitions values)
+  @op_suites ~w(changes references definitions values host)
 
   # Each suite is read once, then its cases run once per backend
   for {suite, runner} <-
@@ -143,6 +143,33 @@ defmodule OdgnEcs.ConformanceTest do
     acc
   end
 
+  defp op(_backend, ["host_collections", expected], {world, _ids} = acc) do
+    actual = Map.new(OdgnEcs.host_collections(world), fn {k, v} -> {k, Atom.to_string(v)} end)
+    assert actual == expected
+    acc
+  end
+
+  defp op(_backend, ["host_get", collection, key, "missing"], {world, _ids} = acc) do
+    assert OdgnEcs.host_get(world, collection, key) == :not_found
+    acc
+  end
+
+  defp op(_backend, ["host_get", collection, key, %{"value" => expected}], {world, ids} = acc) do
+    assert OdgnEcs.host_get(world, collection, key) == {:ok, resolve(expected, ids)}
+    acc
+  end
+
+  defp op(_backend, ["host_scan", collection, opts, expected], {world, ids} = acc) do
+    {:ok, rows} = OdgnEcs.host_scan(world, collection, host_scan_opts(opts))
+    assert Enum.map(rows, fn {k, v} -> [k, v] end) == resolve(expected, ids)
+    acc
+  end
+
+  defp op(_backend, ["host_count", collection, expected], {world, _ids} = acc) do
+    assert OdgnEcs.host_count(world, collection) == {:ok, expected}
+    acc
+  end
+
   defp op(_backend, op, {world, ids} = acc) do
     :ok = apply_op(world, op, ids)
     acc
@@ -152,6 +179,24 @@ defmodule OdgnEcs.ConformanceTest do
     case op do
       ["define", spec] ->
         with {:ok, _} <- OdgnEcs.define(world, component(spec)), do: :ok
+
+      ["host_define", name, key_type] ->
+        OdgnEcs.define_collection(world, name, known_atom(key_type))
+
+      ["host_put", collection, key, value] ->
+        OdgnEcs.host_put(world, collection, key, resolve(value, ids))
+
+      ["host_delete", collection, key] ->
+        OdgnEcs.host_delete(world, collection, key)
+
+      ["host_get", collection, key] ->
+        OdgnEcs.host_get(world, collection, key)
+
+      ["host_scan", collection, opts] ->
+        OdgnEcs.host_scan(world, collection, host_scan_opts(opts))
+
+      ["host_count", collection] ->
+        OdgnEcs.host_count(world, collection)
 
       ["put", l, name, data] ->
         OdgnEcs.put(world, ids[l], name, resolve(data, ids))
@@ -244,10 +289,21 @@ defmodule OdgnEcs.ConformanceTest do
 
   # A name the store knows becomes its atom. Any other stays a string, so the
   # store refuses it as it would any bad definition.
-  defp known_atom(name) do
+  defp known_atom(name) when is_binary(name) do
     String.to_existing_atom(name)
   rescue
     ArgumentError -> name
+  end
+
+  defp known_atom(other), do: other
+
+  defp host_scan_opts(opts) when is_map(opts) do
+    Enum.map(opts, fn
+      {"from", v} -> {:from, v}
+      {"to", v} -> {:to, v}
+      {"limit", v} -> {:limit, v}
+      {"order", v} -> {:order, known_atom(v)}
+    end)
   end
 
   # `{"$ref": label}` anywhere becomes that entity's id

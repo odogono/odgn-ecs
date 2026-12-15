@@ -179,6 +179,20 @@ The Store keeps the engine's persistent state: World time (in milliseconds), sch
   - Querying the next timer instant returns the smallest `at` across all timers, or none.
 - **Waiting inputs:** inserting records `(actor, input)` and returns its row id; deleting removes a row by id; taking returns all remaining rows in insertion order and clears them.
 
+## Host collections
+
+A World provides named, transactional key-value collections for Host state (such as Step outboxes, indexes, or session records) that must commit and roll back with ECS state without reaching into SQLite directly ([ADR 0004](../docs/adr/0004-storage-backends-and-portable-worlds.md)).
+
+- **Collection declarations:** each collection is declared with an identifier name (`^[a-z][a-z0-9_]*$`) and one fixed key type: `string` or `int`. Declaring an existing collection with the same key type is idempotent; declaring it with the other key type fails with `incompatible_change`. Operating on an undeclared collection fails with `unknown_collection`.
+- **Key types and ordering:**
+  - `string` keys are ordered by UTF-8 bytes (equivalent to Unicode code-point order).
+  - `int` keys are safe integers in the closed range `-(2^53 - 1)..(2^53 - 1)` (`-9007199254740991..9007199254740991`), ordered numerically.
+  - Mismatched key types, floats, and out-of-range integers fail with `invalid_value`.
+- **Values:** any JSON-compatible value (including `null`, booleans, finite numbers, strings, arrays, and string-keyed objects/maps). Non-JSON values fail with `invalid_value`.
+- **Missing vs stored `null`:** reading a missing key is distinct from reading a key whose stored value is JSON `null` (`undefined` vs `null` in TypeScript; `:not_found` vs `{:ok, nil}` in Elixir).
+- **Operations:** `defineCollection` / `define_collection`, `hostCollections` / `host_collections`, `hostGet` / `host_get`, `hostPut` / `host_put`, `hostDelete` / `host_delete`, `hostScan` / `host_scan` (inclusive `from` and `to` bounds, non-negative integer `limit`, `order`: ascending or descending), and `hostCount` / `host_count`.
+- **Transactions and persistence:** collection declarations and items participate in transactions and nested savepoints alongside ECS state, and persist across World reopen and cross-language interchange.
+
 ## Errors
 
 A failed operation reports one of these codes. Every backend reports the same code for the same failure.
@@ -186,6 +200,7 @@ A failed operation reports one of these codes. Every backend reports the same co
 | Code                  | When                                                                                                              |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `unknown_component`   | a component name that isn't defined                                                                               |
+| `unknown_collection`  | a Host collection name that isn't declared                                                                        |
 | `unknown_entity`      | an entity that doesn't exist                                                                                      |
 | `unknown_property`    | data with a property the definition doesn't have                                                                  |
 | `invalid_value`       | a value of the wrong type                                                                                         |

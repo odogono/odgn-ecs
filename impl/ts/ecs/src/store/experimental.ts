@@ -7,12 +7,17 @@
  */
 export type {
   ChangeNote,
+  HostGetResult,
+  HostKey,
+  HostKeyType,
+  HostScanOptions,
   NewStoredTimer,
   ScriptOwner,
   StoreBackend,
   StoreCondition,
   StoreEdlBackend,
   StoreEngineBackend,
+  StoreHostBackend,
   StoreOrder,
   StoreQuery,
   StoredTimer,

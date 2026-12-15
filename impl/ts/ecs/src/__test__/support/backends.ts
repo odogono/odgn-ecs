@@ -70,6 +70,15 @@ export const portableBackend = (
   entities: () => inner.entities(),
   exists: eid => inner.exists(eid),
   frameTime: () => inner.frameTime(),
+  host: {
+    collections: () => inner.host.collections(),
+    count: (c, t) => inner.host.count(c, t),
+    define: (c, t) => inner.host.define(c, t),
+    delete: (c, t, k) => inner.host.delete(c, t, k),
+    get: (c, t, k) => inner.host.get(c, t, k),
+    put: (c, t, k, v) => inner.host.put(c, t, k, v),
+    scan: (c, t, opts) => inner.host.scan(c, t, opts)
+  },
   name: 'portable',
   recordSystemRun: (name, at) => inner.recordSystemRun(name, at),
   release: name => inner.release(name),

@@ -28,9 +28,14 @@ import {
   armSystems,
   components as componentsOf,
   createEntity,
+  defineCollection,
   deleteEntity,
   exists,
   get,
+  hostCollections,
+  hostGet,
+  hostPut,
+  hostScan,
   put,
   takeChanges,
   type Eid,
@@ -322,6 +327,17 @@ const play = async (target: Target) => {
   const shadow = id('shadow');
   deleteEntity(store, guard);
 
+  // transactional Host collections survive reopen and cross-language interchange
+  defineCollection(store, 'host_notes', 'string');
+  hostPut(store, 'host_notes', 'b', null);
+  hostPut(store, 'host_notes', 'a', { tag: 'first' });
+  hostPut(store, 'host_notes', '\uE000', 'pua');
+  hostPut(store, 'host_notes', '😀', 'emoji');
+  defineCollection(store, 'host_seq', 'int');
+  hostPut(store, 'host_seq', 10, 'ten');
+  hostPut(store, 'host_seq', -2, 'neg');
+  hostPut(store, 'host_seq', 2, 'two');
+
   // at 6500 the timer fires with its arguments, and the System catches up
   const { engine, steps } = start(world);
   await engine.advance(6500);
@@ -360,6 +376,13 @@ const read = async (target: Target) => {
   await engine.advance(7500);
   const report = {
     entities,
+    host: {
+      collections: sortKeys(Object.fromEntries(hostCollections(store))),
+      missing: hostGet(store, 'host_notes', 'missing') === undefined,
+      notes: hostScan(store, 'host_notes'),
+      null_value: hostGet(store, 'host_notes', 'b'),
+      seq: hostScan(store, 'host_seq')
+    },
     names,
     opened,
     steps: steps.map(stepSummary),

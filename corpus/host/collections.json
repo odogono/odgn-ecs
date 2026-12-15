@@ -1,0 +1,222 @@
+{
+  "components": [],
+  "entities": [],
+  "cases": [
+    {
+      "name": "define, redeclare idempotently, and reject incompatible key type",
+      "ops": [
+        ["host_collections", {}],
+        ["host_define", "outbox", "int"],
+        ["host_define", "sessions", "string"],
+        ["host_collections", { "outbox": "int", "sessions": "string" }],
+        ["host_define", "outbox", "int"],
+        ["fails", "incompatible_change", ["host_define", "outbox", "string"]],
+        ["fails", "incompatible_change", ["host_define", "sessions", "int"]],
+        ["fails", "invalid_value", ["host_define", "", "string"]],
+        ["fails", "invalid_value", ["host_define", "Bad-Name", "string"]],
+        ["fails", "invalid_value", ["host_define", "bad_type", "float"]],
+        ["host_collections", { "outbox": "int", "sessions": "string" }]
+      ]
+    },
+    {
+      "name": "unknown collection errors on every operation",
+      "ops": [
+        ["fails", "unknown_collection", ["host_get", "missing", "k"]],
+        ["fails", "unknown_collection", ["host_put", "missing", "k", 1]],
+        ["fails", "unknown_collection", ["host_delete", "missing", "k"]],
+        ["fails", "unknown_collection", ["host_scan", "missing", {}]],
+        ["fails", "unknown_collection", ["host_count", "missing"]]
+      ]
+    },
+    {
+      "name": "string collection put, get, overwrite, delete, count, and stored null vs missing",
+      "ops": [
+        ["host_define", "kv", "string"],
+        ["host_count", "kv", 0],
+        ["host_get", "kv", "a", "missing"],
+        ["host_put", "kv", "a", null],
+        ["host_get", "kv", "a", { "value": null }],
+        ["host_count", "kv", 1],
+        ["host_put", "kv", "a", { "nested": [1, true, null, "ok"] }],
+        [
+          "host_get",
+          "kv",
+          "a",
+          { "value": { "nested": [1, true, null, "ok"] } }
+        ],
+        ["host_put", "kv", "b", false],
+        ["host_put", "kv", "c", 0],
+        ["host_put", "kv", "d", ""],
+        ["host_count", "kv", 4],
+        ["host_get", "kv", "b", { "value": false }],
+        ["host_get", "kv", "c", { "value": 0 }],
+        ["host_get", "kv", "d", { "value": "" }],
+        ["host_delete", "kv", "a"],
+        ["host_get", "kv", "a", "missing"],
+        ["host_delete", "kv", "nonexistent"],
+        ["host_count", "kv", 3]
+      ]
+    },
+    {
+      "name": "string keys order by UTF-8 bytes including supplementary code points",
+      "ops": [
+        ["host_define", "utf8", "string"],
+        ["host_put", "utf8", "b", 1],
+        ["host_put", "utf8", "a", 2],
+        ["host_put", "utf8", "\uE000", 3],
+        ["host_put", "utf8", "😀", 4],
+        ["host_put", "utf8", "aa", 5],
+        ["host_put", "utf8", "", 6],
+        [
+          "host_scan",
+          "utf8",
+          {},
+          [
+            ["", 6],
+            ["a", 2],
+            ["aa", 5],
+            ["b", 1],
+            ["\uE000", 3],
+            ["😀", 4]
+          ]
+        ],
+        [
+          "host_scan",
+          "utf8",
+          { "order": "desc" },
+          [
+            ["😀", 4],
+            ["\uE000", 3],
+            ["b", 1],
+            ["aa", 5],
+            ["a", 2],
+            ["", 6]
+          ]
+        ],
+        [
+          "host_scan",
+          "utf8",
+          { "from": "a", "to": "b" },
+          [
+            ["a", 2],
+            ["aa", 5],
+            ["b", 1]
+          ]
+        ],
+        [
+          "host_scan",
+          "utf8",
+          { "from": "a", "to": "b", "order": "desc", "limit": 2 },
+          [
+            ["b", 1],
+            ["aa", 5]
+          ]
+        ],
+        ["host_scan", "utf8", { "limit": 0 }, []],
+        ["host_scan", "utf8", { "from": "z", "to": "a" }, []]
+      ]
+    },
+    {
+      "name": "int keys order numerically including negatives and safe integer bounds",
+      "ops": [
+        ["host_define", "seq", "int"],
+        ["host_put", "seq", 10, "ten"],
+        ["host_put", "seq", 2, "two"],
+        ["host_put", "seq", -10, "neg_ten"],
+        ["host_put", "seq", -2, "neg_two"],
+        ["host_put", "seq", 0, "zero"],
+        ["host_put", "seq", 9007199254740991, "max_safe"],
+        ["host_put", "seq", -9007199254740991, "min_safe"],
+        [
+          "host_scan",
+          "seq",
+          {},
+          [
+            [-9007199254740991, "min_safe"],
+            [-10, "neg_ten"],
+            [-2, "neg_two"],
+            [0, "zero"],
+            [2, "two"],
+            [10, "ten"],
+            [9007199254740991, "max_safe"]
+          ]
+        ],
+        [
+          "host_scan",
+          "seq",
+          { "from": -2, "to": 10 },
+          [
+            [-2, "neg_two"],
+            [0, "zero"],
+            [2, "two"],
+            [10, "ten"]
+          ]
+        ],
+        [
+          "host_scan",
+          "seq",
+          { "from": -2, "to": 10, "order": "desc", "limit": 2 },
+          [
+            [10, "ten"],
+            [2, "two"]
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "reject mismatched key types, unsafe integers, and invalid scan options",
+      "ops": [
+        ["host_define", "s", "string"],
+        ["host_define", "i", "int"],
+        ["fails", "invalid_value", ["host_put", "s", 1, "x"]],
+        ["fails", "invalid_value", ["host_get", "s", 1]],
+        ["fails", "invalid_value", ["host_delete", "s", 1]],
+        ["fails", "invalid_value", ["host_scan", "s", { "from": 1 }]],
+        ["fails", "invalid_value", ["host_scan", "s", { "to": 1 }]],
+        ["fails", "invalid_value", ["host_put", "i", "1", "x"]],
+        ["fails", "invalid_value", ["host_get", "i", "1"]],
+        ["fails", "invalid_value", ["host_delete", "i", "1"]],
+        ["fails", "invalid_value", ["host_put", "i", 1.5, "x"]],
+        ["fails", "invalid_value", ["host_put", "i", 9007199254740992, "x"]],
+        ["fails", "invalid_value", ["host_put", "i", -9007199254740992, "x"]],
+        ["fails", "invalid_value", ["host_scan", "i", { "from": "1" }]],
+        ["fails", "invalid_value", ["host_scan", "i", { "to": 1.5 }]],
+        ["fails", "invalid_value", ["host_scan", "i", { "limit": -1 }]],
+        ["fails", "invalid_value", ["host_scan", "i", { "limit": 1.5 }]],
+        ["fails", "invalid_value", ["host_scan", "i", { "order": "sideways" }]]
+      ]
+    },
+    {
+      "name": "collections and items roll back with transactions and nested savepoints",
+      "ops": [
+        ["host_define", "outbox", "int"],
+        ["host_put", "outbox", 1, "committed"],
+        ["begin"],
+        ["host_put", "outbox", 2, "outer"],
+        ["savepoint", "seg1"],
+        ["host_put", "outbox", 3, "seg1_ok"],
+        ["release", "seg1"],
+        ["savepoint", "seg2"],
+        ["host_put", "outbox", 4, "seg2_fail"],
+        ["host_delete", "outbox", 1],
+        ["host_define", "ephemeral", "string"],
+        ["host_put", "ephemeral", "k", "v"],
+        ["rollback_to", "seg2"],
+        ["host_collections", { "outbox": "int" }],
+        [
+          "host_scan",
+          "outbox",
+          {},
+          [
+            [1, "committed"],
+            [2, "outer"],
+            [3, "seg1_ok"]
+          ]
+        ],
+        ["rollback"],
+        ["host_scan", "outbox", {}, [[1, "committed"]]],
+        ["host_count", "outbox", 1]
+      ]
+    }
+  ]
+}

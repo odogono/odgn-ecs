@@ -145,6 +145,61 @@ export type TimerFilter = {
 /** A Waiting input as a restart reports it */
 export type StoredWaiting = { actor: Eid | null; input: string };
 
+/** Supported key types for transactional Host collections (ADR 0004) */
+export type HostKeyType = 'int' | 'string';
+
+/** A Host collection key: UTF-8 string or safe integer in ±(2^53 - 1) */
+export type HostKey = number | string;
+
+/** Options for scanning a Host collection */
+export type HostScanOptions = {
+  /** Inclusive lower bound (in key order) */
+  from?: HostKey;
+  /** Maximum entries to return */
+  limit?: number;
+  /** Key order (`asc` by default) */
+  order?: 'asc' | 'desc';
+  /** Inclusive upper bound (in key order) */
+  to?: HostKey;
+};
+
+/** Result of a Host collection lookup, distinguishing stored `null` from missing */
+export type HostGetResult = { found: false } | { found: true; value: unknown };
+
+/**
+ * Transactional Host collection operations a storage backend provides.
+ * Every operation participates in the Store's transactions and savepoints.
+ */
+export type StoreHostBackend = {
+  /** Declared Host collections and their key types */
+  collections: () => Map<string, HostKeyType>;
+  /** Number of entries in `collection` */
+  count: (collection: string, keyType: HostKeyType) => number;
+  /** Declares `collection` with `keyType` (idempotent when already declared with same type) */
+  define: (collection: string, keyType: HostKeyType) => void;
+  /** Removes `key` from `collection`, if present */
+  delete: (collection: string, keyType: HostKeyType, key: HostKey) => void;
+  /** Reads `key` from `collection`, distinguishing stored `null` from missing */
+  get: (
+    collection: string,
+    keyType: HostKeyType,
+    key: HostKey
+  ) => HostGetResult;
+  /** Stores JSON-compatible `value` under `key` in `collection` */
+  put: (
+    collection: string,
+    keyType: HostKeyType,
+    key: HostKey,
+    value: unknown
+  ) => void;
+  /** Scans entries in `collection`, ordered numerically (`int`) or by UTF-8 bytes (`string`) */
+  scan: (
+    collection: string,
+    keyType: HostKeyType,
+    options?: HostScanOptions
+  ) => [HostKey, unknown][];
+};
+
 /**
  * The engine state operations a storage backend provides: integer World
  * time, durable timers (cascading on owner deletion) and Waiting inputs.
@@ -215,6 +270,8 @@ export type StoreBackend = {
   exists: (eid: Eid) => boolean;
   /** TypeScript-only fractional Frame loop clock (0 if unset) */
   frameTime: () => number;
+  /** Transactional Host collection operations */
+  readonly host: StoreHostBackend;
   /** The name a backend-specific error uses as its code, such as `sqlite` */
   readonly name: string;
   recordSystemRun: (name: string, at: number) => void;

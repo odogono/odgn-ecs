@@ -97,38 +97,23 @@ end
 defmodule OdgnEcsTalk.PortableBackend do
   @moduledoc false
   # Wraps an `OdgnEcs.Store` backend (`OdgnEcs.SQLite` or `OdgnEcs.Memory`)
-  # behind only the portable `OdgnEcs.Store` contract and adds a transactional
-  # test outbox that honours nested savepoints and rollbacks, proving the
-  # adapter and Step corpus never reach into SQLite.
+  # behind only the portable `OdgnEcs.Store` contract, proving the adapter and
+  # Step corpus never reach into SQLite.
   @behaviour OdgnEcs.Store
-
-  def push_outbox(%OdgnEcs{backend: __MODULE__, state: %{outbox: outbox}}, item) do
-    Agent.update(outbox, fn %{rows: rows} = st -> %{st | rows: rows ++ [item]} end)
-  end
-
-  def take_outbox(%OdgnEcs{backend: __MODULE__, state: %{outbox: outbox}}) do
-    Agent.get_and_update(outbox, fn %{rows: rows} = st -> {rows, %{st | rows: []}} end)
-  end
 
   @impl true
   def open(target, opts) do
     {mod, inner_opts} = Keyword.pop(opts, :inner, OdgnEcs.SQLite)
 
-    with {:ok, state} <- mod.open(target, inner_opts),
-         {:ok, outbox} <- Agent.start_link(fn -> %{rows: [], stack: []} end) do
-      {:ok, %{mod: mod, inner: state, outbox: outbox}}
+    with {:ok, state} <- mod.open(target, inner_opts) do
+      {:ok, %{mod: mod, inner: state}}
     end
   end
 
   @impl true
-  def close(%{mod: m, inner: s, outbox: outbox}) do
-    if Process.alive?(outbox), do: Agent.stop(outbox)
-    m.close(s)
-  end
-
+  def close(%{mod: m, inner: s}), do: m.close(s)
   @impl true
   def world_id(%{mod: m, inner: s}), do: m.world_id(s)
-
   @impl true
   def definitions(%{mod: m, inner: s}), do: m.definitions(s)
   @impl true
@@ -155,72 +140,18 @@ defmodule OdgnEcsTalk.PortableBackend do
   def system_runs(%{mod: m, inner: s}), do: m.system_runs(s)
   @impl true
   def record_system_run(%{mod: m, inner: s}, name, at), do: m.record_system_run(s, name, at)
-
   @impl true
-  def begin(%{mod: m, inner: s, outbox: outbox}) do
-    with :ok <- m.begin(s) do
-      Agent.update(outbox, fn %{rows: rows, stack: stack} = st ->
-        %{st | stack: [{:tx, rows} | stack]}
-      end)
-    end
-  end
-
+  def begin(%{mod: m, inner: s}), do: m.begin(s)
   @impl true
-  def commit(%{mod: m, inner: s, outbox: outbox}) do
-    with :ok <- m.commit(s) do
-      Agent.update(outbox, fn %{stack: stack} = st ->
-        case Enum.split_while(stack, fn f -> elem(f, 0) != :tx end) do
-          {_, [{:tx, _} | rest]} -> %{st | stack: rest}
-          _ -> %{st | stack: []}
-        end
-      end)
-    end
-  end
-
+  def commit(%{mod: m, inner: s}), do: m.commit(s)
   @impl true
-  def rollback(%{mod: m, inner: s, outbox: outbox}) do
-    with :ok <- m.rollback(s) do
-      Agent.update(outbox, fn %{stack: stack} = st ->
-        case Enum.split_while(stack, fn f -> elem(f, 0) != :tx end) do
-          {_, [{:tx, saved} | rest]} -> %{st | rows: saved, stack: rest}
-          _ -> st
-        end
-      end)
-    end
-  end
-
+  def rollback(%{mod: m, inner: s}), do: m.rollback(s)
   @impl true
-  def savepoint(%{mod: m, inner: s, outbox: outbox}, name) do
-    with :ok <- m.savepoint(s, name) do
-      Agent.update(outbox, fn %{rows: rows, stack: stack} = st ->
-        %{st | stack: [{:savepoint, name, rows} | stack]}
-      end)
-    end
-  end
-
+  def savepoint(%{mod: m, inner: s}, name), do: m.savepoint(s, name)
   @impl true
-  def release(%{mod: m, inner: s, outbox: outbox}, name) do
-    with :ok <- m.release(s, name) do
-      Agent.update(outbox, fn %{stack: stack} = st ->
-        case Enum.split_while(stack, &(!match?({:savepoint, ^name, _}, &1))) do
-          {_, [{:savepoint, ^name, _} | rest]} -> %{st | stack: rest}
-          _ -> st
-        end
-      end)
-    end
-  end
-
+  def release(%{mod: m, inner: s}, name), do: m.release(s, name)
   @impl true
-  def rollback_to(%{mod: m, inner: s, outbox: outbox}, name) do
-    with :ok <- m.rollback_to(s, name) do
-      Agent.update(outbox, fn %{stack: stack} = st ->
-        case Enum.split_while(stack, &(!match?({:savepoint, ^name, _}, &1))) do
-          {_, [{:savepoint, ^name, saved} | rest]} -> %{st | rows: saved, stack: rest}
-          _ -> st
-        end
-      end)
-    end
-  end
+  def rollback_to(%{mod: m, inner: s}, name), do: m.rollback_to(s, name)
 
   @impl true
   def edl_ensure(%{mod: m, inner: s}), do: m.edl_ensure(s)
@@ -284,6 +215,23 @@ defmodule OdgnEcsTalk.PortableBackend do
   def engine_delete_waiting(%{mod: m, inner: s}, id), do: m.engine_delete_waiting(s, id)
   @impl true
   def engine_take_waiting(%{mod: m, inner: s}), do: m.engine_take_waiting(s)
+
+  @impl true
+  def host_collections(%{mod: m, inner: s}), do: m.host_collections(s)
+  @impl true
+  def host_define_collection(%{mod: m, inner: s}, n, kt),
+    do: m.host_define_collection(s, n, kt)
+
+  @impl true
+  def host_get(%{mod: m, inner: s}, c, kt, k), do: m.host_get(s, c, kt, k)
+  @impl true
+  def host_put(%{mod: m, inner: s}, c, kt, k, v), do: m.host_put(s, c, kt, k, v)
+  @impl true
+  def host_delete(%{mod: m, inner: s}, c, kt, k), do: m.host_delete(s, c, kt, k)
+  @impl true
+  def host_scan(%{mod: m, inner: s}, c, kt, o), do: m.host_scan(s, c, kt, o)
+  @impl true
+  def host_count(%{mod: m, inner: s}, c, kt), do: m.host_count(s, c, kt)
 end
 
 ExUnit.start()
