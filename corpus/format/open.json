@@ -129,11 +129,26 @@
       "open": { "error": "invalid_component", "mentions": ["broken"] },
       "after": {
         "marker": 0,
+        "journal_mode": "delete",
         "tables": ["ecs_components", "host_outbox"],
         "rows": {
           "ecs_components": [["broken", "not json"]],
           "host_outbox": [[1, "kept"]]
         }
+      }
+    },
+    {
+      "name": "a negative marker names no format, and is refused",
+      "setup": [
+        "CREATE TABLE entities (eid INTEGER PRIMARY KEY)",
+        "PRAGMA user_version = -1"
+      ],
+      "format": { "format": null, "marked": true, "status": "invalid" },
+      "open": { "error": "invalid_format", "mentions": ["-1"] },
+      "after": {
+        "marker": -1,
+        "journal_mode": "delete",
+        "tables": ["entities"]
       }
     }
   ]

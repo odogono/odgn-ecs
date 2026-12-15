@@ -13,25 +13,27 @@ A World file's format is `PRAGMA user_version`, its **marker**, a positive integ
 | Marker | Tables | The file is | Opening it |
 | --- | --- | --- | --- |
 | 0 | neither `entities` nor `ecs_components` | a new World. Any tables it holds are a Host's. | makes the World in the current format |
-| 0 | either of them | format 1, unmarked: every World written before the marker | marks it |
+| 0 | either of them | format 1, unmarked: every World written before the marker. A file with only one of them is a World whose making was cut short. | marks it, and makes the other |
 | the current format | any | current | opens it as it is |
 | below the current format | any | older | upgrades it, one format at a time |
 | above the current format | any | newer | refuses it, with a `newer_format` error |
+| below 0 | any | invalid: no format has a negative marker | refuses it, with an `invalid_format` error |
 
 The current format is 1. A marker of 0 with no tables is the only empty case: a file with a higher marker and no tables is still newer.
 
 **Opening a file** runs in this order:
 
-1. It reads the marker. A newer file is refused before anything is written to it, including its journal mode. The error's message names both formats, as `format 2` and `format 1`. The file is left unchanged.
-2. It sets the connection's settings and, for a writer, the journal mode.
-3. In one transaction, it makes the tables the World lacks, reads every Component Definition, and, as the transaction's last statement, sets `user_version` to the current format, unless the file already holds it.
+1. It reads the marker. A newer or invalid file is refused before anything is written to it. A newer file's error message names both formats, as `format 2` and `format 1`. A marker that can't be read, as in a file that isn't SQLite or is locked, is an error too.
+2. It sets the connection's settings.
+3. In one transaction, it makes the tables the World lacks, reads every Component Definition, and, as the transaction's last statement, sets an unmarked file's `user_version` to 1. A read-only connection doesn't mark the file.
+4. Only then does a writer set the journal mode, such as WAL, as that writes the file's header.
 
-If step 3 fails, such as on a definition that can't be read (`invalid_component`), the transaction rolls back. The file keeps its marker, its tables and its rows, and the opener closes its connection.
+If any step fails, such as on a definition that can't be read (`invalid_component`), the transaction rolls back and the opener closes its connection. The file keeps its marker, its journal mode, its tables and its rows.
 
 **Asking first:** a Host can read a file's format without writing to it, to back the file up before an upgrade, or to report a newer file without trying to open it. It reports the file's format (null for a new World), whether the file is marked, the status (`new`, `current`, `older` or `newer`) and the newest format the library knows:
 
-- TypeScript: `storageFormat(db)`, from `@odgn/ecs/store`, over a connection such as `createDatabase({ path, readonly: true, type })`.
-- Elixir: `OdgnEcs.storage_format(path)`, which opens the file read-only. A path that doesn't exist is a new World.
+- TypeScript: `storageFormat(db)`, from `@odgn/ecs/store`, over a connection such as `createDatabase({ path, readonly: true, type })`. On Bun, a read-only connection to a closed WAL file with no `-shm` beside it, such as a copied backup, reads the file as immutable. sqlite-wasm opens it read-only, and doesn't create a missing file.
+- Elixir: `OdgnEcs.storage_format(path)`, which opens the file read-only. A path that doesn't exist is a new World. A file that can't be read is an error tuple.
 
 **An upgrade step** goes from format N to N + 1 inside one transaction, and sets `user_version` to N + 1 as its last statement, so a step that fails leaves the file at N. There are no steps yet: format 1 is the first format. A format change brings its step to every implementation, and a corpus fixture of the older format, in one PR ([ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md)).
 

@@ -16,7 +16,7 @@ So far each library has upgraded older files by recognising their shapes, such a
 - has no marker;
 - holds `entities` and `ecs_components`.
 
-An empty database is a new World. That covers every World written before the marker exists, including those the pre-extraction libraries wrote and the baseline in [`spec/ecs-baseline`](../../spec/ecs-baseline).
+An empty database is a new World. A file holding only one of the two tables is a format 1 World whose making was cut short, as older releases made them one at a time outside a transaction; opening it makes the other ([#23](https://github.com/odogono/odgn-ecs/issues/23)). That covers every World written before the marker exists, including those the pre-extraction libraries wrote and the baseline in [`spec/ecs-baseline`](../../spec/ecs-baseline).
 
 **The marker will be `PRAGMA user_version`.** It sits in the file header, so a reader learns the format before it reads any table, and setting it costs no schema change. A file with a marker of 0 is unmarked, and is read as above. `application_id` may later name the file an ODGN World. It is not needed to tell formats apart.
 

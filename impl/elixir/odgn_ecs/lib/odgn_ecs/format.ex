@@ -21,8 +21,9 @@ defmodule OdgnEcs.Format do
   - `:older`: an older format. Opening upgrades it in place, so a Host may
     back it up first.
   - `:newer`: a newer format. Opening refuses it and leaves it as it is.
+  - `:invalid`: a negative marker, which no format has. Opening refuses it.
   """
-  @type status :: :new | :current | :older | :newer
+  @type status :: :new | :current | :older | :newer | :invalid
 
   @type t :: %{
           format: pos_integer() | nil,
@@ -49,6 +50,8 @@ defmodule OdgnEcs.Format do
         {:ok, conn} ->
           try do
             {:ok, of_conn(conn)}
+          rescue
+            e in Error -> {:error, e}
           after
             Sqlite3.close(conn)
           end
@@ -69,6 +72,9 @@ defmodule OdgnEcs.Format do
         if holds_world?(conn),
           do: %{format: 1, marked: false, status: :current, supported: @current},
           else: new()
+
+      n when n < 0 ->
+        %{format: nil, marked: true, status: :invalid, supported: @current}
 
       n ->
         status =
@@ -103,15 +109,30 @@ defmodule OdgnEcs.Format do
   end
 
   @doc """
-  A `:newer_format` error for a file from a newer format, before anything is
-  written to it. The message names both formats.
+  A `:newer_format` error for a file from a newer format, whose message names
+  both formats, or an `:invalid_format` error for a negative marker, before
+  anything is written to it. A marker that can't be read, such as in a file
+  that isn't SQLite or one another connection has locked, is a `:sqlite`
+  error.
   """
   @spec refuse_newer(Sqlite3.db()) :: :ok | {:error, Error.t()}
   def refuse_newer(conn) do
     case marker(conn) do
-      n when n > @current -> {:error, newer_format(n)}
-      _ -> :ok
+      n when n > @current ->
+        {:error, newer_format(n)}
+
+      n when n < 0 ->
+        {:error,
+         Error.new(
+           :invalid_format,
+           "The World file's format marker is #{n}, which names no format. It was left unchanged."
+         )}
+
+      _ ->
+        :ok
     end
+  rescue
+    e in Error -> {:error, e}
   end
 
   @doc false
@@ -124,14 +145,14 @@ defmodule OdgnEcs.Format do
   end
 
   @doc """
-  Marks the file with the current format. Run it last, inside the
-  transaction that opens the World, so a failed open leaves the file as it
-  was.
+  Marks an unmarked file as format 1, and leaves any other marker alone: an
+  upgrade step sets its own. Run it last, inside the transaction that opens
+  the World, so a failed open leaves the file as it was.
   """
   @spec mark(Sqlite3.db()) :: :ok
   def mark(conn) do
-    if marker(conn) != @current,
-      do: SQL.exec!(conn, "PRAGMA user_version = #{@current}"),
+    if marker(conn) == 0,
+      do: SQL.exec!(conn, "PRAGMA user_version = 1"),
       else: :ok
   end
 end

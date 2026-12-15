@@ -67,7 +67,8 @@ const all = <T = Record<string, unknown>>(
  * A file from a newer storage format is refused with `newer_format` before
  * anything is written. Otherwise the tables are made, the definitions read
  * and the file marked with the current format in one transaction, so a
- * failed open leaves the file as it was (spec/storage.md#the-format).
+ * failed open leaves the file as it was. Only then is the journal mode set.
+ * A read-only connection doesn't mark the file (spec/storage.md#the-format).
  */
 export const openStore = (db: Database): Store => {
   refuseNewer(db);
@@ -85,13 +86,17 @@ export const openStore = (db: Database): Store => {
       components.set(name, c);
       db.exec(changeSql(c));
     }
-    markFormat(db);
+    // a reader leaves an unmarked file unmarked, as it leaves it unchanged
+    if (!db.readonly) {
+      markFormat(db);
+    }
     db.exec('RELEASE odgn_ecs_open');
   } catch (error) {
     db.exec('ROLLBACK TO odgn_ecs_open');
     db.exec('RELEASE odgn_ecs_open');
     throw error;
   }
+  db.applyJournalMode?.();
   return { components, db };
 };
 

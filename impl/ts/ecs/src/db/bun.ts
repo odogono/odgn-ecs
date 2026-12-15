@@ -5,7 +5,6 @@ import type {
 } from 'bun:sqlite';
 
 import { createSqliteError } from '../error';
-import { STORAGE_FORMAT } from '../store/format';
 import { parseArgs } from './helpers';
 import type {
   CreateDatabaseOptions,
@@ -33,9 +32,23 @@ const fs = () => builtin<typeof import('node:fs')>('node:fs');
 // Wrapper for Bun SQLite database
 export class BunDatabaseWrapper implements Database {
   private db: BunDatabase;
+  private journalMode?: 'OFF' | 'WAL';
+  readonly readonly: boolean;
 
-  constructor(db: BunDatabase) {
+  constructor(
+    db: BunDatabase,
+    { journalMode, readonly = false }: BunDatabaseOptions = {}
+  ) {
     this.db = db;
+    this.journalMode = journalMode;
+    this.readonly = readonly;
+  }
+
+  applyJournalMode(): void {
+    if (this.journalMode && !this.readonly) {
+      this.db.run(`PRAGMA journal_mode = ${this.journalMode};`);
+    }
+    this.journalMode = undefined;
   }
 
   export(): Uint8Array {
@@ -239,23 +252,43 @@ export const createBunDatabaseInstance = async (
     }
   }
 
-  const db = new Database(path, { readonly, strict: true });
+  const db = new Database(readonly ? readOnlyPath(path) : path, {
+    readonly,
+    strict: true
+  });
 
-  // Setting the journal mode writes the file's header, so a read-only
-  // connection, or a file from a newer storage format, which the store will
-  // refuse unchanged, keeps its own
-  const { user_version: marker } = db.query('PRAGMA user_version').get() as {
-    user_version: number;
-  };
-  if (!readonly && marker <= STORAGE_FORMAT) {
-    if (walMode === 'WAL') {
-      db.run('PRAGMA journal_mode = WAL;');
-    } else {
-      db.run('PRAGMA journal_mode = OFF;');
-    }
+  // Set by the store once a World opens (`applyJournalMode`), as it writes
+  // the file's header
+  return new BunDatabaseWrapper(db, { journalMode: walMode, readonly });
+};
+
+type BunDatabaseOptions = { journalMode?: 'OFF' | 'WAL'; readonly?: boolean };
+
+/**
+ * A read-only connection can't open a closed WAL file without its -shm,
+ * which it may not create. With no -shm beside it, no connection has the
+ * file open, so it is read as immutable, which needs neither.
+ */
+const readOnlyPath = (path: string) => {
+  if (path === ':memory:' || !fs().existsSync(path)) {
+    return path;
   }
+  if (fs().existsSync(`${path}-shm`) || !isWalFile(path)) {
+    return path;
+  }
+  const uri = encodeURI(path).replaceAll('?', '%3F').replaceAll('#', '%23');
+  return `file:${uri}?immutable=1`;
+};
 
-  return new BunDatabaseWrapper(db);
+/** Whether the file's header says it is in WAL mode: bytes 18 and 19 are 2 */
+const isWalFile = (path: string) => {
+  const header = new Uint8Array(20);
+  const fd = fs().openSync(path, 'r');
+  try {
+    return fs().readSync(fd, header, 0, 20, 0) === 20 && header[18] === 2;
+  } finally {
+    fs().closeSync(fd);
+  }
 };
 
 const convertChangesToStatementRunResult = (

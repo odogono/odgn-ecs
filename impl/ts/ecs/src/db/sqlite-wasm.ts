@@ -17,9 +17,12 @@ export class WasmDatabaseWrapper implements Database {
   private db: Sqlite3Database;
   private sqlite3: Sqlite3Static;
 
-  constructor(db: Sqlite3Database, sqlite3: Sqlite3Static) {
+  readonly readonly: boolean;
+
+  constructor(db: Sqlite3Database, sqlite3: Sqlite3Static, readonly = false) {
     this.db = db;
     this.sqlite3 = sqlite3;
+    this.readonly = readonly;
   }
 
   close(): void {
@@ -184,10 +187,16 @@ const loadSqlite3 = async () => {
 export const createWasmDatabaseInstance = async (
   options: CreateDatabaseOptions
 ): Promise<Database> => {
-  const { enableTracing = false, opfs = false, path = ':memory:' } = options;
+  const {
+    enableTracing = false,
+    opfs = false,
+    path = ':memory:',
+    readonly = false
+  } = options;
   const sqlite3 = await loadSqlite3();
 
-  let flags = 'c';
+  // 'r' opens an existing database read-only; 'c' creates one if missing
+  let flags = readonly ? 'r' : 'c';
   if (enableTracing) {
     flags += 't';
   }
@@ -223,7 +232,7 @@ export const createWasmDatabaseInstance = async (
   //   PRAGMA temp_store = MEMORY;
   // `);
 
-  return new WasmDatabaseWrapper(db, sqlite3);
+  return new WasmDatabaseWrapper(db, sqlite3, readonly);
 };
 
 /**

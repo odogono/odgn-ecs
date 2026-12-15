@@ -17,8 +17,9 @@ export const STORAGE_FORMAT = 1;
  * - `older`: an older format. Opening upgrades it in place, so a Host may
  *   back it up first.
  * - `newer`: a newer format. Opening refuses it and leaves it as it is.
+ * - `invalid`: a negative marker, which no format has. Opening refuses it.
  */
-export type FormatStatus = 'current' | 'new' | 'newer' | 'older';
+export type FormatStatus = 'current' | 'invalid' | 'new' | 'newer' | 'older';
 
 export type StorageFormat = {
   /** The file's format, or null for a new World */
@@ -65,6 +66,14 @@ export const storageFormat = (db: Database): StorageFormat => {
           supported: STORAGE_FORMAT
         };
   }
+  if (marker < 0) {
+    return {
+      format: null,
+      marked: true,
+      status: 'invalid',
+      supported: STORAGE_FORMAT
+    };
+  }
   const status: FormatStatus =
     marker > STORAGE_FORMAT
       ? 'newer'
@@ -81,21 +90,30 @@ export const newerFormatError = (format: number) =>
     `The World file is format ${format}, newer than format ${STORAGE_FORMAT}, the newest this library knows. It was left unchanged.`
   );
 
-/** Throws `newer_format` for a file from a newer format, before any write */
+/**
+ * Throws `newer_format` for a file from a newer format, or `invalid_format`
+ * for a negative marker, before any write
+ */
 export const refuseNewer = (db: Database) => {
   const marker = formatMarker(db);
   if (marker > STORAGE_FORMAT) {
     throw newerFormatError(marker);
   }
+  if (marker < 0) {
+    throw new StoreError(
+      'invalid_format',
+      `The World file's format marker is ${marker}, which names no format. It was left unchanged.`
+    );
+  }
 };
 
 /**
- * Marks the file with the current format. Run it last, inside the
- * transaction that opens the World, so a failed open leaves the file as it
- * was.
+ * Marks an unmarked file as format 1, and leaves any other marker alone: an
+ * upgrade step sets its own. Run it last, inside the transaction that opens
+ * the World, so a failed open leaves the file as it was.
  */
 export const markFormat = (db: Database) => {
-  if (formatMarker(db) !== STORAGE_FORMAT) {
-    db.exec(`PRAGMA user_version = ${STORAGE_FORMAT}`);
+  if (formatMarker(db) === 0) {
+    db.exec('PRAGMA user_version = 1');
   }
 };

@@ -1,6 +1,8 @@
 // Runs corpus/format (corpus/README.md) against World files on disk, as
 // impl/elixir/odgn_ecs/test/format_test.exs does.
 
+import { copyFileSync, existsSync } from 'node:fs';
+
 import { Database as BunDatabase } from 'bun:sqlite';
 import { afterEach, describe, expect, test } from 'bun:test';
 
@@ -62,7 +64,9 @@ const setUp = (file: string, sql: string[]) => {
 
 /** What the closed file holds, read with SQLite alone */
 const inspect = (file: string, rows: string[]) => {
-  const db = new BunDatabase(file, { readonly: true });
+  // read-write but only read: a read-only connection can't open a closed
+  // WAL file without its -shm
+  const db = new BunDatabase(file, { create: false, readwrite: true });
   try {
     const one = <T>(sql: string) => db.query(sql).get() as T;
     return {
@@ -171,5 +175,48 @@ describe('a World on a newer format', () => {
     const world = await createWorld([], { path });
     await world.close();
     expect(inspect(path, []).marker).toBe(STORAGE_FORMAT);
+  });
+});
+
+describe('read-only connections', () => {
+  test('a reader opens an unmarked World and leaves it unmarked', async () => {
+    const path = tempFile();
+    // a World as a release before the marker left it
+    const before = await createWorld([], { path });
+    await before.close();
+    setUp(path, ['PRAGMA user_version = 0']);
+
+    const reader = await createWorld([], { path, readonly: true });
+    await reader.close();
+    expect(inspect(path, []).marker).toBe(0);
+
+    const writer = await createWorld([], { path });
+    await writer.close();
+    expect(inspect(path, []).marker).toBe(STORAGE_FORMAT);
+  });
+
+  test('reads the format of a closed WAL file without its -shm', async () => {
+    const path = tempFile();
+    const world = await createWorld([], { path });
+    await world.close();
+    expect(inspect(path, []).journal).toBe('wal');
+    // a copy of the closed file alone, as a backup or a download would be
+    const copy = tempFile();
+    copyFileSync(path, copy);
+
+    const reader = await createDatabase({
+      path: copy,
+      readonly: true,
+      type: DatabaseType.BUN
+    });
+    expect(storageFormat(reader)).toEqual({
+      format: STORAGE_FORMAT,
+      marked: true,
+      status: 'current',
+      supported: STORAGE_FORMAT
+    });
+    reader.close();
+    expect(existsSync(`${copy}-shm`)).toBe(false);
+    expect(existsSync(`${copy}-wal`)).toBe(false);
   });
 });

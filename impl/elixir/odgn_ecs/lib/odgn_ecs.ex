@@ -38,8 +38,9 @@ defmodule OdgnEcs do
   A file from a newer storage format is refused with a `:newer_format` error
   before anything is written to it. Otherwise the World's tables are made,
   its definitions read and the file marked with the current format in one
-  transaction, so a failed open leaves the file as it was. `storage_format/1`
-  reads a file's format without opening it.
+  transaction, so a failed open leaves the file as it was. Only then is the
+  journal mode set. `storage_format/1` reads a file's format without opening
+  it.
 
   With `exclusive: true`, the connection keeps SQLite's lock once it has
   written, until it closes, so no other process can write the World
@@ -50,6 +51,8 @@ defmodule OdgnEcs do
     locking = if opts[:exclusive], do: "PRAGMA locking_mode = EXCLUSIVE; ", else: ""
 
     with {:ok, conn} <- open_conn(path) do
+      # The journal mode is set last, as it writes the file's header, so a
+      # file refused or failing to open keeps its own
       result =
         with :ok <- Format.refuse_newer(conn),
              :ok <-
@@ -57,9 +60,11 @@ defmodule OdgnEcs do
                  conn,
                  locking <>
                    "PRAGMA foreign_keys = ON; PRAGMA recursive_triggers = ON; " <>
-                   "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL"
+                   "PRAGMA synchronous = FULL"
                ),
-             do: open_world(conn)
+             {:ok, world} <- open_world(conn),
+             :ok <- SQL.exec(conn, "PRAGMA journal_mode = WAL"),
+             do: {:ok, world}
 
       with {:error, _} <- result, do: Sqlite3.close(conn)
       result
@@ -69,9 +74,8 @@ defmodule OdgnEcs do
   # Makes the tables, reads the definitions and marks the format in one
   # transaction
   defp open_world(conn) do
-    SQL.exec!(conn, "SAVEPOINT odgn_ecs_open")
-
     try do
+      SQL.exec!(conn, "SAVEPOINT odgn_ecs_open")
       SQL.exec!(conn, @schema)
 
       components =
