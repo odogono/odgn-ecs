@@ -9,9 +9,11 @@ import { Color, Scene, WebGLRenderer } from 'three';
 import { HEIGHT, WIDTH, wrappedLerp } from '../sim/arena';
 import { CHARGE_MS, INTRO_MS } from '../sim/castle';
 import { BREAKUP_MS, FRAME_MS, type InputState } from '../sim/sim';
+import { castleForWave } from '../sim/waves';
 import { createCamera } from './camera';
 import { createCastle } from './castle';
 import { createGlow } from './glow';
+import { styles } from './keep';
 import { KIND, STRIDE, type FromWorker, type ToWorker } from './protocol';
 import { createShip } from './ship';
 import { createSky } from './sky';
@@ -48,6 +50,9 @@ let glowIndex = 0;
 let tunnel = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const score = document.querySelector('#score')!;
 const wave = document.querySelector('#wave')!;
+const castleName = document.querySelector('#castle-name')!;
+const trait = document.querySelector<HTMLElement>('#trait')!;
+let shownWave = 0;
 const lives = document.querySelector<HTMLElement>('#lives')!;
 const shieldCount = document.querySelector('#shields')!;
 const timing = document.querySelector('#timing')!;
@@ -198,6 +203,7 @@ let index = new Map<number, number>();
 const draw = () => {
   requestAnimationFrame(draw);
   if (!current) {
+    trait.style.opacity = '0';
     castle.model.visible = false;
     ship.model.visible = false;
     actors.model.count = 0;
@@ -300,7 +306,21 @@ const draw = () => {
   }
   actors.finish();
   score.textContent = String(current.score).padStart(5, '0');
-  wave.textContent = String(current.wave).padStart(2, '0');
+  if (shownWave !== current.wave) {
+    shownWave = current.wave;
+    const { name } = castleForWave(shownWave);
+    const style = styles[name];
+    wave.textContent = String(shownWave).padStart(2, '0');
+    castleName.textContent = name;
+    trait.textContent = style.trait;
+    document.documentElement.style.setProperty(
+      '--accent',
+      `hsl(${style.hues[2]} 100% 73%)`
+    );
+  }
+  trait.style.opacity = String(
+    Math.min(1, (INTRO_MS - untilLaunch) / 300, untilLaunch / 500)
+  );
   lives.style.width = 3 * current.lives + 'em';
   lives.setAttribute('aria-label', current.lives + ' lives');
   shieldCount.textContent = String(shields);

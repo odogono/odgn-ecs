@@ -8,6 +8,7 @@ export const castleComponent = defineComponent({
   schema: {
     charging: s.boolean(),
     fireAt: s.float(),
+    fireInterval: s.float(),
     launchAt: s.float(),
     points: s.int()
   }
@@ -15,7 +16,12 @@ export const castleComponent = defineComponent({
 
 export const mineSpawnerComponent = defineComponent({
   id: 'mineSpawner' as const,
-  schema: { nextAt: s.float(), side: s.int() }
+  schema: {
+    interval: s.float(),
+    limit: s.int(),
+    nextAt: s.float(),
+    side: s.int()
+  }
 });
 
 export const mineComponent = defineComponent({

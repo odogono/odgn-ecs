@@ -6,8 +6,6 @@ import type { ArcadeWorld } from './components';
 import type { Rng } from './rng';
 import type { SimOptions } from './sim';
 
-const MAX_MINES = 3;
-const INTERVAL_MS = 2500;
 const OUTBOUND_SPEED = 320;
 const CHASE_SPEED = 140;
 const OUTER_EDGE = RINGS.at(-1)!.radius + SHIELD_WIDTH / 2;
@@ -119,7 +117,7 @@ export const createMines = (
     }
     if (
       player.ship.destroyedAt ||
-      active.length >= MAX_MINES ||
+      active.length >= mineSpawner.limit ||
       world.time < mineSpawner.nextAt
     ) {
       return;
@@ -141,6 +139,6 @@ export const createMines = (
     });
     onCue?.({ kind: 'mineLaunch', time: world.time, x: origin.x });
     mineSpawner.side *= -1;
-    mineSpawner.nextAt = world.time + INTERVAL_MS;
+    mineSpawner.nextAt = world.time + mineSpawner.interval;
   }
 });

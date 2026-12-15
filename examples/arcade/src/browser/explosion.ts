@@ -15,6 +15,7 @@ import {
 
 import { RINGS, TAU, type RingState } from '../sim/castle';
 import { createRng } from '../sim/rng';
+import { hue } from './vectors';
 
 // The front slows as it expands. Use the same curve for the light and the
 // instant each ring breaks. All times here are seconds after the core hit.
@@ -94,7 +95,11 @@ export const createExplosion = () => {
   model.visible = false;
 
   const fragments: Fragment[] = [];
-  const start = (states: RingState[], colors: number[], wave: number) => {
+  const start = (
+    states: RingState[],
+    hues: readonly number[],
+    wave: number
+  ) => {
     const random = createRng(wave);
     fragments.length = 0;
     for (let i = 0; i < SPARKS; i++) {
@@ -110,8 +115,8 @@ export const createExplosion = () => {
         tangent: 0
       });
     }
-    states.forEach(({ angle, plates }, i) => {
-      const { radius, segments, spin } = RINGS[i]!;
+    states.forEach(({ angle, plates, spin }, i) => {
+      const { radius, segments } = RINGS[i]!;
       const delay = impactTime(radius);
       plates.forEach(({ hp }, j) => {
         if (!hp) {
@@ -121,7 +126,7 @@ export const createExplosion = () => {
           fragments.push({
             angle:
               angle + spin * delay + ((j + random() - 0.5) * TAU) / segments,
-            color: new Color(colors[i]!).lerp(
+            color: hue(new Color(), hues[i]!, 0.56).lerp(
               new Color(0xff_ff_ff),
               random() * 0.45
             ),

@@ -1,14 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import { HEIGHT, WIDTH, wrappedDelta } from '../sim/arena';
-import {
-  CASTLE,
-  LAUNCH,
-  PLATE_HP,
-  RINGS,
-  SHIELD_WIDTH,
-  TAU
-} from '../sim/castle';
+import { CASTLE, LAUNCH, RINGS, SHIELD_WIDTH, TAU } from '../sim/castle';
 import { FRAME_MS, RESPAWN_MS, type ArcadeImpact, type Sim } from '../sim/sim';
 import { createBattle } from './battle';
 
@@ -52,6 +45,7 @@ test('a mine rides each rotating plate in turn before homing outside the shields
   expect(first.transform).toMatchObject(CASTLE);
   const outside =
     RINGS.at(-1)!.radius + SHIELD_WIDTH / 2 + first.collider.radius;
+  const rings = sim.snapshot().rings!;
   const rides = RINGS.map(() => 0);
   let previousAngle = 0;
   for (let i = 0; i < 300; i++) {
@@ -72,7 +66,7 @@ test('a mine rides each rotating plate in turn before homing outside the shields
       );
       if (rides[mine.level]!) {
         expect(wrappedDelta(previousAngle, angle, TAU)).toBeCloseTo(
-          (shape.spin * FRAME_MS) / 1000,
+          (rings[mine.level]!.spin * FRAME_MS) / 1000,
           6
         );
       }
@@ -90,9 +84,7 @@ test('a mine rides each rotating plate in turn before homing outside the shields
     homing: true,
     kind: 'mine'
   });
-  expect(state.rings!.every(r => r.plates.every(p => p.hp === PLATE_HP))).toBe(
-    true
-  );
+  expect(state.rings!.every(r => r.plates.every(p => p.hp === 3))).toBe(true);
   expect(state.score).toBe(0);
   sim.world.db.close();
 });

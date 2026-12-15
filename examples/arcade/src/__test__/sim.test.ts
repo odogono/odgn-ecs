@@ -6,8 +6,6 @@ import {
   INTRO_MS,
   LAUNCH,
   LAUNCH_SPEED,
-  PLATE_HP,
-  REPAIR_MS,
   RINGS,
   SHIELD_WIDTH,
   TAU,
@@ -16,6 +14,10 @@ import {
 } from '../sim/castle';
 import { FRAME_MS, RESPAWN_MS, createSim, type ArcadeImpact } from '../sim/sim';
 import { createBattle } from './battle';
+
+const PLATE_HP = 3;
+const REPAIR_MS = 4000;
+const spins = [0.48, -0.34, 0.23];
 
 const input = (i: number) => ({
   fire: true,
@@ -147,7 +149,7 @@ describe('castle', () => {
     ).toHaveLength(42);
     for (const [i, ring] of rings.entries()) {
       expect(ring.ring.castle).toBe(core.id);
-      expect(ring.velocity.spin).toBe(RINGS[i]!.spin);
+      expect(ring.velocity.spin).toBe(spins[i]!);
       const plates = world.queryAll({
         orderBy: [['shieldPlate', 'index']],
         where: [['shieldPlate', 'ring', ring.id]],
@@ -172,7 +174,7 @@ describe('castle', () => {
       expect(start.rings![i]!.plates).toHaveLength(ring.segments);
       expect(start.rings![i]!.plates.every(p => p.hp === PLATE_HP)).toBe(true);
       expect(next.rings![i]!.angle - start.rings![i]!.angle).toBeCloseTo(
-        (ring.spin * FRAME_MS) / 1000,
+        (spins[i]! * FRAME_MS) / 1000,
         6
       );
     }
@@ -291,6 +293,7 @@ describe('castle', () => {
       sim.frame();
       expect(inner().plates[0]).toEqual({
         hp: remaining,
+        max: PLATE_HP,
         repairAt: sim.world.time + REPAIR_MS
       });
       expect(inner().plates[1]!.hp).toBe(PLATE_HP);
@@ -445,9 +448,18 @@ describe('castle', () => {
     expect(state.launchAt).toBeCloseTo(state.time + INTRO_MS);
     expect(state.explosionAt).toBeUndefined();
     expect(sim.world.query({ with: ['explosion'] })).toBeNull();
-    expect(state.rings!.flatMap(r => r.plates)).toEqual(
-      Array.from({ length: 42 }, () => ({ hp: PLATE_HP, repairAt: 0 }))
-    );
+    // Vortex trades a hit point on its outer plates for speed.
+    for (const [i, ring] of state.rings!.entries()) {
+      const hp = i === 2 ? 2 : 3;
+      expect(ring.spin).toBeLessThan(0);
+      expect(ring.plates).toEqual(
+        Array.from({ length: RINGS[i]!.segments }, () => ({
+          hp,
+          max: hp,
+          repairAt: 0
+        }))
+      );
+    }
     expect(state.entities.map(e => e.kind)).toEqual(['ship']);
     sim.world.db.close();
   });
@@ -529,7 +541,7 @@ describe('castle', () => {
       where: [['ring', 'index', 2]],
       with: ['ring', 'transform']
     })!;
-    ring.transform.rotation = -halfArc(outer) - (outer.spin * FRAME_MS) / 1000;
+    ring.transform.rotation = -halfArc(outer) - (spins[2]! * FRAME_MS) / 1000;
     const gap = world.query({
       where: [
         ['shieldPlate', 'ring', ring.id],
@@ -546,7 +558,7 @@ describe('castle', () => {
     expect(after.transform.y).toBeGreaterThanOrEqual(
       CASTLE.y + ship.collider.radius
     );
-    expect(after.velocity.y).toBeGreaterThan(outer.radius * outer.spin);
+    expect(after.velocity.y).toBeGreaterThan(outer.radius * spins[2]!);
     expect(after.velocity.x).toBeCloseTo(0);
     expect(after.ship.lives).toBe(3);
     world.db.close();

@@ -57,6 +57,7 @@ test('the ship breaches the shields and destroys the castle in the Worker', asyn
   await page.waitForFunction(
     () => document.querySelector('#shields')!.textContent === '42'
   );
+  expect(await page.textContent('#castle-name')).toBe('Citadel');
   const sound = page.locator('#sound');
   await sound.click();
   expect(await sound.textContent()).toBe('M mute');
@@ -87,6 +88,7 @@ test('the ship breaches the shields and destroys the castle in the Worker', asyn
   await page.waitForFunction(
     () => document.querySelector('#wave')!.textContent === '02'
   );
+  expect(await page.textContent('#castle-name')).toBe('Vortex');
   expect(Number(await page.textContent('#score'))).toBeGreaterThanOrEqual(530);
   expect(Number(await page.textContent('#shields'))).toBeLessThan(42);
   await page.waitForFunction(

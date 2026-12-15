@@ -192,9 +192,10 @@ test('a plate closing after launch absorbs the bolt without taking damage', asyn
 
 test('a single missing plate on each moving ring can give the castle a shot', async () => {
   const sim = await createBattle();
+  const rings = sim.snapshot().rings!;
   openLane(sim);
   // The openings align with the ship one second into the wave.
-  for (const [i, shape] of RINGS.entries()) {
+  for (const [i, shape] of rings.entries()) {
     const ring = ringAt(sim, i);
     ring.velocity.spin = shape.spin;
     ring.transform.rotation -= shape.spin;

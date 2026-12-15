@@ -3,7 +3,6 @@ import { Color, Group } from 'three';
 import {
   CORE_RADIUS,
   KEEP_MS,
-  PLATE_HP,
   PLATE_MS,
   PLATE_STEP_MS,
   RINGS,
@@ -12,16 +11,17 @@ import {
   halfArc,
   type RingState
 } from '../sim/castle';
+import { MAX_PLATE_HP, castleForWave, type CastleName } from '../sim/waves';
 import { createExplosion, impactTime } from './explosion';
-import { createKeep } from './keep';
+import { createKeep, styles } from './keep';
 import { createVectors, hue } from './vectors';
 
-const COLORS = [0xff_aa_22, 0xff_16_8c, 0x18_ff_cc];
-const HUES = [39, 322, 167];
-
-const makeRing = (ring: (typeof RINGS)[number], baseHue: number) => {
+const makeRing = (ring: (typeof RINGS)[number]) => {
   const { radius, segments } = ring;
-  const { finish, line, model } = createVectors(segments * (10 + PLATE_HP), 5);
+  const { finish, line, model } = createVectors(
+    segments * (10 + MAX_PLATE_HP),
+    5
+  );
   const half = halfArc(ring) - 2 / radius;
   const d = SHIELD_WIDTH / 2;
   const tint = new Color();
@@ -44,15 +44,18 @@ const makeRing = (ring: (typeof RINGS)[number], baseHue: number) => {
     point(3 - d, -half),
     point(d - 3, -half)
   ];
-  const lamps = Array.from({ length: PLATE_HP }, (_, i) =>
-    point(0, ((i - (PLATE_HP - 1) / 2) * 9) / radius)
+  const lamps = Array.from({ length: MAX_PLATE_HP + 1 }, (_, hp) =>
+    Array.from({ length: hp }, (_, i) =>
+      point(0, ((i - (hp - 1) / 2) * 9) / radius)
+    )
   );
   let lastTime = -Infinity;
   let last: RingState['plates'] = [];
   const changed = new Float64Array(segments).fill(-Infinity);
   const update = (
     angle: number,
-    plates: RingState['plates'],
+    { plates, spin }: RingState,
+    baseHue: number,
     time: number,
     assemblyMs = Infinity
   ) => {
@@ -64,7 +67,7 @@ const makeRing = (ring: (typeof RINGS)[number], baseHue: number) => {
     lastTime = time;
     model.count = 0;
     let count = 0;
-    plates.forEach(({ hp }, i) => {
+    plates.forEach(({ hp, max }, i) => {
       const old = last[i]?.hp;
       if (old !== undefined && old !== hp) {
         changed[i] = time;
@@ -74,7 +77,7 @@ const makeRing = (ring: (typeof RINGS)[number], baseHue: number) => {
       }
       // Trace each ring in its direction of rotation. Each plate grows
       // along its arc, with a short flash as the next plates appear.
-      const slot = ring.spin > 0 ? i : (segments - i) % segments;
+      const slot = spin > 0 ? i : (segments - i) % segments;
       const ageMs = assemblyMs - slot * PLATE_STEP_MS;
       if (ageMs <= 0) {
         return;
@@ -106,7 +109,7 @@ const makeRing = (ring: (typeof RINGS)[number], baseHue: number) => {
         baseHue +
         15 * Math.sin(a * 3 + time * 1.4) +
         6 * Math.sin(a * 5 - time * 1.1);
-      const strength = 0.2 + (0.8 * hp) / PLATE_HP;
+      const strength = 0.2 + (0.8 * hp) / max;
       const age = time - changed[i]!;
       const flash = Math.max(1 - progress, 1 - age * 9);
       hue(tint, tone, 0.56 + flash * 0.4);
@@ -116,8 +119,7 @@ const makeRing = (ring: (typeof RINGS)[number], baseHue: number) => {
           to = outline[(k + 1) % outline.length]!;
         stroke(from, to, k < 2 ? outer : tint, k < 2 ? 2 : 1.6, strength);
       }
-      for (let j = 0; j < hp; j++) {
-        const p = lamps[j]!;
+      for (const p of lamps[hp]!) {
         stroke(
           { x: p.x - 1.6, y: p.y },
           { x: p.x + 1.6, y: p.y },
@@ -136,12 +138,12 @@ const makeRing = (ring: (typeof RINGS)[number], baseHue: number) => {
 
 export const createCastle = () => {
   const model = new Group();
-  const keep = createKeep();
+  const keeps = new Map<CastleName, ReturnType<typeof createKeep>>();
   const explosion = createExplosion();
-  model.add(keep.model, explosion.model);
+  model.add(explosion.model);
   let survivingRings: RingState[] = [];
-  const rings = RINGS.map((ring, i) => {
-    const shield = makeRing(ring, HUES[i]!);
+  const rings = RINGS.map(ring => {
+    const shield = makeRing(ring);
     model.add(shield.model);
     return shield;
   });
@@ -155,12 +157,23 @@ export const createCastle = () => {
     wave: number,
     introMs: number
   ) => {
+    const { name } = castleForWave(wave);
+    const { hues } = styles[name];
+    let keep = keeps.get(name);
+    if (!keep) {
+      keep = createKeep(name);
+      keeps.set(name, keep);
+      model.add(keep.model);
+    }
+    for (const [key, entry] of keeps) {
+      entry.model.visible = key === name;
+    }
     model.visible = states.length > 0 || blastAge !== null;
     keep.update(time, Math.min(1, introMs / KEEP_MS));
     if (blastAge !== null) {
       if (!explosion.model.visible) {
         survivingRings = previous?.length ? previous : survivingRings;
-        explosion.start(survivingRings, COLORS, wave);
+        explosion.start(survivingRings, hues, wave);
       }
       explosion.update(blastAge);
       keep.model.visible = blastAge < impactTime(CORE_RADIUS);
@@ -169,21 +182,27 @@ export const createCastle = () => {
         const state = survivingRings[i];
         shield.model.visible = !!state && blastAge < impactTime(ring.radius);
         if (state && shield.model.visible) {
-          shield.update(state.angle + ring.spin * blastAge, state.plates, time);
+          shield.update(
+            state.angle + state.spin * blastAge,
+            state,
+            hues[i]!,
+            time
+          );
         }
       });
       return 0;
     }
     survivingRings = states;
     explosion.model.visible = false;
-    keep.model.visible = true;
     let assemblyMs = introMs - KEEP_MS;
-    return states.reduce((count, { angle, plates }, i) => {
+    return states.reduce((count, state, i) => {
+      const { angle, plates } = state;
       const old = previous?.[i]?.angle ?? angle;
       rings[i]!.model.visible = true;
       const visible = rings[i]!.update(
         old + (angle - old) * t,
-        plates,
+        state,
+        hues[i]!,
         time,
         assemblyMs
       );

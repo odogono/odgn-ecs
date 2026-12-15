@@ -57,6 +57,48 @@
           0 0 0.24em #3ff4ff,
           0 0 0.6em #009dff;
       }
+      #stage {
+        position: relative;
+        text-align: center;
+      }
+      #castle-name,
+      #trait {
+        position: absolute;
+        left: 50%;
+        transform: translateX(-50%);
+        color: var(--accent);
+        text-transform: uppercase;
+        white-space: nowrap;
+        pointer-events: none;
+        text-shadow: 0 0 0.6em currentColor;
+      }
+      #castle-name {
+        top: 150%;
+        font-size: 0.62em;
+        font-weight: 500;
+        letter-spacing: 0.34em;
+        padding-left: 0.34em;
+      }
+      #trait {
+        bottom: 10%;
+        font:
+          400 min(1.1vw, 1.9vh)/1 system-ui,
+          sans-serif;
+        letter-spacing: 0.22em;
+        display: flex;
+        align-items: center;
+        gap: 1.2em;
+      }
+      #trait::before,
+      #trait::after {
+        content: '';
+        width: 4em;
+        height: 1px;
+        background: linear-gradient(to right, transparent, currentColor);
+      }
+      #trait::after {
+        transform: rotate(180deg);
+      }
       #lives {
         justify-self: end;
         height: 1.5em;
@@ -109,9 +151,13 @@
         <canvas id="game"></canvas>
         <header id="hud">
           <div>SCORE <span id="score"></span></div>
-          <div>WAVE <span id="wave"></span></div>
+          <div id="stage">
+            WAVE <span id="wave"></span>
+            <div id="castle-name"></div>
+          </div>
           <div id="lives" role="img"></div>
         </header>
+        <div id="trait"></div>
         <div id="banner"></div>
       </div>
     </div>

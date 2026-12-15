@@ -594,7 +594,7 @@ export const createSim = async (options: SimOptions = {}) => {
           } else {
             s.ship.wave += 1;
             if (castle) {
-              spawnCastle(w, rng);
+              spawnCastle(w, rng, s.ship.wave);
               s.ship.destroyedAt = 0;
               resetShip(s);
               // Coast through the entrance and arrive at LAUNCH at full speed.

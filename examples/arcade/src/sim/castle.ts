@@ -5,14 +5,12 @@ import { HEIGHT, WIDTH, wrappedDelta } from './arena';
 import type { ArcadeWorld } from './components';
 import type { Rng } from './rng';
 import type { SimOptions } from './sim';
+import { wavePlan } from './waves';
 
 export const CORE_RADIUS = 72;
 export const SHIELD_WIDTH = 12;
-export const PLATE_HP = 3;
-export const REPAIR_MS = 4000;
 // A typical breach only stays aligned for a few Frames.
 export const CHARGE_MS = 80;
-const FIRE_INTERVAL_MS = 1400;
 const BOLT_LAUNCH_SPEED = 900;
 const BOLT_CRUISE_SPEED = 150;
 export const BOLT_RADIUS = 5;
@@ -21,11 +19,11 @@ export const LAUNCH = { x: CASTLE.x - 350, y: CASTLE.y };
 export const LAUNCH_SPEED = 100;
 export const TAU = 2 * Math.PI;
 
-// Angles increase clockwise on the playfield.
+// Shared geometry, from the innermost ring out.
 export const RINGS = [
-  { radius: 122, segments: 10, spin: 0.48 },
-  { radius: 184, segments: 14, spin: -0.34 },
-  { radius: 246, segments: 18, spin: 0.23 }
+  { radius: 122, segments: 10 },
+  { radius: 184, segments: 14 },
+  { radius: 246, segments: 18 }
 ] as const;
 
 export const KEEP_MS = 600;
@@ -41,28 +39,42 @@ type Ring = (typeof RINGS)[number];
 /** A plain snapshot for the renderer, built from entities after the Frame. */
 export type RingState = {
   angle: number;
-  plates: { hp: number; repairAt: number }[];
+  plates: { hp: number; max: number; repairAt: number }[];
+  spin: number;
 };
 
-export const spawnCastle = (world: ArcadeWorld, rng: Rng) => {
+export const spawnCastle = (world: ArcadeWorld, rng: Rng, wave: number) => {
+  const plan = wavePlan(wave);
   const launchAt = world.time + INTRO_MS;
   const core = world.create({
-    castle: { charging: false, fireAt: launchAt + 1000, launchAt, points: 500 },
+    castle: {
+      charging: false,
+      fireAt: launchAt + 1000,
+      fireInterval: plan.fireMs,
+      launchAt,
+      points: plan.points
+    },
     collider: { radius: CORE_RADIUS },
     health: { current: 1, max: 1 },
-    mineSpawner: { nextAt: launchAt + 650, side: 1 },
+    mineSpawner: {
+      interval: plan.mineMs,
+      limit: plan.mines,
+      nextAt: launchAt + 650,
+      side: 1
+    },
     transform: { ...CASTLE, rotation: 0 }
   });
-  RINGS.forEach(({ segments, spin }, index) => {
+  RINGS.forEach(({ segments }, index) => {
+    const hp = plan.armour[index]!;
     const ring = world.create({
       ring: { castle: core.id, index },
       transform: { ...CASTLE, rotation: rng() * TAU },
-      velocity: { spin, x: 0, y: 0 }
+      velocity: { spin: plan.spin[index]!, x: 0, y: 0 }
     });
     for (let i = 0; i < segments; i++) {
       world.create({
-        health: { current: PLATE_HP, max: PLATE_HP },
-        regeneration: { interval: REPAIR_MS, nextAt: 0 },
+        health: { current: hp, max: hp },
+        regeneration: { interval: plan.repairMs, nextAt: 0 },
         shieldPlate: { index: i, ring: ring.id }
       });
     }
@@ -94,8 +106,10 @@ export const snapshotRings = (
     angle: ring.transform.rotation,
     plates: platesOf(world, ring.id).map(({ health, regeneration }) => ({
       hp: health.current,
+      max: health.max,
       repairAt: regeneration.nextAt
-    }))
+    })),
+    spin: ring.velocity.spin
   }));
 
 // Narrow seams separate adjacent plates. Shots fit through broken plates.
@@ -307,7 +321,7 @@ export const createCastleFire = (
     });
     onCue?.({ kind: 'bolt', time: world.time, x });
     castle.charging = false;
-    castle.fireAt = world.time + FIRE_INTERVAL_MS;
+    castle.fireAt = world.time + castle.fireInterval;
   }
 });
 
