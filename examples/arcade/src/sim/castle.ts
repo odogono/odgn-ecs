@@ -9,12 +9,14 @@ import {
   type Arena,
   type Position
 } from './arena';
-import type { ArcadeWorld } from './components';
+import type { ArcadeWorld, CastleRole } from './components';
 import type { Rng } from './rng';
 import type { SimOptions } from './sim';
 import { wavePlan } from './waves';
 
 export const CORE_RADIUS = 72;
+export const coreRadius = (role: CastleRole) =>
+  role === 'fortress' ? 90 : role === 'satellite' ? 54 : CORE_RADIUS;
 export const SHIELD_WIDTH = 12;
 // A typical breach only stays aligned for a few Frames.
 export const CHARGE_MS = 80;
@@ -39,6 +41,11 @@ export const RINGS = [
   { radius: 246, segments: 18 }
 ] as const;
 
+export const ringCount = (role: CastleRole) =>
+  role === 'satellite' ? 2 : RINGS.length;
+export const outerRadius = (role: CastleRole) =>
+  RINGS[ringCount(role) - 1]!.radius;
+
 export const KEEP_MS = 600;
 export const PLATE_STEP_MS = 30;
 export const PLATE_MS = 140;
@@ -60,9 +67,12 @@ export const spawnCastle = (
   world: ArcadeWorld,
   rng: Rng,
   wave: number,
-  origin = CASTLE
+  origin = CASTLE,
+  role: CastleRole = 'standard'
 ) => {
   const plan = wavePlan(wave);
+  const satellite = role === 'satellite';
+  const fortress = role === 'fortress';
   const launchAt = world.time + INTRO_MS;
   const core = world.create({
     castle: {
@@ -70,21 +80,22 @@ export const spawnCastle = (
       fireAt: launchAt + 1000,
       fireInterval: plan.fireMs,
       launchAt,
-      points: plan.points,
+      points: fortress ? plan.points * 2 : plan.points,
+      role,
       variant: wave
     },
-    collider: { radius: CORE_RADIUS },
+    collider: { radius: coreRadius(role) },
     health: { current: 1, max: 1 },
     mineSpawner: {
-      interval: plan.mineMs,
-      limit: plan.mines,
+      interval: fortress ? 1350 : plan.mineMs,
+      limit: satellite ? 1 : plan.mines,
       nextAt: launchAt + 650,
       side: 1
     },
     transform: { ...origin, rotation: 0 }
   });
-  RINGS.forEach(({ segments }, index) => {
-    const hp = plan.armour[index]!;
+  RINGS.slice(0, ringCount(role)).forEach(({ segments }, index) => {
+    const hp = satellite ? 2 : plan.armour[index]!;
     const ring = world.create({
       ring: { castle: core.id, index },
       transform: { ...origin, rotation: rng() * TAU },
@@ -93,12 +104,17 @@ export const spawnCastle = (
     for (let i = 0; i < segments; i++) {
       world.create({
         health: { current: hp, max: hp },
-        regeneration: { interval: plan.repairMs, nextAt: 0 },
+        regeneration: { interval: fortress ? 750 : plan.repairMs, nextAt: 0 },
         shieldPlate: { index: i, ring: ring.id }
       });
     }
   });
-  return { id: core.id, launchAt, sentries: plan.sentries, transform: origin };
+  return {
+    id: core.id,
+    launchAt,
+    sentries: satellite ? 0 : plan.sentries,
+    transform: origin
+  };
 };
 
 const ringsOf = (world: ArcadeWorld, castle: number) =>
@@ -143,14 +159,12 @@ export type Contact = { depth: number; nx: number; ny: number };
 export const slowBolt = (
   position: Position,
   velocity: Position,
-  origin: Position
+  origin: Position,
+  role: CastleRole
 ) => {
   const distance = Math.hypot(position.x - origin.x, position.y - origin.y);
   const speed = Math.hypot(velocity.x, velocity.y);
-  if (
-    distance >= RINGS.at(-1)!.radius &&
-    Math.round(speed) > BOLT_CRUISE_SPEED
-  ) {
+  if (distance >= outerRadius(role) && Math.round(speed) > BOLT_CRUISE_SPEED) {
     velocity.x *= BOLT_CRUISE_SPEED / speed;
     velocity.y *= BOLT_CRUISE_SPEED / speed;
   }
@@ -348,7 +362,13 @@ export const createCastleFire = (
       if (world.time < castle.fireAt) {
         continue;
       }
-      launchBolt(world, transform, core.id, CORE_RADIUS, BOLT_LAUNCH_SPEED);
+      launchBolt(
+        world,
+        transform,
+        core.id,
+        coreRadius(castle.role),
+        BOLT_LAUNCH_SPEED
+      );
       onCue?.({ kind: 'bolt', time: world.time, x: transform.x });
       castle.charging = false;
       castle.fireAt = world.time + castle.fireInterval;
@@ -360,7 +380,7 @@ export const getCastle = (world: ArcadeWorld) => getCastles(world)[0];
 export const getCastles = (world: ArcadeWorld) =>
   world
     .queryAll({
-      with: ['castle', 'health', 'collider', 'transform']
+      with: ['castle', 'health', 'collider', 'transform', 'mineSpawner']
     })
     .map(core => {
       const rings = ringsOf(world, core.id);
@@ -404,6 +424,9 @@ export const getCastles = (world: ArcadeWorld) =>
       const damagePlate = (plate: Plate) => {
         const { health, regeneration: timer } = plate;
         health.current--;
+        if (!timer.interval) {
+          return;
+        }
         const pending = timer.nextAt > 0;
         timer.nextAt = world.time + timer.interval;
         if (!pending) {
@@ -418,6 +441,29 @@ export const getCastles = (world: ArcadeWorld) =>
         }
       };
 
+      const cancelRepairs = () => {
+        for (const event of newRepairs.splice(0)) {
+          world.delete(event);
+        }
+        for (const event of world.queryAll({
+          where: [['event', 'type', 'shield:repair']],
+          with: ['event']
+        })) {
+          if ((event.event.payload as { castle: number }).castle === core.id) {
+            world.delete(event);
+          }
+        }
+      };
+
+      const disableRepairs = () => {
+        cancelRepairs();
+        for (const ring of rings) {
+          for (const { regeneration: timer } of platesOf(world, ring.id)) {
+            timer.interval = 0;
+            timer.nextAt = 0;
+          }
+        }
+      };
       const destroy = () => {
         // Remove children first, including any that moved or took damage this Frame.
         for (const ring of rings) {
@@ -438,25 +484,17 @@ export const getCastles = (world: ArcadeWorld) =>
         })) {
           world.delete(guard);
         }
+        cancelRepairs();
         world.delete(core);
-        for (const event of newRepairs) {
-          world.delete(event);
-        }
-        for (const event of world.queryAll({
-          where: [['event', 'type', 'shield:repair']],
-          with: ['event']
-        })) {
-          if ((event.event.payload as { castle: number }).castle === core.id) {
-            world.delete(event);
-          }
-        }
       };
       return {
         castle: core.castle,
         damagePlate,
         destroy,
+        disableRepairs,
         hit,
         id: core.id,
+        mineSpawner: core.mineSpawner,
         transform: core.transform
       };
     });

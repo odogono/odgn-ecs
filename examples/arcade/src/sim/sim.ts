@@ -16,12 +16,10 @@ import {
   type Position
 } from './arena';
 import {
-  CASTLE,
   FLIGHT_MS,
   INTRO_MS,
   LAUNCH,
   LAUNCH_SPEED,
-  OUTPOST,
   createCastleFire,
   getCastles,
   launchPoint,
@@ -29,11 +27,11 @@ import {
   regeneration,
   slowBolt,
   snapshotRings,
-  spawnCastle,
   type Contact,
   type RingState
 } from './castle';
-import { arcadeComponents } from './components';
+import { arcadeComponents, type CastleRole } from './components';
+import { powerLinks, severLinks, spawnDefences, type Feed } from './links';
 import { createMines } from './mines';
 import {
   POWER_MS,
@@ -46,7 +44,7 @@ import {
   type PowerUp
 } from './rewards';
 import { createRng } from './rng';
-import { createSentryFire, patrol, sentries, spawnSentries } from './sentries';
+import { createSentryFire, patrol, sentries } from './sentries';
 
 export const FRAME_MS = 1000 / 60;
 export { HEIGHT, WIDTH } from './arena';
@@ -90,6 +88,7 @@ export type SimOptions = {
   dbType?: DatabaseType;
   /** Benchmark only: the ship never loses a life */
   godMode?: boolean;
+  linkedPractice?: boolean;
   onCue?: (cue: ArcadeCue) => void;
   onImpact?: (impact: ArcadeImpact) => void;
   /** A database file; in memory without one */
@@ -124,9 +123,10 @@ export type SnapshotEntry = {
 export type CastleState = Position & {
   charge?: { angle: number; fireAt: number };
   explosionAt?: number;
+  feed?: Feed;
   id: number;
-
   rings: RingState[];
+  role: CastleRole;
   variant: number;
 };
 
@@ -168,7 +168,7 @@ export const createSim = async (options: SimOptions = {}) => {
   const castle = scenario !== 'asteroids';
   const sector = scenario === 'sector';
   const arena = sector ? SECTOR : CLASSIC;
-  const sites = sector ? [CASTLE, OUTPOST] : [CASTLE];
+
   const overlaps = (
     {
       collider,
@@ -210,7 +210,13 @@ export const createSim = async (options: SimOptions = {}) => {
   const ship = world.create({
     collider: { radius: SHIP_RADIUS },
     input: { fire: false, thrust: false, turn: 0 },
-    ship: { cooldown: 0, invulnerable: false, lives: 3, score: 0, wave: 0 },
+    ship: {
+      cooldown: 0,
+      invulnerable: false,
+      lives: 3,
+      score: 0,
+      wave: sector && options.linkedPractice ? 1 : 0
+    },
     transform: { rotation: -Math.PI / 2, ...spawn },
     velocity: { spin: 0, x: 0, y: 0 }
   });
@@ -562,16 +568,20 @@ export const createSim = async (options: SimOptions = {}) => {
           );
           blast.explosion = {
             points,
+            role: target.castle.role,
             source: target.id,
             startedAt: w.time,
             variant,
             x,
             y
           };
+          if (target.castle.role !== 'standard') {
+            severLinks(w, targets, target.id);
+          }
           target.destroy();
           if (!last) {
             targets.splice(targets.indexOf(target), 1);
-            // The other fortress, its repair queue and player momentum survive.
+            // Keep the ship moving and resolve the rest of this Frame’s contacts.
             guards = guards.filter(g => g.patrol.castle !== target.id);
             activeMines = activeMines.filter(m => m.mine.castle !== target.id);
             continue;
@@ -643,7 +653,7 @@ export const createSim = async (options: SimOptions = {}) => {
           w.delete(b);
           continue;
         }
-        slowBolt(b.transform, b.velocity, target.transform);
+        slowBolt(b.transform, b.velocity, target.transform, target.castle.role);
         checkContact(b);
       }
       for (const mine of activeMines) {
@@ -828,10 +838,7 @@ export const createSim = async (options: SimOptions = {}) => {
           } else {
             s.ship.wave += 1;
             if (castle) {
-              for (const [index, origin] of sites.entries()) {
-                const core = spawnCastle(w, rng, s.ship.wave + index, origin);
-                spawnSentries(w, core.sentries, core.launchAt, core);
-              }
+              spawnDefences(w, rng, s.ship.wave, sector);
               s.ship.destroyedAt = 0;
               resetShip(s);
               // Coast through the entrance and arrive at LAUNCH at full speed.
@@ -950,9 +957,19 @@ export const createSim = async (options: SimOptions = {}) => {
     const cores = castle
       ? world.queryAll({ with: ['castle', 'transform'] })
       : [];
+    const feeds = new Map<number, Feed>();
+    if (sector) {
+      for (const {
+        powerLink: { kind, source, target }
+      } of powerLinks(world)) {
+        feeds.set(source, { kind, target });
+      }
+    }
     const castles: CastleState[] = cores.map(
       ({ castle: state, id, transform }) => ({
         id,
+        role: state.role,
+        ...(feeds.has(id) && { feed: feeds.get(id)! }),
         rings: snapshotRings(world, id),
         variant: state.variant,
         x: transform.x,
@@ -967,11 +984,12 @@ export const createSim = async (options: SimOptions = {}) => {
     const core = cores[0];
     const blasts = castle ? world.queryAll({ with: ['explosion'] }) : [];
     for (const { explosion } of blasts) {
-      const { source, startedAt, variant, x, y } = explosion;
+      const { role, source, startedAt, variant, x, y } = explosion;
       castles.push({
         explosionAt: startedAt,
         id: source,
         rings: [],
+        role,
         variant,
         x,
         y

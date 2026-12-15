@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
 
+import { connections, linkOrigin } from '../browser/links';
 import { screenPosition } from '../browser/sector';
 import { HEIGHT, SECTOR, WIDTH, type Position } from '../sim/arena';
 import { CASTLE, LAUNCH, OUTPOST, RINGS, getCastles } from '../sim/castle';
-import { RESPAWN_MS, type Sim } from '../sim/sim';
+import { FRAME_MS, RESPAWN_MS, type Sim } from '../sim/sim';
 import { createBattle } from './battle';
 
 const sector = () => createBattle({ scenario: 'sector', seed: 1 });
@@ -166,8 +167,182 @@ test('either core can fall first without cancelling the other castle’s repairs
     }
     const next = sim.snapshot();
     expect(next.wave).toBe(2);
-    expect(next.castles!.map(c => c.variant)).toEqual([2, 3]);
+    expect(next.castles!.map(c => c.variant)).toEqual([2, 3, 4]);
+    expect(world.queryAll({ with: ['powerLink'] })).toHaveLength(2);
     expect(next.score).toBe(1100);
     world.db.close();
   }
+});
+
+const linked = async () => {
+  const sim = await createBattle({
+    linkedPractice: true,
+    scenario: 'sector',
+    seed: 1
+  });
+  const castles = sim.snapshot().castles!;
+  const fortress = castles.find(c => c.role === 'fortress')!;
+  const repair = castles.find(c => c.feed?.kind === 'repair')!;
+  const mines = castles.find(c => c.feed?.kind === 'mines')!;
+  return { fortress, mines, repair, sim, world: sim.world };
+};
+
+test('cutting the repair link cancels pending repairs but leaves mine power intact', async () => {
+  const { fortress, mines, repair, sim, world } = await linked();
+  expect(repair.feed?.target).toBe(fortress.id);
+  expect(mines.feed?.target).toBe(fortress.id);
+  expect([fortress, repair, mines].map(c => c.rings.length)).toEqual([3, 2, 2]);
+  const ring = world.query({
+    where: [
+      ['ring', 'castle', fortress.id],
+      ['ring', 'index', 0]
+    ],
+    with: ['ring', 'transform', 'velocity']
+  })!;
+  ring.transform.rotation = 0;
+  ring.velocity.spin = 0;
+  const pos = { x: fortress.x + RINGS[0]!.radius, y: fortress.y };
+  const plate = () =>
+    sim.snapshot().castles!.find(c => c.id === fortress.id)!.rings[0]!
+      .plates[0]!;
+  shoot(sim, pos);
+  world.flush();
+  sim.frame();
+  expect(plate().repairAt - world.time).toBeCloseTo(750);
+  for (let i = 0; i < 47; i++) {
+    sim.frame();
+  }
+  expect(plate().hp).toBe(plate().max);
+  shoot(sim, pos);
+  world.flush();
+  sim.frame();
+  const deadline = plate().repairAt;
+  while (world.time + FRAME_MS < deadline) {
+    sim.frame();
+  }
+  shoot(sim, repair);
+  world.flush();
+  sim.frame();
+  expect(plate().hp).toBe(plate().max - 1);
+  expect(plate().repairAt).toBe(0);
+  expect(
+    world.queryAll({
+      where: [['event', 'type', 'shield:repair']],
+      with: ['event']
+    })
+  ).toHaveLength(0);
+  expect(
+    world.queryAll({ with: ['powerLink'] }).map(e => e.powerLink.kind)
+  ).toEqual(['mines']);
+  expect(world.query({ with: ['mine'] })!.mine.castle).toBe(fortress.id);
+  shoot(sim, pos);
+  world.flush();
+  sim.frame();
+  expect(plate().repairAt).toBe(0);
+  expect(plate().hp).toBe(plate().max - 2);
+  world.db.close();
+});
+
+test('the mine satellite prevents new fortress launches even on a launch Frame', async () => {
+  const { fortress, mines, repair, sim, world } = await linked();
+  const core = () => getCastles(world).find(c => c.id === fortress.id)!;
+  core().mineSpawner.nextAt = world.time;
+  world.flush();
+  sim.frame();
+  const first = world.query({ with: ['mine'] })!;
+  expect(first.mine.castle).toBe(fortress.id);
+  core().mineSpawner.nextAt = world.time;
+  shoot(sim, mines);
+  world.flush();
+  sim.frame();
+  expect(core().mineSpawner.limit).toBe(0);
+  expect(world.queryAll({ with: ['mine'] }).map(m => m.id)).toEqual([first.id]);
+  expect(
+    world.queryAll({ with: ['powerLink'] }).map(e => e.powerLink.kind)
+  ).toEqual(['repair']);
+  shoot(sim, repair);
+  world.flush();
+  sim.frame();
+  expect(world.queryAll({ with: ['powerLink'] })).toHaveLength(0);
+  expect(sim.snapshot().explosionAt).toBeUndefined();
+  expect(sim.snapshot().castles!.filter(c => !c.explosionAt)).toHaveLength(1);
+  shoot(sim, fortress);
+  world.flush();
+  sim.frame();
+  expect(sim.snapshot().explosionAt).toBe(world.time);
+  for (let i = 0; i < 92; i++) {
+    sim.frame();
+  }
+  expect(sim.snapshot().wave).toBe(3);
+  expect(sim.snapshot().castles!.map(c => c.role)).toEqual([
+    'standard',
+    'standard'
+  ]);
+  expect(world.queryAll({ with: ['explosion'] })).toHaveLength(0);
+  world.db.close();
+});
+
+test('destroying the fortress first releases both satellites and their two-ring mines still home', async () => {
+  const { fortress, mines, repair, sim, world } = await linked();
+  shoot(sim, fortress);
+  world.flush();
+  sim.frame();
+  expect(sim.snapshot().score).toBe(1200);
+  expect(world.queryAll({ with: ['powerLink'] })).toHaveLength(0);
+  expect(sim.snapshot().castles!.every(c => !c.feed)).toBe(true);
+  const ship = pilot(sim);
+  ship.transform.x = repair.x - 350;
+  ship.transform.y = repair.y;
+  world.flush();
+  for (let i = 0; i < 245; i++) {
+    sim.frame();
+  }
+  const chaser = world.query({ with: ['mine'] })!;
+  expect(chaser.mine.castle).toBe(repair.id);
+  expect(chaser.mine.level).toBe(2);
+  expect(chaser.mine.homing).toBe(true);
+  shoot(sim, mines);
+  shoot(sim, repair);
+  world.flush();
+  sim.frame();
+  expect(sim.snapshot().explosionAt).toBe(world.time);
+  expect(world.queryAll({ with: ['castle'] })).toHaveLength(0);
+  world.db.close();
+});
+
+test('energy streams cross the nearest seams and stay aligned at both ends', async () => {
+  const { sim, world } = await linked();
+  const links = connections(sim.snapshot().castles!);
+  expect(links).toHaveLength(2);
+  for (const link of links) {
+    const { delta, source, target } = link;
+    expect(delta.x).toBeGreaterThan(0);
+    expect(Math.abs(delta.x)).toBeLessThan(SECTOR.width / 2);
+    expect(Math.abs(delta.y)).toBeLessThan(SECTOR.height / 2);
+    expect(linkOrigin(link, source)).toEqual({ x: 0, y: 0 });
+    expect(linkOrigin(link, target)).toEqual({ x: -delta.x, y: -delta.y });
+    const left = linkOrigin(link, { x: SECTOR.width - 1, y: 0 });
+    const right = linkOrigin(link, { x: 1, y: 0 });
+    expect(right.x - left.x).toBe(-2);
+    expect(right.y).toBe(left.y);
+  }
+  world.db.close();
+});
+
+test('both satellites and the unpowered fortress can be breached with ordinary shots', async () => {
+  const { fortress, mines, repair, sim, world } = await linked();
+  for (const target of [repair, mines, fortress]) {
+    const ship = pilot(sim);
+    ship.transform.x = target.x - 350;
+    ship.transform.y = target.y;
+    world.flush();
+    const alive = () =>
+      world.queryAll({ with: ['castle'] }).some(c => c.id === target.id);
+    for (let i = 0; i < 650 && alive(); i++) {
+      sim.frame({ fire: true, thrust: false, turn: 0 });
+    }
+    expect(alive()).toBe(false);
+  }
+  expect(sim.snapshot().explosionAt).toBe(world.time);
+  world.db.close();
 });

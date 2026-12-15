@@ -149,6 +149,9 @@ const createMixer = (context: AudioContext) => {
         )
       ) {
         play('castle', { x: pan(core.x) });
+        if (previous?.castles.find(c => c.id === core.id)?.feed) {
+          play('sever', { x: pan(core.x) });
+        }
       }
     }
     if (current.wreck && explosionAt === null) {

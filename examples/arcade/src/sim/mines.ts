@@ -1,14 +1,19 @@
 import type { FrameSystem } from '@odgn/ecs/loop';
 
 import { displacement, type Arena } from './arena';
-import { RINGS, SHIELD_WIDTH, plateSpinAt } from './castle';
-import type { ArcadeWorld } from './components';
+import {
+  RINGS,
+  SHIELD_WIDTH,
+  outerRadius,
+  plateSpinAt,
+  ringCount
+} from './castle';
+import type { ArcadeWorld, CastleRole } from './components';
 import type { Rng } from './rng';
 import type { SimOptions } from './sim';
 
 const OUTBOUND_SPEED = 320;
 const CHASE_SPEED = 140;
-const OUTER_EDGE = RINGS.at(-1)!.radius + SHIELD_WIDTH / 2;
 
 const activeMines = (world: ArcadeWorld) =>
   world.queryAll({
@@ -17,7 +22,11 @@ const activeMines = (world: ArcadeWorld) =>
 
 const climb = (
   world: ArcadeWorld,
-  core: { id: number; transform: { x: number; y: number } },
+  core: {
+    castle: { role: CastleRole };
+    id: number;
+    transform: { x: number; y: number };
+  },
   {
     collider,
     mine,
@@ -30,9 +39,13 @@ const climb = (
   const x = transform.x - core.transform.x;
   const y = transform.y - core.transform.y;
   const distance = Math.hypot(x, y);
-  const shape = RINGS[mine.level];
+  const shape =
+    mine.level < ringCount(core.castle.role) ? RINGS[mine.level] : undefined;
   if (!shape) {
-    if (distance >= OUTER_EDGE + collider.radius) {
+    if (
+      distance >=
+      outerRadius(core.castle.role) + SHIELD_WIDTH / 2 + collider.radius
+    ) {
       // Keep chasing even if the ship leads the mine back inside.
       mine.homing = true;
       velocity.spin *= 2;
@@ -82,7 +95,9 @@ export const createMines = (
 ): FrameSystem<ArcadeWorld> => ({
   name: 'mines',
   run: (world, dtMs) => {
-    const cores = world.queryAll({ with: ['mineSpawner', 'transform'] });
+    const cores = world.queryAll({
+      with: ['castle', 'mineSpawner', 'transform']
+    });
     const player = world.query({ with: ['ship', 'transform'] });
     const active = activeMines(world);
     if (!player || player.ship.lives <= 0) {

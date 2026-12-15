@@ -19,6 +19,7 @@ export type Effect =
   | 'intro'
   | 'castle'
   | 'respawn'
+  | 'sever'
   | 'gameOver';
 export const durations = {
   bolt: 0.42,
@@ -38,6 +39,7 @@ export const durations = {
   respawn: REBUILD_MS / 1000,
   sentry: 0.4,
   sentryHit: 0.16,
+  sever: 0.72,
   ship: 0.76,
   shot: 0.13
 } satisfies Record<Effect, number>;
@@ -156,6 +158,11 @@ export const renderEffect = (effect: Effect) => {
       noise(0, 0.28, 0.44, 0.48);
       tone(0, duration, 255, 48, 0.33);
       tone(0.04, 0.21, 1046, 1568, 0.12);
+      break;
+    case 'sever':
+      [1318, 988, 659, 330].forEach((hz, i) =>
+        tone(0.22 + i * 0.09, 0.23, hz, hz * 0.62, 0.22, 0.32)
+      );
       break;
     case 'ship':
       tone(0, duration, 405, 39, 0.28, 0.3);

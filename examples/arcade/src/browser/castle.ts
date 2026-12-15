@@ -155,6 +155,7 @@ export const createCastle = () => {
     time: number,
     blastAge: number | null,
     wave: number,
+    radius: number,
     introMs: number
   ) => {
     const { name } = castleForWave(wave);
@@ -170,13 +171,14 @@ export const createCastle = () => {
     }
     model.visible = states.length > 0 || blastAge !== null;
     keep.update(time, Math.min(1, introMs / KEEP_MS));
+    keep.model.scale.multiplyScalar(radius / CORE_RADIUS);
     if (blastAge !== null) {
       if (!explosion.model.visible) {
         survivingRings = previous?.length ? previous : survivingRings;
         explosion.start(survivingRings, hues, wave);
       }
       explosion.update(blastAge);
-      keep.model.visible = blastAge < impactTime(CORE_RADIUS);
+      keep.model.visible = blastAge < impactTime(radius);
       rings.forEach((shield, i) => {
         const ring = RINGS[i]!;
         const state = survivingRings[i];
@@ -191,6 +193,9 @@ export const createCastle = () => {
         }
       });
       return 0;
+    }
+    for (const shield of rings) {
+      shield.model.visible = false;
     }
     survivingRings = states;
     explosion.model.visible = false;

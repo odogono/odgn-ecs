@@ -14,7 +14,13 @@ import {
   forEachWrappedPosition,
   wrappedLerp
 } from '../sim/arena';
-import { CHARGE_MS, FLIGHT_MS, INTRO_MS, LAUNCH } from '../sim/castle';
+import {
+  CHARGE_MS,
+  FLIGHT_MS,
+  INTRO_MS,
+  LAUNCH,
+  coreRadius
+} from '../sim/castle';
 import { CHAIN_MS, POWERS, POWER_MS, type Power } from '../sim/rewards';
 import { LOCK_MS } from '../sim/sentries';
 import { BREAKUP_MS, FRAME_MS, type InputState } from '../sim/sim';
@@ -25,6 +31,7 @@ import { createCastle, createShowcase } from './castle';
 import { DEMO_MS } from './demo';
 import { createGlow } from './glow';
 import { styles } from './keep';
+import { createLinks } from './links';
 import { KIND, STRIDE, type FromWorker, type ToWorker } from './protocol';
 import { bearing, createRadar, follow, screenPosition } from './sector';
 import { createShip } from './ship';
@@ -56,18 +63,24 @@ scene.background = new Color(0x01_00_08);
 const camera = createCamera();
 // Keep each model paired with its core through the explosion, even when
 // the first core disappears from the next snapshot.
-const castles = [createCastle(), createCastle()];
+const castles = [createCastle(), createCastle(), createCastle()];
 const slots = new Map<number, number>();
 const radar = createRadar(document.querySelector<HTMLCanvasElement>('#radar')!);
 const stageLabel = document.querySelector('#stage-label')!;
 let sector = false;
+let practice = false;
+const linkPanel = document.querySelector<HTMLElement>('#links')!;
+const repairLabel = document.querySelector('#repair-link')!;
+const mineLabel = document.querySelector('#mine-link')!;
 const showcase = createShowcase();
 const sky = createSky();
 const sparks = createSparks();
+const links = createLinks();
 const actors = createVectors(2048, 110);
 const ship = createShip(camera.position.y, actors.model.position.y);
 scene.add(
   sky.model,
+  links.model,
   showcase.model,
   ...castles.map(c => c.model),
   sparks.model,
@@ -159,8 +172,11 @@ const controls = new Set([
 const held = new Set<string>();
 const thrustHeld = () => held.has('ArrowUp') || held.has('KeyW');
 let sent = '';
-const cabinet = createCabinet((mode, useSector) => {
+const cabinet = createCabinet((mode, useSector, linkedPractice) => {
+  practice = linkedPractice;
+  linkPanel.hidden = true;
   sector = useSector;
+  links.model.count = 0;
   radar.canvas.hidden = true;
   shownWave = 0;
   slots.clear();
@@ -194,6 +210,7 @@ const cabinet = createCabinet((mode, useSector) => {
   });
   worker.postMessage({
     demo: mode === 'demo',
+    practice,
     sector,
     type: 'start'
   } satisfies ToWorker);
@@ -347,6 +364,14 @@ const draw = () => {
       : (wreck ?? { ...LAUNCH, rotation: 0 });
   const focus = sector ? follow(pilot, current, now) : undefined;
   sky.update(seconds, tunnel, focus);
+  if (focus) {
+    links.update(
+      current.castles,
+      focus,
+      seconds,
+      Math.min(1, (FLIGHT_MS - untilLaunch) / 420)
+    );
+  }
   sparks.update(now, focus);
   ship.model.visible = false;
   actors.model.count = 0;
@@ -382,6 +407,7 @@ const draw = () => {
       seconds,
       age,
       state.variant,
+      coreRadius(state.role),
       Math.max(0, INTRO_MS - untilLaunch)
     );
     if (state.charge) {
@@ -391,7 +417,8 @@ const draw = () => {
         angle,
         Math.max(0, 1 - (fireAt - now) / CHARGE_MS),
         x,
-        y
+        y,
+        coreRadius(state.role)
       );
     }
     if (sector && age === null && untilLaunch === 0) {
@@ -494,21 +521,46 @@ const draw = () => {
     const { name } = castleForWave(shownWave);
     const style = styles[name];
     wave.textContent = String(shownWave).padStart(2, '0');
-    stageLabel.textContent = sector ? 'SECTOR' : 'WAVE';
+    stageLabel.textContent = practice ? 'PRACTICE' : sector ? 'SECTOR' : 'WAVE';
     castleName.textContent = name;
-    trait.textContent = sector ? 'Find and destroy both castles' : style.trait;
+    trait.textContent = sector
+      ? remaining.some(c => c.role === 'fortress')
+        ? 'Destroy satellites to cut fortress power'
+        : 'Find and destroy both castles'
+      : style.trait;
     document.documentElement.style.setProperty(
       '--accent',
       `hsl(${style.hues[2]} 100% 73%)`
     );
   }
   if (sector) {
-    castleName.textContent =
-      remaining.length === 2
-        ? '2 castles'
-        : remaining.length === 1
-          ? castleForWave(remaining[0]!.variant).name + ' · 1 left'
-          : 'Clear';
+    const fortress = remaining.find(c => c.role === 'fortress');
+    linkPanel.hidden = !fortress;
+    if (fortress) {
+      const count = remaining.filter(c => c.feed).length;
+      castleName.textContent = count
+        ? 'Fortress · ' + count + (count === 1 ? ' link' : ' links')
+        : 'Fortress · 0 links';
+      repairLabel.classList.toggle(
+        'offline',
+        !remaining.some(c => c.feed?.kind === 'repair')
+      );
+      mineLabel.classList.toggle(
+        'offline',
+        !remaining.some(c => c.feed?.kind === 'mines')
+      );
+    } else {
+      castleName.textContent =
+        remaining.length === 0
+          ? 'Clear'
+          : remaining[0]!.role === 'satellite'
+            ? remaining.length === 1
+              ? '1 satellite'
+              : '2 satellites'
+            : remaining.length === 1
+              ? castleForWave(remaining[0]!.variant).name + ' · 1 left'
+              : remaining.length + ' castles';
+    }
   }
   trait.style.opacity = String(
     Math.min(1, (INTRO_MS - untilLaunch) / 300, untilLaunch / 500)

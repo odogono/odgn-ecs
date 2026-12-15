@@ -19,7 +19,7 @@ export const KIND = {
 /** What the page posts to the Worker */
 export type ToWorker =
   | { input: InputState; type: 'input' }
-  | { demo: boolean; sector: boolean; type: 'start' };
+  | { demo: boolean; practice: boolean; sector: boolean; type: 'start' };
 
 /** What the Worker posts after each batch of Frames */
 export type FromWorker =

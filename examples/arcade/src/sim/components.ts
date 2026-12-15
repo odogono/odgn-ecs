@@ -15,6 +15,21 @@ export const powerUpComponent = defineComponent({
   schema: { expiresAt: s.float(), kind: s.enum(POWERS) }
 });
 
+export const ROLES = ['standard', 'fortress', 'satellite'] as const;
+export type CastleRole = (typeof ROLES)[number];
+export const SUPPLIES = ['repair', 'mines'] as const;
+export type Supply = (typeof SUPPLIES)[number];
+
+// Each live conduit refers to both ends. Delete it before either core.
+export const powerLinkComponent = defineComponent({
+  id: 'powerLink' as const,
+  schema: {
+    kind: s.enum(SUPPLIES),
+    source: s.entityId().required(),
+    target: s.entityId().required()
+  }
+});
+
 export const castleComponent = defineComponent({
   id: 'castle' as const,
   schema: {
@@ -24,6 +39,7 @@ export const castleComponent = defineComponent({
     launchAt: s.float(),
     platesBroken: s.int().default(0),
     points: s.int(),
+    role: s.enum(ROLES),
     variant: s.int()
   }
 });
@@ -69,6 +85,7 @@ export const explosionComponent = defineComponent({
   id: 'explosion' as const,
   schema: {
     points: s.int(),
+    role: s.enum(ROLES),
     // The old core no longer exists. Keep its numeric id to animate its final snapshot.
     source: s.int(),
     startedAt: s.float(),
@@ -159,6 +176,7 @@ export const arcadeComponents = [
   inputComponent,
   eventComponent,
   castleComponent,
+  powerLinkComponent,
   comboComponent,
   powerUpComponent,
   patrolComponent,

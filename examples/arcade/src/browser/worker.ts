@@ -33,9 +33,10 @@ const recent: number[] = [];
 const cues: ArcadeCue[] = [];
 const impacts: ArcadeImpact[] = [];
 
-const start = async () => {
+const start = async (linkedPractice: boolean) => {
   sim = await createSim({
     dbType: 'wasm',
+    linkedPractice,
     onCue: cue => cues.push(cue),
     onImpact: impact => impacts.push(impact),
     scenario: sector ? 'sector' : 'castle',
@@ -130,7 +131,7 @@ scope.addEventListener('message', (event: MessageEvent<ToWorker>) => {
   } else {
     demo = message.demo;
     sector = message.sector;
-    void start().catch(report);
+    void start(message.practice).catch(report);
   }
 });
 

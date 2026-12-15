@@ -199,7 +199,7 @@ tr.latest td {
 [data-mode='play'] #cabinet,
 body:not([data-mode='play'], [data-mode='demo']) :is(#hud, #stats, #trait),
 body:not([data-mode='title'])
-  :is(h1, #top-score, #watch, #show-scores, #sector),
+  :is(h1, #top-score, #watch, #show-scores, #sector, #practice),
 body:not([data-mode='scores'], [data-mode='over'])
   :is(#back, #board, #switch-table),
 body:not([data-mode='entry'], [data-mode='over']) #result,
@@ -227,4 +227,38 @@ body:not([data-mode='demo']) #demo-label,
   left: 2.5%;
   width: 12cqw;
   pointer-events: none;
+}
+
+#cabinet #practice {
+  color: #efaeff;
+}
+#links {
+  position: absolute;
+  left: 50%;
+  top: 265%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 0.61em;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-weight: 500;
+}
+#links span {
+  text-shadow: 0 0 0.65em currentColor;
+}
+#links span::before {
+  content: '◆';
+  margin-right: 0.45em;
+}
+#repair-link {
+  color: #53ffad;
+}
+#mine-link {
+  color: #d87bff;
+  margin-left: 1.6em;
+}
+#links .offline {
+  color: #79829f;
+  text-decoration: line-through;
+  text-shadow: none;
 }

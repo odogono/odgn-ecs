@@ -14,6 +14,7 @@ import { LAUNCH, TAU } from '../sim/castle';
 import { BREAKUP_MS, type CastleState } from '../sim/sim';
 import { castleForWave } from '../sim/waves';
 import { styles } from './keep';
+import { connections, linkColours } from './links';
 import { KIND, STRIDE, type FromWorker } from './protocol';
 import { hue, type Vectors } from './vectors';
 
@@ -54,7 +55,11 @@ export const follow = (pilot: Position, frame: Frame, now: number) => {
 
 const tint = new Color();
 const colour = (castle: CastleState) =>
-  hue(tint, styles[castleForWave(castle.variant).name].hues[2], 0.68);
+  castle.feed
+    ? tint.setHex(linkColours[castle.feed.kind])
+    : castle.role === 'fortress'
+      ? tint.setHex(0xff_ce_64)
+      : hue(tint, styles[castleForWave(castle.variant).name].hues[2], 0.68);
 
 // A matching pair of chevrons points to a core once it leaves the viewport.
 export const bearing = (
@@ -141,6 +146,30 @@ export const createRadar = (canvas: HTMLCanvasElement) => {
           Math.max(1, r));
       return { x: d.x * k, y: d.y * k };
     };
+    // Sample along the actual wrapped path, breaking the trace at the
+    // radar seam. Distance compression bends these lines near the ship.
+    for (const { colour, delta, source } of connections(frame.castles)) {
+      ctx.strokeStyle = tint.setHex(colour).getStyle();
+      ctx.lineWidth = 1.4;
+      ctx.globalAlpha = 0.7;
+      ctx.beginPath();
+      let last = plot(source);
+      ctx.moveTo(last.x, last.y);
+      for (let i = 1; i <= 32; i++) {
+        const p = plot({
+          x: wrap(source.x + (delta.x * i) / 32, SECTOR.width),
+          y: wrap(source.y + (delta.y * i) / 32, SECTOR.height)
+        });
+        if (Math.hypot(p.x - last.x, p.y - last.y) > 12) {
+          ctx.moveTo(p.x, p.y);
+        } else {
+          ctx.lineTo(p.x, p.y);
+        }
+        last = p;
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
     for (const core of frame.castles) {
       if (core.explosionAt !== undefined) {
         continue;
@@ -149,8 +178,23 @@ export const createRadar = (canvas: HTMLCanvasElement) => {
       const color = colour(core).getStyle();
       ctx.shadowColor = color;
       ctx.shadowBlur = 9;
-      circle(x, y, 7, color, 1.8);
-      circle(x, y, 3, color, 2);
+      if (core.role === 'satellite') {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x, y - 6);
+        ctx.lineTo(x + 6, y);
+        ctx.lineTo(x, y + 6);
+        ctx.lineTo(x - 6, y);
+        ctx.closePath();
+        ctx.stroke();
+      } else {
+        circle(x, y, 7, color, 1.8);
+        circle(x, y, 3, color, 2);
+        if (core.role === 'fortress') {
+          circle(x, y, 11, color, 1.4);
+        }
+      }
     }
     ctx.shadowBlur = 0;
     const { entities } = frame;

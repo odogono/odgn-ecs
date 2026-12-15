@@ -13,7 +13,7 @@ const number = (value: number, digits = 5) =>
   String(value).padStart(digits, '0');
 
 export const createCabinet = (
-  change: (mode: Mode, sector: boolean) => void
+  change: (mode: Mode, sector: boolean, practice: boolean) => void
 ) => {
   const switchTable = document.querySelector('#switch-table')!;
   const best = document.querySelector('#best')!;
@@ -21,6 +21,7 @@ export const createCabinet = (
   const summary = document.querySelector('#summary')!;
   const initials = document.querySelector<HTMLInputElement>('#initials')!;
   const form = document.querySelector<HTMLFormElement>('#entry')!;
+  let practice = false;
   let sector = false;
   let scores = loadScores();
   let latest: Score | undefined;
@@ -54,7 +55,8 @@ export const createCabinet = (
     }
   };
 
-  const show = (next: Mode, playSector = sector) => {
+  const show = (next: Mode, playSector = sector, linkedPractice = false) => {
+    practice = next === 'play' && linkedPractice;
     const useSector = next !== 'demo' && next !== 'title' && playSector;
     if (sector !== useSector) {
       sector = useSector;
@@ -64,7 +66,7 @@ export const createCabinet = (
     window.clearTimeout(timer);
     mode = next;
     document.body.dataset['mode'] = mode;
-    change(mode, sector);
+    change(mode, sector, practice);
     if (mode === 'title') {
       best.textContent = number(scores[0]?.score ?? 0);
       timer = window.setTimeout(() => show('demo'), 12_000);
@@ -105,6 +107,11 @@ export const createCabinet = (
       return;
     }
     summary.textContent = `Score ${number(score)}   ·   ${sector ? 'Sector' : 'Wave'} ${number(wave, 2)}`;
+    if (practice) {
+      summary.textContent = 'Practice · ' + summary.textContent;
+      show('over');
+      return;
+    }
     latest = { initials: 'YOU', score, wave };
     scores = rankScores([...scores, latest]);
     if (scores.includes(latest)) {
@@ -119,7 +126,9 @@ export const createCabinet = (
   const toggleScores = () =>
     show('scores', mode === 'scores' || mode === 'over' ? !sector : sector);
   switchTable.addEventListener('click', toggleScores);
-  const start = () => show('play');
+  const start = () => show('play', sector, practice);
+  const practise = () => show('play', true, true);
+  document.querySelector('#practice')!.addEventListener('click', practise);
   document
     .querySelector('#sector')!
     .addEventListener('click', () => show('play', true));
@@ -162,6 +171,12 @@ export const createCabinet = (
       event.preventDefault();
       if (!repeat) {
         start();
+      }
+      return true;
+    }
+    if (mode !== 'play' && code === 'KeyL') {
+      if (!repeat) {
+        practise();
       }
       return true;
     }

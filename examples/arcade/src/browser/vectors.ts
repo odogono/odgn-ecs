@@ -182,7 +182,8 @@ export const drawCharge = (
   angle: number,
   progress: number,
   cx = 0,
-  cy = 0
+  cy = 0,
+  radius = CORE_RADIUS
 ) => {
   const dx = Math.cos(angle),
     dy = Math.sin(angle);
@@ -190,7 +191,7 @@ export const drawCharge = (
     cx || cy
       ? 1000
       : Math.min(WIDTH / 2 / Math.abs(dx), HEIGHT / 2 / Math.abs(dy));
-  for (let r = CORE_RADIUS + progress * 24; r < reach; r += 24) {
+  for (let r = radius + progress * 24; r < reach; r += 24) {
     vectors.line(
       cx + dx * r,
       cy + dy * r,
@@ -202,7 +203,7 @@ export const drawCharge = (
     );
   }
   for (let i = 0; i < 2; i++) {
-    const r = CORE_RADIUS + 42 * (1 - progress) + i * 14;
+    const r = radius + 42 * (1 - progress) + i * 14;
     for (const side of [-1, 1]) {
       vectors.line(
         cx + dx * r,

@@ -187,3 +187,31 @@ test('Sector patrol keeps flying after the first core falls and restarts in the 
   expect(errors).toEqual([]);
   await page.close();
 }, 100_000);
+
+test('linked practice starts at the fortress and leaves classic play unchanged', async () => {
+  const page = await browser.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(server.url.href);
+  await page.keyboard.press('l');
+  await page.locator('#links').waitFor();
+  expect(await page.textContent('#stage-label')).toBe('PRACTICE');
+  expect(await page.textContent('#wave')).toBe('02');
+  expect(await page.textContent('#castle-name')).toBe('Fortress · 2 links');
+  expect(
+    await page.locator('#links span:not(.offline)').allTextContents()
+  ).toEqual(['Repairs', 'Mines']);
+  await page.waitForFunction(
+    () => document.querySelector('#shields')!.textContent === '90'
+  );
+  await page.keyboard.press('r');
+  await page.locator('#links').waitFor();
+  expect(await page.textContent('#stage-label')).toBe('PRACTICE');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Space');
+  await page.locator('#hud').waitFor();
+  expect(await page.textContent('#stage-label')).toBe('WAVE');
+  expect(await page.locator('#links').isVisible()).toBe(false);
+  expect(errors).toEqual([]);
+  await page.close();
+}, 45_000);
