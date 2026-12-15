@@ -6,7 +6,7 @@ The written rules every implementation follows. The cases in [`corpus/`](../corp
 
 | Area | Rules | Cases | Status |
 | --- | --- | --- | --- |
-| **Storage**: tables, ownership, encodings, types, units, ranges, constraints and temporary state | [`storage.md`](storage.md), with versioning in [ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md) | [`corpus/interchange`](../corpus/interchange), run by [`tools/interchange`](../tools/interchange) | written |
+| **Storage**: tables, ownership, encodings, types, units, ranges, constraints and temporary state | [`storage.md`](storage.md), with versioning in [ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md) | [`corpus/interchange`](../corpus/interchange), run by [`tools/interchange`](../tools/interchange); [`corpus/format`](../corpus/format) | written |
 | **EDL**: References, inheritance, includes, Build and Migration | [`edl.md`](edl.md) | [`corpus/edl`](../corpus/edl) | written |
 | **Entities, components and types** | in [`storage.md`](storage.md#encodings) | [`corpus/query`](../corpus/query), [`corpus/changes`](../corpus/changes) | the types are written. Definitions and redefinition are in `storage.md` too. |
 | **Queries, transactions and change sets** | not yet | [`corpus/query`](../corpus/query), [`corpus/changes`](../corpus/changes) | **gap:** the cases are the rules |

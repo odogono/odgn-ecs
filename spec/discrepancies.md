@@ -126,10 +126,12 @@ Found by running both implementations side by side for [#5](https://github.com/o
 
 **S9. Connection settings.**
 - **Elixir:** opens with `journal_mode = WAL`, `synchronous = FULL` and an exclusive lock.
-- **TypeScript:** opens Bun files in WAL mode, and opens sqlite-wasm files with a rollback journal.
+- **TypeScript:** opens Bun files in WAL mode, unless read-only, and opens sqlite-wasm files with a rollback journal.
 - **Effect:** allowed. These belong to the connection and the file, and every implementation opens the others' files.
 
 ### Upgrades only one implementation makes
+
+Both are tolerances of format 1 ([storage](storage.md#format-1s-tolerances)): they leave a file in format 1.
 
 **U1. `talk_timer` entities.**
 - **Elixir:** its engine moves these into `ecs_engine_timers`.

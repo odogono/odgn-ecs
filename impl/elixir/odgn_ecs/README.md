@@ -19,7 +19,8 @@ mix test
 ## How it works
 
 - **No process:** a World is a struct over one SQLite connection. Whoever holds it is its only writer, as Mua's World process is in [ADR 0015](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0015-the-world-process-drives-northtalk-and-commits-once-per-step.md).
-- **No implicit transactions:** callers decide where changes commit, with `begin`, `commit`, `rollback`, `savepoint`, `release`, `rollback_to` and `in_savepoint`.
+- **The file names its format:** opening a World marks the file with its storage format, `PRAGMA user_version = 1`, in the same transaction that makes its tables. A file from a newer format is a `:newer_format` error, and is left unchanged. `OdgnEcs.storage_format/1` reads a file's format without writing to it, so a Host can back the file up first ([storage](../../../spec/storage.md#the-format)).
+- **No implicit transactions:** apart from opening, callers decide where changes commit, with `begin`, `commit`, `rollback`, `savepoint`, `release`, `rollback_to` and `in_savepoint`.
 - **Change sets:** `take_changes/1` returns the components added, changed or removed since it was last called, with their data, and starts a new set. Called after a commit, it gives that transaction's change set. Temporary triggers on the connection record changes, so cascades are included and rolled-back changes are not, and nothing is added to the World file. There is no persistent change log.
 - **One table per component:** each component has one typed column per property, so SQL enforces types and `unique` columns.
 - **Values are checked when they are put:** properties left out take their defaults, and unknown properties, wrong types and missing required values are errors. Putting a component replaces it whole. `put_many/3` puts one component on many entities, many rows to a statement, all or nothing.

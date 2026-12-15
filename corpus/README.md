@@ -10,6 +10,7 @@ Language-neutral cases that every implementation runs. A case states its input a
 | [`steps/`](steps) | the engine's Steps | `impl/ts/ecs-talk/src/__test__/steps.test.ts` | `impl/elixir/odgn_ecs_talk/test/steps_test.exs` |
 | [`steps/`](steps) | Steps without an adapter, also run in the core | `impl/ts/ecs/src/engine/__test__/steps.test.ts` | `impl/elixir/odgn_ecs/test/steps_test.exs` |
 | [`edl/`](edl) | EDL's includes, inheritance, References, Build, Migration and rollback | `impl/ts/ecs/src/edl/__test__/corpus.test.ts` | `impl/elixir/odgn_ecs/test/corpus_test.exs` |
+| [`format/`](format) | a World file's storage format, on open | `impl/ts/ecs/src/store/__test__/format.test.ts` | `impl/elixir/odgn_ecs/test/format_test.exs` |
 | [`interchange/`](interchange) | World files passed between languages | [`tools/interchange`](../tools/interchange), across both | the same |
 
 Every runner reads its suites from this directory by relative path. A suite with no files, or a file with no cases, fails the run, so a moved or emptied directory can't pass by testing nothing.
@@ -154,3 +155,18 @@ A `parse`, `build` or `migrate` step may have an `expect`. It checks only the ke
   - `{"def": name, "columns": [{"name", "type"}]}`
 
   A Reference is `{"reference": "$name.component.property"}`, as written. A quoted string is a plain string, even one that starts with `$`.
+
+## Format cases (`format/*.json`)
+
+Cases for [the storage format](../spec/storage.md#the-format). Each case writes a World file on disk with SQLite alone, as another release would. It then reads the file's format, opens the file and closes it, and reads the closed file with SQLite alone.
+
+- **`setup`**: SQL statements run in order on a new file, such as `PRAGMA user_version = 2`.
+- **`format`**: what reading the format reports before opening: `format` (null for a new World), `marked` and `status` (`new`, `current`, `older` or `newer`).
+- **`open`**: either
+  - `{"components": [...], "get"?: [[eid, component, data], …]}`: opening succeeds, with these components, sorted, and these components' data; or
+  - `{"error": kind, "mentions": [...]}`: opening fails with that error kind, and its message holds each text.
+- **`after`**: the closed file:
+  - `marker`: its `user_version`;
+  - `tables`: every table's name, sorted;
+  - `rows` (optional): each named table's rows, as lists, ordered by their first column;
+  - `journal_mode` (optional): the file's journal mode, which shows a refused file's header wasn't written.

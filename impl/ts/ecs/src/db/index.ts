@@ -35,6 +35,12 @@ export type SaveToJSONOptions = {
 // Unified database interface
 export type Database = {
   addEntity: () => number;
+  /**
+   * Sets the journal mode the database was opened for (such as WAL), which
+   * writes the file's header. The store runs it once a World has opened, so
+   * a file it refuses, or fails to open, keeps its own.
+   */
+  applyJournalMode?: () => void;
   close: () => void;
   dump: () => string;
   exec: (sql: string, args?: StatementArgs, ...rest: StatementArgs[]) => void;
@@ -46,6 +52,8 @@ export type Database = {
     args?: StatementArgs,
     ...rest: StatementArgs[]
   ) => unknown[];
+  /** Whether the connection is read-only */
+  readonly?: boolean;
   saveToPath: (path: string) => void;
   transaction: <T>(fn: () => T) => T;
 };

@@ -32,9 +32,23 @@ const fs = () => builtin<typeof import('node:fs')>('node:fs');
 // Wrapper for Bun SQLite database
 export class BunDatabaseWrapper implements Database {
   private db: BunDatabase;
+  private journalMode?: 'OFF' | 'WAL';
+  readonly readonly: boolean;
 
-  constructor(db: BunDatabase) {
+  constructor(
+    db: BunDatabase,
+    { journalMode, readonly = false }: BunDatabaseOptions = {}
+  ) {
     this.db = db;
+    this.journalMode = journalMode;
+    this.readonly = readonly;
+  }
+
+  applyJournalMode(): void {
+    if (this.journalMode && !this.readonly) {
+      this.db.run(`PRAGMA journal_mode = ${this.journalMode};`);
+    }
+    this.journalMode = undefined;
   }
 
   export(): Uint8Array {
@@ -238,15 +252,51 @@ export const createBunDatabaseInstance = async (
     }
   }
 
-  const db = new Database(path, { readonly, strict: true });
+  const db =
+    readonly && needsSidecars(path)
+      ? snapshot(Database, path)
+      : new Database(path, { readonly, strict: true });
 
-  if (walMode === 'WAL') {
-    db.run('PRAGMA journal_mode = WAL;');
-  } else {
-    db.run('PRAGMA journal_mode = OFF;');
+  // Set by the store once a World opens (`applyJournalMode`), as it writes
+  // the file's header
+  return new BunDatabaseWrapper(db, { journalMode: walMode, readonly });
+};
+
+type BunDatabaseOptions = { journalMode?: 'OFF' | 'WAL'; readonly?: boolean };
+
+/**
+ * Whether reading the file needs a -shm that isn't there: a read-only
+ * connection can't open a closed WAL file without one, as it may not create
+ * it. With no -shm, no connection has the file open, so all of it is in the
+ * file itself, as in a copied backup.
+ */
+const needsSidecars = (path: string) =>
+  path !== ':memory:' &&
+  fs().existsSync(path) &&
+  !fs().existsSync(`${path}-shm`) &&
+  isWalFile(path);
+
+/**
+ * The closed WAL file at `path`, read into memory read-only, which never
+ * touches the file. Its header names the rollback journal, as an in-memory
+ * database can't be in WAL mode.
+ */
+const snapshot = (Database: typeof BunDatabase, path: string) => {
+  const bytes = new Uint8Array(fs().readFileSync(path));
+  bytes[18] = 1;
+  bytes[19] = 1;
+  return Database.deserialize(bytes, true);
+};
+
+/** Whether the file's header says it is in WAL mode: bytes 18 and 19 are 2 */
+const isWalFile = (path: string) => {
+  const header = new Uint8Array(20);
+  const fd = fs().openSync(path, 'r');
+  try {
+    return fs().readSync(fd, header, 0, 20, 0) === 20 && header[18] === 2;
+  } finally {
+    fs().closeSync(fd);
   }
-
-  return new BunDatabaseWrapper(db);
 };
 
 const convertChangesToStatementRunResult = (

@@ -4,15 +4,15 @@ defmodule OdgnEcs do
 
   A World is a plain struct over one SQLite connection: there is no process.
   Whoever holds it, such as Mua's World process (ADR 0015), is its only
-  writer, and it decides where changes commit. Nothing here starts or ends a
-  transaction by itself: use `begin/1`, `savepoint/2`, `release/2`,
-  `rollback_to/2`, `commit/1` and `rollback/1`.
+  writer, and it decides where changes commit. Apart from `open/2`, nothing
+  here starts or ends a transaction by itself: use `begin/1`, `savepoint/2`,
+  `release/2`, `rollback_to/2`, `commit/1` and `rollback/1`.
 
   Each component is stored in a table of its own, one typed column per
   property. Component and property names are strings.
   """
 
-  alias OdgnEcs.{Component, Error, SQL}
+  alias OdgnEcs.{Component, Error, Format, SQL}
   alias Exqlite.Sqlite3
 
   defstruct conn: nil, components: %{}
@@ -35,6 +35,13 @@ defmodule OdgnEcs do
   Opens the World at `path` (or `":memory:"`), with the components already
   defined in it.
 
+  A file from a newer storage format is refused with a `:newer_format` error
+  before anything is written to it. Otherwise the World's tables are made,
+  its definitions read and the file marked with the current format in one
+  transaction, so a failed open leaves the file as it was. Only then is the
+  journal mode set. `storage_format/1` reads a file's format without opening
+  it.
+
   With `exclusive: true`, the connection keeps SQLite's lock once it has
   written, until it closes, so no other process can write the World
   meanwhile, as a World process needs while it runs.
@@ -43,24 +50,73 @@ defmodule OdgnEcs do
   def open(path, opts \\ []) do
     locking = if opts[:exclusive], do: "PRAGMA locking_mode = EXCLUSIVE; ", else: ""
 
-    with {:ok, conn} <- open_conn(path),
-         :ok <-
-           SQL.exec(
-             conn,
-             locking <>
-               "PRAGMA foreign_keys = ON; PRAGMA recursive_triggers = ON; " <>
-               "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL"
-           ),
-         :ok <- SQL.exec(conn, @schema) do
+    with {:ok, conn} <- open_conn(path) do
+      # The journal mode is set last, as it writes the file's header, so a
+      # file refused or failing to open keeps its own
+      result =
+        with :ok <- Format.refuse_newer(conn),
+             :ok <-
+               SQL.exec(
+                 conn,
+                 locking <>
+                   "PRAGMA foreign_keys = ON; PRAGMA recursive_triggers = ON; " <>
+                   "PRAGMA synchronous = FULL"
+               ),
+             {:ok, world} <- open_world(conn),
+             :ok <- SQL.exec(conn, "PRAGMA journal_mode = WAL"),
+             do: {:ok, world}
+
+      with {:error, _} <- result, do: Sqlite3.close(conn)
+      result
+    end
+  end
+
+  # Makes the tables, reads the definitions and marks the format in one
+  # transaction
+  defp open_world(conn) do
+    try do
+      SQL.exec!(conn, "SAVEPOINT odgn_ecs_open")
+      SQL.exec!(conn, @schema)
+
       components =
         for [name, json] <- SQL.all!(conn, "SELECT name, columns FROM ecs_components"),
             into: %{},
-            do: {name, Component.from_json(name, json)}
+            do: {name, read_definition(name, json)}
 
       for {_, c} <- components, do: SQL.exec!(conn, Component.change_sql(c))
+      Format.mark(conn)
+      SQL.exec!(conn, "RELEASE odgn_ecs_open")
       {:ok, %__MODULE__{conn: conn, components: components}}
+    rescue
+      e ->
+        SQL.exec(conn, "ROLLBACK TO odgn_ecs_open; RELEASE odgn_ecs_open")
+
+        case e do
+          %Error{} -> {:error, e}
+          _ -> {:error, Error.new(:sqlite, Exception.message(e))}
+        end
     end
   end
+
+  defp read_definition(name, json) do
+    Component.from_json(name, json)
+  rescue
+    e ->
+      reraise Error.new(
+                :invalid_component,
+                "Component '#{name}' has a stored definition that can't be read: " <>
+                  Exception.message(e)
+              ),
+              __STACKTRACE__
+  end
+
+  @doc """
+  Reads the storage format of the World file at `path` without writing to
+  it: whether opening it would make a new World, mark or upgrade it, or
+  refuse it. See `OdgnEcs.Format`.
+  """
+  @spec storage_format(String.t()) :: {:ok, Format.t()} | {:error, Error.t()}
+  defdelegate storage_format(path), to: Format, as: :read
 
   defp open_conn(path) do
     case Sqlite3.open(path) do

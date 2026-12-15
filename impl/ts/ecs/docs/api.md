@@ -34,6 +34,7 @@ const stats = defineComponent({
 - `world.executeEDL(source, { path })`: see `docs/EDL.md`. `migrateEDL(world, source, { dryRun, prune })` brings a built world up to date with a changed EDL (`docs/EDL.md`, Migrating a world).
 - Lineage and Scripts: `getEntityLineage(eid)`, `getAtomLineage(name)` and `getScriptOwners()`.
 - `saveWorld` / `loadWorld` and `world.saveToJSON` / `loadFromJSON` persist a world.
+- Opening a World file marks it with the storage format, `STORAGE_FORMAT` (1), and refuses one from a newer format with a `StoreError` whose code is `newer_format`, leaving the file unchanged. `storageFormat(db)` from `@odgn/ecs/store` reads a file's format without writing to it, so a Host can back the file up first ([storage](../../../../spec/storage.md#the-format)).
 - Redefining a component the World file already has changes its table in place when the change is compatible (adding an optional column or one with a default, dropping one, making one optional, changing a default or index). Anything else, such as changing a column's type or adding a required column with no default, throws a `StoreError` with code `incompatible_change`.
 - World time: `world.time`, moved on by `world.advanceTime(delta)`. It is kept with the World. Events fall due by it, never by the wall clock.
 

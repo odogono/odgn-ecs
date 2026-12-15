@@ -2,9 +2,44 @@
 
 A World is one SQLite database ([Hero World ADR 0017](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0017-the-world-is-one-sqlite-database-with-one-writer.md)). This chapter is the contract every implementation keeps with a World file. A file written by one implementation opens in every other, and [`tools/interchange`](../tools/interchange) checks that in both directions.
 
-The layout has no version number yet. [ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md) says how one will be added. Until then, the layout below is **the current layout**, and a file with no marker is in it.
+The layout below is **format 1**. A file names its format in its header ([The format](#the-format)), apart from the packages' versions ([ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md)).
 
 Where the implementations still differ, [`discrepancies.md`](discrepancies.md) says how. A rule marked **(gap)** is one the libraries don't enforce yet.
+
+## The format
+
+A World file's format is `PRAGMA user_version`, its **marker**, a positive integer. The format moves only when the layout does. `application_id` is left at 0.
+
+| Marker | Tables | The file is | Opening it |
+| --- | --- | --- | --- |
+| 0 | neither `entities` nor `ecs_components` | a new World. Any tables it holds are a Host's. | makes the World in the current format |
+| 0 | either of them | format 1, unmarked: every World written before the marker. A file with only one of them is a World whose making was cut short. | marks it, and makes the other |
+| the current format | any | current | opens it as it is |
+| below the current format | any | older | upgrades it, one format at a time |
+| above the current format | any | newer | refuses it, with a `newer_format` error |
+| below 0 | any | invalid: no format has a negative marker | refuses it, with an `invalid_format` error |
+
+The current format is 1. A marker of 0 with no tables is the only empty case: a file with a higher marker and no tables is still newer.
+
+**Opening a file** runs in this order:
+
+1. It reads the marker. A newer or invalid file is refused before anything is written to it. A newer file's error message names both formats, as `format 2` and `format 1`. A marker that can't be read, as in a file that isn't SQLite or is locked, is an error too.
+2. It sets the connection's settings.
+3. In one transaction, it makes the tables the World lacks, reads every Component Definition, and, as the transaction's last statement, sets an unmarked file's `user_version` to 1. A read-only connection doesn't mark the file.
+4. Only then does a writer set the journal mode, such as WAL, as that writes the file's header.
+
+If any step fails, such as on a definition that can't be read (`invalid_component`), the transaction rolls back and the opener closes its connection. The file keeps its marker, its journal mode, its tables and its rows.
+
+**Asking first:** a Host can read a file's format without writing to it, to back the file up before an upgrade, or to report a newer file without trying to open it. It reports the file's format (null for a new World), whether the file is marked, the status (`new`, `current`, `older` or `newer`) and the newest format the library knows:
+
+- TypeScript: `storageFormat(db)`, from `@odgn/ecs/store`, over a connection such as `createDatabase({ path, readonly: true, type })`. On Bun, a read-only connection to a closed WAL file with no `-shm` beside it, such as a copied backup, reads a read-only copy of the file in memory. sqlite-wasm opens it read-only, and doesn't create a missing file.
+- Elixir: `OdgnEcs.storage_format(path)`, which opens the file read-only. A path that doesn't exist is a new World. A file that can't be read is an error tuple.
+
+**An upgrade step** goes from format N to N + 1 inside one transaction, and sets `user_version` to N + 1 as its last statement, so a step that fails leaves the file at N. There are no steps yet: format 1 is the first format. A format change brings its step to every implementation, and a corpus fixture of the older format, in one PR ([ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md)).
+
+A release that doesn't know the marker opens a marked format 1 file as it always has, since the marker leaves the layout as it was.
+
+[`corpus/format`](../corpus/format) holds the cases: a new World, unmarked and marked format 1 files, newer files, and an open that fails.
 
 ## What a World file holds
 
@@ -203,9 +238,9 @@ These belong to a connection. They are made again on every open, and a closed Wo
 
 A World is exchanged as a **closed** file, or as a consistent export of one, such as a browser Worker's save. `journal_mode` and `page_size` are a file's own: Bun and Elixir write WAL files, and sqlite-wasm in OPFS writes rollback-journal files. Any of them may open the others'.
 
-## Upgrades
+## Format 1's tolerances
 
-An implementation that opens an older World brings it up to date in place, without a version marker:
+Format 1 also covers the shapes Worlds took before the marker. An implementation brings them up to date in place, and the file stays format 1:
 
 - **Definitions** in an older JSON form are read as above.
 - **Component tables made before References had foreign keys** are rebuilt with them. This is refused while a Reference points at an entity that doesn't exist.
@@ -213,4 +248,4 @@ An implementation that opens an older World brings it up to date in place, witho
 - **Old timer entities** (Elixir only): the engine moves `talk_timer` entities into `ecs_engine_timers` ([Hero World ADR 0022](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0022-the-engine-owns-its-tables.md)). The TypeScript engine came later, and no World it ran has them.
 - **An old name table** (Elixir only): EDL moves an `edl_definition_name` table into the `edl_definition` component, and the names of deleted entities into `edl_deleted_name`. It then drops the old table.
 
-Hero World keeps its own application tables' migrations. A World in today's layout needs none of these upgrades.
+Hero World keeps its own application tables' migrations. A World in today's layout needs none of these upgrades. Those that only Elixir makes are listed with their format in [`discrepancies.md`](discrepancies.md#upgrades-only-one-implementation-makes).

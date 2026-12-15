@@ -34,9 +34,11 @@ import {
   type Component
 } from './component';
 import { StoreError } from './error';
+import { markFormat, refuseNewer } from './format';
 
 export * from './component';
 export { StoreError } from './error';
+export * from './format';
 
 export type Eid = number;
 export type Data = Record<string, unknown>;
@@ -61,21 +63,52 @@ const all = <T = Record<string, unknown>>(
 /**
  * Opens the store over `db`, making its tables if they're missing, with the
  * components already defined in it.
+ *
+ * A file from a newer storage format is refused with `newer_format` before
+ * anything is written. Otherwise the tables are made, the definitions read
+ * and the file marked with the current format in one transaction, so a
+ * failed open leaves the file as it was. Only then is the journal mode set.
+ * A read-only connection doesn't mark the file (spec/storage.md#the-format).
  */
 export const openStore = (db: Database): Store => {
+  refuseNewer(db);
   db.exec('PRAGMA foreign_keys = ON');
   db.exec('PRAGMA recursive_triggers = ON');
-  db.exec(SCHEMA);
   const components = new Map<string, Component>();
-  for (const { columns, name } of all<{ columns: string; name: string }>(
-    db,
-    'SELECT name, columns FROM ecs_components'
-  )) {
-    const c = fromJSON(name, columns);
-    components.set(name, c);
-    db.exec(changeSql(c));
+  db.exec('SAVEPOINT odgn_ecs_open');
+  try {
+    db.exec(SCHEMA);
+    for (const { columns, name } of all<{ columns: string; name: string }>(
+      db,
+      'SELECT name, columns FROM ecs_components'
+    )) {
+      const c = readDefinition(name, columns);
+      components.set(name, c);
+      db.exec(changeSql(c));
+    }
+    // a reader leaves an unmarked file unmarked, as it leaves it unchanged
+    if (!db.readonly) {
+      markFormat(db);
+    }
+    db.exec('RELEASE odgn_ecs_open');
+  } catch (error) {
+    db.exec('ROLLBACK TO odgn_ecs_open');
+    db.exec('RELEASE odgn_ecs_open');
+    throw error;
   }
+  db.applyJournalMode?.();
   return { components, db };
+};
+
+const readDefinition = (name: string, json: string): Component => {
+  try {
+    return fromJSON(name, json);
+  } catch (error) {
+    throw new StoreError(
+      'invalid_component',
+      `Component '${name}' has a stored definition that can't be read: ${(error as Error).message}`
+    );
+  }
 };
 
 /** Runs `sql`, which is blank for a component with no columns */
