@@ -277,8 +277,12 @@ export const createEcsTalk = <TComponents extends Components>(
     };
   }
 
+  /** Current Element IDs inside `eid` that belong to this Script Group (omits replaced containers/members) */
+  const currentElementIds = (eid: Eid): Eid[] =>
+    isCurrent(eid) ? elementIds(eid).filter(isCurrent) : [];
+
   const elementAt = (eid: Eid, index: number): Value => {
-    const ids = elementIds(eid);
+    const ids = currentElementIds(eid);
     const member = index > 0 ? ids[index - 1] : ids.at(index);
     return (member !== undefined && existingHandle(member)?.value) || nothing;
   };
@@ -287,10 +291,10 @@ export const createEcsTalk = <TComponents extends Components>(
     elements: {
       at: (o, index) => elementAt(o.native.eid, index),
       atCost: ELEMENT_COST,
-      count: o => num(elementIds(o.native.eid).length),
+      count: o => num(currentElementIds(o.native.eid).length),
       countCost: ELEMENT_COST,
       find: (o, name) => {
-        const member = elementIds(o.native.eid).find(
+        const member = currentElementIds(o.native.eid).find(
           id => elementName(id) === name
         );
         return (
@@ -367,7 +371,7 @@ export const createEcsTalk = <TComponents extends Components>(
           if (!store.components.has(name)) {
             throw new ScriptError('invalid value', `Unknown component ${name}`);
           }
-          const found = elementIds(place.native.eid)
+          const found = currentElementIds(place.native.eid)
             .filter(eid => get(store, eid, name) !== undefined)
             .map(eid => existingHandle(eid)?.value)
             .filter(v => v !== undefined);

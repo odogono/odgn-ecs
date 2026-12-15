@@ -327,12 +327,12 @@ end work`
 });
 
 describe('entity ID reuse safety', () => {
-  test('prevents an existing Script Group from seeing a replacement even within an open Step, and allows a fresh adapter to see it', async () => {
+  test('prevents an existing Script Group from seeing a replacement across resolve, Elements, find, properties, and dispatch', async () => {
     const world = await createWorld([location, meta], {
       type: DatabaseType.BUN
     });
     world.executeEDL(
-      'atom bell {}\nentity tower: bell { meta { props: { id: "tower" } } }\nentity chapel: bell { meta { props: { id: "chapel" } } }'
+      'atom bell {}\nentity tower: bell { meta { props: { id: "tower" } } }\nentity chapel: bell { meta { props: { id: "chapel" } } location { in: $tower } }'
     );
     world.flush();
     const { store } = world;
@@ -352,50 +352,110 @@ describe('entity ID reuse safety', () => {
     return "no-meta"
   end if
   return "alive"
-end check`
+end check
+
+on count_elements
+  return the number of elements of the target
+end count_elements
+
+on find_meta
+  ask world to find the target, "meta"
+  return the length of it
+end find_meta
+
+on try_change thing
+  change thing, "meta", { props: { id: "mutated" } }
+  return "changed"
+end try_change
+
+on read_id eid
+  ask world to resolve eid
+  if it is nothing then
+    return "gone"
+  end if
+  put the meta of it into m
+  put the props of m into p
+  return the id of p
+end read_id`
     );
 
     const engine = createEngine(store, talk);
+    const oldChapelHandle = talk.handle(chapel);
 
-    // Step 1: delete chapel and reuse its ID inside an open Step that rolls back
+    // Step 1: delete chapel and reuse its ID (placed back inside tower) inside an open Step that rolls back
     const rFail = await engine.step(async step => {
       deleteEntity(step.store, chapel);
       const reused = createEntity(step.store);
       expect(reused).toBe(chapel);
       put(step.store, reused, 'meta', { props: { id: 'replacement' } });
+      put(step.store, reused, 'location', { in: tower });
 
-      // Existing Script Group must NOT see the replacement during the open Step
-      const pending = talk.request(
+      // Existing Script Group must NOT see the replacement via resolve, Elements, find, or change
+      const pResolve = talk.request(
         tower,
         'check',
         [toValue(chapel)],
         BigInt(instantUs(0))
       );
+      const pCount = talk.request(
+        tower,
+        'count_elements',
+        [],
+        BigInt(instantUs(0))
+      );
+      const pFind = talk.request(tower, 'find_meta', [], BigInt(instantUs(0)));
+      const pChange = talk.request(
+        tower,
+        'try_change',
+        [oldChapelHandle.value],
+        BigInt(instantUs(0))
+      );
       step.pump();
-      const out = await talk.outcome(pending);
-      expect(out.kind === 'replied' && out.value).toEqual(toValue('gone'));
+
+      expect(await talk.outcome(pResolve)).toEqual({
+        kind: 'replied',
+        value: toValue('gone')
+      });
+      expect(await talk.outcome(pCount)).toEqual({
+        kind: 'replied',
+        value: toValue(0)
+      });
+      expect(await talk.outcome(pFind)).toEqual({
+        kind: 'replied',
+        value: toValue(0)
+      });
+      expect((await talk.outcome(pChange)).kind).toBe('failed');
       expect(() => talk.handle(chapel)).toThrow(/was replaced/);
       throw new Error('rollback reuse');
     });
     expect(rFail.ok).toBe(false);
+    if (!rFail.ok) {
+      expect(rFail.error).toEqual(new Error('rollback reuse'));
+    }
 
     // After rollback, the original chapel is alive again on the existing Group
     const rAfterRollback = await engine.step(async step => {
-      const pending = talk.request(
+      const pResolve = talk.request(
         tower,
-        'check',
+        'read_id',
         [toValue(chapel)],
         BigInt(instantUs(0))
       );
+      const pCount = talk.request(
+        tower,
+        'count_elements',
+        [],
+        BigInt(instantUs(0))
+      );
       step.pump();
-      return await talk.outcome(pending);
+      return [await talk.outcome(pResolve), await talk.outcome(pCount)];
     });
     expect(rAfterRollback.ok).toBe(true);
     if (rAfterRollback.ok) {
-      expect(rAfterRollback.output.result).toEqual({
-        kind: 'replied',
-        value: toValue('alive')
-      });
+      expect(rAfterRollback.output.result).toEqual([
+        { kind: 'replied', value: toValue('chapel') },
+        { kind: 'replied', value: toValue(1) }
+      ]);
     }
 
     // Step 2: commit deletion + replacement reusing chapel's ID
@@ -404,28 +464,57 @@ end check`
       const reused = createEntity(step.store);
       expect(reused).toBe(chapel);
       put(step.store, reused, 'meta', { props: { id: 'replacement' } });
+      put(step.store, reused, 'location', { in: tower });
     });
     expect(rCommit.ok).toBe(true);
     expect(() => talk.handle(chapel)).toThrow(/was replaced/);
 
-    // A fresh adapter opened against committed state sees the replacement cleanly
+    // A fresh adapter opened against committed state sees the replacement's own data
     const fresh = createEcsTalk(world);
     fresh.loadAtomScript(
       'bell',
-      `on check eid
+      `on read_id eid
   ask world to resolve eid
   if it is nothing then
     return "gone"
   end if
-  return "alive"
-end check`
+  put the meta of it into m
+  put the props of m into p
+  return the id of p
+end read_id`
     );
-    const pFresh = fresh.request(tower, 'check', [toValue(chapel)], 0n);
+    const pFresh = fresh.request(tower, 'read_id', [toValue(chapel)], 0n);
     fresh.pump(0n);
     expect(await fresh.outcome(pFresh)).toEqual({
       kind: 'replied',
-      value: toValue('alive')
+      value: toValue('replacement')
     });
+
+    await world.close();
+  });
+
+  test('a Handle taken during a rolled-back creation never matches a later entity reusing that ID', async () => {
+    const world = await createWorld([location, meta], {
+      type: DatabaseType.BUN
+    });
+    const { store } = world;
+    const talk = createEcsTalk(world);
+    const engine = createEngine(store, talk);
+
+    let rolledBackId = 0;
+    const rFail = await engine.step(step => {
+      rolledBackId = createEntity(step.store);
+      talk.handle(rolledBackId);
+      throw new Error('abort creation');
+    });
+    expect(rFail.ok).toBe(false);
+    if (!rFail.ok) {
+      expect(rFail.error).toEqual(new Error('abort creation'));
+    }
+
+    const nextId = createEntity(store);
+    expect(nextId).toBe(rolledBackId);
+    expect(() => talk.handle(nextId)).toThrow(/was replaced/);
 
     await world.close();
   });

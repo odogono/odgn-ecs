@@ -184,16 +184,16 @@ defmodule OdgnEcs do
   end
 
   @doc false
-  @spec entity_generation(t(), eid()) :: non_neg_integer()
-  def entity_generation(%__MODULE__{cache: nil}, _eid), do: 0
+  @spec entity_generation(t(), eid()) :: {:ok, non_neg_integer()} | :error
+  def entity_generation(%__MODULE__{cache: nil}, _eid), do: :error
 
   def entity_generation(%__MODULE__{cache: cache}, eid) do
     case :ets.lookup(cache, {:gen, eid}) do
-      [{{:gen, ^eid}, g}] -> g
-      [] -> 0
+      [{{:gen, ^eid}, g}] -> {:ok, g}
+      [] -> {:ok, 0}
     end
   rescue
-    ArgumentError -> 0
+    ArgumentError -> :error
   end
 
   @doc """
@@ -566,7 +566,10 @@ defmodule OdgnEcs do
         :ok
     end
 
-    :ets.insert(cache, {{:gen, eid}, prev + 1})
+    # Draw from a monotonic counter that survives rollback so a rolled-back
+    # creation's token is never handed out to a later entity reusing `eid`.
+    token = :ets.update_counter(cache, :__next_gen__, {2, 1}, {:__next_gen__, 0})
+    :ets.insert(cache, {{:gen, eid}, token})
     :ok
   rescue
     ArgumentError -> :ok
@@ -589,8 +592,12 @@ defmodule OdgnEcs do
   defp release_gen_frame(cache, name) do
     case Enum.split_while(get_gen_stack(cache), &(!match?({:savepoint, ^name, _}, &1))) do
       {inner, [{:savepoint, ^name, saved} | rest]} ->
+        # Process oldest-to-newest (released savepoint `saved` first, then
+        # inner frames oldest-to-newest) keeping the earliest saved value per eid.
+        frames_oldest_first = [saved | Enum.reverse(Enum.map(inner, &frame_saved/1))]
+
         merged_saved =
-          Enum.reduce(Enum.reverse([saved | Enum.map(inner, &frame_saved/1)]), %{}, fn m, acc ->
+          Enum.reduce(frames_oldest_first, %{}, fn m, acc ->
             Map.merge(m, acc)
           end)
 

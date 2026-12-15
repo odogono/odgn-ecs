@@ -152,7 +152,15 @@ defmodule OdgnEcsTalk do
   @doc "The Handle of an entity, made the first time it is asked for."
   @spec handle(t(), OdgnEcs.eid()) :: Object.t()
   def handle(%__MODULE__{} = talk, eid) do
-    current_gen = OdgnEcs.entity_generation(talk.world, eid)
+    current_gen =
+      case OdgnEcs.entity_generation(talk.world, eid) do
+        {:ok, gen} ->
+          gen
+
+        :error ->
+          raise ArgumentError,
+                "World generation state is unavailable; keep the World's opener alive or open a fresh World."
+      end
 
     case :ets.lookup(talk.table, {:handle_gen, eid}) do
       [{_, known_gen}] when known_gen != current_gen ->
@@ -181,12 +189,17 @@ defmodule OdgnEcsTalk do
   end
 
   defp current_entity?(talk, eid) do
-    case :ets.lookup(talk.table, {:handle_gen, eid}) do
-      [{_, gen}] ->
-        OdgnEcs.exists?(talk.world, eid) and OdgnEcs.entity_generation(talk.world, eid) == gen
+    case {:ets.lookup(talk.table, {:handle_gen, eid}), OdgnEcs.entity_generation(talk.world, eid)} do
+      {[{_, gen}], {:ok, gen}} -> OdgnEcs.exists?(talk.world, eid)
+      _ -> false
+    end
+  end
 
-      [] ->
-        false
+  defp current_element_ids(talk, eid) do
+    if current_entity?(talk, eid) do
+      talk |> element_ids(eid) |> Enum.filter(&current_entity?(talk, &1))
+    else
+      []
     end
   end
 
@@ -664,7 +677,7 @@ defmodule OdgnEcsTalk do
            fn [place, name], _ ->
              if OdgnEcs.component(world, name) do
                found =
-                 for eid <- element_ids(talk, Values.from_value(place)),
+                 for eid <- current_element_ids(talk, Values.from_value(place)),
                      OdgnEcs.get(world, eid, name) != nil,
                      h = existing_handle(talk, eid),
                      do: h
@@ -774,14 +787,14 @@ defmodule OdgnEcsTalk do
         count_cost: 2,
         at_cost: 2,
         find_cost: 2,
-        count: fn eid -> {:ok, length(element_ids(talk, eid))} end,
+        count: fn eid -> {:ok, length(current_element_ids(talk, eid))} end,
         at: fn eid, i ->
-          ids = element_ids(talk, eid)
+          ids = current_element_ids(talk, eid)
           member = if i > 0, do: Enum.at(ids, i - 1), else: Enum.at(ids, i)
           {:ok, member && existing_handle(talk, member)}
         end,
         find: fn eid, name ->
-          member = Enum.find(element_ids(talk, eid), &(element_name(talk, &1) == name))
+          member = Enum.find(current_element_ids(talk, eid), &(element_name(talk, &1) == name))
           {:ok, member && existing_handle(talk, member)}
         end
       ]

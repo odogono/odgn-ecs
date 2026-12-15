@@ -65,10 +65,12 @@ export type Store = {
    * #27.
    */
   readonly db: Database;
-  /** @internal Transaction-aware entity creation generations for ID reuse detection */
+  /** @internal Transaction-aware entity creation tokens for ID reuse detection */
   readonly generations: Map<Eid, number>;
   /** @internal Rollback stack for `generations` */
   readonly genStack: GenFrame[];
+  /** @internal Monotonic token source (never rolled back) */
+  nextGeneration: number;
   /** @internal Transaction lifecycle subscribers */
   readonly txListeners: Set<StoreTxListener>;
 };
@@ -93,6 +95,7 @@ export const openStore = (backend: Database | StoreBackend): Store => {
     },
     generations: new Map(),
     genStack: [],
+    nextGeneration: 1,
     txListeners: new Set()
   };
 };
@@ -126,7 +129,9 @@ const bumpGeneration = (store: Store, eid: Eid) => {
   if (top && !top.saved.has(eid)) {
     top.saved.set(eid, prev);
   }
-  store.generations.set(eid, prev + 1);
+  // Draw from a monotonic counter that survives rollback so a rolled-back
+  // creation's token is never handed out to a later entity reusing `eid`.
+  store.generations.set(eid, store.nextGeneration++);
 };
 
 const restoreGenerations = (store: Store, frames: GenFrame[]) => {

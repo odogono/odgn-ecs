@@ -12,6 +12,6 @@ When `advance` runs due timers for a cutoff time, it rechecks each scheduled tim
 
 The NorthTalk adapter supplies the timer Capability and converts lists of Values to and from the stored argument text. An omitted argument list is stored as `[]`. Both adapters drive NorthTalk exclusively in manual mode with Fuel Slices disabled (`fuelSlice: 0` / `fuel_slice: 0`) while retaining per-Run limits.
 
-- **Entity ID reuse:** when an entity is deleted and a replacement entity reuses its id, an existing Script Group never sees the replacement (even within an open Step): its Handle reads as gone, `resolve` / `named` / `find` / Elements omit it, and dispatching to that id on the existing Group fails until the Group is rebuilt from committed state. If the deletion and reuse roll back, the original Handle works again. A fresh adapter opened against committed state sees only the replacement.
+When an entity is deleted and a replacement entity reuses its id, an existing Script Group never sees the replacement (even within an open Step): its Handle reads as gone, `resolve` / `named` / `find` / Elements omit it, and dispatching to that id on the existing Group fails until the Group is rebuilt from committed state. If the deletion and reuse roll back, the original Handle works again. A fresh adapter opened against committed state sees only the replacement.
 
 The [Step cases](../corpus/steps) specify ordering, Waiting inputs, rollback and Script outcomes.
