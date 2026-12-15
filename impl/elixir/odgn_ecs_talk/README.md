@@ -20,7 +20,7 @@ The caller drives it: it Pumps with `pump/2` inside its own transaction, as Mua'
 - **Handles:** each component is a read-only property of an entity: its data, or Nothing. Floats reach Scripts as Decimals, and maps as ordered maps. A reference field (an `:eid` column, such as `location.in`) holds the Handle of the entity it names, or Nothing if that entity has none, so `the in of the location of x is y` compares Handles. Elements are the entities whose Location (`location.in` by default) is the entity, in id order, named by `meta.props.id` by default.
 - **Message Path:** an unhandled message climbs the scripted atoms of the entity's Lineage, linearized: each base, rightmost first, then that base's own bases, with a shared ancestor after every atom built on it (`OdgnEcsTalk.MessagePath`). An atom that sits on several paths gets a Host Object for each, running a copy of its Script named `atom@path`.
 - **`world`:**
-  - `change`, `remove`, `moveTo` and `destroy` are Segment-bound Host Commands: each Segment is a SAVEPOINT, so a Segment that rolls back leaves no trace.
+  - `change`, `remove`, `moveTo` and `destroy` are Segment-bound Host Commands: each Segment is a Store savepoint, so a Segment that rolls back leaves no trace.
   - `destroy` deletes an entity and every component it has, so lookups and Elements no longer find it. It refuses one that a `:restrict` Reference names, such as the Location of something inside it. The Handle stays, reading as gone, so a rollback that brings the entity back finds it again.
   - `show` is a fire-and-forget Host Command that calls the `:on_show` option.
   - `find`, `resolve` (a bare id to its Handle) and `named` (an entity by Definition name) are lookups.

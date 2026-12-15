@@ -1,6 +1,9 @@
 import {
+  begin,
+  commit,
   dueSystems,
   nextDue,
+  rollback,
   runSystem,
   takeChanges,
   type ChangeSetEntry,
@@ -276,7 +279,7 @@ export const createEngine = <V = unknown>(
       worldTime = stepOptions.at;
     }
     const now = worldTime;
-    store.db.exec('BEGIN IMMEDIATE');
+    begin(store);
     // Changes made since the last Step, outside one, are not this Step's
     takeChanges(store);
     putWorldTime(store, now);
@@ -292,7 +295,7 @@ export const createEngine = <V = unknown>(
       await settleWaiting(h);
       putWorldTime(store, now);
       const output = options.output?.();
-      store.db.exec('COMMIT');
+      commit(store);
       result = {
         ok: true,
         output: {
@@ -303,7 +306,7 @@ export const createEngine = <V = unknown>(
         }
       };
     } catch (error) {
-      store.db.exec('ROLLBACK');
+      rollback(store);
       takeChanges(store);
       restoreWaiting(before);
       result = { error, ok: false };

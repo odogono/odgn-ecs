@@ -17,7 +17,7 @@ import { backends, type CorpusBackend } from '../../__test__/support/backends';
 import { suite } from '../../__test__/support/corpus';
 import { addComponents, defineComponent, s } from '../../component';
 import { removeComponent } from '../../component/remove';
-import { components as componentsOf, type Eid } from '../../store';
+import { components as componentsOf, entities, type Eid } from '../../store';
 import type { Components, GenericEntity } from '../../types';
 import { createWorld, type World } from '../../world';
 import { isReference } from '../grammar-types';
@@ -186,9 +186,9 @@ const edlOptions = ({ dir, spec }: Run) => ({
  * Every entity, labelled by its Definition name, the label play gave it, or
  * `#eid`, with its components less the Definition name
  */
-const read = ({ backend, labels, world }: Run) => {
+const read = ({ labels, world }: Run) => {
   const played = new Map([...labels].map(([label, eid]) => [eid, label]));
-  const eids = backend.entities(world.store);
+  const eids = entities(world.store);
   const state: Record<string, Json> = {};
   const ids = new Map<string, Eid>();
   for (const eid of eids) {

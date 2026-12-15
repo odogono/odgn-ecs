@@ -15,7 +15,7 @@ import {
  * the time is, in a unit of its choosing (mua uses World time in
  * milliseconds), asks which Systems are `due`, and runs each with
  * `runSystem`, inside whatever transaction it commits by, such as a Step.
- * When each System last ran is World data, in `ecs_systems`, so a restarted
+ * When each System last ran is World data, kept by the backend, so a restarted
  * World carries on where it stopped.
  *
  * A System first seen at time `t` runs one interval later, not at once. One
@@ -34,24 +34,10 @@ export type System<C = unknown, R = unknown> = {
   select?: readonly string[];
 };
 
-const SCHEMA =
-  'CREATE TABLE IF NOT EXISTS ecs_systems (name TEXT PRIMARY KEY, last_run INTEGER NOT NULL)';
-
-const lastRuns = (store: Store) => {
-  store.db.exec(SCHEMA);
-  const rows = store.db.query('SELECT name, last_run FROM ecs_systems') as {
-    last_run: number;
-    name: string;
-  }[];
-  return new Map(rows.map(({ last_run, name }) => [name, last_run]));
-};
+const lastRuns = (store: Store) => store.backend.systemRuns();
 
 const record = (store: Store, name: string, at: number) =>
-  store.db.exec(
-    'INSERT INTO ecs_systems (name, last_run) VALUES (?1, ?2) ' +
-      'ON CONFLICT(name) DO UPDATE SET last_run = excluded.last_run',
-    [name, at]
-  );
+  store.backend.recordSystemRun(name, at);
 
 /**
  * Records each System the World hasn't seen before as having run at `now`,
@@ -108,7 +94,6 @@ export const runSystem = <C, R>(
   now: number,
   context: C
 ): R => {
-  store.db.exec(SCHEMA);
   const options = system.query ?? {};
   const entities = system.select
     ? select(store, system.select, options)

@@ -40,10 +40,15 @@ import {
   define as defineInStore,
   deleteEntity as deleteInStore,
   exists as existsInStore,
-  ident,
+  get as getFromStore,
+  inSavepoint as inStoreSavepoint,
   openStore,
+  put as putInStore,
   putMany as putManyInStore,
+  release,
   remove as removeFromStore,
+  rollbackTo,
+  savepoint,
   tableName,
   type Store
 } from '../store';
@@ -88,23 +93,20 @@ const toStored = (def: ComponentDef, data: Record<string, unknown>) => {
   return out;
 };
 
-/** Copies an entity's row of a component onto another entity, replacing its own */
-const copyRow = <T extends Components>(
+/**
+ * Copies an entity's component onto another entity, replacing its own, if
+ * the first has it
+ */
+const copyComponent = <T extends Components>(
   world: World<T>,
   def: ComponentDef,
   from: number,
   to: number
 ) => {
-  const table = ident(def.tableName);
-  const cols = def.component.columns.map(c => ident(c.name));
-  const updates =
-    cols.length === 0
-      ? 'NOTHING'
-      : `UPDATE SET ${cols.map(c => `${c} = excluded.${c}`).join(', ')}`;
-  world.db.exec(
-    `INSERT INTO ${table} (${['eid', ...cols].join(', ')}) SELECT ${['?1', ...cols].join(', ')} FROM ${table} WHERE eid = ?2 ON CONFLICT(eid) DO ${updates}`,
-    [to, from]
-  );
+  const data = getFromStore(world.store, from, def.name);
+  if (data) {
+    putInStore(world.store, to, def.name, data);
+  }
 };
 
 const proxyEntity = <T extends Components>(
@@ -196,7 +198,7 @@ export const defineComponentDefs = <TComponents extends Components>(
   world: World<TComponents>,
   cdefs: readonly CDef[]
 ): void => {
-  world.db.transaction(() => {
+  inStoreSavepoint(world.store, 'ecs_define_components', () => {
     for (const cdef of cdefs) {
       registerComponentDef(world, cdef);
       if (!world.componentTypes.includes(cdef.id as keyof TComponents)) {
@@ -300,15 +302,14 @@ export class World<TComponents extends Components> {
     };
     const recording = new PendingRecord(this);
     const rollBack = () => {
-      this.db.exec(`ROLLBACK TO ${name}`);
-      this.db.exec(`RELEASE ${name}`);
+      rollbackTo(this.store, name);
       replaceEntries(this.store.components, before.components);
       replaceEntries(this.defs, before.defs);
       this.componentTypes.splice(0, Infinity, ...before.componentTypes);
       recording.restore();
     };
 
-    this.db.exec(`SAVEPOINT ${name}`);
+    savepoint(this.store, name);
     this.recordings.push(recording);
     let result: T;
     try {
@@ -320,7 +321,7 @@ export class World<TComponents extends Components> {
     }
     this.recordings.pop();
     if (keep) {
-      this.db.exec(`RELEASE ${name}`);
+      release(this.store, name);
     } else {
       rollBack();
     }
@@ -379,7 +380,7 @@ export class World<TComponents extends Components> {
   create(initialComponents?: {
     [K in keyof TComponents]?: ComponentInput<TComponents[K]>;
   }): EntityWithComponents<TComponents, keyof TComponents> {
-    const eid = this.db.addEntity();
+    const eid = createInStore(this.store);
     this.noteChange(eid, true);
 
     const entity: GenericEntity<TComponents> & Record<string, unknown> = {
@@ -435,9 +436,9 @@ export class World<TComponents extends Components> {
     }
 
     const newEid = createInStore(this.store);
-    this.db.transaction(() => {
+    inStoreSavepoint(this.store, 'ecs_clone', () => {
       for (const def of this.defs.values()) {
-        copyRow(this, def, sourceEid, newEid);
+        copyComponent(this, def, sourceEid, newEid);
       }
     });
 
@@ -467,9 +468,9 @@ export class World<TComponents extends Components> {
       throw createEntityNotFoundError(targetEid);
     }
 
-    this.db.transaction(() => {
+    inStoreSavepoint(this.store, 'ecs_copy', () => {
       for (const def of this.defs.values()) {
-        copyRow(this, def, sourceEid, targetEid);
+        copyComponent(this, def, sourceEid, targetEid);
       }
     });
 
@@ -568,7 +569,7 @@ export class World<TComponents extends Components> {
   }
 
   flush(): World<TComponents> {
-    const { changeHolders, db, defs, entityCache } = this;
+    const { changeHolders, defs, entityCache } = this;
 
     // an open Change Scope's entities stay pending until it closes
     const dirtyEntities = new Map(
@@ -578,7 +579,7 @@ export class World<TComponents extends Components> {
       [...this.entitiesToDelete].filter(eid => !changeHolders.has(eid))
     );
 
-    db.transaction(() => {
+    inStoreSavepoint(this.store, 'ecs_flush', () => {
       // Handle entity deletions first
       for (const eid of entitiesToDelete) {
         deleteInStore(this.store, eid);
@@ -733,13 +734,11 @@ const initialiseWorldDb = async <TComponents extends Components>(
   }
 
   // Register all components in a single transaction
-  if (world.db) {
-    world.db.transaction(() => {
-      for (const def of componentDefs) {
-        registerComponentDef(world, def);
-      }
-    });
-  }
+  inStoreSavepoint(world.store, 'ecs_define_components', () => {
+    for (const def of componentDefs) {
+      registerComponentDef(world, def);
+    }
+  });
 
   world.componentTypes = componentDefs.map(
     def => def.id

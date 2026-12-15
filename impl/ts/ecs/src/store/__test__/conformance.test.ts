@@ -7,19 +7,27 @@ import { backends, type CorpusBackend } from '../../__test__/support/backends';
 import { suite } from '../../__test__/support/corpus';
 import {
   armSystems,
+  begin,
+  closeStore,
+  commit,
   component,
   createEntity,
   define,
   deleteEntity,
   dueSystems,
+  entities,
   exists,
   get,
   nextDue,
   put,
   putMany,
   query,
+  release,
   remove,
+  rollback,
+  rollbackTo,
   runSystem,
+  savepoint,
   select,
   takeChanges,
   type ColumnInput,
@@ -193,27 +201,27 @@ const runOp = (
       break;
     }
     case 'entities':
-      expect(backend.entities(store)).toEqual(
+      expect(entities(store)).toEqual(
         (a as unknown as string[]).map(label => ids.get(label)!)
       );
       break;
     case 'begin':
-      backend.begin(store);
+      begin(store);
       break;
     case 'commit':
-      backend.commit(store);
+      commit(store);
       break;
     case 'rollback':
-      backend.rollback(store);
+      rollback(store);
       break;
     case 'savepoint':
-      backend.savepoint(store, a);
+      savepoint(store, a);
       break;
     case 'release':
-      backend.release(store, a);
+      release(store, a);
       break;
     case 'rollback_to':
-      backend.rollbackTo(store, a);
+      rollbackTo(store, a);
       break;
     default:
       throw new Error(`Unknown op ${kind}`);
@@ -252,7 +260,7 @@ for (const backend of backends) {
                 (c.expect as string[]).map(label => ids.get(label)!)
               );
             }
-            backend.close(store);
+            closeStore(store);
           });
         }
       });
@@ -279,7 +287,7 @@ for (const backend of backends) {
                 ]);
                 expect(takeChanges(store)).toEqual(expected as never);
               }
-              backend.close(store);
+              closeStore(store);
             });
           }
         });
@@ -343,7 +351,7 @@ for (const backend of backends) {
                   runOp(backend, store, ids, op);
               }
             }
-            backend.close(store);
+            closeStore(store);
           });
         }
       });

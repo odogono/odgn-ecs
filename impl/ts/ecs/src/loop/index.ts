@@ -1,3 +1,4 @@
+import { discardChanges } from '../store';
 import type { Components } from '../types';
 import type { World } from '../world';
 
@@ -96,7 +97,7 @@ export const createFrameLoop = <
     world.flush();
     frames += 1;
     if (changes === 'discard' && frames % discardEvery === 0) {
-      world.db.exec('DELETE FROM temp.ecs_changes');
+      discardChanges(world.store);
     }
     const end = performance.now();
     timing.flush = end - t1;
