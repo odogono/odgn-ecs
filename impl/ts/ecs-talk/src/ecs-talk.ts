@@ -32,10 +32,12 @@ import {
   deleteEntity,
   exists,
   get,
-  ident,
   put,
   query,
+  release,
   remove as removeComponent,
+  rollbackTo,
+  savepoint,
   elements as storeElements,
   type Data,
   type Eid,
@@ -117,9 +119,9 @@ export class ScriptLoadError extends Error {
 
 const COST = { fuel: 1 };
 
-// Each Segment is a SAVEPOINT inside the caller's transaction (ADR 0015)
-const savepoint = (segmentId: string) =>
-  ident(`talk_${segmentId.replaceAll(/\W/g, '_')}`);
+// Each Segment is a savepoint inside the caller's transaction (ADR 0015)
+const segmentSavepoint = (segmentId: string) =>
+  `talk_${segmentId.replaceAll(/\W/g, '_')}`;
 
 const samePath = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((atom, i) => atom === b[i]);
@@ -182,7 +184,7 @@ const track = (delivery: string, settled: Promise<Outcome>): Pending => {
  *
  * The caller drives it: `pump` with a Clock reading (epoch microseconds),
  * inside its own transaction. Every write goes through the World's Store, so
- * a Segment's writes are a SAVEPOINT that its rollback undoes.
+ * a Segment's writes are a Store savepoint that its rollback undoes.
  */
 export const createEcsTalk = <TComponents extends Components>(
   world: World<TComponents>,
@@ -301,11 +303,10 @@ export const createEcsTalk = <TComponents extends Components>(
   // -- Capabilities ---------------------------------------------------------
 
   const segment =
-    (sql: (name: string) => string[]) => (context: { segmentId: string }) => {
+    (op: (store: Store, name: string) => void) =>
+    (context: { segmentId: string }) => {
       try {
-        for (const statement of sql(savepoint(context.segmentId))) {
-          store.db.exec(statement);
-        }
+        op(store, segmentSavepoint(context.segmentId));
         return OK;
       } catch (error) {
         return failed(error);
@@ -313,9 +314,9 @@ export const createEcsTalk = <TComponents extends Components>(
     };
 
   const segments: SegmentLifecycle<void> = {
-    begin: segment(name => [`SAVEPOINT ${name}`]),
-    commit: segment(name => [`RELEASE ${name}`]),
-    rollback: segment(name => [`ROLLBACK TO ${name}`, `RELEASE ${name}`])
+    begin: segment(savepoint),
+    commit: segment(release),
+    rollback: segment(rollbackTo)
   };
 
   const entity = shape.object(entityKind);

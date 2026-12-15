@@ -677,6 +677,50 @@
           }
         ]
       ]
+    },
+    {
+      "name": "an added property whose default isn't a value of its type is invalid_value",
+      "ops": [
+        [
+          "fails",
+          "invalid_value",
+          [
+            "define",
+            {
+              "name": "stats",
+              "columns": [
+                {
+                  "name": "hp",
+                  "type": "int"
+                },
+                {
+                  "name": "speed",
+                  "type": "int",
+                  "default": "fast"
+                }
+              ]
+            }
+          ]
+        ],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 6
+          }
+        ]
+      ],
+      "expect": [
+        [
+          "a",
+          "stats",
+          "changed",
+          {
+            "hp": 6
+          }
+        ]
+      ]
     }
   ]
 }

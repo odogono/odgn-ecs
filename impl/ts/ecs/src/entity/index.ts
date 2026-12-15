@@ -6,6 +6,7 @@ import {
 } from '../component';
 import { SQLiteError } from '../error';
 import {
+  createEntity as createInStore,
   ident,
   select,
   type Condition,
@@ -45,7 +46,7 @@ export const createEntity: CreateEntityOverloads = <
   world: World<TComponents>,
   initialComponents?: C
 ): EntityWithComponents<TComponents, keyof C & keyof TComponents> => {
-  const eid = world.db.addEntity();
+  const eid = createInStore(world.store);
   world.noteChange(eid, true);
 
   const entity: GenericEntity<TComponents> & Record<string, unknown> = {

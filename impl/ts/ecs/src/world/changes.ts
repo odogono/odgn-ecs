@@ -1,3 +1,4 @@
+import { deleteEntity } from '../store';
 import type { Components } from '../types';
 import type { World } from './index';
 
@@ -77,7 +78,7 @@ export class ChangeScope<TComponents extends Components = Components> {
     const { world } = this;
     for (const [eid, snapshot] of this.snapshots) {
       if (snapshot.created) {
-        world.db.exec('DELETE FROM entities WHERE eid = ?1', eid);
+        deleteEntity(world.store, eid);
         world.entityCache.delete(eid);
         world.dirtyEntities.delete(eid);
         world.entitiesToDelete.delete(eid);

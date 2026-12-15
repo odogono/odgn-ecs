@@ -21,8 +21,6 @@ defmodule OdgnEcs.System do
   that has missed several intervals, as after a long Step, runs once.
   """
 
-  alias OdgnEcs.SQL
-
   @enforce_keys [:name, :every, :run]
   defstruct name: nil, every: nil, query: [], select: nil, run: nil
 
@@ -33,8 +31,6 @@ defmodule OdgnEcs.System do
           select: [String.t()] | nil,
           run: (list(), term() -> term())
         }
-
-  @schema "CREATE TABLE IF NOT EXISTS ecs_systems (name TEXT PRIMARY KEY, last_run INTEGER NOT NULL)"
 
   @doc """
   Records each System the World hasn't seen before as having run at `now`,
@@ -47,7 +43,7 @@ defmodule OdgnEcs.System do
 
     for %__MODULE__{name: name} <- systems,
         not Map.has_key?(last, name),
-        do: record(world.conn, name, now)
+        do: OdgnEcs.record_system_run(world, name, now)
 
     :ok
   end
@@ -74,38 +70,21 @@ defmodule OdgnEcs.System do
     |> Enum.min(fn -> nil end)
   end
 
-  defp last_runs(%OdgnEcs{conn: conn}) do
-    SQL.exec!(conn, @schema)
-
-    conn
-    |> SQL.all!("SELECT name, last_run FROM ecs_systems")
-    |> Map.new(fn [name, at] -> {name, at} end)
-  end
+  defp last_runs(%OdgnEcs{} = world), do: OdgnEcs.system_runs(world)
 
   @doc """
   Runs a System over its entities with `context`, and records that it ran
   at `now`. Returns what its `run` function returns.
   """
   @spec run(OdgnEcs.t(), t(), integer(), term()) :: term()
-  def run(%OdgnEcs{conn: conn} = world, %__MODULE__{} = system, now, context) do
-    SQL.exec!(conn, @schema)
-
+  def run(%OdgnEcs{} = world, %__MODULE__{} = system, now, context) do
     entities =
       case system.select do
         nil -> OdgnEcs.query(world, system.query)
         names -> OdgnEcs.select(world, names, system.query)
       end
 
-    record(conn, system.name, now)
+    :ok = OdgnEcs.record_system_run(world, system.name, now)
     system.run.(entities, context)
-  end
-
-  defp record(conn, name, at) do
-    SQL.run!(
-      conn,
-      "INSERT INTO ecs_systems (name, last_run) VALUES (?1, ?2) " <>
-        "ON CONFLICT(name) DO UPDATE SET last_run = excluded.last_run",
-      [name, at]
-    )
   end
 end

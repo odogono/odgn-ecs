@@ -52,12 +52,16 @@ defmodule OdgnEcsEngineTest do
       end)
 
     {:ok, world, _} = OdgnEdl.load(world, @edl)
-    SQL.exec!(world.conn, "CREATE TABLE shown (id INTEGER PRIMARY KEY, text TEXT)")
+
+    SQL.exec!(
+      OdgnEcs.SQLite.conn!(world),
+      "CREATE TABLE shown (id INTEGER PRIMARY KEY, text TEXT)"
+    )
 
     {:ok, talk} =
       OdgnEcsTalk.start(world,
         on_show: fn _, text ->
-          SQL.run!(world.conn, "INSERT INTO shown (text) VALUES (?1)", [text])
+          SQL.run!(OdgnEcs.SQLite.conn!(world), "INSERT INTO shown (text) VALUES (?1)", [text])
         end,
         limits: [fuel_per_run: 5_000],
         capabilities: [&OdgnEcsTalk.Timers.capability/1]
@@ -67,8 +71,11 @@ defmodule OdgnEcsEngineTest do
     test = self()
 
     output = fn ->
-      lines = for [t] <- SQL.all!(world.conn, "SELECT text FROM shown ORDER BY id"), do: t
-      SQL.run!(world.conn, "DELETE FROM shown")
+      lines =
+        for [t] <- SQL.all!(OdgnEcs.SQLite.conn!(world), "SELECT text FROM shown ORDER BY id"),
+            do: t
+
+      SQL.run!(OdgnEcs.SQLite.conn!(world), "DELETE FROM shown")
       lines
     end
 
@@ -172,7 +179,7 @@ defmodule OdgnEcsEngineTest do
 
       assert_received {:step, {:error, _}}
       refute_received {:step, {:ok, _}}
-      assert SQL.all!(engine.world.conn, "SELECT text FROM shown") == []
+      assert SQL.all!(OdgnEcs.SQLite.conn!(engine.world), "SELECT text FROM shown") == []
     end
   end
 
@@ -225,7 +232,10 @@ defmodule OdgnEcsEngineTest do
 
   defp waiting_rows(engine) do
     for [actor, input] <-
-          SQL.all!(engine.world.conn, "SELECT actor, input FROM ecs_engine_waiting ORDER BY id"),
+          SQL.all!(
+            OdgnEcs.SQLite.conn!(engine.world),
+            "SELECT actor, input FROM ecs_engine_waiting ORDER BY id"
+          ),
         do: %{actor: actor, input: input}
   end
 end

@@ -2,7 +2,7 @@
 
 The Store is the set of operations a Host uses to query and change a World. This chapter gives the rules every storage backend keeps, whatever holds the World's state. How the SQLite backend lays a World out in a file is in [`storage.md`](storage.md).
 
-[ADR 0004](../docs/adr/0004-separate-worlds-from-storage-backends.md) separates Worlds from storage backends. [ADR 0005](../docs/adr/0005-the-store-backend-contract-is-synchronous-and-checks-before-the-backend.md) divides the work: the Store checks definitions, values and queries the same way for every backend, and each backend carries out References, queries, Change sets and transactions itself. Each backend must give the results and errors below. The store suites in [`corpus/`](../corpus) state these rules as cases, and every backend runs them: `query`, `changes`, `references`, `definitions`, `values` and `systems`.
+[ADR 0004](../docs/adr/0004-separate-worlds-from-storage-backends.md) separates Worlds from storage backends. [ADR 0005](../docs/adr/0005-the-store-backend-contract-is-synchronous-and-checks-before-the-backend.md) divides the work: the Store checks definitions, values and queries the same way for every backend, and each backend carries out References, queries, Change sets and transactions itself. Each backend must give the results and errors below. The contract a backend implements is `StoreBackend` in TypeScript (`@odgn/ecs/experimental/store`) and the `OdgnEcs.Store` behaviour in Elixir. Both are experimental until a second backend has used them. The store suites in [`corpus/`](../corpus) state these rules as cases, and every backend runs them: `query`, `changes`, `references`, `definitions`, `values` and `systems`.
 
 Where the implementations still differ, [`discrepancies.md`](discrepancies.md) says how. A rule marked **(gap)** is one the libraries don't keep yet.
 
@@ -117,7 +117,7 @@ A malformed query is the caller's mistake, not a Store error. That covers an unk
 
 Every change the Store makes takes part in transactions: entities, components, definitions and System schedules. A transaction is opened by `begin` and ended by `commit` or `rollback`.
 
-**Savepoints** nest within a transaction or within one another. Each is named.
+**Savepoints** nest within a transaction or within one another. Each is named. A savepoint opened outside a transaction starts one, which ends when the savepoint does.
 
 - **`savepoint(name)`** opens one.
 - **`release(name)`** ends it and keeps its work in whatever encloses it.

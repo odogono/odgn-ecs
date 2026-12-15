@@ -360,7 +360,7 @@ defmodule OdgnEdl.BuildTest do
       names = OdgnEdl.definition_names(world)
 
       OdgnEcs.SQL.exec!(
-        world.conn,
+        OdgnEcs.SQLite.conn!(world),
         "CREATE TABLE edl_definition_name (name TEXT PRIMARY KEY, eid INTEGER NOT NULL); " <>
           "INSERT INTO edl_definition_name SELECT name, eid FROM c_edl_definition; " <>
           "INSERT INTO edl_definition_name VALUES ('ghost', 999); " <>
@@ -372,7 +372,7 @@ defmodule OdgnEdl.BuildTest do
       assert OdgnEdl.entity_named(world, "ghost") == nil
 
       assert OdgnEcs.SQL.one!(
-               world.conn,
+               OdgnEcs.SQLite.conn!(world),
                "SELECT 1 FROM sqlite_master WHERE name = 'edl_definition_name'"
              ) == nil
     end

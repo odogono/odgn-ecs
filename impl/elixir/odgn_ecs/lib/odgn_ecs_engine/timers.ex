@@ -25,7 +25,9 @@ defmodule OdgnEcsEngine.Timers do
   in microseconds. Supply encoded `args` (default `"[]"`), or use
   `OdgnEcsTalk.Timers.schedule/2` to encode NorthTalk Values.
   """
-  def schedule(%OdgnEcs{conn: conn} = world, %{owner: owner, script: script, name: name} = t) do
+  def schedule(%OdgnEcs{} = world, %{owner: owner, script: script, name: name} = t) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     args = Map.get(t, :args, "[]")
     unless is_binary(args), do: raise(ArgumentError, "timer args must be encoded")
     :ok = cancel(world, owner, script, name)
@@ -41,7 +43,9 @@ defmodule OdgnEcsEngine.Timers do
   end
 
   @doc "Removes the timer of this owner, script and name, if there is one."
-  def cancel(%OdgnEcs{conn: conn}, owner, script, name) do
+  def cancel(%OdgnEcs{} = world, owner, script, name) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     SQL.run!(
       conn,
       "DELETE FROM ecs_engine_timers WHERE owner = ?1 AND script = ?2 AND name = ?3",
@@ -52,22 +56,24 @@ defmodule OdgnEcsEngine.Timers do
   end
 
   @doc "The timers due at or before `now_us`, earliest first, then oldest first."
-  def due(%OdgnEcs{conn: conn}, now_us),
-    do: select(conn, "WHERE at <= ?1 ORDER BY at, id", [now_us])
+  def due(%OdgnEcs{} = world, now_us),
+    do: select(OdgnEcs.SQLite.conn!(world), "WHERE at <= ?1 ORDER BY at, id", [now_us])
 
   @doc "Every timer stored under `script`, oldest first."
-  def timers(%OdgnEcs{conn: conn}, script),
-    do: select(conn, "WHERE script = ?1 ORDER BY id", [script])
+  def timers(%OdgnEcs{} = world, script),
+    do: select(OdgnEcs.SQLite.conn!(world), "WHERE script = ?1 ORDER BY id", [script])
 
   @doc "Every timer, oldest first."
-  def all(%OdgnEcs{conn: conn}), do: select(conn, "ORDER BY id", [])
+  def all(%OdgnEcs{} = world), do: select(OdgnEcs.SQLite.conn!(world), "ORDER BY id", [])
 
   @doc "Every timer `owner` has, oldest first."
-  def owned_by(%OdgnEcs{conn: conn}, owner),
-    do: select(conn, "WHERE owner = ?1 ORDER BY id", [owner])
+  def owned_by(%OdgnEcs{} = world, owner),
+    do: select(OdgnEcs.SQLite.conn!(world), "WHERE owner = ?1 ORDER BY id", [owner])
 
   @doc "When the earliest timer falls due, in microseconds, or `nil` if there is none."
-  def next_at(%OdgnEcs{conn: conn}) do
+  def next_at(%OdgnEcs{} = world) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     case SQL.one!(conn, "SELECT min(at) FROM ecs_engine_timers") do
       [at] -> at
       nil -> nil
@@ -75,7 +81,9 @@ defmodule OdgnEcsEngine.Timers do
   end
 
   @doc "Removes a timer, as `due/2` gave it, without delivering it."
-  def remove(%OdgnEcs{conn: conn}, %{"id" => id}) do
+  def remove(%OdgnEcs{} = world, %{"id" => id}) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     SQL.run!(conn, "DELETE FROM ecs_engine_timers WHERE id = ?1", [id])
     :ok
   end

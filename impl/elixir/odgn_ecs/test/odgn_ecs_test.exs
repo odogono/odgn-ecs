@@ -278,7 +278,13 @@ defmodule OdgnEcsTest do
 
       assert message =~ "'name' has 1 value(s) held more than once"
       assert OdgnEcs.component(w, "named") == @named
-      [json] = OdgnEcs.SQL.one!(w.conn, "SELECT columns FROM ecs_components WHERE name = 'named'")
+
+      [json] =
+        OdgnEcs.SQL.one!(
+          OdgnEcs.SQLite.conn!(w),
+          "SELECT columns FROM ecs_components WHERE name = 'named'"
+        )
+
       assert Component.from_json("named", json) == @named
     end
 
@@ -314,7 +320,7 @@ defmodule OdgnEcsTest do
   describe "indexes" do
     defp indexes(w, table) do
       OdgnEcs.SQL.all!(
-        w.conn,
+        OdgnEcs.SQLite.conn!(w),
         "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?1 AND sql IS NOT NULL ORDER BY name",
         [table]
       )
@@ -426,10 +432,10 @@ defmodule OdgnEcsTest do
 
     # A table as odgn_ecs made it before References had keys
     defp unkeyed(w, component) do
-      table = OdgnEcs.SQL.ident(Component.table(component))
+      table = OdgnEcs.SQL.ident(OdgnEcs.SQLite.table(component))
 
       OdgnEcs.SQL.exec!(
-        w.conn,
+        OdgnEcs.SQLite.conn!(w),
         "CREATE TABLE plain AS SELECT * FROM #{table}; DROP TABLE #{table}; " <>
           "CREATE TABLE #{table} (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELETE CASCADE, \"in\" INTEGER); " <>
           "INSERT INTO #{table} SELECT * FROM plain; DROP TABLE plain"
@@ -453,7 +459,11 @@ defmodule OdgnEcsTest do
       w = refs_world()
       lamp = entity(w, [])
       unkeyed(w, @located)
-      OdgnEcs.SQL.exec!(w.conn, ~s|INSERT INTO "c_located" VALUES (#{lamp}, 999)|)
+
+      OdgnEcs.SQL.exec!(
+        OdgnEcs.SQLite.conn!(w),
+        ~s|INSERT INTO "c_located" VALUES (#{lamp}, 999)|
+      )
 
       assert {:error, %Error{kind: :dangling_reference, message: message}} =
                OdgnEcs.define(w, @located)

@@ -64,13 +64,15 @@ defmodule OdgnEcsEngine.StepsTest do
     # Output goes to a table in the World's transaction, as a Host's outbox
     # would, so a Segment or Step that rolls back sends nothing
     SQL.exec!(
-      world.conn,
+      OdgnEcs.SQLite.conn!(world),
       "CREATE TABLE step_output (id INTEGER PRIMARY KEY, actor INTEGER, text TEXT)"
     )
 
     take_shown = fn ->
-      rows = SQL.all!(world.conn, "SELECT actor, text FROM step_output ORDER BY id")
-      SQL.exec!(world.conn, "DELETE FROM step_output")
+      rows =
+        SQL.all!(OdgnEcs.SQLite.conn!(world), "SELECT actor, text FROM step_output ORDER BY id")
+
+      SQL.exec!(OdgnEcs.SQLite.conn!(world), "DELETE FROM step_output")
       rows
     end
 
@@ -96,10 +98,14 @@ defmodule OdgnEcsEngine.StepsTest do
     {:ok, talk} =
       OdgnEcsTalk.start(world,
         on_show: fn eid, text ->
-          SQL.run!(world.conn, "INSERT INTO step_output (actor, text) VALUES (?1, ?2)", [
-            eid,
-            text
-          ])
+          SQL.run!(
+            OdgnEcs.SQLite.conn!(world),
+            "INSERT INTO step_output (actor, text) VALUES (?1, ?2)",
+            [
+              eid,
+              text
+            ]
+          )
         end,
         limits: [fuel_per_run: 5_000],
         capabilities: [&OdgnEcsTalk.Timers.capability/1]

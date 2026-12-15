@@ -40,10 +40,12 @@ defmodule OdgnEdl.Record do
   # Makes the record's tables and component, moving Definition names from
   # the table that held them before they were a component. Returns the
   # World, which then knows the component.
-  def ensure(%OdgnEcs{conn: conn} = world) do
+  def ensure(%OdgnEcs{} = world) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     SQL.exec!(conn, @schema)
     world = known(world)
-    table = SQL.ident(Component.table(@definition))
+    table = SQL.ident(OdgnEcs.SQLite.table(@definition))
 
     SQL.exec!(
       conn,
@@ -87,7 +89,9 @@ defmodule OdgnEdl.Record do
 
   @doc "The hash of the EDL the World was built from, or `nil`."
   @spec hash(OdgnEcs.t()) :: String.t() | nil
-  def hash(%OdgnEcs{conn: conn} = world) do
+  def hash(%OdgnEcs{} = world) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     ensure(world)
 
     case SQL.one!(conn, "SELECT value FROM edl_meta WHERE key = 'hash'") do
@@ -104,7 +108,9 @@ defmodule OdgnEdl.Record do
   @spec entity_lineage(OdgnEcs.t(), OdgnEcs.eid()) :: [String.t()]
   def entity_lineage(world, eid), do: lineage(world, "entity", Integer.to_string(eid)) || []
 
-  defp lineage(%OdgnEcs{conn: conn} = world, kind, name) do
+  defp lineage(%OdgnEcs{} = world, kind, name) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     ensure(world)
 
     case SQL.one!(conn, "SELECT bases FROM edl_lineage WHERE kind = ?1 AND name = ?2", [
@@ -118,7 +124,9 @@ defmodule OdgnEdl.Record do
 
   @doc "The atoms and entities that own a Script, atoms first, in EDL order."
   @spec script_owners(OdgnEcs.t()) :: [script_owner()]
-  def script_owners(%OdgnEcs{conn: conn} = world) do
+  def script_owners(%OdgnEcs{} = world) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     ensure(world)
 
     conn
@@ -138,7 +146,8 @@ defmodule OdgnEdl.Record do
     world = ensure(world)
 
     deleted =
-      for [name, eid] <- SQL.all!(world.conn, "SELECT name, eid FROM edl_deleted_name"),
+      for [name, eid] <-
+            SQL.all!(OdgnEcs.SQLite.conn!(world), "SELECT name, eid FROM edl_deleted_name"),
           into: %{},
           do: {name, eid}
 
@@ -162,7 +171,9 @@ defmodule OdgnEdl.Record do
   stores it and encoded as JSON with sorted keys.
   """
   @spec edl_values(OdgnEcs.t(), OdgnEcs.eid()) :: %{String.t() => String.t()}
-  def edl_values(%OdgnEcs{conn: conn} = world, eid) do
+  def edl_values(%OdgnEcs{} = world, eid) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     ensure(world)
 
     conn
@@ -173,7 +184,9 @@ defmodule OdgnEdl.Record do
   # -- Writes -----------------------------------------------------------------
 
   @doc false
-  def put_lineage(%OdgnEcs{conn: conn}, kind, name, bases) do
+  def put_lineage(%OdgnEcs{} = world, kind, name, bases) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     SQL.run!(conn, "INSERT OR REPLACE INTO edl_lineage (kind, name, bases) VALUES (?1, ?2, ?3)", [
       kind,
       to_string(name),
@@ -184,7 +197,9 @@ defmodule OdgnEdl.Record do
   @doc false
   def put_script(_world, _kind, _name, nil), do: :ok
 
-  def put_script(%OdgnEcs{conn: conn}, kind, name, src) do
+  def put_script(%OdgnEcs{} = world, kind, name, src) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     SQL.run!(
       conn,
       "INSERT OR REPLACE INTO edl_script_owner (kind, name, src) VALUES (?1, ?2, ?3)",
@@ -205,12 +220,14 @@ defmodule OdgnEdl.Record do
         other != eid,
         do: :ok = OdgnEcs.remove(world, other, @definition)
 
-    SQL.run!(world.conn, "DELETE FROM edl_deleted_name WHERE name = ?1", [name])
+    SQL.run!(OdgnEcs.SQLite.conn!(world), "DELETE FROM edl_deleted_name WHERE name = ?1", [name])
     :ok = OdgnEcs.put(world, eid, @definition, %{"name" => name})
   end
 
   @doc false
-  def put_edl_value(%OdgnEcs{conn: conn}, eid, component, data) do
+  def put_edl_value(%OdgnEcs{} = world, eid, component, data) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     SQL.run!(
       conn,
       "INSERT OR REPLACE INTO edl_value (eid, component, value) VALUES (?1, ?2, ?3)",
@@ -224,7 +241,9 @@ defmodule OdgnEdl.Record do
 
   @doc "Every atom the record knows, by name."
   @spec atom_names(OdgnEcs.t()) :: [String.t()]
-  def atom_names(%OdgnEcs{conn: conn} = world) do
+  def atom_names(%OdgnEcs{} = world) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     ensure(world)
 
     for [name] <-
@@ -234,7 +253,9 @@ defmodule OdgnEdl.Record do
 
   @doc false
   # Forgets every atom's Lineage and Script, before they are written again
-  def clear_atoms(%OdgnEcs{conn: conn}) do
+  def clear_atoms(%OdgnEcs{} = world) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     SQL.exec!(
       conn,
       "DELETE FROM edl_lineage WHERE kind = 'atom'; DELETE FROM edl_script_owner WHERE kind = 'atom'"
@@ -243,7 +264,9 @@ defmodule OdgnEdl.Record do
 
   @doc false
   # Records the Script an entity owns, or that it owns none
-  def replace_entity_script(%OdgnEcs{conn: conn} = world, eid, src) do
+  def replace_entity_script(%OdgnEcs{} = world, eid, src) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     SQL.run!(conn, "DELETE FROM edl_script_owner WHERE kind = 'entity' AND name = ?1", [
       Integer.to_string(eid)
     ])
@@ -258,19 +281,23 @@ defmodule OdgnEdl.Record do
     for eid <- OdgnEcs.query(world, where: [{@definition, "name", name}]),
         do: :ok = OdgnEcs.remove(world, eid, @definition)
 
-    SQL.run!(world.conn, "DELETE FROM edl_deleted_name WHERE name = ?1", [name])
+    SQL.run!(OdgnEcs.SQLite.conn!(world), "DELETE FROM edl_deleted_name WHERE name = ?1", [name])
   end
 
   @doc false
   # Replaces the values the EDL last set on an entity
-  def replace_edl_values(%OdgnEcs{conn: conn} = world, eid, values) do
+  def replace_edl_values(%OdgnEcs{} = world, eid, values) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     SQL.run!(conn, "DELETE FROM edl_value WHERE eid = ?1", [eid])
     for {component, data} <- values, do: put_edl_value(world, eid, component, data)
     :ok
   end
 
   @doc false
-  def put_hash(%OdgnEcs{conn: conn}, hash) do
+  def put_hash(%OdgnEcs{} = world, hash) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     SQL.run!(conn, "INSERT OR REPLACE INTO edl_meta (key, value) VALUES ('hash', ?1)", [hash])
   end
 

@@ -26,19 +26,13 @@ defmodule OdgnEcs.CorpusBackends do
   @moduledoc false
   # The storage backends the shared corpus runs against. Each runner repeats
   # its suites once per backend, so a new backend joins the corpus by being
-  # added to `names/0`. The functions here are the ones the store doesn't yet
-  # offer in its own terms.
+  # added to `names/0`.
 
   @doc "The backends' names."
   def names, do: ["sqlite"]
 
   @doc "Opens a fresh, empty World on the backend."
   def open("sqlite"), do: OdgnEcs.open(":memory:")
-
-  @doc "Every entity in the World, in ascending id order."
-  def entities("sqlite", world) do
-    for [eid] <- OdgnEcs.SQL.all!(world.conn, "SELECT eid FROM entities ORDER BY eid"), do: eid
-  end
 end
 
 ExUnit.start()

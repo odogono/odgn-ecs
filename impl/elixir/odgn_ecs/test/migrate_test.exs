@@ -201,7 +201,7 @@ defmodule OdgnEdl.MigrateTest do
 
     test "is kept when the World never saved what the EDL set" do
       {world, _} = played()
-      OdgnEcs.SQL.exec!(world.conn, "DELETE FROM edl_value")
+      OdgnEcs.SQL.exec!(OdgnEcs.SQLite.conn!(world), "DELETE FROM edl_value")
 
       {_, plan} = migrate!(world, @changed, dry_run: true)
 
@@ -425,10 +425,14 @@ defmodule OdgnEdl.MigrateTest do
       {:ok, world} = OdgnEdl.build(world, "entity yard { weight { kg: 2 } }")
       yard = id(world, "yard")
       # TypeScript saves a whole-number float as an integer
-      OdgnEcs.SQL.run!(world.conn, "UPDATE edl_value SET value = ?1 WHERE eid = ?2", [
-        ~s({"kg":2}),
-        yard
-      ])
+      OdgnEcs.SQL.run!(
+        OdgnEcs.SQLite.conn!(world),
+        "UPDATE edl_value SET value = ?1 WHERE eid = ?2",
+        [
+          ~s({"kg":2}),
+          yard
+        ]
+      )
 
       {world, plan} = migrate!(world, "entity yard { weight { kg: 3 } }")
       assert plan.kept == []

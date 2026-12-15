@@ -35,7 +35,9 @@ defmodule OdgnEcsEngine.Tables do
   The move is Elixir's only: `@odgn/ecs/engine` came after the engine kept its
   own timers, so no World it ever ran has `talk_timer` entities (#309).
   """
-  def ensure(%OdgnEcs{conn: conn} = world) do
+  def ensure(%OdgnEcs{} = world) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     SQL.exec!(conn, @schema)
     if OdgnEcs.component(world, "talk_timer"), do: move_talk_timers(conn)
     :ok
@@ -52,14 +54,18 @@ defmodule OdgnEcsEngine.Tables do
   end
 
   @doc "World time at the last commit, in milliseconds: 0 for a new World."
-  def world_time(%OdgnEcs{conn: conn}) do
+  def world_time(%OdgnEcs{} = world) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     case SQL.one!(conn, "SELECT value FROM ecs_engine_meta WHERE key = 'world_time'") do
       [value] -> String.to_integer(value)
       nil -> 0
     end
   end
 
-  def put_world_time(%OdgnEcs{conn: conn}, ms) do
+  def put_world_time(%OdgnEcs{} = world, ms) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     SQL.run!(
       conn,
       "INSERT INTO ecs_engine_meta (key, value) VALUES ('world_time', ?1) " <>
@@ -69,7 +75,9 @@ defmodule OdgnEcsEngine.Tables do
   end
 
   @doc false
-  def insert_waiting(%OdgnEcs{conn: conn}, actor, input) do
+  def insert_waiting(%OdgnEcs{} = world, actor, input) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     SQL.run!(conn, "INSERT INTO ecs_engine_waiting (actor, input) VALUES (?1, ?2)", [actor, input])
 
     [id] = SQL.one!(conn, "SELECT last_insert_rowid()")
@@ -77,8 +85,9 @@ defmodule OdgnEcsEngine.Tables do
   end
 
   @doc false
-  def delete_waiting(%OdgnEcs{conn: conn}, id),
-    do: SQL.run!(conn, "DELETE FROM ecs_engine_waiting WHERE id = ?1", [id])
+  def delete_waiting(%OdgnEcs{} = world, id),
+    do:
+      SQL.run!(OdgnEcs.SQLite.conn!(world), "DELETE FROM ecs_engine_waiting WHERE id = ?1", [id])
 
   @doc """
   Takes the Waiting inputs left from before a restart, oldest first, as
@@ -86,7 +95,9 @@ defmodule OdgnEcsEngine.Tables do
   the process that ran them, so the Host decides what to tell their actors
   (ADR 0014).
   """
-  def take_waiting(%OdgnEcs{conn: conn}) do
+  def take_waiting(%OdgnEcs{} = world) do
+    conn = OdgnEcs.SQLite.conn!(world)
+
     waiting =
       for [actor, input] <-
             SQL.all!(conn, "SELECT actor, input FROM ecs_engine_waiting ORDER BY id"),

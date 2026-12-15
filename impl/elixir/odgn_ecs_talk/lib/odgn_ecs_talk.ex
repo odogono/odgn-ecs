@@ -26,7 +26,7 @@ defmodule OdgnEcsTalk do
     atoms above it gets a Host Object for each, owning a copy of its Script
     named `atom@path`. Copies don't share Script Variables.
   - **`world`:** `change`, `remove`, `moveTo` and `destroy` are Segment-bound:
-    each Segment is a SAVEPOINT, so a Segment that rolls back leaves no trace.
+    each Segment is a Store savepoint, so a Segment that rolls back leaves no trace.
     `destroy` deletes the entity and every component it has, and refuses one
     that another entity's `:restrict` Reference names, such as the Location
     of something inside it. Its Handle stays, so a rollback that brings the
@@ -678,7 +678,7 @@ defmodule OdgnEcsTalk do
     )
   end
 
-  # Each Segment is a SAVEPOINT inside the caller's transaction (ADR 0015)
+  # Each Segment is a Store savepoint inside the caller's transaction (ADR 0015)
   defp segment(world, phase, segment) do
     name = "talk_" <> String.replace(to_string(segment), ~r/[^A-Za-z0-9_]/, "_")
 

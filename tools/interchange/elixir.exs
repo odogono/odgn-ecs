@@ -78,13 +78,13 @@ defmodule Interchange do
   # time unless one is given
   def start(world, opts \\ []) do
     :ok = Tables.ensure(world)
-    SQL.exec!(world.conn, @host_table)
+    SQL.exec!(OdgnEcs.SQLite.conn!(world), @host_table)
 
     {:ok, talk} =
       OdgnEcsTalk.start(world,
         capabilities: [&OdgnEcsTalk.Timers.capability/1],
         on_show: fn eid, text ->
-          SQL.run!(world.conn, "INSERT INTO host_outbox (actor, text) VALUES (?1, ?2)", [
+          SQL.run!(OdgnEcs.SQLite.conn!(world), "INSERT INTO host_outbox (actor, text) VALUES (?1, ?2)", [
             eid,
             text
           ])
@@ -242,7 +242,7 @@ defmodule Interchange do
     opened = on_open(world)
 
     entities =
-      for [eid] <- SQL.all!(world.conn, "SELECT eid FROM entities ORDER BY eid"),
+      for eid <- OdgnEcs.entities(world),
           into: %{},
           do: {Integer.to_string(eid), OdgnEcs.components(world, eid)}
 

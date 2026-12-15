@@ -218,6 +218,6 @@ defmodule OdgnEcsEngine.TimersTest do
              [{"early", us(5)}, {"late", us(9)}]
 
     assert OdgnEcs.query(world, with: ["talk_timer"]) == []
-    assert SQL.one!(world.conn, "SELECT count(*) FROM entities") == [2]
+    assert SQL.one!(OdgnEcs.SQLite.conn!(world), "SELECT count(*) FROM entities") == [2]
   end
 end
