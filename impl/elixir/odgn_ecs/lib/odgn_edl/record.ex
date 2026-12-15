@@ -92,6 +92,7 @@ defmodule OdgnEdl.Record do
   """
   @spec definition_names(OdgnEcs.t()) :: %{String.t() => OdgnEcs.eid()}
   def definition_names(world) do
+    world = ensure(world)
     Map.merge(deleted_definition_names(world), live_definition_names(world))
   end
 
@@ -181,20 +182,5 @@ defmodule OdgnEdl.Record do
     do: backend.edl_put_hash(state, hash)
 
   @doc "JSON with object keys sorted, so key order never counts as a change."
-  def stable_json(value), do: value |> sorted() |> IO.iodata_to_binary()
-
-  defp sorted(map) when is_map(map) do
-    pairs =
-      map
-      |> Enum.sort_by(&elem(&1, 0))
-      |> Enum.map(fn {k, v} -> [JSON.encode!(to_string(k)), ":", sorted(v)] end)
-      |> Enum.intersperse(",")
-
-    ["{", pairs, "}"]
-  end
-
-  defp sorted(list) when is_list(list),
-    do: ["[", list |> Enum.map(&sorted/1) |> Enum.intersperse(","), "]"]
-
-  defp sorted(v), do: JSON.encode!(v)
+  defdelegate stable_json(value), to: Component
 end

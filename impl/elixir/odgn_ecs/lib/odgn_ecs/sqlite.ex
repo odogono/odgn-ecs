@@ -868,8 +868,6 @@ defmodule OdgnEcs.SQLite do
 
   @impl true
   def edl_deleted_names(%__MODULE__{conn: conn} = state) do
-    migrate_legacy_definition_names(conn)
-
     if has_edl_table?(state, "edl_deleted_name") do
       for [name, eid] <- SQL.all!(conn, "SELECT name, eid FROM edl_deleted_name"),
           into: %{},
@@ -923,29 +921,12 @@ defmodule OdgnEcs.SQLite do
       SQL.run!(
         conn,
         "INSERT OR REPLACE INTO edl_value (eid, component, value) VALUES (?1, ?2, ?3)",
-        [eid, component, stable_json(data)]
+        [eid, component, Component.stable_json(data)]
       )
     end
 
     :ok
   end
-
-  defp stable_json(value), do: value |> sorted() |> IO.iodata_to_binary()
-
-  defp sorted(map) when is_map(map) do
-    pairs =
-      map
-      |> Enum.sort_by(&elem(&1, 0))
-      |> Enum.map(fn {k, v} -> [JSON.encode!(to_string(k)), ":", sorted(v)] end)
-      |> Enum.intersperse(",")
-
-    ["{", pairs, "}"]
-  end
-
-  defp sorted(list) when is_list(list),
-    do: ["[", list |> Enum.map(&sorted/1) |> Enum.intersperse(","), "]"]
-
-  defp sorted(v), do: JSON.encode!(v)
 
   # -- Values -----------------------------------------------------------------
 

@@ -1,19 +1,7 @@
 import { applyComponentDefaults } from '../component/defaults';
-import type { Data } from '../store';
+import { stableJson, type Data } from '../store';
 import type { Components, GenericEntity } from '../types';
 import type { World } from '../world';
-
-/** JSON with sorted keys, so field order doesn't count as a change */
-const stable = (value: unknown): string =>
-  JSON.stringify(value, (_key, v: unknown) =>
-    v && typeof v === 'object' && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([a], [b]) =>
-            a.localeCompare(b)
-          )
-        )
-      : v
-  );
 
 /** A component's fields as the world would store them, as a structured object */
 export const normalise = <T extends Components>(
@@ -32,7 +20,7 @@ export const normalise = <T extends Components>(
  * Whether two normalised component values hold the same JSON. They are
  * compared as values, not text: key order and `1` vs `1.0` do not differ.
  */
-export const sameValue = (a: Data, b: Data) => stable(a) === stable(b);
+export const sameValue = (a: Data, b: Data) => stableJson(a) === stableJson(b);
 
 export const isPlayState = <T extends Components>(
   world: World<T>,

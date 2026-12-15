@@ -177,8 +177,14 @@ const registerComponentDef = <TComponents extends Components>(
   );
   const table = tableName(component);
 
+  const statementEntries = Object.entries(cdef.statements ?? {});
+  if (statementEntries.length > 0 && !isSqlite(world.store.backend)) {
+    throw new TypeError(
+      `Component '${cdef.id}' defines custom SQL statements, which require the SQLite backend.`
+    );
+  }
   const statements = Object.fromEntries(
-    Object.entries(cdef.statements ?? {}).map(([key, sql]) => [
+    statementEntries.map(([key, sql]) => [
       key,
       // a definition's own SQL names its table `tbl_<id>`
       world.db.prepare(sql.replaceAll(toTableName(cdef.id), table))
@@ -265,10 +271,12 @@ export class World<TComponents extends Components> {
   /** Sets World time, and keeps it with the World */
   setTime(time: number) {
     this.time = time;
-    this.db.exec(
-      "INSERT OR REPLACE INTO ecs_meta (key, value) VALUES ('time', ?1)",
-      [JSON.stringify(time)]
-    );
+    if (isSqlite(this.store.backend)) {
+      this.db.exec(
+        "INSERT OR REPLACE INTO ecs_meta (key, value) VALUES ('time', ?1)",
+        [JSON.stringify(time)]
+      );
+    }
   }
 
   /**
@@ -725,6 +733,7 @@ const initialiseWorldDb = async <TComponents extends Components>(
 
   // TypeScript-only for now: World time, which Events are scheduled on
   if (isSqlite(world.store.backend)) {
+    world.db = world.store.backend.db;
     world.db.exec(
       'CREATE TABLE IF NOT EXISTS ecs_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)'
     );

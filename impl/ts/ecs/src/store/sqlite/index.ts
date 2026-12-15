@@ -17,6 +17,7 @@ import type {
 } from '../backend';
 import {
   fromJSON,
+  stableJson,
   toJSON,
   type Change,
   type Column,
@@ -66,18 +67,6 @@ const EDL_REUSE_TRIGGER =
   "DELETE FROM main.edl_lineage WHERE kind = 'entity' AND name = CAST(NEW.eid AS TEXT); " +
   "DELETE FROM main.edl_script_owner WHERE kind = 'entity' AND name = CAST(NEW.eid AS TEXT); " +
   'DELETE FROM main.edl_value WHERE eid = NEW.eid; END;';
-
-/** JSON with sorted object keys, so format 1 `edl_value` matches across languages */
-const stableJson = (value: unknown): string =>
-  JSON.stringify(value, (_key, v: unknown) =>
-    v && typeof v === 'object' && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([a], [b]) =>
-            a.localeCompare(b)
-          )
-        )
-      : v
-  );
 
 /** A raw SQL condition (TypeScript only), as `QueryOptions.sql` gives it */
 export type RawSql = { args?: readonly unknown[]; where: string };
@@ -338,6 +327,7 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
     } catch (error) {
       db.exec(`ROLLBACK TO ${sp}`);
       db.exec(`RELEASE ${sp}`);
+      edlReady = false;
       throw error;
     }
   };
@@ -576,7 +566,7 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
   }
 
   const ensureEdl = () => {
-    if (edlReady) {
+    if (edlReady && tableExists('edl_lineage')) {
       return;
     }
     db.exec(EDL_SCHEMA);
@@ -584,7 +574,7 @@ export const sqliteBackend = (db: Database): SqliteBackend => {
     edlReady = true;
   };
 
-  const hasEdlTable = (name: string) => edlReady || tableExists(name);
+  const hasEdlTable = (name: string) => tableExists(name);
 
   const edl: StoreEdlBackend = {
     atomLineage: name => {

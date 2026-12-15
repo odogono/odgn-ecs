@@ -292,6 +292,18 @@ export const normalise = (c: Component, data: unknown): unknown[] => {
 
 // -- Stored JSON ----------------------------------------------------------------
 
+/** JSON with sorted object keys, so key order never counts as a change */
+export const stableJson = (value: unknown): string =>
+  JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.entries(v as Record<string, unknown>).sort(([a], [b]) =>
+            a.localeCompare(b)
+          )
+        )
+      : v
+  );
+
 /**
  * The definition as `ecs_components.columns` holds it. Keys are sorted, as
  * Elixir's JSON encoder writes them, so both implementations store the same

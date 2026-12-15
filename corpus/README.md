@@ -169,6 +169,9 @@ A `parse`, `build` or `migrate` step may have an `expect`. It checks only the ke
   A key left out of `plan` is expected empty, or `false`.
 
 - **`names`**: every Definition name with its entity's id, including the names of entities deleted in play.
+- **`pruned_eids`**: for a `migrate` step with `prune: true`, the exact list of entity ids passed to the `prune` callback, in call order.
+- **`lineage`**: `{label: [atom, ...]}` checking each labelled entity's live Lineage.
+- **`scripts`**: the live Script owners in order, each `{"atom": name, "src": path}` or `{"entity": eid, "src": path}` (paths are basenames when relative to the case's temp directory).
 - **`components`**: the names of the World's components, sorted, less `edl_definition`.
 - **`definitions`**, for `parse`: the definitions in order, includes expanded:
   - `{"atom": name, "extends": [...], "components": {...}}`

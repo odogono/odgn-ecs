@@ -151,6 +151,14 @@ The Store keeps, for each System, the World time when it last ran. Those records
 - **Next due**: the earliest last run plus interval among the given Systems that have a record, or none.
 - **Running** a System runs its query, records `now` as its last run, and passes the results, with any selected data, to the System. A System that has missed several intervals runs once.
 
+## EDL history
+
+The Store keeps the EDL history a Build or Migration records: atom and entity Lineage, Script owners, deleted Definition names, saved EDL values and the EDL hash. Live Definition names stay in the ordinary `edl_definition` component. Every EDL record takes part in transactions and savepoints like any other state, and values cross the backend contract as structured ECS values (lists and maps), leaving file encoding to the backend.
+
+- **Deleted Definition names:** deleting an entity that holds `edl_definition` (directly or through a `cascade` Reference) records its `(name, eid)` as a deleted Definition name. Deleted Definition names stay separate from live ones and persist even if a later entity reuses the deleted entity's id.
+- **Deleted entities and ID reuse:** deleted entities are excluded from live Lineage, Script owner and saved EDL value lookups. A newly allocated entity starts with no Lineage, Script ownership or saved EDL values, even when it reuses a previously deleted entity's id.
+- **Script owner order:** listing Script owners returns current atoms first in EDL declaration order, then current EDL entities in declaration order, then surviving unmentioned entity owners in their previous relative order, excluding deleted entities.
+
 ## Errors
 
 A failed operation reports one of these codes. Every backend reports the same code for the same failure.

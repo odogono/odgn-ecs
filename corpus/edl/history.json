@@ -15,6 +15,10 @@
     {
       "name": "meta",
       "columns": [{ "name": "props", "type": "json" }]
+    },
+    {
+      "name": "script",
+      "columns": [{ "name": "src", "type": "string" }]
     }
   ],
   "cases": [
@@ -41,6 +45,7 @@
             "world": {
               "stranger": { "described": { "name": "Stranger", "note": null } }
             },
+            "lineage": { "stranger": [] },
             "names": { "hall": 1 }
           }
         }
@@ -111,6 +116,7 @@
               "gone": ["gone"],
               "pruned": true
             },
+            "pruned_eids": [],
             "world": {
               "keep": { "described": { "name": "Keep", "note": null } },
               "stranger": { "described": { "name": "Stranger", "note": null } }
@@ -164,6 +170,35 @@
               "b": { "described": { "name": "FromSource", "note": null } }
             },
             "names": { "a": 1, "b": 2 }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Script owners follow EDL declaration order with surviving unmentioned entities after",
+      "steps": [
+        {
+          "build": "atom base { script { src: \"base.talk\" } }\nentity { script { src: \"anon1.talk\" } }\nentity a { script { src: \"a.talk\" } }\nentity { script { src: \"anon2.talk\" } }\n",
+          "expect": {
+            "scripts": [
+              { "atom": "base", "src": "base.talk" },
+              { "entity": 1, "src": "anon1.talk" },
+              { "entity": 2, "src": "a.talk" },
+              { "entity": 3, "src": "anon2.talk" }
+            ]
+          }
+        },
+        {
+          "migrate": "atom second { script { src: \"second.talk\" } }\natom base { script { src: \"base.talk\" } }\nentity b { script { src: \"b.talk\" } }\nentity a { script { src: \"a.talk\" } }\n",
+          "expect": {
+            "scripts": [
+              { "atom": "second", "src": "second.talk" },
+              { "atom": "base", "src": "base.talk" },
+              { "entity": 4, "src": "b.talk" },
+              { "entity": 2, "src": "a.talk" },
+              { "entity": 1, "src": "anon1.talk" },
+              { "entity": 3, "src": "anon2.talk" }
+            ]
           }
         }
       ]
