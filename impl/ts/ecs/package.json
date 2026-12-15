@@ -1,6 +1,6 @@
 {
   "name": "@odgn/ecs",
-  "description": "An entity-component store on SQLite for Bun and the browser, with EDL, transactional Steps, Systems and durable timers",
+  "description": "An entity-component store with EDL, transactional Steps, Systems and durable timers",
   "version": "0.2.0",
   "license": "MIT",
   "type": "module",
@@ -12,7 +12,6 @@
   "exports": {
     ".": "./src/index.ts",
     "./component": "./src/index.ts",
-    "./db": "./src/db/index.ts",
     "./edl": "./src/edl/index.ts",
     "./engine": "./src/engine/index.ts",
     "./entity": "./src/entity/index.ts",
@@ -36,9 +35,6 @@
     "outdated": "bunx npm-check-updates --interactive --format group",
     "test": "bun test",
     "test:coverage": "bun test --coverage"
-  },
-  "dependencies": {
-    "@sqlite.org/sqlite-wasm": "^3.54.1-build1"
   },
   "devDependencies": {
     "peggy": "^5.1.1",

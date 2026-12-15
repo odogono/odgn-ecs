@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
 import { parseEDL } from '..';
-import { DatabaseType } from '../../db';
 import { createWorld } from '../../world';
 
 // An included file that declares a component
@@ -75,10 +74,7 @@ describe('EDL Component Definitions', () => {
   });
 
   it('defines the components it declares when a World is built from it, in an include too', async () => {
-    const world = await createWorld([], {
-      path: ':memory:',
-      type: DatabaseType.BUN
-    });
+    const world = await createWorld([]);
     world.executeEDL('include "defs.edl"\nentity sea { tide { high: true } }', {
       path: '/game/main.edl',
       readFile: readDefs

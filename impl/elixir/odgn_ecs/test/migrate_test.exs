@@ -74,13 +74,13 @@ defmodule OdgnEdl.MigrateTest do
   }
   """
 
-  defp open(path) do
-    {:ok, world} = OdgnEcs.open(path)
+  defp open do
+    {:ok, world} = OdgnEcs.open()
     Enum.reduce(@defs, world, fn c, w -> elem(OdgnEcs.define(w, c), 1) end)
   end
 
-  defp built(edl, path \\ ":memory:") do
-    {:ok, world} = OdgnEdl.build(open(path), edl)
+  defp built(edl) do
+    {:ok, world} = OdgnEdl.build(open(), edl)
     world
   end
 
@@ -93,8 +93,8 @@ defmodule OdgnEdl.MigrateTest do
   end
 
   # A World built from @original, then played: the gate opened, a player made
-  defp played(path \\ ":memory:") do
-    world = built(@original, path)
+  defp played do
+    world = built(@original)
     :ok = OdgnEcs.put(world, id(world, "gate"), "door", %{"is_open" => true})
     {:ok, player} = OdgnEcs.create(world)
     :ok = OdgnEcs.put(world, player, "described", %{"name" => "Pat"})
@@ -198,21 +198,6 @@ defmodule OdgnEdl.MigrateTest do
       assert again.updated |> Enum.map(& &1.name) |> Enum.sort() == ["key", "lamp"]
       assert get(world, "key", "location")["in"] == id(world, "hall")
     end
-
-    test "is kept when the World never saved what the EDL set" do
-      {world, _} = played()
-      OdgnEcs.SQL.exec!(OdgnEcs.SQLite.conn!(world), "DELETE FROM edl_value")
-
-      {_, plan} = migrate!(world, @changed, dry_run: true)
-
-      # static components still take the EDL's value
-      assert by_name(plan)["hall"].changed == ["described"]
-      assert by_name(plan)["gate"].changed == []
-
-      assert plan.kept == [
-               %{components: ["door", "location"], eid: id(world, "gate"), name: "gate"}
-             ]
-    end
   end
 
   test "renames an entity the EDL says it was, keeping it and its state (#78)" do
@@ -295,24 +280,6 @@ defmodule OdgnEdl.MigrateTest do
              OdgnEdl.migrate(world, "def mark {\n  a: string\n}\nentity m {}")
 
     assert message =~ "change type"
-  end
-
-  @tag :tmp_dir
-  test "migrates a World reopened from its file", %{tmp_dir: dir} do
-    path = Path.join(dir, "world.db")
-    {world, _} = played(path)
-    OdgnEcs.close(world)
-
-    world = open(path)
-    assert OdgnEdl.changed?(world, @changed)
-    {world, _} = migrate!(world, @changed)
-    OdgnEcs.close(world)
-
-    world = open(path)
-    assert get(world, "garden", "described")["name"] == "Garden"
-    assert get(world, "gate", "door") == %{"is_open" => true}
-    refute OdgnEdl.changed?(world, @changed)
-    assert {:ok, _, :resumed} = OdgnEdl.load(world, @changed)
   end
 
   describe "a Build is a Migration from an empty World" do
@@ -413,32 +380,6 @@ defmodule OdgnEdl.MigrateTest do
       assert get(world, "hall", "described")["name"] == "Front hall"
     end
 
-    test "compares a saved value as JSON, as either language wrote it" do
-      world = open(":memory:")
-
-      {:ok, world} =
-        OdgnEcs.define(world, %Component{
-          name: "weight",
-          columns: [%Column{name: "kg", type: :float}]
-        })
-
-      {:ok, world} = OdgnEdl.build(world, "entity yard { weight { kg: 2 } }")
-      yard = id(world, "yard")
-      # TypeScript saves a whole-number float as an integer
-      OdgnEcs.SQL.run!(
-        OdgnEcs.SQLite.conn!(world),
-        "UPDATE edl_value SET value = ?1 WHERE eid = ?2",
-        [
-          ~s({"kg":2}),
-          yard
-        ]
-      )
-
-      {world, plan} = migrate!(world, "entity yard { weight { kg: 3 } }")
-      assert plan.kept == []
-      assert get(world, "yard", "weight") == %{"kg" => 3.0}
-    end
-
     test "removes a static component the EDL stops setting, but not Play state" do
       world = built(@original)
 
@@ -455,7 +396,7 @@ defmodule OdgnEdl.MigrateTest do
     end
 
     test "lists Script owners in declaration order with surviving unmentioned entities after" do
-      {:ok, world} = OdgnEcs.open(":memory:")
+      {:ok, world} = OdgnEcs.open()
 
       {:ok, world} =
         OdgnEdl.build(world, """
@@ -505,7 +446,7 @@ defmodule OdgnEdl.MigrateTest do
     end
 
     test "clears stale Lineage and Script ownership when an entity ID is reused" do
-      {:ok, world} = OdgnEcs.open(":memory:")
+      {:ok, world} = OdgnEcs.open()
 
       {:ok, world} =
         OdgnEdl.build(world, """
@@ -529,7 +470,7 @@ defmodule OdgnEdl.MigrateTest do
     end
 
     test "skips the prune callback for deleted entities even when their ID was reused" do
-      {:ok, world} = OdgnEcs.open(":memory:")
+      {:ok, world} = OdgnEcs.open()
       {:ok, world} = OdgnEdl.build(world, "entity keep {}\nentity gone {}\n")
       gone_id = id(world, "gone")
       :ok = OdgnEcs.delete(world, gone_id)

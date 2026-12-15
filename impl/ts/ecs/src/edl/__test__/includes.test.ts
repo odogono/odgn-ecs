@@ -12,7 +12,6 @@ import { describe, expect, it } from 'bun:test';
 
 import { EDLIncludeError, EDLParseError, isEDLChanged, readEDL } from '..';
 import { defineComponent, s } from '../../component';
-import { DatabaseType } from '../../db';
 import { createWorld } from '../../world';
 
 const files = (map: Record<string, string>) => (file: string) => {
@@ -177,10 +176,7 @@ describe('building from an EDL with includes', () => {
 
   const build = async (rooms: string) => {
     const readFile = files({ '/game/rooms.edl': rooms });
-    const world = await createWorld([described, script], {
-      path: ':memory:',
-      type: DatabaseType.BUN
-    });
+    const world = await createWorld([described, script]);
     const edl = 'include "rooms.edl"';
     world.executeEDL(edl, { path: '/game/main.edl', readFile });
     return { edl, readFile, world };

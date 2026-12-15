@@ -7,13 +7,18 @@
 // first two stages are the baseline scenario, so a candidate's files can be
 // checked against the pre-extraction ones.
 import {
+  createDatabase,
+  sqliteBackend,
+  sqliteDb,
+  type DatabaseType
+} from '@odgn/ecs-sqlite';
+import {
   createEcsTalk,
   location,
   timerCapability,
   toValue
 } from '@odgn/ecs-talk';
 import { defineComponent, s } from '@odgn/ecs/component';
-import type { DatabaseType } from '@odgn/ecs/db';
 import { migrateEDL } from '@odgn/ecs/edl';
 import {
   createEngine,
@@ -148,12 +153,19 @@ const components = (optionalReferences: boolean) =>
     })
   );
 
-const open = (target: Target) =>
-  createWorld([location, ...components(target.optionalReferences === true)], {
+const open = async (target: Target) => {
+  const db = await createDatabase({
     path: target.path,
     type: target.type,
     ...(target.opfs ? { opfs: true } : {})
   });
+  return createWorld(
+    [location, ...components(target.optionalReferences === true)],
+    {
+      backend: sqliteBackend(db)
+    }
+  );
+};
 
 type World = Awaited<ReturnType<typeof open>>;
 
@@ -199,12 +211,13 @@ const stepSummary = (r: StepResult) =>
 /** The adapter and engine as the Host starts them, from the stored World time */
 const start = (world: World, worldTime?: number) => {
   const store: Store = world.store;
+  const db = sqliteDb(store);
   ensureTables(store);
-  store.db.exec(HOST_TABLE);
+  db.exec(HOST_TABLE);
   const talk = createEcsTalk(world, {
     capabilities: [timerCapability(store)],
     onShow: (eid, text) =>
-      store.db.exec('INSERT INTO host_outbox (actor, text) VALUES (?1, ?2)', [
+      db.exec('INSERT INTO host_outbox (actor, text) VALUES (?1, ?2)', [
         eid,
         text
       ])
@@ -372,7 +385,11 @@ const read = async (target: Target) => {
   const store: Store = world.store;
   const opened = onOpen(store);
   const entities = Object.fromEntries(
-    (store.db.query('SELECT eid FROM entities ORDER BY eid') as { eid: Eid }[])
+    (
+      sqliteDb(store).query('SELECT eid FROM entities ORDER BY eid') as {
+        eid: Eid;
+      }[]
+    )
       .map(({ eid }) => eid)
       .map(eid => [eid, sortKeys(componentsOf(store, eid))])
   );

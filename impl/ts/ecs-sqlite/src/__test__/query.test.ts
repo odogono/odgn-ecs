@@ -1,9 +1,19 @@
-import { describe, expect, it, test } from 'bun:test';
+import { beforeEach, describe, expect, it, test } from 'bun:test';
 
-import { defineComponent, removeComponent, s } from '../component';
-import { DatabaseType } from '../db';
-import type { ExtractWorldComponents, GenericEntity } from '../types';
-import { createWorld } from '../world';
+import { defineComponent, removeComponent, s } from '@odgn/ecs/component';
+import type { ExtractWorldComponents, GenericEntity } from '@odgn/ecs/types';
+import { createWorld } from '@odgn/ecs/world';
+
+import {
+  DatabaseType,
+  queryEntitiesSql,
+  queryEntitySql,
+  registerSqliteBackend
+} from '../index';
+
+beforeEach(() => {
+  registerSqliteBackend();
+});
 
 const statusComponent = defineComponent({
   id: 'status' as const,
@@ -63,7 +73,7 @@ describe('query', () => {
 
     world.flush();
 
-    const entities = world.queryAll({ with: ['status'] });
+    const entities = queryEntitiesSql(world, { with: ['status'] });
     // console.debug('entities', entities);
     expect(entities).toHaveLength(6);
 
@@ -75,7 +85,7 @@ describe('query', () => {
     const world = await createWorld([nameComponent], worldOpts);
     world.create({ name: { fullName: 'John Doe' } });
     world.flush();
-    const entities = world.queryAll({ with: ['name'] });
+    const entities = queryEntitiesSql(world, { with: ['name'] });
 
     expect(entities[0]!.name!.fullName).toBe('John Doe');
   });
@@ -92,19 +102,19 @@ describe('query', () => {
 
     world.flush();
 
-    const idleEntities = world.queryAll({
+    const idleEntities = queryEntitiesSql(world, {
       where: `status = 'idle'`,
       with: ['status']
     });
     expect(idleEntities).toHaveLength(3);
 
-    const walkingEntities = world.queryAll({
+    const walkingEntities = queryEntitiesSql(world, {
       where: `status = 'walking'`,
       with: ['status']
     });
     expect(walkingEntities).toHaveLength(1);
 
-    const activeEntities = world.queryAll({
+    const activeEntities = queryEntitiesSql(world, {
       where: `status IN ('walking', 'fighting')`,
       with: ['status']
     });
@@ -120,7 +130,7 @@ describe('query', () => {
 
     world.flush();
 
-    const entities = world.queryAll({
+    const entities = queryEntitiesSql(world, {
       args: ['fighting'],
       where: 'status = ?1'
     });
@@ -134,7 +144,7 @@ describe('query', () => {
 
     world.flush();
 
-    const result = world.queryAll({
+    const result = queryEntitiesSql(world, {
       entity: entity1,
       with: ['status']
     });
@@ -153,7 +163,7 @@ describe('query', () => {
 
     world.flush();
 
-    const entities = world.queryAll({ limit: 2, with: ['status'] });
+    const entities = queryEntitiesSql(world, { limit: 2, with: ['status'] });
     expect(entities).toHaveLength(2);
     expect(entities[0]?.status!.status).toBe('idle');
     expect(entities[1]?.status!.status).toBe('walking');
@@ -169,7 +179,7 @@ describe('query', () => {
 
     world.flush();
 
-    const entities = world.queryAll({ offset: 2, with: ['status'] });
+    const entities = queryEntitiesSql(world, { offset: 2, with: ['status'] });
     expect(entities).toHaveLength(2);
     expect(entities[0]?.status!.status).toBe('fighting');
     expect(entities[1]?.status!.status).toBe('dead');
@@ -186,7 +196,7 @@ describe('query', () => {
 
     world.flush();
 
-    const entities = world.queryAll({
+    const entities = queryEntitiesSql(world, {
       limit: 2,
       offset: 1,
       with: ['status']
@@ -226,7 +236,7 @@ describe('query', () => {
 
     world.flush();
 
-    using entities = world.queryIterator({
+    const entities = queryEntitiesSql(world, {
       where: `status IN ('walking', 'fighting')`,
       with: ['status']
     });
@@ -248,7 +258,7 @@ describe('query', () => {
 
     world.flush();
 
-    using entities = world.queryIterator({
+    const entities = queryEntitiesSql(world, {
       args: ['fighting'],
       where: 'status = ?1',
       with: ['status']
@@ -274,13 +284,13 @@ describe('query', () => {
 
     world.flush();
 
-    const stationary = world.queryAll({ with: ['position'] });
+    const stationary = queryEntitiesSql(world, { with: ['position'] });
     expect(stationary).toHaveLength(3);
 
-    const moving = world.queryAll({ with: ['position', 'velocity'] });
+    const moving = queryEntitiesSql(world, { with: ['position', 'velocity'] });
     expect(moving).toHaveLength(1);
 
-    const velocity = world.queryAll({ with: ['velocity'] });
+    const velocity = queryEntitiesSql(world, { with: ['velocity'] });
     expect(velocity).toHaveLength(1);
 
     // saveWorld(world, './world.db');
@@ -299,7 +309,7 @@ describe('query', () => {
     world.flush();
 
     // Query entities with position but without velocity
-    const stationary = world.queryAll({
+    const stationary = queryEntitiesSql(world, {
       with: ['position'],
       without: ['velocity']
     });
@@ -329,7 +339,7 @@ describe('query', () => {
     world.flush();
 
     // Query entities with position but without both velocity and status
-    const basic = world.queryAll({
+    const basic = queryEntitiesSql(world, {
       with: ['position'],
       without: ['velocity', 'status']
     });
@@ -358,7 +368,7 @@ describe('query', () => {
     world.flush();
 
     // Query entities with position but without velocity, and limit to 1
-    const limited = world.queryAll({
+    const limited = queryEntitiesSql(world, {
       limit: 1,
       with: ['position'],
       without: ['velocity']
@@ -407,7 +417,7 @@ describe('query', () => {
     world.flush();
 
     // Query with only position and status, even though entity has velocity
-    const result = world.queryAll({
+    const result = queryEntitiesSql(world, {
       with: ['position', 'status']
     })[0]!;
     expect(result).not.toBeUndefined();
@@ -435,7 +445,7 @@ describe('query', () => {
     world.flush();
 
     // Query entities with position and status but without velocity
-    const result = world.queryAll({
+    const result = queryEntitiesSql(world, {
       with: ['position', 'status'],
       without: ['velocity']
     });
@@ -458,7 +468,7 @@ describe('query', () => {
 
     world.flush();
 
-    for (const entity of world.queryIterator({
+    for (const entity of queryEntitiesSql(world, {
       where: `status.status = 'idle'`,
       with: ['position', 'status']
     })) {
@@ -467,10 +477,10 @@ describe('query', () => {
 
     world.flush();
 
-    const entities = world.queryAll({ with: ['position', 'status'] });
+    const entities = queryEntitiesSql(world, { with: ['position', 'status'] });
     expect(entities).toHaveLength(0);
 
-    const statusEntities = world.queryAll({ with: ['status'] });
+    const statusEntities = queryEntitiesSql(world, { with: ['status'] });
     expect(statusEntities).toHaveLength(1);
     expect(statusEntities[0]?.status!.status).toBe('idle');
   });
@@ -483,7 +493,7 @@ describe('query', () => {
 
       world.flush();
 
-      const result = world.query({
+      const result = queryEntitySql(world, {
         entity: entity1,
         with: ['status']
       })!;
@@ -503,7 +513,7 @@ describe('query', () => {
 
       world.flush();
 
-      const result = world.query({
+      const result = queryEntitySql(world, {
         entity: fakeEntity,
         with: ['status']
       });
@@ -519,7 +529,7 @@ describe('query', () => {
 
       world.flush();
 
-      const result = world.query({
+      const result = queryEntitySql(world, {
         where: `status = 'walking'`,
         with: ['status']
       });
@@ -535,7 +545,7 @@ describe('query', () => {
 
       world.flush();
 
-      const result = world.query({
+      const result = queryEntitySql(world, {
         where: `status = 'dead'`,
         with: ['status']
       });
@@ -551,7 +561,7 @@ describe('query', () => {
 
       world.flush();
 
-      const result = world.query({
+      const result = queryEntitySql(world, {
         args: ['fighting'],
         where: 'status = ?1',
         with: ['status']
@@ -574,7 +584,7 @@ describe('query', () => {
 
       world.flush();
 
-      const result = world.query({
+      const result = queryEntitySql(world, {
         with: ['position', 'velocity']
       });
       expect(result).not.toBeNull();
@@ -598,7 +608,7 @@ describe('query', () => {
 
       world.flush();
 
-      const result = world.query({
+      const result = queryEntitySql(world, {
         with: ['position'],
         without: ['velocity']
       })!;
@@ -625,7 +635,7 @@ describe('query', () => {
 
       world.flush();
 
-      const result = world.query({
+      const result = queryEntitySql(world, {
         with: ['position'],
         without: ['velocity']
       });
@@ -641,7 +651,7 @@ describe('query', () => {
 
       world.flush();
 
-      const result = world.query({
+      const result = queryEntitySql(world, {
         offset: 1,
         with: ['status']
       });
@@ -657,7 +667,7 @@ describe('query', () => {
 
       world.flush();
 
-      const result = world.query({
+      const result = queryEntitySql(world, {
         offset: 5,
         with: ['status']
       });
@@ -682,7 +692,7 @@ describe('query', () => {
 
       world.flush();
 
-      const result = world.query({
+      const result = queryEntitySql(world, {
         where: `position.x > 5 AND velocity.x > 3`,
         with: ['position', 'velocity']
       });
@@ -700,7 +710,7 @@ describe('query', () => {
 
       world.flush();
 
-      const result = world.query({
+      const result = queryEntitySql(world, {
         where: `status IN ('walking', 'fighting')`,
         with: ['status']
       });
@@ -716,7 +726,7 @@ describe('query', () => {
 
       world.flush();
 
-      const result = world.query({
+      const result = queryEntitySql(world, {
         where: `name.fullName = 'Jane Smith'`,
         with: ['name']
       })!;
@@ -729,7 +739,7 @@ describe('query', () => {
 
       world.flush();
 
-      const result = world.query({
+      const result = queryEntitySql(world, {
         with: ['status']
       });
       expect(result).toBeNull();
@@ -753,7 +763,7 @@ describe('query', () => {
 
       world.flush();
 
-      const result = world.query({
+      const result = queryEntitySql(world, {
         with: ['position'],
         without: ['velocity', 'status']
       })!;
@@ -775,7 +785,7 @@ describe('query', () => {
       });
       world.flush();
       // saveWorld(world, 'testState.world.db');
-      const result = world.query({ with: ['testState'] })!;
+      const result = queryEntitySql(world, { with: ['testState'] })!;
       expect(result).not.toBeNull();
       // console.debug('result', result.testState);
       expect(result.testState?.status).toBe('pending');
@@ -787,7 +797,7 @@ describe('query', () => {
       // Defaults should be applied automatically from the Zod schema
       world.create({ testState: {} });
       world.flush();
-      const result = world.query({ with: ['testState'] })!;
+      const result = queryEntitySql(world, { with: ['testState'] })!;
       expect(result).not.toBeNull();
       // All fields should have default values applied automatically
       expect(result.testState!.status).toBe('pending');
@@ -797,7 +807,7 @@ describe('query', () => {
       result.testState!.status = 'in_progress';
       world.flush();
 
-      const result2 = world.query({ with: ['testState'] })!;
+      const result2 = queryEntitySql(world, { with: ['testState'] })!;
       expect(result2).not.toBeNull();
       expect(result2.testState?.status).toBe('in_progress');
 
@@ -828,7 +838,7 @@ describe('query', () => {
       });
       world.flush();
 
-      const result = world.query({
+      const result = queryEntitySql(world, {
         args: ['thing_a'],
         where: 'meta.props.id = ?1',
         with: ['meta', 'status']
@@ -861,13 +871,13 @@ describe('query', () => {
         }
       `);
 
-      const thingA = world.query({
+      const thingA = queryEntitySql(world, {
         args: ['idle'],
         where: 'status.status = ?1',
         with: ['status']
       })!;
 
-      const thingB = world.query({
+      const thingB = queryEntitySql(world, {
         args: [thingA.id],
         where: 'contained.in = ?1',
         with: ['contained', 'status']

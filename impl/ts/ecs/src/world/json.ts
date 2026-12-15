@@ -7,8 +7,18 @@ import {
   type Data
 } from '../store';
 import type { Components } from '../types';
-import type { World } from '../world';
-import type { LoadFromJSONOptions, SaveToJSONOptions } from './index';
+import type { World } from './index';
+
+export type SaveToJSONOptions = {
+  asComponents?: boolean;
+  format?: 'components' | 'entities';
+};
+
+export type LoadFromJSONOptions = {
+  asComponents?: boolean;
+  format?: 'components' | 'entities';
+  preserveIds?: boolean;
+};
 
 /** Every entity with each of the World's components it has, as stored */
 const readAll = <T extends Components>(world: World<T>) =>

@@ -1,6 +1,5 @@
 import { fromValue, type Value } from '@northtalk/ts';
 import { defineComponent, s } from '@odgn/ecs/component';
-import { DatabaseType } from '@odgn/ecs/db';
 import { get } from '@odgn/ecs/store';
 import { createWorld } from '@odgn/ecs/world';
 
@@ -40,7 +39,7 @@ export const components = [location, meta, stats, item, link, script];
 
 /** A World built from `edl`, in memory */
 export const buildWorld = async (edl: string, path?: string) => {
-  const world = await createWorld(components, { type: DatabaseType.BUN });
+  const world = await createWorld(components);
   world.executeEDL(edl, path ? { path } : undefined);
   world.flush();
   const names = world.getDefinitionNames();

@@ -1,56 +1,40 @@
 import { describe, expect, it } from 'bun:test';
 
-import { deleteTempFile, makeTempFile } from '../../__test__/support/temp-file';
 import { defineComponent, s } from '../../component';
-import { DatabaseType } from '../../db';
 import { createWorld } from '../../world';
-
-const worldOpts = {
-  clearExisting: true,
-  dbType: (process.env.DB_TYPE as DatabaseType) ?? DatabaseType.BUN,
-  path: ':memory:'
-};
 
 describe('Entity', () => {
   describe('copy', () => {
     it('should copy an entities components and data', async () => {
-      const path = makeTempFile();
-      const opts = { ...worldOpts, clearExisting: false, path };
-
       const nameComponent = defineComponent({
         id: 'name',
         schema: {
           nickname: s.string()
         }
       });
-      const world = await createWorld([nameComponent], opts);
+      const world = await createWorld([nameComponent]);
       const entity = world.create({
         name: { nickname: 'test' }
       });
 
       const entity2 = world.create();
 
-      // Ensure source data is in the DB for SQL-based copy
       world.flush();
 
       world.copy(entity, entity2);
 
-      // Re-query the target from DB to observe copied components
+      // Re-query the target to observe copied components
       const refreshed = world.query({
-        args: [entity2.id],
-        where: 'e.eid = ?',
+        entity: entity2,
         with: ['name']
       });
 
       expect(refreshed!.name!.nickname).toBe('test');
 
-      world.close();
-      deleteTempFile(path);
+      await world.close();
     });
 
     it('should copy an entity outside of cache', async () => {
-      const path = makeTempFile();
-      const opts = { ...worldOpts, clearExisting: false, path };
       const nameComponent = defineComponent({
         id: 'name',
         schema: {
@@ -63,7 +47,7 @@ describe('Entity', () => {
           health: s.int()
         }
       });
-      const world = await createWorld([nameComponent, statsComponent], opts);
+      const world = await createWorld([nameComponent, statsComponent]);
       const entity = world.create({
         name: { nickname: 'test' }
       });
@@ -71,18 +55,13 @@ describe('Entity', () => {
         stats: { health: 100 }
       });
       world.flush();
-      world.close();
+      world.entityCache.clear();
 
-      const anotherWorld = await createWorld(
-        [nameComponent, statsComponent],
-        opts
-      );
-      anotherWorld.copy(entity.id, entity2.id);
+      world.copy(entity.id, entity2.id);
 
       // Query the target entity to verify components were copied
-      const queriedTarget = anotherWorld.query({
-        args: [entity2.id],
-        where: 'e.eid = ?',
+      const queriedTarget = world.query({
+        entity: entity2,
         with: ['name', 'stats']
       });
       expect(queriedTarget).toBeDefined();
@@ -91,21 +70,19 @@ describe('Entity', () => {
 
       // Modify copied target and persist
       queriedTarget!.stats!.health = 200;
-      anotherWorld.flush();
+      world.flush();
 
       // Verify names on both entities (copy is one-directional)
-      const nameEntities = anotherWorld.queryAll({ with: ['name'] });
+      const nameEntities = world.queryAll({ with: ['name'] });
       const nicknames = nameEntities.map(e => e!.name!.nickname).sort();
       expect(nicknames).toEqual(['test', 'test']);
 
       // Verify only the target has stats and it was updated
-      const statEntities = anotherWorld.queryAll({ with: ['stats'] });
+      const statEntities = world.queryAll({ with: ['stats'] });
       const healths = statEntities.map(e => e!.stats!.health).sort();
       expect(healths).toEqual([200]);
 
-      anotherWorld.close();
-
-      deleteTempFile(path);
+      await world.close();
     });
   });
 });

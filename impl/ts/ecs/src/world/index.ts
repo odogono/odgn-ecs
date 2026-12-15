@@ -6,18 +6,6 @@ import {
   toTableName
 } from '../component';
 import type { ComponentInput } from '../component/types';
-import {
-  DatabaseType,
-  createDatabase,
-  type CreateDatabaseOptions,
-  type Database,
-  type LoadFromJSONOptions,
-  type SaveToJSONOptions
-} from '../db';
-import {
-  loadFromJSON as sharedLoadFromJSON,
-  saveToJSON as sharedSaveToJSON
-} from '../db/json-functions';
 import { executeEDL, type ExecuteOptions } from '../edl';
 import { parseNodes } from '../edl/compile';
 import { parseDefsFromEDL } from '../edl/helpers';
@@ -59,7 +47,11 @@ import {
 } from '../store';
 import type { StoreBackend } from '../store/backend';
 import { cdefToComponent } from '../store/cdef';
-import { isSqlite } from '../store/sqlite';
+import { StoreError } from '../store/error';
+import {
+  openRegisteredSqliteBackend,
+  type SqliteOpenOptions
+} from '../store/registry';
 import type {
   CDef,
   ComponentDef,
@@ -67,9 +59,16 @@ import type {
   EntityCache,
   EntityWithComponents,
   GenericEntity,
-  InferComponentsFromCDefs
+  InferComponentsFromCDefs,
+  PreparedStatement
 } from '../types';
 import { ChangeConflictError, ChangeScope, TxFrame } from './changes';
+import {
+  loadFromJSON as sharedLoadFromJSON,
+  saveToJSON as sharedSaveToJSON,
+  type LoadFromJSONOptions,
+  type SaveToJSONOptions
+} from './json';
 
 export { ChangeConflictError, ChangeScope } from './changes';
 
@@ -148,7 +147,7 @@ const proxyEntity = <T extends Components>(
     }
   });
 
-type CreateWorldOptions = Partial<CreateDatabaseOptions> & {
+export type CreateWorldOptions = SqliteOpenOptions & {
   allowRedefineDefinitions?: boolean;
   /**
    * Storage backend to use: `'memory'` (default when no path or SQLite option
@@ -156,7 +155,6 @@ type CreateWorldOptions = Partial<CreateDatabaseOptions> & {
    * unavailable backend fails rather than falling back to memory.
    */
   backend?: StoreBackend | 'memory' | 'sqlite' | (string & {});
-  dbType?: DatabaseType;
   /** How an EDL given to createWorld reads its includes and scripts */
   edl?: ExecuteOptions;
   /** Optional Host-supplied UUID for a new World (must match if reopening) */
@@ -196,7 +194,10 @@ const registerComponentDef = <TComponents extends Components>(
   const table = tableName(component);
 
   const statementEntries = Object.entries(cdef.statements ?? {});
-  if (statementEntries.length > 0 && !isSqlite(world.store.backend)) {
+  const sqliteDb = (
+    world.store.backend as { db?: { prepare(sql: string): PreparedStatement } }
+  ).db;
+  if (statementEntries.length > 0 && !sqliteDb) {
     throw new TypeError(
       `Component '${cdef.id}' defines custom SQL statements, which require the SQLite backend.`
     );
@@ -205,7 +206,7 @@ const registerComponentDef = <TComponents extends Components>(
     statementEntries.map(([key, sql]) => [
       key,
       // a definition's own SQL names its table `tbl_<id>`
-      world.db.prepare(sql.replaceAll(toTableName(cdef.id), table))
+      sqliteDb!.prepare(sql.replaceAll(toTableName(cdef.id), table))
     ])
   );
 
@@ -240,23 +241,14 @@ export const defineComponentDefs = <TComponents extends Components>(
 export type { ScriptOwner } from '../edl/record';
 
 export class World<TComponents extends Components> {
-  private _db: Database | undefined;
+  private _openedBackend: StoreBackend | undefined;
   options: CreateWorldOptions;
 
-  get db(): Database {
-    if (this._db) {
-      return this._db;
-    }
-    if (this.store) {
-      return this.store.db;
-    }
-    throw new TypeError(
-      'This World has no SQLite connection. Open it with a path or SQLite backend to use SQL APIs.'
-    );
-  }
-
-  set db(value: Database | undefined) {
-    this._db = value;
+  /** @internal Consumes the backend opened by `open()` during `createWorld` */
+  takeOpenedBackend(): StoreBackend | undefined {
+    const backend = this._openedBackend;
+    this._openedBackend = undefined;
+    return backend;
   }
 
   componentTypes: (keyof TComponents)[];
@@ -487,7 +479,7 @@ export class World<TComponents extends Components> {
 
   async open() {
     // If already open, do nothing (idempotent)
-    if (this._db || this.store) {
+    if (this._openedBackend || this.store) {
       return;
     }
 
@@ -506,7 +498,8 @@ export class World<TComponents extends Components> {
       backend !== 'memory' &&
       backend !== 'sqlite'
     ) {
-      throw new Error(
+      throw new StoreError(
+        'unavailable_backend',
         `Storage backend '${backend}' is not available. Falling back to memory is not allowed.`
       );
     }
@@ -524,24 +517,20 @@ export class World<TComponents extends Components> {
       return;
     }
 
-    this._db = await createDatabase({
-      ...this.options,
-      path: this.options.path || ':memory:',
-      // `dbType` is the older spelling of `type`
-      type: this.options.dbType ?? this.options.type ?? DatabaseType.BUN
-    });
+    this._openedBackend = await openRegisteredSqliteBackend(this.options);
   }
 
   async close() {
     if (this.store) {
       closeStore(this.store);
-    } else if (this._db) {
-      this._db.close();
+    } else if (this._openedBackend) {
+      this._openedBackend.close();
+      this._openedBackend = undefined;
     }
   }
 
   isOpen() {
-    return !!this.store || !!this._db;
+    return !!this.store || !!this._openedBackend;
   }
 
   create(initialComponents?: {
@@ -835,15 +824,6 @@ export class World<TComponents extends Components> {
   saveToJSON(options: SaveToJSONOptions = {}) {
     return sharedSaveToJSON(this, options);
   }
-
-  async saveToPath(path: string) {
-    // Verify SQLite export support before touching any existing file at `path`
-    const db = this.db;
-    if (await Bun.file(path).exists()) {
-      await Bun.file(path).delete();
-    }
-    await db.saveToPath(path);
-  }
 }
 
 // Create world with component definitions
@@ -898,9 +878,7 @@ const initialiseWorldDb = async <TComponents extends Components>(
   const storeOpts =
     options?.worldId === undefined ? {} : { worldId: options.worldId };
   const source =
-    explicitBackend ??
-    (world.isOpen() ? world.db : undefined) ??
-    memoryBackend(storeOpts);
+    explicitBackend ?? world.takeOpenedBackend() ?? memoryBackend(storeOpts);
   try {
     world.store = openStore(source, storeOpts);
   } catch (error) {
@@ -910,9 +888,6 @@ const initialiseWorldDb = async <TComponents extends Components>(
   }
   const allowRedefineDefinitions = options?.allowRedefineDefinitions ?? true;
 
-  if (isSqlite(world.store.backend)) {
-    world.db = world.store.backend.db;
-  }
   world.time = storedFrameTime(world.store);
   world.attachStore();
 
@@ -935,37 +910,4 @@ const initialiseWorldDb = async <TComponents extends Components>(
   world.componentTypes = componentDefs.map(
     def => def.id
   ) as (keyof TComponents)[];
-};
-
-export const saveWorld = async <T extends Components>(
-  world: World<T>,
-  path: string
-) => {
-  await world.saveToPath(path);
-};
-
-/**
- * Loads an existing world database from a file path with component compatibility validation
- */
-export const loadWorld = async <TDefs extends readonly CDef[]>(
-  componentDefs: TDefs,
-  path: string,
-  options?: Omit<CreateWorldOptions, 'path'>
-): Promise<World<InferComponentsFromCDefs<TDefs>>> => {
-  if (options?.backend !== undefined && options.backend !== 'sqlite') {
-    throw new Error(
-      'loadWorld loads a SQLite file and cannot be used with a non-SQLite backend.'
-    );
-  }
-
-  // Check if the database file exists
-  if (!(await Bun.file(path).exists())) {
-    throw new Error(`Database file not found: ${path}`);
-  }
-
-  // Create world with the existing database file
-  const world = new World({ ...options, path } as CreateWorldOptions);
-  await world.open();
-  await initialiseWorldDb(world, componentDefs, options);
-  return world as World<InferComponentsFromCDefs<TDefs>>;
 };

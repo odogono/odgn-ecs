@@ -1,8 +1,8 @@
 // What corpus/changes can't say: putMany across several statements.
 import { expect, test } from 'bun:test';
 
-import { DatabaseType, createDatabase } from '../../db';
 import {
+  closeStore,
   component,
   createEntity,
   define,
@@ -13,7 +13,7 @@ import {
 } from '../index';
 
 const setup = async (n: number) => {
-  const store = openStore(await createDatabase({ type: DatabaseType.BUN }));
+  const store = openStore();
   define(store, component('stats', [{ name: 'hp', type: 'int' }]));
   const ids = Array.from({ length: n }, () => createEntity(store));
   return { ids, store };
@@ -27,7 +27,7 @@ test('writes more rows than one statement holds', async () => {
     ids.map(eid => [eid, { hp: eid }] as const)
   );
   expect(query(store, { with: ['stats'] })).toHaveLength(600);
-  store.db.close();
+  closeStore(store);
 });
 
 test('a bad row in a later statement undoes the earlier ones', async () => {
@@ -39,7 +39,7 @@ test('a bad row in a later statement undoes the earlier ones', async () => {
       'stats',
       ids.map(eid => [eid, { hp: 1 }] as const)
     )
-  ).toThrow(`No entity ${ids[500]}.`);
+  ).toThrow(expect.objectContaining({ code: 'unknown_entity' }));
   expect(query(store, { with: ['stats'] })).toHaveLength(0);
-  store.db.close();
+  closeStore(store);
 });

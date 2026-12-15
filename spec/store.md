@@ -8,8 +8,8 @@ The Store is the set of operations a Host uses to query and change a World. This
 
 - **Default:** opening a World with no backend or path (`openStore()` / `createWorld(defs)` in TypeScript, `OdgnEcs.open/0` or `OdgnEcs.open/1` with options in Elixir) creates a fresh, private in-memory World with no SQLite connection. Simultaneous memory Worlds are isolated from one another.
 - **Lifetime:** closing a memory World discards its state. On Elixir, its state is also discarded automatically when the process that opened it exits.
-- **Explicit SQLite:** passing a path (including `:memory:`) or explicit SQLite options selects SQLite.
-- **Unavailable backend:** requesting a backend that is not available fails clearly rather than falling back to memory.
+- **Explicit SQLite:** SQLite drivers, raw SQL predicates, connection access, and SQLite file helpers live in the optional `@odgn/ecs-sqlite` (TypeScript) and `odgn_ecs_sqlite` (Elixir) packages. With SQLite configured (`registerSqliteBackend()` or `sqliteBackend(db)` in TypeScript, `odgn_ecs_sqlite` loaded in Elixir), passing a path (including `:memory:`) or explicit SQLite options selects SQLite.
+- **Unavailable backend:** requesting a backend that is not installed or configured fails with `unavailable_backend` rather than falling back to memory.
 - **World ID:** every World has a stable canonical lowercase UUID (`worldId(store)` / `world.worldId` in TypeScript, `OdgnEcs.world_id/1` in Elixir). The Host may supply one at creation (`invalid_value` if not a valid UUID or if it conflicts with an existing persisted ID); otherwise a fresh UUIDv4 is generated. Reopening, EDL Migration and Restore preserve the ID; a Fork receives a new ID.
 
 Where the implementations still differ, [`discrepancies.md`](discrepancies.md) says how. A rule marked **(gap)** is one the libraries don't keep yet.
@@ -214,5 +214,6 @@ A failed operation reports one of these codes. Every backend reports the same co
 | `constraint`          | a unique clash, or a Reference to an entity that doesn't exist                                                    |
 | `newer_format`        | opening a World file whose format is newer than the library reads ([`storage.md`](storage.md#the-format))         |
 | `invalid_format`      | opening a World file whose format marker isn't valid ([`storage.md`](storage.md#the-format))                      |
+| `unavailable_backend` | requesting a storage backend that is not installed or configured                                                  |
 
 A backend reports any other failure under its own name, such as `sqlite`, with the cause. The corpus never asserts those codes.

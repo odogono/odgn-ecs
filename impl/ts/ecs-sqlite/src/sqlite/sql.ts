@@ -11,7 +11,7 @@ import {
   type ColumnType,
   type Component,
   type OnDelete
-} from '../component';
+} from '@odgn/ecs/store';
 
 /** Quotes an identifier */
 export const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;

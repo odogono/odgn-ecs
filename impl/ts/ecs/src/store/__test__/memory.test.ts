@@ -1,14 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
 import { describe, expect, test } from 'bun:test';
 
 import { defineComponent, s } from '../../component';
-import { DatabaseType } from '../../db';
 import { eventComponent, runEvents, scheduleEvent } from '../../events';
 import { createFrameLoop } from '../../loop';
-import { createWorld, loadWorld, saveWorld } from '../../world';
+import { createWorld } from '../../world';
 import {
   StoreError,
   closeStore,
@@ -16,7 +11,6 @@ import {
   createEntity,
   define,
   get,
-  memoryBackend,
   openStore,
   put
 } from '../index';
@@ -30,12 +24,10 @@ describe('in-memory Worlds', () => {
   test('openStore() and createWorld() default to a fresh private memory backend', async () => {
     const store = openStore();
     expect(store.backend.name).toBe('memory');
-    expect(() => store.db).toThrow(TypeError);
     closeStore(store);
 
     const world = await createWorld([pos]);
     expect(world.store.backend.name).toBe('memory');
-    expect(() => world.db).toThrow(TypeError);
     await world.close();
   });
 
@@ -79,83 +71,26 @@ describe('in-memory Worlds', () => {
     await b.close();
   });
 
-  test('explicit SQLite opens still select SQLite and unavailable backends fail clearly', async () => {
-    const memSqlite = await createWorld([pos], { path: ':memory:' });
-    expect(memSqlite.store.backend.name).toBe('sqlite');
-    expect(memSqlite.db).toBeDefined();
-    await memSqlite.close();
+  test('requesting an unavailable backend fails clearly and never falls back to memory', async () => {
+    await expect(
+      createWorld([pos], { path: ':memory:' })
+    ).rejects.toMatchObject({ code: 'unavailable_backend' });
 
-    const dir = mkdtempSync(join(tmpdir(), 'odgn-ecs-mem-'));
-    try {
-      const fileSqlite = await createWorld([pos], {
-        path: join(dir, 'world.db')
-      });
-      expect(fileSqlite.store.backend.name).toBe('sqlite');
-      await fileSqlite.close();
-    } finally {
-      rmSync(dir, { force: true, recursive: true });
-    }
+    await expect(
+      createWorld([pos], { backend: 'sqlite' })
+    ).rejects.toMatchObject({ code: 'unavailable_backend' });
 
-    const explicitSqlite = await createWorld([pos], {
-      type: DatabaseType.BUN
+    await expect(createWorld([pos], { type: 'bun' })).rejects.toMatchObject({
+      code: 'unavailable_backend'
     });
-    expect(explicitSqlite.store.backend.name).toBe('sqlite');
-    await explicitSqlite.close();
-
-    // Option-only SQLite opens select SQLite
-    for (const opts of [
-      { cacheSize: 1000 },
-      { pageSize: 4096 },
-      { enableTracing: false }
-    ]) {
-      const w = await createWorld([pos], opts);
-      expect(w.store.backend.name).toBe('sqlite');
-      await w.close();
-    }
 
     await expect(
       createWorld([pos], { backend: 'memory', path: ':memory:' })
     ).rejects.toThrow(/Cannot combine/);
 
-    await expect(createWorld([pos], { backend: 'mnesia' })).rejects.toThrow(
-      /not available/
-    );
-
     await expect(
-      createWorld([pos], { type: 'postgres' as DatabaseType })
-    ).rejects.toThrow(/Unsupported database type/);
-  });
-
-  test('failed saveWorld preserves existing file bytes and loadWorld rejects non-SQLite backends', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'odgn-ecs-save-'));
-    try {
-      const sentinel = join(dir, 'sentinel.db');
-      writeFileSync(sentinel, 'original-bytes');
-
-      const mem = await createWorld([pos]);
-      await expect(saveWorld(mem, sentinel)).rejects.toThrow(TypeError);
-      expect(readFileSync(sentinel, 'utf8')).toBe('original-bytes');
-      await mem.close();
-
-      // Create a populated SQLite file and verify loadWorld rejects incompatible backends
-      const savedPath = join(dir, 'saved.db');
-      const sql = await createWorld([pos], { path: savedPath });
-      sql.create({ pos: { x: 7, y: 8 } });
-      sql.flush();
-      await sql.close();
-
-      await expect(
-        loadWorld([pos], savedPath, { backend: 'memory' })
-      ).rejects.toThrow(/non-SQLite backend/);
-
-      const memBackend = memoryBackend();
-      await expect(
-        loadWorld([pos], savedPath, { backend: memBackend })
-      ).rejects.toThrow(/non-SQLite backend/);
-      memBackend.close();
-    } finally {
-      rmSync(dir, { force: true, recursive: true });
-    }
+      createWorld([pos], { backend: 'mnesia' })
+    ).rejects.toMatchObject({ code: 'unavailable_backend' });
   });
 
   test('TypeScript extensions (proxies, ChangeScope, Frame loop, Events, JSON) run in a default memory World', async () => {

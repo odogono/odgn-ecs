@@ -23,7 +23,7 @@ const recent: number[] = [];
 const start = async (seed: number) => {
   const old = sim;
   sim = undefined;
-  old?.world.db.close();
+  await old?.world.close();
   sim = await createSim({ dbType: 'wasm', seed });
   last = performance.now();
   owed = 0;

@@ -1,7 +1,5 @@
-import { DatabaseType, createDatabase } from '../../db';
 import { memoryBackend, openStore, type Store } from '../../store';
 import type { StoreBackend } from '../../store/backend';
-import { sqliteBackend } from '../../store/sqlite';
 
 export type PortableBackendOptions = {
   /** Optional commit wrapper for forcing retries or commit failures in tests */
@@ -111,15 +109,7 @@ export type CorpusBackend = {
   /** Opens a fresh, empty store */
   open: () => Promise<Store>;
   /** Options `createWorld` takes to open a fresh World on this backend */
-  worldOptions: () => Promise<
-    { backend: StoreBackend } | { path: string; type: DatabaseType }
-  >;
-};
-
-const sqlite: CorpusBackend = {
-  name: 'sqlite',
-  open: async () => openStore(await createDatabase({ type: DatabaseType.BUN })),
-  worldOptions: async () => ({ path: ':memory:', type: DatabaseType.BUN })
+  worldOptions: () => Promise<{ backend: StoreBackend }>;
 };
 
 const memory: CorpusBackend = {
@@ -130,17 +120,10 @@ const memory: CorpusBackend = {
 
 const portable: CorpusBackend = {
   name: 'portable',
-  open: async () =>
-    openStore(
-      portableBackend(
-        sqliteBackend(await createDatabase({ type: DatabaseType.BUN }))
-      )
-    ),
+  open: async () => openStore(portableBackend(memoryBackend())),
   worldOptions: async () => ({
-    backend: portableBackend(
-      sqliteBackend(await createDatabase({ type: DatabaseType.BUN }))
-    )
+    backend: portableBackend(memoryBackend())
   })
 };
 
-export const backends: CorpusBackend[] = [sqlite, memory, portable];
+export const backends: CorpusBackend[] = [memory, portable];

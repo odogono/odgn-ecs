@@ -1,4 +1,8 @@
-import { toSnakeCase } from '../helpers/case';
+const toSnakeCase = (str: string): string =>
+  str
+    .replaceAll(/([\da-z])([A-Z])/g, '$1_$2')
+    .replaceAll(/[\s-]+/g, '_')
+    .toLowerCase();
 
 export const convertKeysToNamedParams = (
   obj: Record<string, unknown>

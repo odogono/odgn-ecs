@@ -1,7 +1,17 @@
-import { describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 
-import { DatabaseType } from '../db';
-import { createWorld } from '../world';
+import { createWorld } from '@odgn/ecs/world';
+
+import {
+  DatabaseType,
+  queryEntitiesSql,
+  queryEntitySql,
+  registerSqliteBackend
+} from '../index';
+
+beforeEach(() => {
+  registerSqliteBackend();
+});
 
 const edl = `
 def connected {
@@ -51,17 +61,17 @@ describe('Query Extended', () => {
       type: DatabaseType.BUN
     });
 
-    const entities = world.queryAll({ with: ['connected'] });
+    const entities = queryEntitiesSql(world, { with: ['connected'] });
     expect(entities).toHaveLength(4);
 
-    const connected = world.queryAll({
+    const connected = queryEntitiesSql(world, {
       with: ['connected'],
       without: ['authenticated']
     });
     expect(connected).toHaveLength(1);
 
     // querying with only returns that component
-    const e123 = world.query({
+    const e123 = queryEntitySql(world, {
       args: ['123'],
       where: 'connId = ?1',
       with: ['connected']
@@ -69,7 +79,7 @@ describe('Query Extended', () => {
     expect(e123).not.toBeNull();
     expect(e123?.connected.connId).toBe('123');
 
-    const e123Ex = world.query({
+    const e123Ex = queryEntitySql(world, {
       args: ['123'],
       maybe: ['authenticated', 'watching', 'withAdmin'],
       where: 'connId = ?1',
@@ -80,7 +90,7 @@ describe('Query Extended', () => {
     expect(e123Ex?.authenticated?.token).toBe('bearer 123');
     expect(e123Ex?.withAdmin?.rights).toEqual(['create']);
 
-    const e101Ex = world.query({
+    const e101Ex = queryEntitySql(world, {
       args: ['101'],
       maybe: ['authenticated', 'watching', 'withAdmin'],
       where: 'connId = ?1',
@@ -93,7 +103,10 @@ describe('Query Extended', () => {
     expect(e101Ex?.withAdmin).toBeUndefined();
 
     // queryAll with maybe should include optional components only when present
-    const all = world.queryAll({ maybe: ['watching'], with: ['connected'] });
+    const all = queryEntitiesSql(world, {
+      maybe: ['watching'],
+      with: ['connected']
+    });
     expect(all).toHaveLength(4);
     const watchingTargets = all
       .map(e => e.watching?.target)

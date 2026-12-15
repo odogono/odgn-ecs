@@ -25,6 +25,7 @@ defmodule OdgnEcsTalk.MixProject do
   defp deps do
     [
       sibling(:odgn_ecs),
+      sibling(:odgn_ecs_sqlite, only: [:dev, :test]),
       {:north_talk,
        github: "odogono/odgn-talk",
        sparse: "impl/elixir",
@@ -36,8 +37,8 @@ defmodule OdgnEcsTalk.MixProject do
   # develop in it, and from its release everywhere else: when this
   # project is itself a dependency, and when ODGN_ECS_DEPS=release, which is
   # how a release is built and rehearsed (impl/elixir/README.md).
-  defp sibling(app) do
-    if local?(), do: {app, path: "../#{app}"}, else: released(app)
+  defp sibling(app, opts \\ []) do
+    if local?(), do: {app, [{:path, "../#{app}"} | opts]}, else: released(app, opts)
   end
 
   defp local? do
@@ -58,5 +59,6 @@ defmodule OdgnEcsTalk.MixProject do
   end
 
   # The ECS package is on Hex.
-  defp released(app), do: {app, "~> #{@version}"}
+  defp released(app, []), do: {app, "~> #{@version}"}
+  defp released(app, opts), do: {app, "~> #{@version}", opts}
 end

@@ -65,15 +65,13 @@ defmodule OdgnEcs.MemoryTest do
   end
 
   @tag :tmp_dir
-  test "explicit SQLite opens still work and unavailable backends fail clearly", %{tmp_dir: dir} do
-    {:ok, mem_sql} = OdgnEcs.open(":memory:")
-    assert mem_sql.backend == OdgnEcs.SQLite
-    :ok = OdgnEcs.close(mem_sql)
-
-    {:ok, file_sql} = OdgnEcs.open(Path.join(dir, "world.db"))
-    assert file_sql.backend == OdgnEcs.SQLite
-    :ok = OdgnEcs.close(file_sql)
-
+  test "unavailable SQLite or unknown backends fail clearly and never fall back to memory", %{
+    tmp_dir: dir
+  } do
+    path = Path.join(dir, "world.db")
+    assert {:error, %Error{kind: :unavailable_backend}} = OdgnEcs.open(":memory:")
+    assert {:error, %Error{kind: :unavailable_backend}} = OdgnEcs.open(path)
+    assert {:error, %Error{kind: :unavailable_backend}} = OdgnEcs.storage_format(path)
     assert {:error, %Error{kind: :unavailable_backend}} = OdgnEcs.open(backend: :nonexistent)
     assert {:error, %Error{kind: :unavailable_backend}} = OdgnEcs.open(backend: OdgnEcs.SQLite)
     assert {:error, %Error{kind: :unavailable_backend}} = OdgnEcs.open(exclusive: true)

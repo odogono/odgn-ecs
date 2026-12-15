@@ -4,11 +4,8 @@
  * 0019). It carries out the Store's operations with foreign keys, triggers
  * and SQL, and offers raw SQL as a capability of its own.
  */
-import type { Database } from '../../db';
 import type {
   ChangeNote,
-  Data,
-  Eid,
   HostGetResult,
   HostKey,
   HostKeyType,
@@ -24,23 +21,23 @@ import type {
   StoredReceipt,
   StoredTimer,
   StoredWaiting
-} from '../backend';
+} from '@odgn/ecs/experimental/store';
 import {
+  StoreError,
   fromJSON,
+  generateWorldId,
+  normaliseWorldId,
   stableJson,
   toJSON,
   type Change,
   type Column,
-  type Component
-} from '../component';
-import { StoreError } from '../error';
-import {
-  FORMAT_2_SCHEMA,
-  generateWorldId,
-  markFormat,
-  normaliseWorldId,
-  refuseNewer
-} from '../format';
+  type Component,
+  type Data,
+  type Eid
+} from '@odgn/ecs/store';
+
+import type { Database } from '../db';
+import { FORMAT_2_SCHEMA, markFormat, refuseNewer } from '../format';
 import {
   cascadeSql,
   changeSql,

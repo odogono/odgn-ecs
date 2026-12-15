@@ -10,7 +10,6 @@
  * `World` keeps pending changes and proxies on top of these functions, and
  * writes through them on flush.
  */
-import type { Database } from '../db';
 import type {
   Data,
   Eid,
@@ -35,14 +34,11 @@ import { StoreError } from './error';
 import { normaliseWorldId } from './format';
 import { checkJsonValue } from './json';
 import { memoryBackend } from './memory';
-import { isSqlite, sqliteBackend, type RawSql } from './sqlite';
 
 export * from './component';
 export { StoreError } from './error';
 export * from './format';
 export { memoryBackend } from './memory';
-export * from './sqlite/sql';
-export { SCHEMA, type RawSql } from './sqlite';
 export type {
   Data,
   Eid,
@@ -51,6 +47,10 @@ export type {
   HostScanOptions,
   Op
 } from './backend';
+
+/** Table name convention for a component (`c_<name>`) */
+export const tableName = (c: Component | string) =>
+  `c_${typeof c === 'string' ? c : c.name}`;
 
 /** @internal Transaction lifecycle hooks for layers above the Store (e.g. World) */
 export type StoreTxListener = {
@@ -73,12 +73,6 @@ export type Store = {
   readonly backend: StoreBackend;
   /** The definitions the World holds, by name */
   components: Map<string, Component>;
-  /**
-   * The SQLite connection, for SQL of a caller's own. It throws on a World
-   * whose backend isn't SQLite. It moves to the optional SQLite package in
-   * #27.
-   */
-  readonly db: Database;
   /** @internal Transaction-aware entity creation tokens for ID reuse detection */
   readonly generations: Map<Eid, number>;
   /** @internal Rollback stack for `generations` */
@@ -96,24 +90,14 @@ export type OpenStoreOptions = {
 
 /**
  * Opens the Store over a backend, with the components already defined in
- * the World. With no argument, opens a fresh private in-memory World. Given
- * a SQLite database, opens the SQLite backend over it.
+ * the World. With no argument, opens a fresh private in-memory World.
  */
 export const openStore = (
-  backend?: Database | StoreBackend,
+  backend?: StoreBackend,
   options: OpenStoreOptions = {}
 ): Store => {
-  const b =
-    backend === undefined
-      ? memoryBackend(options)
-      : 'write' in backend
-        ? backend
-        : sqliteBackend(backend, options);
-  if (
-    backend !== undefined &&
-    'write' in backend &&
-    options.worldId !== undefined
-  ) {
+  const b = backend === undefined ? memoryBackend(options) : backend;
+  if (backend !== undefined && options.worldId !== undefined) {
     const supplied = normaliseWorldId(options.worldId);
     const actual = b.worldId();
     if (supplied !== actual) {
@@ -127,14 +111,6 @@ export const openStore = (
   return {
     backend: b,
     components,
-    get db(): Database {
-      if (!isSqlite(b)) {
-        throw new TypeError(
-          `The World's backend is ${b.name}, not SQLite, so it has no SQL connection.`
-        );
-      }
-      return b.db;
-    },
     generations: new Map(),
     genStack: [],
     nextGeneration: 1,
@@ -530,11 +506,6 @@ export type QueryOptions = {
   offset?: number;
   /** Entity id breaks ties */
   orderBy?: readonly Order[];
-  /**
-   * A raw SQL condition (TypeScript, SQLite only). Each component is joined
-   * under its own name, so it can say `stats.hp > ?`.
-   */
-  sql?: RawSql;
   /** Conditions that all hold; each implies its component */
   where?: readonly Condition[];
   /** Components every result has */
@@ -582,7 +553,7 @@ const normaliseOrder = (store: Store, o: Order): StoreOrder => {
  * requires isn't defined, so nothing can match. A malformed one throws a
  * `TypeError`, the caller's mistake rather than a Store error.
  */
-const normaliseQuery = (
+export const normaliseQuery = (
   store: Store,
   opts: QueryOptions
 ): StoreQuery | undefined => {
@@ -614,30 +585,13 @@ const normaliseQuery = (
   };
 };
 
-const run = (
-  store: Store,
-  q: StoreQuery,
-  selected: readonly Component[],
-  sql: RawSql | undefined
-) => {
-  if (!sql) {
-    return store.backend.select(q, selected);
-  }
-  if (!isSqlite(store.backend)) {
-    throw new TypeError(
-      `A raw SQL query needs the SQLite backend, not ${store.backend.name}.`
-    );
-  }
-  return store.backend.selectSql(q, selected, sql);
-};
-
 /**
  * The entities that match every option, in id order unless `orderBy` says
  * otherwise. With no options, every entity.
  */
 export const query = (store: Store, opts: QueryOptions = {}): Eid[] => {
   const q = normaliseQuery(store, opts);
-  return q ? run(store, q, [], opts.sql).map(([eid]) => eid) : [];
+  return q ? store.backend.select(q, []).map(([eid]) => eid) : [];
 };
 
 /**
@@ -656,7 +610,7 @@ export const select = (
   const selected = [...new Set(names)]
     .map(n => store.components.get(n))
     .filter((c): c is Component => c !== undefined);
-  return run(store, q, selected, opts.sql);
+  return store.backend.select(q, selected);
 };
 
 // -- Host collections ---------------------------------------------------------

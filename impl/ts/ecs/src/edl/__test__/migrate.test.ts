@@ -1,8 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
-import { afterEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import {
   EDLError,
@@ -12,7 +8,6 @@ import {
   migrateEDL
 } from '..';
 import { defineComponent, s } from '../../component';
-import { DatabaseType } from '../../db';
 import { get } from '../../store';
 import { createWorld } from '../../world';
 import { edlRecord } from '../record';
@@ -124,8 +119,7 @@ entity key {
 }
 `;
 
-const open = (path = ':memory:') =>
-  createWorld(defs, { path, type: DatabaseType.BUN });
+const open = () => createWorld(defs);
 
 type Defs = Awaited<ReturnType<typeof open>>;
 /** An entity's components, read back plainly */
@@ -144,8 +138,8 @@ const named = (world: Defs, name: string) => {
 };
 
 /** A world built from BEFORE, then played: the gate opened, a player made */
-const played = async (path = ':memory:') => {
-  const world = await open(path);
+const played = async () => {
+  const world = await open();
   world.executeEDL(BEFORE);
   const gate = world.query({
     entity: { id: world.getDefinitionNames().get('gate')!, world },
@@ -161,14 +155,6 @@ const played = async (path = ':memory:') => {
 };
 
 describe('migrateEDL', () => {
-  let dir: string | undefined;
-  afterEach(() => {
-    if (dir) {
-      rmSync(dir, { force: true, recursive: true });
-      dir = undefined;
-    }
-  });
-
   it('records Definition names and the EDL hash when the EDL first runs', async () => {
     const { world } = await played();
     expect([...world.getDefinitionNames().keys()].sort()).toEqual([
@@ -184,12 +170,7 @@ describe('migrateEDL', () => {
 
   it('plans the changes on a dry run without making them', async () => {
     const { world } = await played();
-    const entityCount = () =>
-      (
-        world.db.query('SELECT COUNT(*) AS n FROM entities') as {
-          n: number;
-        }[]
-      )[0]!.n;
+    const entityCount = () => world.store.backend.entities().length;
     const before = entityCount();
 
     const plan = migrateEDL(world, AFTER, { dryRun: true });
@@ -238,11 +219,7 @@ entity hall {
     const hall = named(world, 'hall');
     expect(hall.described?.name).toBe('Great hall');
     expect(hall.described?.description ?? null).toBeNull();
-    const rows = world.db.query(
-      `SELECT COUNT(*) AS n FROM ${world.defs.get('described')!.tableName} WHERE eid = ?1`,
-      [hall.id]
-    ) as { n: number }[];
-    expect(rows[0]!.n).toBe(1);
+    expect(get(world.store, hall.id, 'described')).toBeDefined();
   });
 
   it('brings the world up to date and keeps players and Play state', async () => {
@@ -321,7 +298,9 @@ entity key {
 
   it('keeps Play state when the world never saved what the EDL set', async () => {
     const { world } = await played();
-    world.db.exec('DELETE FROM edl_value');
+    for (const eid of world.store.backend.entities()) {
+      world.store.backend.edl.setValues(eid, {});
+    }
 
     const plan = migrateEDL(world, AFTER, { dryRun: true });
 
@@ -391,24 +370,6 @@ entity key {
 
     expect(plan.missing.map(m => m.name)).toEqual(['sign']);
     expect(plan.created).toEqual(['garden']);
-  });
-
-  it('migrates a world reopened from its file', async () => {
-    dir = mkdtempSync(join(tmpdir(), 'ecs-migrate-'));
-    const path = join(dir, 'world.db');
-    const first = await played(path);
-    await first.world.close();
-
-    const world = await open(path);
-    expect(isEDLChanged(world, AFTER)).toBe(true);
-    migrateEDL(world, AFTER);
-    await world.close();
-
-    const reopened = await open(path);
-    expect(named(reopened, 'garden').described?.name).toBe('Garden');
-    expect(named(reopened, 'gate').door?.isOpen).toBe(true);
-    expect(isEDLChanged(reopened, AFTER)).toBe(false);
-    await reopened.close();
   });
 });
 
@@ -559,17 +520,11 @@ describe('a Migration keeps components edited live (#90)', () => {
       id: 'weight' as const,
       schema: { kg: s.float() }
     });
-    const world = await createWorld([weight], {
-      path: ':memory:',
-      type: DatabaseType.BUN
-    });
+    const world = await createWorld([weight]);
     world.executeEDL('entity yard { weight { kg: 2 } }');
     const yard = world.getDefinitionNames().get('yard')!;
     // OdgnEdl saves a whole-number float as one, and sorts keys bytewise
-    world.db.exec('UPDATE edl_value SET value = ?1 WHERE eid = ?2', [
-      '{"kg":2.0}',
-      yard
-    ]);
+    world.store.backend.edl.setValues(yard, { weight: { kg: 2 } });
 
     const plan = migrateEDL(world, 'entity yard { weight { kg: 3 } }');
 
@@ -618,12 +573,7 @@ describe('a Migration keeps components edited live (#90)', () => {
 });
 
 /** Every entity id, in order */
-const entities = (world: Defs) =>
-  (
-    world.db.query('SELECT eid FROM entities ORDER BY eid') as {
-      eid: number;
-    }[]
-  ).map(r => r.eid);
+const entities = (world: Defs) => world.store.backend.entities();
 
 describe('a failed Build or Migration leaves the World as it was', () => {
   it('after an unknown Reference, a Build leaves no entity and can run again', async () => {

@@ -1,11 +1,6 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
 import { describe, expect, test } from 'bun:test';
 
 import { portableBackend } from '../../__test__/support/backends';
-import { DatabaseType, createDatabase } from '../../db';
 import {
   armSystems,
   closeStore,
@@ -15,10 +10,10 @@ import {
   define,
   deleteEntity,
   get,
+  memoryBackend,
   openStore,
   put
 } from '../../store';
-import { sqliteBackend } from '../../store/sqlite';
 import { createWorld } from '../../world';
 import {
   cancelTimer,
@@ -36,15 +31,11 @@ import {
 } from '../index';
 
 const openBackendStore = async (
-  kind: 'portable' | 'sqlite',
-  onCommit?: (commit: () => void) => void,
-  path?: string
+  kind: 'memory' | 'portable',
+  onCommit?: (commit: () => void) => void
 ) => {
-  const db = await createDatabase(
-    path ? { path, type: DatabaseType.BUN } : { type: DatabaseType.BUN }
-  );
-  const inner = sqliteBackend(db);
-  return kind === 'sqlite'
+  const inner = memoryBackend();
+  return kind === 'memory'
     ? openStore(inner)
     : openStore(portableBackend(inner, { onCommit }));
 };
@@ -97,7 +88,7 @@ const makeFakeAdapter = () => {
 };
 
 test("gives the Host's own timers to its handler", async () => {
-  const world = await createWorld('entity tower {}', { path: ':memory:' });
+  const world = await createWorld('entity tower {}');
   const { store } = world;
   const tower = world.getDefinitionNames().get('tower')!;
   const ran: [string, number][] = [];
@@ -133,7 +124,7 @@ test("gives the Host's own timers to its handler", async () => {
 });
 
 test('a Script timer survives a Step without an adapter', async () => {
-  const world = await createWorld('entity bell {}', { path: ':memory:' });
+  const world = await createWorld('entity bell {}');
   const { store } = world;
   const owner = world.getDefinitionNames().get('bell')!;
   const errors: unknown[] = [];
@@ -158,7 +149,7 @@ test('a Script timer survives a Step without an adapter', async () => {
 });
 
 test('runs a System with the Step as its context', async () => {
-  const world = await createWorld([], { path: ':memory:' });
+  const world = await createWorld([]);
   const { store } = world;
   const seen: number[] = [];
   const chime = {
@@ -176,7 +167,7 @@ test('runs a System with the Step as its context', async () => {
   await world.close();
 });
 
-for (const kind of ['sqlite', 'portable'] as const) {
+for (const kind of ['memory', 'portable'] as const) {
   describe(`engine store contract (${kind})`, () => {
     test('skips a due timer cancelled or replaced earlier in the same advance', async () => {
       const store = await openBackendStore(kind);
@@ -449,70 +440,10 @@ for (const kind of ['sqlite', 'portable'] as const) {
 }
 
 describe('engine store edge cases and commit semantics (ADR 0006)', () => {
-  test('seeds the timer ID counter on reopen so cancelling B and scheduling C never reuses B id', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'odgn-engine-timer-reopen-'));
-    const path = join(dir, 'world.db');
-    try {
-      const s1 = await openBackendStore('sqlite', undefined, path);
-      const owner = createEntity(s1);
-      scheduleTimer(s1, {
-        at: instantUs(100),
-        message: 'a',
-        name: 'a',
-        owner,
-        script: 'host'
-      });
-      scheduleTimer(s1, {
-        at: instantUs(200),
-        message: 'b',
-        name: 'b',
-        owner,
-        script: 'host'
-      });
-      closeStore(s1);
-
-      const s2 = await openBackendStore('sqlite', undefined, path);
-      const ran: string[] = [];
-      const engine = createEngine(s2, undefined, {
-        timers: {
-          host: (step, timer) => {
-            ran.push(timer.name);
-            if (timer.name === 'a') {
-              cancelTimer(step.store, owner, 'host', 'b');
-              scheduleTimer(step.store, {
-                at: instantUs(500),
-                message: 'c',
-                name: 'c',
-                owner,
-                script: 'host'
-              });
-            }
-            removeTimer(step.store, timer);
-          }
-        }
-      });
-
-      await engine.advance(300);
-      expect(ran).toEqual(['a']);
-      const remaining = timersOf(s2, 'host');
-      expect(remaining).toHaveLength(1);
-      expect(remaining[0]!.name).toBe('c');
-      expect(remaining[0]!.id).toBe(3);
-
-      await engine.advance(600);
-      expect(ran).toEqual(['a', 'c']);
-      expect(timersOf(s2, 'host')).toEqual([]);
-      closeStore(s2);
-    } finally {
-      rmSync(dir, { force: true, recursive: true });
-    }
-  });
-
   test('rolls back transaction if Step setup setWorldTime throws', async () => {
     let failFirst = true;
-    const db = await createDatabase({ type: DatabaseType.BUN });
     const store = openStore(
-      portableBackend(sqliteBackend(db), {
+      portableBackend(memoryBackend(), {
         onSetWorldTime: (ms, set) => {
           if (failFirst) {
             failFirst = false;
@@ -535,9 +466,8 @@ describe('engine store edge cases and commit semantics (ADR 0006)', () => {
 
   test('marks engine stopped even if post-rollback cleanup throws after consumed reply', async () => {
     let failNextTake = false;
-    const db = await createDatabase({ type: DatabaseType.BUN });
     const store = openStore(
-      portableBackend(sqliteBackend(db), {
+      portableBackend(memoryBackend(), {
         onTakeChanges: take => {
           if (failNextTake) {
             failNextTake = false;
@@ -571,169 +501,5 @@ describe('engine store edge cases and commit semantics (ADR 0006)', () => {
     expect(engine.isStopped).toBe(true);
     await expect(engine.step(() => {})).rejects.toThrow(/stopped/i);
     closeStore(store);
-  });
-  test('backend storage retry succeeds without repeating application code or output callback', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'odgn-engine-retry-'));
-    const path = join(dir, 'world.db');
-    let blocker: Awaited<ReturnType<typeof createDatabase>> | undefined;
-    try {
-      const db = await createDatabase({ path, type: DatabaseType.BUN });
-      blocker = await createDatabase({ path, type: DatabaseType.BUN });
-      const inner = sqliteBackend(db);
-      // Rollback journal mode (set after sqliteBackend's applyJournalMode)
-      // allows a second connection's SHARED read lock to cause a genuine
-      // SQLITE_BUSY on COMMIT while leaving the staged transaction open.
-      db.exec('PRAGMA journal_mode = DELETE');
-      db.exec('PRAGMA busy_timeout = 0');
-      blocker.exec('PRAGMA busy_timeout = 0');
-
-      let holdLock = false;
-      let commitAttempts = 0;
-      let busyErrors = 0;
-      const store = openStore(
-        portableBackend(inner, {
-          onCommit: doCommit => {
-            if (holdLock) {
-              blocker!.exec('BEGIN');
-              blocker!.exec('SELECT count(*) FROM entities');
-            }
-            for (let attempt = 0; attempt < 2; attempt++) {
-              commitAttempts += 1;
-              try {
-                doCommit();
-                return;
-              } catch {
-                busyErrors += 1;
-                if (holdLock) {
-                  blocker!.exec('ROLLBACK');
-                  holdLock = false;
-                } else {
-                  throw new Error('unexpected commit failure');
-                }
-              }
-            }
-          }
-        })
-      );
-
-      define(store, component('counter', [column({ name: 'n', type: 'int' })]));
-      const eid = createEntity(store);
-      put(store, eid, 'counter', { n: 0 });
-
-      let inputRuns = 0;
-      let outputRuns = 0;
-      let systemRuns = 0;
-      const chime = {
-        every: 100,
-        name: 'chime',
-        run: () => {
-          systemRuns += 1;
-        }
-      };
-      const engine = createEngine(store, undefined, {
-        output: () => {
-          outputRuns += 1;
-          return 'out';
-        },
-        systems: [chime]
-      });
-      armSystems(store, [chime], 0);
-
-      holdLock = true;
-      const r = await engine.step(step => {
-        inputRuns += 1;
-        put(step.store, eid, 'counter', { n: 7 });
-      });
-      expect(r.ok).toBe(true);
-      expect(inputRuns).toBe(1);
-      expect(outputRuns).toBe(1);
-      expect(busyErrors).toBe(1);
-      expect(commitAttempts).toBe(2);
-      expect(get(store, eid, 'counter')).toEqual({ n: 7 });
-
-      // Also verify System step commits once with a real retry
-      commitAttempts = 0;
-      busyErrors = 0;
-      outputRuns = 0;
-      holdLock = true;
-      await engine.advance(100);
-      expect(systemRuns).toBe(1);
-      expect(outputRuns).toBe(1);
-      expect(busyErrors).toBe(1);
-      expect(commitAttempts).toBe(2);
-
-      closeStore(store);
-    } finally {
-      blocker?.close();
-      rmSync(dir, { force: true, recursive: true });
-    }
-  });
-
-  test('unrecoverable commit failure stops the engine and a fresh engine recovers from committed state', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'odgn-engine-recover-'));
-    const path = join(dir, 'world.db');
-    try {
-      let failCommit = false;
-      let commitAttempts = 0;
-      const store = await openBackendStore(
-        'portable',
-        doCommit => {
-          commitAttempts += 1;
-          if (failCommit) {
-            throw new Error('storage unavailable');
-          }
-          doCommit();
-        },
-        path
-      );
-
-      define(store, component('counter', [column({ name: 'n', type: 'int' })]));
-      const eid = createEntity(store);
-      put(store, eid, 'counter', { n: 1 });
-
-      const seenOnStep: boolean[] = [];
-      let inputRuns = 0;
-      let outputRuns = 0;
-      const engine = createEngine(store, undefined, {
-        onStep: res => {
-          seenOnStep.push(res.ok);
-        },
-        output: () => {
-          outputRuns += 1;
-          return 'out';
-        }
-      });
-
-      failCommit = true;
-      await expect(
-        engine.step(step => {
-          inputRuns += 1;
-          put(step.store, eid, 'counter', { n: 99 });
-        })
-      ).rejects.toThrow('storage unavailable');
-
-      expect(engine.isStopped).toBe(true);
-      expect(inputRuns).toBe(1);
-      expect(outputRuns).toBe(1);
-      expect(commitAttempts).toBe(1);
-      expect(seenOnStep).toEqual([]);
-
-      await expect(engine.step(() => {})).rejects.toThrow(/stopped/i);
-      await expect(engine.advance(100)).rejects.toThrow(/stopped/i);
-
-      // Recovery: closing and reopening the World recovers from committed state
-      closeStore(store);
-      const recoveredStore = await openBackendStore('sqlite', undefined, path);
-      expect(get(recoveredStore, eid, 'counter')).toEqual({ n: 1 });
-      const fresh = createEngine(recoveredStore);
-      const res = await fresh.step(step => {
-        put(step.store, eid, 'counter', { n: 2 });
-      });
-      expect(res.ok).toBe(true);
-      expect(get(recoveredStore, eid, 'counter')).toEqual({ n: 2 });
-      closeStore(recoveredStore);
-    } finally {
-      rmSync(dir, { force: true, recursive: true });
-    }
   });
 });

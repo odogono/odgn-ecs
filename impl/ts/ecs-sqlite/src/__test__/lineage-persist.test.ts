@@ -2,11 +2,16 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
-import { defineComponent, s } from '../../component';
-import { DatabaseType } from '../../db';
-import { createWorld } from '../../world';
+import { defineComponent, s } from '@odgn/ecs/component';
+import { createWorld } from '@odgn/ecs/world';
+
+import { DatabaseType, registerSqliteBackend } from '../index';
+
+beforeEach(() => {
+  registerSqliteBackend();
+});
 
 const statsComponent = defineComponent({
   id: 'stats' as const,
