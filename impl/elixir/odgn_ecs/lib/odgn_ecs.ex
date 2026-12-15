@@ -130,6 +130,10 @@ defmodule OdgnEcs do
     backend.close(state)
   end
 
+  @doc "The World's stable UUID."
+  @spec world_id(t()) :: String.t()
+  def world_id(%__MODULE__{backend: backend, state: state}), do: backend.world_id(state)
+
   # -- Components -------------------------------------------------------------
 
   @doc """

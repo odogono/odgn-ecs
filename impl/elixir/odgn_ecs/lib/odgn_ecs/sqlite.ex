@@ -17,9 +17,13 @@ defmodule OdgnEcs.SQLite do
   alias Exqlite.Sqlite3
 
   # Atomics slots: 1 = edl_ready (0|1), 2 = engine_ready (0|1), 3 = next_timer_id floor
-  defstruct conn: nil, flags: nil
+  defstruct conn: nil, flags: nil, world_id: nil
 
-  @type t :: %__MODULE__{conn: Sqlite3.db(), flags: :atomics.atomics_ref() | nil}
+  @type t :: %__MODULE__{
+          conn: Sqlite3.db(),
+          flags: :atomics.atomics_ref() | nil,
+          world_id: String.t() | nil
+        }
 
   @schema """
   CREATE TABLE IF NOT EXISTS entities (eid INTEGER PRIMARY KEY);
@@ -34,6 +38,7 @@ defmodule OdgnEcs.SQLite do
   @engine_schema """
   CREATE TABLE IF NOT EXISTS ecs_engine_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS ecs_engine_waiting (id INTEGER PRIMARY KEY, actor INTEGER, input TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS ecs_engine_receipts (key TEXT PRIMARY KEY, world_time INTEGER NOT NULL, result TEXT);
   CREATE TABLE IF NOT EXISTS ecs_engine_timers (
     id INTEGER PRIMARY KEY,
     owner INTEGER NOT NULL REFERENCES entities (eid) ON DELETE CASCADE,
@@ -92,10 +97,15 @@ defmodule OdgnEcs.SQLite do
     locking = if opts[:exclusive], do: "PRAGMA locking_mode = EXCLUSIVE; ", else: ""
 
     with {:ok, conn} <- open_conn(path) do
-      # The journal mode is set last, as it writes the file's header, so a
-      # file refused or failing to open keeps its own
+      # Check the format marker before validating world_id or writing anything,
+      # matching spec/storage.md and TypeScript. The journal mode is set last.
       result =
         with :ok <- Format.refuse_newer(conn),
+             {:ok, supplied_id} <-
+               (case Keyword.get(opts, :world_id) do
+                  nil -> {:ok, nil}
+                  id -> Format.normalise_world_id(id)
+                end),
              :ok <-
                SQL.exec(
                  conn,
@@ -103,9 +113,9 @@ defmodule OdgnEcs.SQLite do
                    "PRAGMA foreign_keys = ON; PRAGMA recursive_triggers = ON; " <>
                    "PRAGMA synchronous = FULL"
                ),
-             :ok <- open_world(conn),
+             {:ok, world_id} <- open_world(conn, supplied_id),
              :ok <- SQL.exec(conn, "PRAGMA journal_mode = WAL"),
-             do: {:ok, %__MODULE__{conn: conn, flags: init_flags(conn)}}
+             do: {:ok, %__MODULE__{conn: conn, flags: init_flags(conn), world_id: world_id}}
 
       with {:error, _} <- result, do: Sqlite3.close(conn)
       result
@@ -127,17 +137,21 @@ defmodule OdgnEcs.SQLite do
     flags
   end
 
-  # Makes the tables, reads the definitions and marks the format in one
-  # transaction
-  defp open_world(conn) do
+  # Makes the tables, reads the definitions, ensures the World ID and marks
+  # the format in one transaction
+  defp open_world(conn, supplied_id) do
     try do
       SQL.exec!(conn, "SAVEPOINT odgn_ecs_open")
       SQL.exec!(conn, @schema)
       for c <- read_definitions(conn), do: SQL.exec!(conn, change_sql(c))
       if table_exists?(conn, "edl_lineage"), do: SQL.exec!(conn, @edl_reuse_trigger)
+      SQL.exec!(conn, Format.format_2_schema())
+
+      world_id = ensure_world_id!(conn, supplied_id)
+
       Format.mark(conn)
       SQL.exec!(conn, "RELEASE odgn_ecs_open")
-      :ok
+      {:ok, world_id}
     rescue
       e ->
         SQL.exec(conn, "ROLLBACK TO odgn_ecs_open; RELEASE odgn_ecs_open")
@@ -146,6 +160,31 @@ defmodule OdgnEcs.SQLite do
           %Error{} -> {:error, e}
           _ -> {:error, Error.new(:sqlite, Exception.message(e))}
         end
+    end
+  end
+
+  defp ensure_world_id!(conn, supplied_id) do
+    case SQL.one!(conn, "SELECT value FROM ecs_world_meta WHERE key = 'world_id'") do
+      [raw] ->
+        case Format.normalise_world_id(raw) do
+          {:ok, stored} ->
+            if supplied_id != nil and supplied_id != stored do
+              raise Error.new(
+                      :invalid_value,
+                      "World already has ID '#{stored}', which differs from supplied '#{supplied_id}'."
+                    )
+            end
+
+            stored
+
+          {:error, err} ->
+            raise err
+        end
+
+      nil ->
+        id = supplied_id || Format.generate_world_id()
+        SQL.run!(conn, "INSERT INTO ecs_world_meta (key, value) VALUES ('world_id', ?1)", [id])
+        id
     end
   end
 
@@ -158,6 +197,9 @@ defmodule OdgnEcs.SQLite do
 
   @impl true
   def close(%__MODULE__{conn: conn}), do: Sqlite3.close(conn)
+
+  @impl true
+  def world_id(%__MODULE__{world_id: id}), do: id
 
   # -- Definitions ------------------------------------------------------------
 

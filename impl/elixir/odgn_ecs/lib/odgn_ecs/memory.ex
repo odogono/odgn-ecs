@@ -11,9 +11,9 @@ defmodule OdgnEcs.Memory do
 
   @behaviour OdgnEcs.Store
 
-  alias OdgnEcs.{Column, Component, Error}
+  alias OdgnEcs.{Column, Component, Error, Format}
 
-  defstruct [:table]
+  defstruct [:table, :world_id]
 
   defmodule Data do
     @moduledoc false
@@ -37,17 +37,31 @@ defmodule OdgnEcs.Memory do
   # -- Opening and closing ----------------------------------------------------
 
   @impl true
-  def open(_target, _opts) do
-    table = :ets.new(:odgn_ecs_memory, [:set, :public])
+  def open(_target, opts) do
+    world_id_result =
+      case Keyword.get(opts, :world_id) do
+        nil -> {:ok, Format.generate_world_id()}
+        id -> Format.normalise_world_id(id)
+      end
 
-    :ets.insert(table, [
-      {:state, %Data{}},
-      {:stack, []},
-      {:next_timer_id, 0},
-      {:next_waiting_id, 0}
-    ])
+    with {:ok, world_id} <- world_id_result do
+      table = :ets.new(:odgn_ecs_memory, [:set, :public])
 
-    {:ok, %__MODULE__{table: table}}
+      :ets.insert(table, [
+        {:state, %Data{}},
+        {:stack, []},
+        {:next_timer_id, 0},
+        {:next_waiting_id, 0}
+      ])
+
+      {:ok, %__MODULE__{table: table, world_id: world_id}}
+    end
+  end
+
+  @impl true
+  def world_id(%__MODULE__{table: table, world_id: id}) do
+    _ = get_state!(table)
+    id
   end
 
   @impl true

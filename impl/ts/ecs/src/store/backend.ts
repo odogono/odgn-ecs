@@ -240,6 +240,8 @@ export type StoreBackend = {
   systemRuns: () => Map<string, number>;
   /** The Change set notes since this was last called, in entity then component order */
   takeChanges: () => ChangeNote[];
+  /** The World's stable UUID */
+  worldId: () => string;
   /**
    * Gives each entity in `rows` the component, replacing it whole. Each row
    * holds every property's value in column order, checked and defaulted by
