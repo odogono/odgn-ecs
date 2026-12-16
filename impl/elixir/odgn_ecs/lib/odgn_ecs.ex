@@ -3,7 +3,7 @@ defmodule OdgnEcs do
   An entity-component store.
 
   A World is a plain struct over a storage backend's state: there is no
-  process. Whoever holds it, such as Mua's World process (ADR 0015), is its
+  process. Whoever holds it, such as Mua's World process (Hero World ADR 0015), is its
   only writer, and it decides where changes commit. Apart from `open/2`,
   nothing here starts or ends a transaction by itself: use `begin/1`,
   `savepoint/2`, `release/2`, `rollback_to/2`, `commit/1` and `rollback/1`.

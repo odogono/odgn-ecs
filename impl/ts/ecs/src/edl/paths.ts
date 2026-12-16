@@ -1,6 +1,6 @@
 /**
  * The few POSIX path operations EDL includes need, so the EDL reader runs
- * where `node:path` doesn't, such as a Web Worker (ADR 0023). Paths are
+ * where `node:path` doesn't, such as a Web Worker (Hero World ADR 0023). Paths are
  * `/`-separated, as in a bundle of a World's files.
  */
 

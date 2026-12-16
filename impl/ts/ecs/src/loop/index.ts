@@ -42,7 +42,7 @@ export type FrameLoopOptions = {
 };
 
 /**
- * A free-running game loop (ADR 0019): each `frame()` advances World time
+ * A free-running game loop (Hero World ADR 0019): each `frame()` advances World time
  * by `frameMs`, runs every due FrameSystem in order, and flushes once, so a
  * Frame is one commit. The caller decides when to call it, as a host owns
  * the wall clock for a Step.

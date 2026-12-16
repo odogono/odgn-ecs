@@ -1,10 +1,10 @@
 /**
  * The Store: the operations a Host uses to query and change a World
- * (spec/store.md), at parity with `odgn_ecs` (ADR 0019).
+ * (spec/store.md), at parity with `odgn_ecs` (Hero World ADR 0019).
  *
  * The functions here check every operation, then hand it to the World's
- * storage backend (`./backend.ts`, ADR 0005). The SQLite backend
- * (`./sqlite`) holds a World in the layout `spec/storage.md` gives, which
+ * storage backend (`./backend.ts`, ADR 0005). The SQLite backend, in
+ * `@odgn/ecs-sqlite`, holds a World in the layout `spec/storage.md` gives, which
  * `odgn_ecs` also reads and writes.
  *
  * `World` keeps pending changes and proxies on top of these functions, and

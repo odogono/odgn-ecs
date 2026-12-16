@@ -9,7 +9,7 @@ EDL is a compact, declarative syntax for defining atoms (reusable templates), en
 - A value can be an object or array, as in JSON, but commas between entries are optional: `props: { to: $hall oneWay: true tags: ["a" "b"] }`.
 - Atoms and entities can extend one or more bases using `:`. Rightmost base wins on conflicts.
 - Inline component schemas can be declared with `def <name> { ... }`.
-- EDL has no commands (ADR 0007): a line starting with `!` is a parse error. Write the value inline on the entity or atom.
+- EDL has no commands (Hero World ADR 0007): a line starting with `!` is a parse error. Write the value inline on the entity or atom.
 
 ## Atoms
 
@@ -101,7 +101,7 @@ entity vault_door: door {
 
 ## Migrating a world
 
-`executeEDL` builds a world: it is the Migration of an empty world (ADR 0007), so it throws on a world already built and records what a Migration later compares against. It saves each entity's Definition name (`entity hall` → `hall`) with its id, and a hash of the EDL source. A world built once can later be brought up to date with a changed EDL (ADR 0005):
+`executeEDL` builds a world: it is the Migration of an empty world (Hero World ADR 0007), so it throws on a world already built and records what a Migration later compares against. It saves each entity's Definition name (`entity hall` → `hall`) with its id, and a hash of the EDL source. A world built once can later be brought up to date with a changed EDL (Hero World ADR 0005):
 
 ```ts
 import { isEDLChanged, migrateEDL } from '@odgn/ecs/edl';
@@ -112,7 +112,7 @@ if (isEDLChanged(world, edl)) {
 ```
 
 - New Definition names are created. An entity with no name is made only by the Build, since a Migration can't match it to the entity it made. An entity deleted during play is listed in `missing` and not brought back.
-- For an entity already in the world, components the EDL now gives it are added if missing. The world saves the value the EDL last set for each component, and a component is set to what the EDL now says only if the world still holds that value (ADR 0008). Otherwise, such as after a Script or an admin changed it live, it is left alone and listed in `kept`, so a dry run shows an EDL edit that won't land. Static components are removed when the EDL no longer gives them; a component defined with `playState: true` (`defineComponent({ id, playState: true, schema })`) is never removed. A world built before values were saved sets its static components and keeps its Play state, listing it in `kept`.
+- For an entity already in the world, components the EDL now gives it are added if missing. The world saves the value the EDL last set for each component, and a component is set to what the EDL now says only if the world still holds that value (Hero World ADR 0008). Otherwise, such as after a Script or an admin changed it live, it is left alone and listed in `kept`, so a dry run shows an EDL edit that won't land. Static components are removed when the EDL no longer gives them; a component defined with `playState: true` (`defineComponent({ id, playState: true, schema })`) is never removed. A world built before values were saved sets its static components and keeps its Play state, listing it in `kept`.
 - To rename an entity, say what it used to be called: `entity garden_door was shed_door { … }`. The migration gives the existing entity the new Definition name, keeping its id and state, and lists it in `renamed`; without `was`, a renamed entity is created anew and the old one is reported `gone`. Once every world has migrated, the `was` can be removed. The old name must not still be defined.
 - Lineage and Script owners are rewritten from the EDL.
 - Entities whose name is gone from the EDL are listed in `gone`. Pass `prune: eid => …` to take them out of play; their names are then forgotten.

@@ -1,6 +1,6 @@
 // The EDL reader's own path and hash code agrees with Node's, so a World
 // read in a Web Worker hashes and resolves its includes as one read here
-// does (ADR 0023).
+// does (Hero World ADR 0023).
 import { createHash } from 'node:crypto';
 import { dirname as nodeDirname, resolve as nodeResolve } from 'node:path';
 

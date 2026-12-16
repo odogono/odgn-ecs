@@ -91,7 +91,7 @@ defmodule OdgnEdl do
 
   @doc """
   Brings a World built from an EDL up to date with a changed one, keeping
-  its players, Play state and time (ADR 0005, 0006, 0008). Returns the World
+  its players, Play state and time (Hero World ADR 0005, 0006, 0008). Returns the World
   and an `OdgnEdl.Plan` of what changed.
 
   - A component still as the EDL last set it gets the EDL's new value; one
@@ -137,7 +137,7 @@ defmodule OdgnEdl do
   @doc """
   Builds the World from EDL if it is empty, or resumes it if it was built or
   last migrated from this same EDL: a World is built once, then resumed
-  (ADR 0004). A World whose EDL has changed needs `migrate/3` first, so this
+  (Hero World ADR 0004). A World whose EDL has changed needs `migrate/3` first, so this
   is a `:migration_needed` error.
   """
   @spec load(OdgnEcs.t(), String.t(), keyword()) ::
@@ -176,7 +176,7 @@ defmodule OdgnEdl do
   defdelegate definition_names(world), to: OdgnEdl.Record
   defdelegate entity_named(world, name), to: OdgnEdl.Record
 
-  # EDL commands were removed (ADR 0007); name the line rather than report a
+  # EDL commands were removed (Hero World ADR 0007); name the line rather than report a
   # bare syntax error.
   defp reject_commands(source) do
     source

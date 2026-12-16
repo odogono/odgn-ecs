@@ -21,12 +21,12 @@ await engine.advance(nowMs);
 engine.nextDeadline();
 ```
 
-The engine keeps no clock: the Host gives it World time, in milliseconds. It keeps its state in the same tables as Elixir: `ecs_engine_meta`, `ecs_engine_timers` and `ecs_engine_waiting` (ADR 0022). A timer's args are stored in NorthTalk's Value Encoding, which both languages write the same way.
+The engine keeps no clock: the Host gives it World time, in milliseconds. It keeps its state in the same tables as Elixir: `ecs_engine_meta`, `ecs_engine_timers` and `ecs_engine_waiting` (Hero World ADR 0022). A timer's args are stored in NorthTalk's Value Encoding, which both languages write the same way.
 
 `scheduleTimer` from `@odgn/ecs/engine` takes encoded arguments and defaults to the empty list. When passing NorthTalk Values, use `scheduleScriptTimer` from `@odgn/ecs-talk`. That package also exports `timerArgs` to decode them.
 
 ## How it differs from `OdgnEcsEngine`
 
-- **Async Steps:** `step` and `advance` return promises, because a Request's outcome settles as a promise (see `@odgn/ecs-talk`). Run one Step at a time: the engine is the World's single writer (ADR 0011).
+- **Async Steps:** `step` and `advance` return promises, because a Request's outcome settles as a promise (see `@odgn/ecs-talk`). Run one Step at a time: the engine is the World's single writer (Hero World ADR 0011).
 - **A mutable engine:** `step` and `advance` update the engine in place rather than returning a new one.
 - **No telemetry and no test faults:** there are no `:telemetry`, `:metadata` or `:fault` options, and a failed `COMMIT` throws instead of exiting a process.

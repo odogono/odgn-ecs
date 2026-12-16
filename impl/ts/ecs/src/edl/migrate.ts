@@ -86,7 +86,7 @@ const sameList = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((v, i) => v === b[i]);
 
 /**
- * Brings a world up to date with a changed EDL (ADR 0005, 0008). New
+ * Brings a world up to date with a changed EDL (Hero World ADR 0005, 0008). New
  * entities are created; entities already in play get each component the
  * EDL now sets, unless it changed since the EDL last set it, in which case
  * it is kept and reported. Static components the EDL no longer sets are

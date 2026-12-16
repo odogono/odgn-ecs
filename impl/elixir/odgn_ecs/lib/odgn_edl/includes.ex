@@ -1,6 +1,6 @@
 defmodule OdgnEdl.Includes do
   @moduledoc false
-  # Reads `include` lines (ADR 0025): each is replaced by the definitions of
+  # Reads `include` lines (Hero World ADR 0025): each is replaced by the definitions of
   # the file it names, in place. A file is read once however often it is
   # included, so includes may repeat or form a cycle. Scripts in an included
   # file resolve against that file's directory.

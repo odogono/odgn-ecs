@@ -3,7 +3,7 @@ defmodule OdgnEdl.Record do
   What a Build recorded about a World's EDL, stored through the World's Store
   backend: Lineage, Script owners, Definition names, the values the EDL set on
   each entity, and the EDL's hash. A later Migration compares play against the
-  recorded values (ADR 0008).
+  recorded values (Hero World ADR 0008).
 
   A Definition name is an ordinary component, `edl_definition`, so an entity
   stays nothing but its id. When an entity with one is deleted, the backend

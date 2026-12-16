@@ -28,7 +28,7 @@ AtomDef
       return { type: 'atom', id: id2, components: comps2 ?? {} } as EDLDefinition;
     }
 
-// `include "path"`: another EDL file whose definitions are read in here (ADR 0025)
+// `include "path"`: another EDL file whose definitions are read in here (Hero World ADR 0025)
 IncludeDef
   = 'include' __ path:String {
       return { type: 'include', path };

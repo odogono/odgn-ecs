@@ -1,7 +1,7 @@
 defmodule OdgnEcsEngine.Timers do
   @moduledoc """
   Durable timers on World time, stored through the World's Store backend
-  (ADR 0022). The adapter supplies the Script Capability.
+  (Hero World ADR 0022). The adapter supplies the Script Capability.
 
   A timer belongs to an entity, its owner, and goes when the owner is
   deleted. It is scoped to its owner, a script name and its own name:

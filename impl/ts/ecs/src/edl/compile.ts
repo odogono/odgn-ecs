@@ -112,7 +112,7 @@ export const parseNodes = (edl: string): EDLNode[] => {
     const stripped = stripComments(line);
     const trimmed = stripped.trim();
     if (trimmed.startsWith('!')) {
-      // EDL commands were removed (ADR 0007)
+      // EDL commands were removed (Hero World ADR 0007)
       throw new EDLParseError(
         `EDL has no commands, at line ${i + 1}: ${trimmed}\nwrite the value inline on the entity or atom instead`,
         { line: i + 1 }

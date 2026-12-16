@@ -2,8 +2,9 @@
  * A Component Definition: a name and typed columns, with the checks the
  * Store makes before any backend sees a definition or a value
  * (spec/store.md). Names, types and the stored JSON follow
- * `OdgnEcs.Component` and `OdgnEcs.Column` exactly (ADR 0019). How the
- * SQLite backend stores them is in `./sqlite/sql.ts`.
+ * `OdgnEcs.Component` and `OdgnEcs.Column` exactly (Hero World ADR 0019). How the
+ * SQLite backend stores them is in `@odgn/ecs-sqlite`
+ * (`impl/ts/ecs-sqlite/src/sqlite/sql.ts`).
  */
 import { StoreError } from './error';
 

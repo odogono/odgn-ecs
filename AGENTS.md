@@ -5,11 +5,12 @@ An entity-component store on SQLite in TypeScript and Elixir, with EDL, a NorthT
 ## Layout
 
 - `impl/ts/`: the Bun workspace's TypeScript packages.
-  - `ecs` (`@odgn/ecs`): the store, EDL and engine. Read `impl/ts/ecs/AGENTS.md`.
+  - `ecs` (`@odgn/ecs`): the store, EDL and engine, with the memory backend. Read `impl/ts/ecs/AGENTS.md`.
+  - `ecs-sqlite` (`@odgn/ecs-sqlite`): the optional SQLite backend, drivers and World file helpers.
   - `ecs-talk` (`@odgn/ecs-talk`): the NorthTalk adapter.
-- `impl/elixir/`: two Mix projects. `odgn_ecs` contains the store, EDL and engine. `odgn_ecs_talk` depends on it by relative path. Each builds and tests with Mix alone.
+- `impl/elixir/`: three Mix projects, mirroring the packages: `odgn_ecs`, `odgn_ecs_sqlite` and `odgn_ecs_talk`, the last two depending on `odgn_ecs` by relative path. Each builds and tests with Mix alone.
 - `spec/`: the written rules, indexed in `spec/README.md`. `spec/discrepancies.md` lists where the languages still differ; check there before taking a difference for a bug, and move an entry to Resolved when you fix it.
-- `corpus/`: the shared cases every implementation runs, with their format in `corpus/README.md`.
+- `corpus/`: the shared cases every implementation runs. `corpus/README.md` has their format and the one table of which test runs each suite.
 - `spec/ecs-baseline/`: the pre-extraction evidence. Its generators only run in Hero World. Don't regenerate it here.
 - `examples/arcade`, `bench/`, `tools/`. `tools/interchange` passes World files between the languages: run `bun run check:interchange` after changing storage, EDL or the engine.
 - `docs/adr/` and `GLOSSARY.md`: decisions and terms (`docs/agents/domain.md`).
@@ -27,6 +28,8 @@ A change to shared behaviour updates, in the same PR:
 
 ## Workflow
 
+- **Reviewing:** `CODING_STANDARDS.md` lists the standards sources and the docs that change with the code.
+
 - **Setup:** `bun run setup` runs `bun install`, which turns on the git hooks in `.githooks/`, then `mix deps.get` in each Mix project.
 - **Checks:** `bun run check` runs everything. `check:ts` and `check:elixir` run one language each ([docs/agents/checks.md](docs/agents/checks.md)).
 - **One Mix project:** `mix deps.get`, `mix test` and `mix format`, from its directory.
@@ -43,7 +46,7 @@ A change to shared behaviour updates, in the same PR:
 ## Sources outside this repo
 
 - **NorthTalk:** the Script language the adapter hosts. The spec is in [odogono/odgn-talk](https://github.com/odogono/odgn-talk) under `spec/` (embedding: `09-embedding.md`), with the TypeScript host guide at `docs/embedding-typescript.md`. `odgn_ecs_talk/mix.exs` pins the `north_talk` commit, and `@odgn/ecs-talk` pins the `@northtalk/ts` release published from it (`bun run check:northtalk`).
-- **Hero World:** [odogono/hero-world](https://github.com/odogono/hero-world) is where this code began, and its first consumer. Its ADRs 0001–0029 explain earlier decisions.
+- **Hero World:** [odogono/hero-world](https://github.com/odogono/hero-world) is where this code began, and its first consumer. Its ADRs 0001–0029 explain earlier decisions; this repo cites them as "Hero World ADR NNNN", and a bare "ADR NNNN" is in `docs/adr/`.
 
 ## Agent skills
 

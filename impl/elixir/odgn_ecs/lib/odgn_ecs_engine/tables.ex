@@ -1,7 +1,7 @@
 defmodule OdgnEcsEngine.Tables do
   @moduledoc """
   The engine's storage operations, delegated through the World's Store
-  backend (ADR 0022): World time, timers (`OdgnEcsEngine.Timers`), the
+  backend (Hero World ADR 0022): World time, timers (`OdgnEcsEngine.Timers`), the
   Waiting inputs whose Runs had not ended at the last commit, and committed
   Step receipts (ADR 0004).
   """
@@ -34,7 +34,7 @@ defmodule OdgnEcsEngine.Tables do
   Takes the Waiting inputs left from before a restart, oldest first, as
   `%{actor: eid | nil, input: text}`, and clears them: their Runs ended with
   the process that ran them, so the Host decides what to tell their actors
-  (ADR 0014).
+  (Hero World ADR 0014).
   """
   def take_waiting(%OdgnEcs{backend: backend, state: state}),
     do: backend.engine_take_waiting(state)

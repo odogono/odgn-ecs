@@ -4,7 +4,7 @@ import type { Components, EntityWithComponents } from '../types';
 import type { World } from '../world';
 
 // Event component definition. An event is due once World time reaches
-// `at` (ADR 0019): events run on World time, not the wall clock.
+// `at` (Hero World ADR 0019): events run on World time, not the wall clock.
 export const eventComponent = defineComponent({
   id: 'event' as const,
   schema: {
@@ -125,7 +125,7 @@ const dueEvents = (
 /**
  * Runs `exec` on each event of `type` that is due by World time, earliest
  * first. An event is deleted after it runs unless `exec` returns false.
- * Events are TypeScript-only (ADR 0020), so this is a plain function the
+ * Events are TypeScript-only (Hero World ADR 0020), so this is a plain function the
  * caller runs when it chooses, not a System.
  *
  * It flushes when done, unless `flush` is false, as in a Frame loop that

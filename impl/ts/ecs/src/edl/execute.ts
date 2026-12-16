@@ -8,7 +8,7 @@ import { edlRecord } from './record';
 export type ExecuteOptions = ReadOptions;
 
 /**
- * Builds a world from EDL: the Migration of an empty world (ADR 0007). It
+ * Builds a world from EDL: the Migration of an empty world (Hero World ADR 0007). It
  * throws on any unresolved reference, and on a world already built or
  * migrated from an EDL, which `migrateEDL` brings up to date instead.
  */
