@@ -100,7 +100,14 @@ test('the ship breaches the shields and destroys the castle in the Worker', asyn
       !document.querySelector('#banner')!.textContent
   );
   await page.keyboard.up('Space');
-  await page.getByText('Castle destroyed').waitFor();
+  // The banner lasts 600 ms. Check each rendered frame so a locator
+  // retry interval cannot skip the whole announcement.
+  await page.waitForFunction(() => {
+    const banner = document.querySelector('#banner')!;
+    return (
+      banner.textContent === 'Castle destroyed' && banner.checkVisibility()
+    );
+  });
   await page.waitForFunction(
     () => document.querySelector('#wave')!.textContent === '02'
   );
