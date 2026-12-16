@@ -12,7 +12,7 @@ The Store is the set of operations a Host uses to query and change a World. This
 - **Unavailable backend:** requesting a backend that is not installed or configured fails with `unavailable_backend` rather than falling back to memory.
 - **World ID:** every World has a stable canonical lowercase UUID (`worldId(store)` / `world.worldId` in TypeScript, `OdgnEcs.world_id/1` in Elixir). The Host may supply one at creation (`invalid_value` if not a valid UUID or if it conflicts with an existing persisted ID); otherwise a fresh UUIDv4 is generated. Reopening, EDL Migration and Restore preserve the ID; a Fork receives a new ID.
 
-Where the implementations still differ, [`discrepancies.md`](discrepancies.md) says how. A rule marked **(gap)** is one the libraries don't keep yet.
+Where the implementations still differ, [`discrepancies.md`](discrepancies.md) says how.
 
 ## Entities
 
@@ -61,8 +61,8 @@ Defining a component under a name it already has redefines it. If the new defini
 - adding a property that is optional or has a default, and isn't `unique`. Existing components read it as its default, or null;
 - dropping a property;
 - making a property optional;
-- making a property required when it has a default. Its nulls become the default. **(gap)** When the same redefinition also changes `unique` or `case_insensitive`, the nulls are left as they were;
-- changing `unique` or `case_insensitive`, provided the existing values already satisfy the new rule;
+- making a property required when it has a default. Its nulls become the default before the Store checks uniqueness under the resulting definition, even when the uniqueness rule stays the same;
+- changing `unique` or `case_insensitive`, provided the resulting values satisfy the new rule;
 - changing `default`. Existing values stay as they are, and later writes take the new default;
 - changing `index` or `on_delete`.
 

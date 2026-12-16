@@ -155,8 +155,8 @@ const all = <T = Record<string, unknown>>(
 ) =>
   (args && args.length > 0 ? db.query(sql, [...args]) : db.query(sql)) as T[];
 
-const count = (db: Database, sql: string) =>
-  Number(Object.values(all(db, sql)[0] ?? { n: 0 })[0]);
+const count = (db: Database, sql: string, args?: readonly unknown[]) =>
+  Number(Object.values(all(db, sql, args)[0] ?? { n: 0 })[0]);
 
 /** Runs `sql`, which is blank for a component with no columns */
 const execAll = (db: Database, sql: string) => {
@@ -519,19 +519,32 @@ export const sqliteBackend = (
   };
 
   /**
-   * Makes the table again from its definition, keeping its rows, unless they
-   * break a unique column or hold a Reference to a missing entity
+   * Replaces nulls in the columns listed in `fills` with their defaults,
+   * then checks uniqueness and References before copying the rows.
    */
-  const rebuild = (c: Component) => {
+  const rebuild = (c: Component, fills: Column[] = []) => {
     const table = ident(tableName(c));
+    // Project defaults without writing through the old UNIQUE constraints.
+    const args = fills.map(col => storedDefault(c, col));
+    const fields = c.columns.map(col => {
+      const name = ident(col.name);
+      const index = fills.findIndex(fill => fill.name === col.name);
+      return index < 0 ? name : `COALESCE(${name}, ?${index + 1}) AS ${name}`;
+    });
+    const source = fills.length
+      ? `(SELECT eid, ${fields.join(', ')} FROM ${table})`
+      : table;
     const duplicated = c.columns
       .filter(col => col.unique)
       .map(col => {
-        const collate = col.caseInsensitive ? ' COLLATE NOCASE' : '';
+        const collate = col.caseInsensitive
+          ? ' COLLATE NOCASE'
+          : ' COLLATE BINARY';
         const n = count(
           db,
-          `SELECT count(*) AS n FROM (SELECT 1 FROM ${table} WHERE ${ident(col.name)} IS NOT NULL ` +
-            `GROUP BY ${ident(col.name)}${collate} HAVING count(*) > 1)`
+          `SELECT count(*) AS n FROM (SELECT 1 FROM ${source} WHERE ${ident(col.name)} IS NOT NULL ` +
+            `GROUP BY ${ident(col.name)}${collate} HAVING count(*) > 1)`,
+          args
         );
         return n > 0
           ? `'${col.name}' has ${n} value(s) held more than once`
@@ -550,8 +563,9 @@ export const sqliteBackend = (
       .map(col => {
         const n = count(
           db,
-          `SELECT count(*) AS n FROM ${table} WHERE ${ident(col.name)} IS NOT NULL ` +
-            `AND ${ident(col.name)} NOT IN (SELECT eid FROM entities)`
+          `SELECT count(*) AS n FROM ${source} WHERE ${ident(col.name)} IS NOT NULL ` +
+            `AND ${ident(col.name)} NOT IN (SELECT eid FROM entities)`,
+          args
         );
         return n > 0 ? `${n} in '${col.name}'` : '';
       })
@@ -569,8 +583,11 @@ export const sqliteBackend = (
       .join(', ');
     db.exec(createSql(c, next));
     db.exec(
-      `INSERT INTO ${ident(next)} (${cols}) SELECT ${cols} FROM ${table}; ` +
-        `DROP TABLE ${table}; ALTER TABLE ${ident(next)} RENAME TO ${table}`
+      `INSERT INTO ${ident(next)} (${cols}) SELECT ${cols} FROM ${source}`,
+      args
+    );
+    db.exec(
+      `DROP TABLE ${table}; ALTER TABLE ${ident(next)} RENAME TO ${table}`
     );
   };
 
@@ -598,6 +615,10 @@ export const sqliteBackend = (
 
   const changeTable = (c: Component, steps: readonly Change[]) => {
     const table = ident(tableName(c));
+    const needsRebuild = steps.some(
+      s => s.kind === 'rebuild' || (s.kind === 'fill' && s.col.unique)
+    );
+    const fills: Column[] = [];
     for (const step of steps) {
       switch (step.kind) {
         case 'add':
@@ -605,7 +626,11 @@ export const sqliteBackend = (
           fill(c, step.col, '');
           break;
         case 'fill':
-          fill(c, step.col, ` WHERE ${ident(step.col.name)} IS NULL`);
+          if (needsRebuild) {
+            fills.push(step.col);
+          } else {
+            fill(c, step.col, ` WHERE ${ident(step.col.name)} IS NULL`);
+          }
           break;
         case 'drop':
           // SQLite won't drop an indexed column
@@ -629,8 +654,8 @@ export const sqliteBackend = (
       c.name,
       toJSON(c)
     ]);
-    if (steps.some(s => s.kind === 'rebuild')) {
-      rebuild(c);
+    if (needsRebuild) {
+      rebuild(c, fills);
     }
   };
 

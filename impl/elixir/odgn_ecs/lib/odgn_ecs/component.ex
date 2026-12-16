@@ -161,20 +161,17 @@ defmodule OdgnEcs.Component do
            {:error,
             "Component '#{name}' column '#{col.name}' can't change type from #{t} to #{t2}."}}
 
-        {%Column{unique: u, case_insensitive: ci}, %Column{unique: u2, case_insensitive: ci2}}
-        when u != u2 or ci != ci2 ->
-          {:cont, {:ok, [:rebuild | acc]}}
-
         {%Column{optional: true}, %Column{optional: false, default: nil}} ->
           {:halt,
            {:error,
             "Component '#{name}' column '#{col.name}' can't become required with no default."}}
 
-        {%Column{optional: true}, %Column{optional: false}} ->
-          {:cont, {:ok, [{:fill, col} | acc]}}
+        {old_col, _} ->
+          acc = if old_col.optional and not col.optional, do: [{:fill, col} | acc], else: acc
 
-        _ ->
-          {:cont, {:ok, acc}}
+          if old_col.unique != col.unique or old_col.case_insensitive != col.case_insensitive,
+            do: {:cont, {:ok, [:rebuild | acc]}},
+            else: {:cont, {:ok, acc}}
       end
     end)
     |> case do

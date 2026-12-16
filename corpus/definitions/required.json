@@ -1,0 +1,199 @@
+{
+  "components": [
+    { "name": "stats", "columns": [{ "name": "hp", "type": "int" }] },
+    {
+      "name": "tag",
+      "columns": [{ "name": "label", "type": "string", "unique": true }]
+    }
+  ],
+  "entities": [
+    {
+      "id": "a",
+      "components": { "stats": { "hp": 5 }, "tag": { "label": "Blue" } }
+    },
+    {
+      "id": "b",
+      "components": { "stats": { "hp": null }, "tag": { "label": null } }
+    }
+  ],
+  "cases": [
+    {
+      "name": "making hp required and unique fills only nulls",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "stats",
+            "columns": [
+              {
+                "name": "hp",
+                "type": "int",
+                "optional": false,
+                "default": 10,
+                "unique": true
+              }
+            ]
+          }
+        ],
+        ["get", "a", "stats", { "hp": 5 }],
+        ["get", "b", "stats", { "hp": 10 }]
+      ],
+      "expect": []
+    },
+    {
+      "name": "a default that clashes under the new unique rule rolls back the fill",
+      "ops": [
+        [
+          "fails",
+          "incompatible_change",
+          [
+            "define",
+            {
+              "name": "stats",
+              "columns": [
+                {
+                  "name": "hp",
+                  "type": "int",
+                  "optional": false,
+                  "default": 5,
+                  "unique": true
+                }
+              ]
+            }
+          ]
+        ],
+        ["get", "b", "stats", { "hp": null }],
+        ["put", "b", "stats", { "hp": 5 }]
+      ]
+    },
+    {
+      "name": "making hp unique does not waive the need for a default",
+      "ops": [
+        [
+          "fails",
+          "incompatible_change",
+          [
+            "define",
+            {
+              "name": "stats",
+              "columns": [
+                {
+                  "name": "hp",
+                  "type": "int",
+                  "optional": false,
+                  "unique": true
+                }
+              ]
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "a default clashes when the new comparison ignores case",
+      "ops": [
+        [
+          "fails",
+          "incompatible_change",
+          [
+            "define",
+            {
+              "name": "tag",
+              "columns": [
+                {
+                  "name": "label",
+                  "type": "string",
+                  "optional": false,
+                  "default": "blue",
+                  "unique": true,
+                  "case_insensitive": true
+                }
+              ]
+            }
+          ]
+        ],
+        ["get", "b", "tag", { "label": null }]
+      ]
+    },
+    {
+      "name": "removing uniqueness allows a default that repeats an existing value",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "tag",
+            "columns": [
+              {
+                "name": "label",
+                "type": "string",
+                "optional": false,
+                "default": "Blue"
+              }
+            ]
+          }
+        ],
+        ["get", "b", "tag", { "label": "Blue" }]
+      ]
+    },
+    {
+      "name": "a default that clashes on an already unique property rolls back the fill",
+      "ops": [
+        [
+          "fails",
+          "incompatible_change",
+          [
+            "define",
+            {
+              "name": "tag",
+              "columns": [
+                {
+                  "name": "label",
+                  "type": "string",
+                  "unique": true,
+                  "optional": false,
+                  "default": "Blue"
+                }
+              ]
+            }
+          ]
+        ],
+        ["get", "b", "tag", { "label": null }],
+        ["put", "b", "tag", { "label": null }]
+      ]
+    },
+    {
+      "name": "making labels unique and case sensitive preserves case variants and fills another property",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "item",
+            "columns": [
+              { "name": "label", "type": "string", "case_insensitive": true },
+              { "name": "count", "type": "int" }
+            ]
+          }
+        ],
+        ["put", "a", "item", { "label": "Blue", "count": 2 }],
+        ["put", "b", "item", { "label": "blue", "count": null }],
+        [
+          "define",
+          {
+            "name": "item",
+            "columns": [
+              { "name": "label", "type": "string", "unique": true },
+              {
+                "name": "count",
+                "type": "int",
+                "optional": false,
+                "default": 1
+              }
+            ]
+          }
+        ],
+        ["get", "a", "item", { "label": "Blue", "count": 2 }],
+        ["get", "b", "item", { "label": "blue", "count": 1 }]
+      ]
+    }
+  ]
+}

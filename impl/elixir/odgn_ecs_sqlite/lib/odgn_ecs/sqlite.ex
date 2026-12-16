@@ -357,6 +357,9 @@ defmodule OdgnEcs.SQLite do
   defp change_table(%{conn: conn} = state, %Component{name: name} = c, changes) do
     table = SQL.ident(table(c))
 
+    fills = for {:fill, col} <- changes, do: col
+    rebuild? = :rebuild in changes or Enum.any?(fills, & &1.unique)
+
     for change <- changes do
       case change do
         :rebuild ->
@@ -367,7 +370,7 @@ defmodule OdgnEcs.SQLite do
           fill(conn, table, c, col, "")
 
         {:fill, col} ->
-          fill(conn, table, c, col, " WHERE #{SQL.ident(col.name)} IS NULL")
+          unless rebuild?, do: fill(conn, table, c, col, " WHERE #{SQL.ident(col.name)} IS NULL")
 
         {:drop, column} ->
           # SQLite won't drop an indexed column
@@ -391,7 +394,7 @@ defmodule OdgnEcs.SQLite do
       Component.to_json(c)
     ])
 
-    if :rebuild in changes, do: rebuild(state, c), else: :ok
+    if rebuild?, do: rebuild(state, c, fills), else: :ok
   catch
     {:incompatible, reason} -> {:error, Error.new(:incompatible_change, reason)}
   end
@@ -420,10 +423,34 @@ defmodule OdgnEcs.SQLite do
     if actual == foreign_keys(c), do: :ok, else: rebuild(state, c)
   end
 
-  # Makes the table again from its definition, keeping its rows, unless they
-  # break a unique column or hold a Reference to a missing entity
-  defp rebuild(%{conn: conn}, c) do
+  # Project defaults without writing through the old UNIQUE constraints.
+  defp rebuild_source(table, _c, []), do: {SQL.ident(table), []}
+
+  defp rebuild_source(table, c, fills) do
+    args =
+      for col <- fills do
+        {:ok, value} = Component.default_value(c, col)
+        stored(col, value)
+      end
+
+    fields =
+      for col <- c.columns do
+        name = SQL.ident(col.name)
+
+        case Enum.find_index(fills, &(&1.name == col.name)) do
+          nil -> name
+          index -> "COALESCE(#{name}, ?#{index + 1}) AS #{name}"
+        end
+      end
+
+    {"(SELECT eid, #{Enum.join(fields, ", ")} FROM #{SQL.ident(table)})", args}
+  end
+
+  # Replaces nulls in the columns listed in fills with their defaults,
+  # then checks uniqueness and References before copying the rows.
+  defp rebuild(%{conn: conn}, c, fills \\ []) do
     table = table(c)
+    {source, args} = rebuild_source(table, c, fills)
     refs = for %{type: :eid} = col <- c.columns, do: col.name
 
     dangling =
@@ -431,21 +458,23 @@ defmodule OdgnEcs.SQLite do
           [n] =
             SQL.one!(
               conn,
-              "SELECT count(*) FROM #{SQL.ident(table)} WHERE #{SQL.ident(col)} IS NOT NULL " <>
-                "AND #{SQL.ident(col)} NOT IN (SELECT eid FROM entities)"
+              "SELECT count(*) FROM #{source} WHERE #{SQL.ident(col)} IS NOT NULL " <>
+                "AND #{SQL.ident(col)} NOT IN (SELECT eid FROM entities)",
+              args
             ),
           n > 0,
           do: "#{n} in '#{col}'"
 
     duplicated =
       for %{unique: true} = col <- c.columns,
-          collate = if(col.case_insensitive, do: " COLLATE NOCASE", else: ""),
+          collate = if(col.case_insensitive, do: " COLLATE NOCASE", else: " COLLATE BINARY"),
           [n] =
             SQL.one!(
               conn,
-              "SELECT count(*) FROM (SELECT 1 FROM #{SQL.ident(table)} " <>
+              "SELECT count(*) FROM (SELECT 1 FROM #{source} " <>
                 "WHERE #{SQL.ident(col.name)} IS NOT NULL " <>
-                "GROUP BY #{SQL.ident(col.name)}#{collate} HAVING count(*) > 1)"
+                "GROUP BY #{SQL.ident(col.name)}#{collate} HAVING count(*) > 1)",
+              args
             ),
           n > 0,
           do: "'#{col.name}' has #{n} value(s) held more than once"
@@ -471,10 +500,15 @@ defmodule OdgnEcs.SQLite do
         cols = Enum.map_join(["eid" | Enum.map(c.columns, & &1.name)], ", ", &SQL.ident/1)
         SQL.exec!(conn, create_sql(c, new))
 
+        SQL.run!(
+          conn,
+          "INSERT INTO #{SQL.ident(new)} (#{cols}) SELECT #{cols} FROM #{source}",
+          args
+        )
+
         SQL.exec!(
           conn,
-          "INSERT INTO #{SQL.ident(new)} (#{cols}) SELECT #{cols} FROM #{SQL.ident(table)}; " <>
-            "DROP TABLE #{SQL.ident(table)}; " <>
+          "DROP TABLE #{SQL.ident(table)}; " <>
             "ALTER TABLE #{SQL.ident(new)} RENAME TO #{SQL.ident(table)}"
         )
     end
