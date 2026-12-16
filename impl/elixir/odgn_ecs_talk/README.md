@@ -31,6 +31,6 @@ The caller drives it: it Pumps with `pump/2` inside its own transaction, as Mua'
 
 ## How it differs from `@odgn/ecs-talk`
 
-- **Read-only properties:** components can't be set as properties. Scripts change the World through `change`, `remove`, `moveTo` and `destroy`, so every write can roll back with its Segment (ADR 0015).
+- **Read-only properties:** components can't be set as properties. Scripts change the World through `change`, `remove`, `moveTo` and `destroy`, so every write can roll back with its Segment (Hero World ADR 0015).
 - **Handles made outside a Pump:** callbacks can't make Host Objects, so an entity made during play needs `handle/2` before a Script can reach it.
 - **NorthTalk pin:** the adapter needs a NorthTalk with Elixir Host Commands and Library declarations (odogono/odgn-talk#1993).

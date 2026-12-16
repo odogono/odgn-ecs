@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 /**
  * Runs the arcade World in a Web Worker on in-memory sqlite-wasm, as a Local
- * World does (ADR 0023), so Frames never block rendering. It runs Frames at
+ * World does (Hero World ADR 0023), so Frames never block rendering. It runs Frames at
  * a fixed 60 a second of real time and posts a snapshot after each batch.
  */
 import {

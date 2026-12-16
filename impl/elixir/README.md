@@ -2,19 +2,21 @@
 
 | Project | Contents | Dependencies | Release |
 | --- | --- | --- | --- |
-| [`odgn_ecs`](odgn_ecs) | Store, EDL and engine | `exqlite`, `nimble_parsec`, `telemetry` | Hex |
+| [`odgn_ecs`](odgn_ecs) | Store, EDL, engine and the memory backend | `nimble_parsec`, `telemetry` | Hex |
+| [`odgn_ecs_sqlite`](odgn_ecs_sqlite) | Optional SQLite backend and World file format | `odgn_ecs`, `exqlite` | Hex |
 | [`odgn_ecs_talk`](odgn_ecs_talk) | NorthTalk Host Adapter | `odgn_ecs`, NorthTalk | Git |
 
-Both projects build and test with Mix alone. Run `mix deps.get` and `mix test` in either directory.
+Each project builds and test with Mix alone. Run `mix deps.get` and `mix test` in either directory.
 
 ## Using this checkout
 
 ```elixir
 {:odgn_ecs, path: ".../impl/elixir/odgn_ecs", override: true},
+{:odgn_ecs_sqlite, path: ".../impl/elixir/odgn_ecs_sqlite"},
 {:odgn_ecs_talk, path: ".../impl/elixir/odgn_ecs_talk"}
 ```
 
-For a World without Scripts, omit the adapter and the override. Remove any separate `odgn_edl` and `odgn_ecs_engine` dependencies when upgrading. The core now supplies both modules.
+For in-memory Worlds only, omit `odgn_ecs_sqlite`. For a World without Scripts, omit the adapter and the override. Remove any separate `odgn_edl` and `odgn_ecs_engine` dependencies when upgrading. The core now supplies both modules.
 
 ## Releases
 

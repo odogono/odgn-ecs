@@ -7,7 +7,7 @@ defmodule OdgnEcsTalk do
   through `:capabilities`.
 
   The caller drives it: `pump/2` with a Clock reading, inside its own
-  transaction, as Mua's World process does (ADR 0015). Callbacks run in
+  transaction, as Mua's World process does (Hero World ADR 0015). Callbacks run in
   NorthTalk's Tasks while the caller is blocked in a Pump, and use the
   World's connection directly.
 
@@ -725,7 +725,7 @@ defmodule OdgnEcsTalk do
     )
   end
 
-  # Each Segment is a Store savepoint inside the caller's transaction (ADR 0015)
+  # Each Segment is a Store savepoint inside the caller's transaction (Hero World ADR 0015)
   defp segment(world, phase, segment) do
     name = "talk_" <> String.replace(to_string(segment), ~r/[^A-Za-z0-9_]/, "_")
 

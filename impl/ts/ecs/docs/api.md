@@ -40,7 +40,7 @@ const stats = defineComponent({
 
 ## Storage: `src/store/`
 
-The World is stored in the layout `odgn_ecs` uses, so a World file opens in either implementation (ADR 0019): `entities`, `ecs_components` (each definition as JSON) and a table `c_<name>` per component, one row per entity. `src/store/` is the port of `OdgnEcs`: `define`, `createEntity`, `put`, `putMany`, `remove`, `deleteEntity`, `get`, `query`, `select`, `takeChanges` and the transaction functions. It checks each operation, then hands it to the World's storage backend (`src/store/backend.ts`, experimental, exported as `@odgn/ecs/experimental/store`). The SQLite backend (`src/store/sqlite/`) writes straight to the database. The World's pending changes and proxies are layered over it, and `flush()` writes through it, with one `putMany` per component it changed. The EDL record lives in the `edl_*` tables, and a Definition name is the `edl_definition` component, which the World keeps out of `world.defs`.
+The World is stored in the layout `odgn_ecs` uses, so a World file opens in either implementation (Hero World ADR 0019): `entities`, `ecs_components` (each definition as JSON) and a table `c_<name>` per component, one row per entity. `src/store/` is the port of `OdgnEcs`: `define`, `createEntity`, `put`, `putMany`, `remove`, `deleteEntity`, `get`, `query`, `select`, `takeChanges` and the transaction functions. It checks each operation, then hands it to the World's storage backend (`src/store/backend.ts`, experimental, exported as `@odgn/ecs/experimental/store`). The SQLite backend (`src/store/sqlite/`) writes straight to the database. The World's pending changes and proxies are layered over it, and `flush()` writes through it, with one `putMany` per component it changed. The EDL record lives in the `edl_*` tables, and a Definition name is the `edl_definition` component, which the World keeps out of `world.defs`.
 
 `takeChanges(store)` returns the change set since it was last called and starts a new one. Each entry is `[eid, component, 'added' | 'changed' | 'removed', data]`. Changes are recorded by temporary triggers on the connection, as in `OdgnEcs.take_changes/1`, so the set includes cascades and leaves out rolled-back changes. It covers only flushed writes.
 
@@ -75,7 +75,7 @@ A Change Scope groups pending changes so they can be kept or undone together. `@
 
 ## Systems: `src/store/system.ts`
 
-A System is a `name`, an interval (`every`), a store `query`, an optional `select` and a `run(entities, context)` function, as `OdgnEcs.System` (ADR 0018, ADR 0020). The store keeps no clock and runs nothing itself: the caller supplies the time.
+A System is a `name`, an interval (`every`), a store `query`, an optional `select` and a `run(entities, context)` function, as `OdgnEcs.System` (Hero World ADRs 0018 and 0020). The store keeps no clock and runs nothing itself: the caller supplies the time.
 
 - `dueSystems(store, systems, now)`: the Systems due at `now`, in the order given. A System it hasn't seen is armed at `now`, so it first runs one interval later. One that missed several intervals runs once.
 - `runSystem(store, system, now, context)`: runs it over its entities inside the caller's transaction, records `now` as its last run in `ecs_systems`, and returns what `run` returns.
@@ -86,11 +86,11 @@ A System is a `name`, an interval (`every`), a store `query`, an optional `selec
 ## Events: `src/events/index.ts`
 
 - `scheduleEvent(world, type, payload, at?)` stores an `event` component entity.
-- `runEvents(world, 'move:*', fn, { flush? })` runs `fn` on each due event whose type matches, deletes it unless `fn` returns false, and flushes unless `flush` is false. The caller runs it when it chooses; events are TypeScript-only (ADR 0020), so it isn't a System. The world must register the `event` component.
+- `runEvents(world, 'move:*', fn, { flush? })` runs `fn` on each due event whose type matches, deletes it unless `fn` returns false, and flushes unless `flush` is false. The caller runs it when it chooses; events are TypeScript-only (Hero World ADR 0020), so it isn't a System. The world must register the `event` component.
 
 ## Frame loop: `src/loop/`
 
-A free-running game loop, TypeScript-only like Events (ADR 0019). `createFrameLoop(world, systems, { frameMs, changes, discardEvery })` returns `frame()`, which advances World time by `frameMs` (1000 / 60 by default), runs each due FrameSystem in order, and flushes once, so a Frame is one commit. It returns how long each part took. The caller decides when to call it.
+A free-running game loop, TypeScript-only like Events (Hero World ADR 0019). `createFrameLoop(world, systems, { frameMs, changes, discardEvery })` returns `frame()`, which advances World time by `frameMs` (1000 / 60 by default), runs each due FrameSystem in order, and flushes once, so a Frame is one commit. It returns how long each part took. The caller decides when to call it.
 
 - A FrameSystem is `{ name, every?, run(world, frameMs) }`. It works through the World's proxies, so it sees what earlier FrameSystems in the Frame changed. This is unlike a store System, which reads committed rows and records each run in `ecs_systems`. One with `every` first runs one interval later, then once per interval. When each one last ran is kept in memory, not in the World.
 - Run Events inside a Frame with `runEvents(…, { flush: false })`, so they commit with it.

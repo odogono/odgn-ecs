@@ -3,7 +3,7 @@ import type { StoredTimer } from '../store/backend';
 import type { EngineAdapter } from './adapter';
 
 /**
- * Durable timers on World time, stored through the Store backend (ADR 0022),
+ * Durable timers on World time, stored through the Store backend (Hero World ADR 0022),
  * as in `OdgnEcsEngine.Timers`. A timer belongs to an entity, its owner, and
  * goes when the owner is deleted. It is scoped to its owner, a script name
  * and its own name: storing one with the same three replaces it atomically.

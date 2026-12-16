@@ -174,7 +174,7 @@ defmodule OdgnEcsEngine.TimersTest do
     assert_received {:show, ^tower, "ding"}
   end
 
-  test "moves a World's `talk_timer` entities into the engine's table (ADR 0022)" do
+  test "moves a World's `talk_timer` entities into the engine's table (Hero World ADR 0022)" do
     talk_timer = %Component{
       name: "talk_timer",
       play_state: true,

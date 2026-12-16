@@ -1,6 +1,6 @@
 defmodule OdgnEdl.Build do
   @moduledoc false
-  # A Build: the Migration of an empty World (ADR 0007), which also makes the
+  # A Build: the Migration of an empty World (Hero World ADR 0007), which also makes the
   # EDL's anonymous entities.
 
   alias OdgnEdl.{Error, Migrate, Record}

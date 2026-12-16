@@ -120,7 +120,7 @@ export class ScriptLoadError extends Error {
 
 const COST = { fuel: 1 };
 
-// Each Segment is a savepoint inside the caller's transaction (ADR 0015)
+// Each Segment is a savepoint inside the caller's transaction (Hero World ADR 0015)
 const segmentSavepoint = (segmentId: string) =>
   `talk_${segmentId.replaceAll(/\W/g, '_')}`;
 
@@ -181,7 +181,7 @@ const track = (delivery: string, settled: Promise<Outcome>): Pending => {
  * A NorthTalk Host Adapter for an `@odgn/ecs` World: one Script Group per
  * World, entities as Host Objects of the `entity` Object Kind, atoms with
  * Scripts on their Message Path, and the `world` and `clock` Capabilities.
- * The TypeScript twin of `odgn_ecs_talk` (ADR 0021): see its README.
+ * The TypeScript twin of `odgn_ecs_talk` (Hero World ADR 0021): see its README.
  *
  * The caller drives it: `pump` with a Clock reading (epoch microseconds),
  * inside its own transaction. Every write goes through the World's Store, so

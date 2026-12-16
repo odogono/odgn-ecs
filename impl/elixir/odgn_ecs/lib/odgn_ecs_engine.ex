@@ -3,7 +3,7 @@ defmodule OdgnEcsEngine do
   The engine runs Steps, Systems and timers and tracks World time (ADR 0003).
   An optional `OdgnEcsEngine.Adapter` handles Script Deliveries and Waiting
   inputs. The Host supplies the clock and calls the engine from the one
-  process that writes the World (ADR 0011).
+  process that writes the World (Hero World ADR 0011).
 
   A Host uses it through four things:
 

@@ -9,7 +9,7 @@ import {
 
 /**
  * A System: logic that runs at its own interval over every entity matching
- * its query (ADR 0018, ADR 0020), as `OdgnEcs.System`.
+ * its query (Hero World ADRs 0018 and 0020), as `OdgnEcs.System`.
  *
  * The store keeps no clock and runs nothing by itself. The caller says what
  * the time is, in a unit of its choosing (mua uses World time in

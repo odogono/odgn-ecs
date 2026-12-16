@@ -5,9 +5,9 @@ In a fresh clone or worktree, run `bun run setup` first. It runs `bun install`, 
 | Command | What it runs |
 | --- | --- |
 | `bun run check` | `check:ts`, then `check:elixir` |
-| `bun run check:ts` | ESLint and Prettier on `@odgn/ecs`, `@odgn/ecs-talk` and `arcade`; Prettier on `tools/`; `tsc` on each of those and on `tools/` ([`tools/typecheck/check.ts`](../../tools/typecheck/check.ts)); and the tests of all of them. `tools/` isn't linted |
+| `bun run check:ts` | ESLint and Prettier on `@odgn/ecs`, `@odgn/ecs-sqlite`, `@odgn/ecs-talk` and `arcade`; Prettier on `tools/`; `tsc` on each of those and on `tools/` ([`tools/typecheck/check.ts`](../../tools/typecheck/check.ts)); and the tests of all of them. `tools/` isn't linted |
 | `bun run check:elixir` | in each Mix project: `deps.get`, `format --check-formatted`, `compile --warnings-as-errors` and `test` ([`tools/elixir/check.sh`](../../tools/elixir/check.sh)). Without `mix` it fails rather than check nothing; set `CHECK_ELIXIR_SKIP=1` to skip it on purpose |
-| `bun run check:packages` | packs the two TypeScript packages as npm would publish them ([`tools/pack/pack.ts`](../../tools/pack/pack.ts)), then installs the tarballs in projects outside the workspace and uses them as a consumer would ([`tools/pack/verify.ts`](../../tools/pack/verify.ts)): every export in Bun, the declarations with `skipLibCheck` off, one store, a Chromium Worker on sqlite-wasm, and the store alone without NorthTalk. It needs the npm registry and Playwright's Chromium (`cd examples/arcade && bunx playwright install chromium`), so it isn't part of `check` |
+| `bun run check:packages` | packs the three TypeScript packages as npm would publish them ([`tools/pack/pack.ts`](../../tools/pack/pack.ts)), then installs the tarballs in projects outside the workspace and uses them as a consumer would ([`tools/pack/verify.ts`](../../tools/pack/verify.ts)): every export in Bun, the declarations with `skipLibCheck` off, one store, a Chromium Worker on sqlite-wasm, and the store alone without NorthTalk. It needs the npm registry and Playwright's Chromium (`cd examples/arcade && bunx playwright install chromium`), so it isn't part of `check` |
 | `bun run check:interchange` | passes World files between the TypeScript libraries, on Bun and in a Chromium Worker on sqlite-wasm, and the Elixir ones, both ways, and checks each file against the pre-extraction Worlds and [`corpus/interchange`](../../corpus/interchange) ([`tools/interchange`](../../tools/interchange/README.md)). It needs Mix and Playwright's Chromium (`cd tools/interchange && bunx playwright install chromium`), so it isn't part of `check` |
 | `bun run release:check`, `bun run release:rehearse` | that the four libraries name one version, and the whole release rehearsed without publishing ([`docs/release.md`](../release.md)). The rehearsal needs everything the other checks need, plus npm and the network |
 | `bun run bench` | Arcade's benchmark ([`bench/`](../../bench/README.md)): it first checks Arcade still plays the pre-extraction baseline's game, then times it. Timings vary with the machine and its load, so it isn't part of `check` |
@@ -25,26 +25,7 @@ The `north_talk` git dependency sometimes fails on its first fetch in a fresh cl
 
 ## The shared cases
 
-The store, EDL and engine runners in both languages load the cases in `corpus/` by relative path, and fail when a suite is missing, has no files, or has a file with no cases:
-
-| Runner | Cases |
-| --- | --- |
-| `impl/ts/ecs/src/store/__test__/conformance.test.ts` | the store cases |
-| `impl/elixir/odgn_ecs/test/conformance_test.exs` | the store cases |
-| `impl/ts/ecs/src/store/__test__/format.test.ts` | `format/` |
-| `impl/elixir/odgn_ecs/test/format_test.exs` | `format/` |
-| `impl/ts/ecs/src/store/__test__/transfer.test.ts` | `transfer/` (memory) |
-| `impl/ts/ecs-sqlite/src/__test__/transfer.test.ts` | `transfer/` (SQLite) |
-| `impl/elixir/odgn_ecs/test/transfer_test.exs` | `transfer/` (memory) |
-| `impl/elixir/odgn_ecs_sqlite/test/transfer_test.exs` | `transfer/` (SQLite) |
-| `impl/ts/ecs/src/edl/__test__/corpus.test.ts` | `edl/` |
-| `impl/elixir/odgn_ecs/test/corpus_test.exs` | `edl/` |
-| `impl/ts/ecs/src/engine/__test__/steps.test.ts` | `steps/` with `scripts: null` |
-| `impl/elixir/odgn_ecs/test/steps_test.exs` | `steps/` with `scripts: null` |
-| `impl/ts/ecs-talk/src/__test__/steps.test.ts` | `steps/` |
-| `impl/elixir/odgn_ecs_talk/test/steps_test.exs` | `steps/` |
-
-A case added there runs everywhere. `corpus/interchange` is checked by `bun run check:interchange` instead, as it runs every language on the same files.
+The runners in both languages load the cases in `corpus/` by relative path, and fail when a suite is missing, has no files, or has a file with no cases. Which runner covers which suite, per backend, is the table in [`corpus/README.md`](../../corpus/README.md). A case added there runs everywhere. `corpus/interchange` is checked by `bun run check:interchange` instead, as it runs every language on the same files.
 
 ## In CI
 

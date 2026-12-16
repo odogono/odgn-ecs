@@ -35,7 +35,7 @@ export type WaitingRow = StoredWaiting;
 /**
  * Takes the Waiting inputs left from before a restart, oldest first, and
  * clears them: their Runs ended with the process that ran them, so the Host
- * decides what to tell their actors (ADR 0014).
+ * decides what to tell their actors (Hero World ADR 0014).
  */
 export const takeWaiting = (store: Store): WaitingRow[] =>
   store.backend.engine.takeWaiting();

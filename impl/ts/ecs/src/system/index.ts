@@ -1,4 +1,4 @@
-// Systems are the store's (ADR 0018), as `OdgnEcs.System`: see `store/system.ts`
+// Systems are the store's (Hero World ADR 0018), as `OdgnEcs.System`: see `store/system.ts`
 export {
   armSystems,
   dueSystems,

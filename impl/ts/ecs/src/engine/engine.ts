@@ -162,7 +162,7 @@ const runInput = async <R, V>(step: Step<V>, input: Input<R, V>) => {
  * Runs Steps, Systems and timers and tracks World time (ADR 0003).
  * An optional EngineAdapter handles Script Deliveries and Waiting inputs.
  * The Host supplies World time and calls the engine from the one place
- * that writes the World (ADR 0011).
+ * that writes the World (Hero World ADR 0011).
  *
  * - `step` runs one input as one Step: begin, the input, Pumps until the
  *   Group is idle, the Waiting inputs it settles, then one `COMMIT`. If the
