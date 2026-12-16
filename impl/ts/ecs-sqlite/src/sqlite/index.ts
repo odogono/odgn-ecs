@@ -60,23 +60,29 @@ CREATE TEMP TABLE IF NOT EXISTS ecs_changes (
   name TEXT NOT NULL, eid INTEGER NOT NULL, existed INTEGER NOT NULL,
   PRIMARY KEY (name, eid));`;
 
+const HOST_TABLES = [
+  'ecs_host_collections',
+  'ecs_host_items_int',
+  'ecs_host_items_string'
+];
+const EDL_TABLES = [
+  'edl_deleted_name',
+  'edl_lineage',
+  'edl_meta',
+  'edl_script_owner',
+  'edl_value'
+];
 const STANDARD_TABLES = new Set([
+  ...HOST_TABLES,
+  ...EDL_TABLES,
   'ecs_components',
   'ecs_engine_meta',
   'ecs_engine_receipts',
   'ecs_engine_timers',
   'ecs_engine_waiting',
-  'ecs_host_collections',
-  'ecs_host_items_int',
-  'ecs_host_items_string',
   'ecs_meta',
   'ecs_systems',
   'ecs_world_meta',
-  'edl_deleted_name',
-  'edl_lineage',
-  'edl_meta',
-  'edl_script_owner',
-  'edl_value',
   'entities'
 ]);
 
@@ -1244,6 +1250,28 @@ export const sqliteBackend = (
     }
   };
 
+  const tableNames = () =>
+    new Set(
+      all<{ name: string }>(
+        db,
+        "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+      ).map(row => row.name)
+    );
+
+  const customTables = (names: Set<string>) => {
+    const componentTables = new Set(
+      all<{ name: string }>(db, 'SELECT name FROM ecs_components').map(r =>
+        tableName(r.name)
+      )
+    );
+    return [...names].filter(
+      name =>
+        !name.startsWith('sqlite_') &&
+        !STANDARD_TABLES.has(name) &&
+        !componentTables.has(name)
+    );
+  };
+
   return {
     begin: () => {
       txn('BEGIN IMMEDIATE');
@@ -1257,24 +1285,7 @@ export const sqliteBackend = (
     },
     createEntity: () => db.addEntity(),
     customTables: {
-      list: () => {
-        const componentTables = new Set(
-          all<{ name: string }>(db, 'SELECT name FROM ecs_components').map(r =>
-            tableName(r.name)
-          )
-        );
-        return all<{ name: string }>(
-          db,
-          "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
-        )
-          .map(r => r.name)
-          .filter(
-            name =>
-              !name.startsWith('sqlite_') &&
-              !STANDARD_TABLES.has(name) &&
-              !componentTables.has(name)
-          );
-      },
+      list: () => customTables(tableNames()),
       read: table =>
         all<Record<string, unknown>>(db, `SELECT * FROM ${ident(table)}`)
     },
@@ -1325,6 +1336,33 @@ export const sqliteBackend = (
     host,
     inTransaction: () => inExplicitTx || openSavepoints.length > 0,
     name: 'sqlite',
+    presentState: () => {
+      const names = tableNames();
+      const hasRows = (table: string, where = '1') =>
+        names.has(table) &&
+        all(db, `SELECT 1 FROM ${ident(table)} WHERE ${where} LIMIT 1`).length >
+          0;
+      return {
+        components: hasRows('ecs_components'),
+        customTables: customTables(names).length > 0,
+        edl: EDL_TABLES.some(table => hasRows(table)),
+        entities: hasRows('entities'),
+        frameTime: hasRows('ecs_meta', "key = 'time' AND value <> '0'"),
+        host: HOST_TABLES.some(table => hasRows(table)),
+        receipts: hasRows('ecs_engine_receipts'),
+        systems: hasRows('ecs_systems'),
+        timers: hasRows('ecs_engine_timers'),
+        unknownMetadata:
+          hasRows('ecs_meta', "key IS NOT 'time'") ||
+          hasRows('ecs_engine_meta', "key IS NOT 'world_time'") ||
+          hasRows('ecs_world_meta', "key IS NOT 'world_id'"),
+        waiting: hasRows('ecs_engine_waiting'),
+        worldTime: hasRows(
+          'ecs_engine_meta',
+          "key = 'world_time' AND value <> '0'"
+        )
+      };
+    },
     recordSystemRun: (name, at) => {
       db.exec(SYSTEMS_SCHEMA);
       db.exec(

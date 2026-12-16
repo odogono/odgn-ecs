@@ -123,24 +123,15 @@ defmodule OdgnEcs.SQLite do
     end
   end
 
-  @standard_tables MapSet.new([
-                     "entities",
-                     "ecs_components",
-                     "ecs_world_meta",
-                     "ecs_systems",
-                     "ecs_engine_meta",
-                     "ecs_engine_waiting",
-                     "ecs_engine_receipts",
-                     "ecs_engine_timers",
-                     "ecs_host_collections",
-                     "ecs_host_items_string",
-                     "ecs_host_items_int",
-                     "edl_lineage",
-                     "edl_script_owner",
-                     "edl_deleted_name",
-                     "edl_meta",
-                     "edl_value"
-                   ])
+  @edl_tables ~w(edl_meta edl_lineage edl_deleted_name edl_script_owner edl_value)
+  @host_tables ~w(ecs_host_collections ecs_host_items_int ecs_host_items_string)
+  @engine_tables ~w(ecs_engine_meta ecs_engine_waiting ecs_engine_receipts ecs_engine_timers)
+  @standard_tables MapSet.new(
+                     @edl_tables ++
+                       @host_tables ++
+                       @engine_tables ++
+                       ~w(entities ecs_components ecs_world_meta ecs_systems ecs_meta)
+                   )
 
   defp init_flags(conn) do
     flags = :atomics.new(4, [])
@@ -249,19 +240,60 @@ defmodule OdgnEcs.SQLite do
   def in_transaction?(%__MODULE__{flags: flags}), do: :atomics.get(flags, 4) > 0
 
   @impl true
-  def custom_tables(%__MODULE__{conn: conn}) do
+  def present_state(%__MODULE__{conn: conn}) do
+    tables = table_names(conn)
+
+    rows? = fn table, condition ->
+      table in tables and
+        SQL.one!(conn, "SELECT 1 FROM #{SQL.ident(table)} WHERE #{condition} LIMIT 1") != nil
+    end
+
+    any_rows? = fn names -> Enum.any?(names, &rows?.(&1, "1")) end
+
+    %{
+      entities: rows?.("entities", "1"),
+      components: rows?.("ecs_components", "1"),
+      edl: any_rows?.(@edl_tables),
+      systems: rows?.("ecs_systems", "1"),
+      host: any_rows?.(@host_tables),
+      receipts: rows?.("ecs_engine_receipts", "1"),
+      waiting: rows?.("ecs_engine_waiting", "1"),
+      timers: rows?.("ecs_engine_timers", "1"),
+      world_time: rows?.("ecs_engine_meta", "key = 'world_time' AND value <> '0'"),
+      frame_time: rows?.("ecs_meta", "key = 'time' AND value <> '0'"),
+      unknown_metadata:
+        rows?.("ecs_meta", "key IS NOT 'time'") or
+          rows?.("ecs_engine_meta", "key IS NOT 'world_time'") or
+          rows?.("ecs_world_meta", "key IS NOT 'world_id'"),
+      custom_tables: external_tables(conn, tables) != []
+    }
+  end
+
+  defp table_names(conn) do
+    for [name] <-
+          SQL.all!(conn, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"),
+        do: name
+  end
+
+  defp external_tables(conn, tables) do
     component_tables =
       SQL.all!(conn, "SELECT name FROM ecs_components")
       |> MapSet.new(fn [name] -> "c_" <> name end)
 
-    SQL.all!(conn, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
-    |> Enum.map(fn [name] -> name end)
-    |> Enum.reject(fn name ->
-      String.starts_with?(name, "sqlite_") or
-        MapSet.member?(@standard_tables, name) or
-        MapSet.member?(component_tables, name) or
-        (name == "ecs_meta" and SQL.one!(conn, "SELECT 1 FROM ecs_meta LIMIT 1") == nil)
+    Enum.reject(tables, fn name ->
+      String.starts_with?(name, "sqlite_") or MapSet.member?(@standard_tables, name) or
+        MapSet.member?(component_tables, name)
     end)
+  end
+
+  @impl true
+  def custom_tables(%__MODULE__{conn: conn}) do
+    tables = table_names(conn)
+    custom = external_tables(conn, tables)
+    # Elixir cannot export TypeScript Frame state without a Host mapping.
+    if "ecs_meta" in tables and SQL.one!(conn, "SELECT 1 FROM ecs_meta LIMIT 1") != nil,
+      do: Enum.sort(["ecs_meta" | custom]),
+      else: custom
   end
 
   @impl true

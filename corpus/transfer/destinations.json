@@ -1,0 +1,138 @@
+{
+  "description": "Each form of committed state independently prevents World transfer",
+  "cases": [
+    {
+      "name": "restore rejects a destination containing only World time",
+      "mode": "restore",
+      "writer_generation": 1,
+      "setup": {"components": [], "entities": []},
+      "destination": {"world_time": 37},
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "fork rejects a destination containing only World time",
+      "mode": "fork",
+      "setup": {"components": [], "entities": []},
+      "destination": {"world_time": 37},
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "restore rejects a destination containing only EDL history",
+      "mode": "restore",
+      "writer_generation": 1,
+      "setup": {"components": [], "entities": []},
+      "destination": {"edl_hash": "saved"},
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "fork rejects a destination containing only EDL history",
+      "mode": "fork",
+      "setup": {"components": [], "entities": []},
+      "destination": {"edl_hash": "saved"},
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "restore rejects a destination containing only an empty Host collection",
+      "mode": "restore",
+      "writer_generation": 1,
+      "setup": {"components": [], "entities": []},
+      "destination": {"host_collections": {"empty": {"key_type": "string", "items": []}}},
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "fork rejects a destination containing only an empty Host collection",
+      "mode": "fork",
+      "setup": {"components": [], "entities": []},
+      "destination": {"host_collections": {"empty": {"key_type": "string", "items": []}}},
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "restore rejects a destination containing only a System schedule",
+      "mode": "restore",
+      "writer_generation": 1,
+      "setup": {"components": [], "entities": []},
+      "destination": {"system_runs": {"arm": 0}},
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "fork rejects a destination containing only a System schedule",
+      "mode": "fork",
+      "setup": {"components": [], "entities": []},
+      "destination": {"system_runs": {"arm": 0}},
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "restore rejects a destination containing only a Component Definition",
+      "mode": "restore",
+      "writer_generation": 1,
+      "setup": {"components": [], "entities": []},
+      "destination": {"components": [{"name": "tag", "columns": [{"name": "label", "type": "string"}]}]},
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "fork rejects a destination containing only a Component Definition",
+      "mode": "fork",
+      "setup": {"components": [], "entities": []},
+      "destination": {"components": [{"name": "tag", "columns": [{"name": "label", "type": "string"}]}]},
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "restore rejects a destination containing only a Step receipt",
+      "mode": "restore",
+      "writer_generation": 1,
+      "setup": {"components": [], "entities": []},
+      "destination": {"receipts": [{"key": "a", "world_time": 0, "has_result": false}]},
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "fork rejects a destination containing only a Step receipt",
+      "mode": "fork",
+      "setup": {"components": [], "entities": []},
+      "destination": {"receipts": [{"key": "a", "world_time": 0, "has_result": false}]},
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "restore rejects a destination containing only a Waiting input",
+      "mode": "restore",
+      "writer_generation": 1,
+      "setup": {"components": [], "entities": []},
+      "destination": {"waiting": [{"actor": null, "input": "look"}]},
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "fork rejects a destination containing only a Waiting input",
+      "mode": "fork",
+      "setup": {"components": [], "entities": []},
+      "destination": {"waiting": [{"actor": null, "input": "look"}]},
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "restore rejects a destination with a live timer and its owner",
+      "mode": "restore",
+      "writer_generation": 1,
+      "setup": {"components": [], "entities": []},
+      "destination": {
+        "entities": [{"id": "lamp"}],
+        "timers": [{"owner": "lamp", "script": "bell", "name": "chime", "at": 9000000, "message": "ring", "args": "[]"}]
+      },
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "fork rejects a destination with a live timer and its owner",
+      "mode": "fork",
+      "setup": {"components": [], "entities": []},
+      "destination": {
+        "entities": [{"id": "lamp"}],
+        "timers": [{"owner": "lamp", "script": "bell", "name": "chime", "at": 9000000, "message": "ring", "args": "[]"}]
+      },
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "fork rejects a destination containing only an Entity",
+      "mode": "fork",
+      "setup": {"components": [], "entities": []},
+      "destination": {"entities": [{"id": "one"}]},
+      "expect_error": "lossy_transfer"
+    }
+  ]
+}

@@ -272,6 +272,23 @@ export type StoreEngineBackend = {
   worldTime: () => number;
 };
 
+/** Committed state by category. Clocks are present at non-zero values.
+ * Excludes identity, temporary Change sets and session allocation counters. */
+export type StatePresence = {
+  components: boolean;
+  customTables: boolean;
+  edl: boolean;
+  entities: boolean;
+  frameTime: boolean;
+  host: boolean;
+  receipts: boolean;
+  systems: boolean;
+  timers: boolean;
+  unknownMetadata: boolean;
+  waiting: boolean;
+  worldTime: boolean;
+};
+
 export type StoreBackend = {
   begin: () => void;
   close: () => void;
@@ -319,6 +336,8 @@ export type StoreBackend = {
   inTransaction: () => boolean;
   /** The name a backend-specific error uses as its code, such as `sqlite` */
   readonly name: string;
+  /** Inspect state without creating tables or materialising a snapshot. */
+  presentState: () => StatePresence;
   recordSystemRun: (name: string, at: number) => void;
   release: (name: string) => void;
   /** Takes a component from an entity, if it has it */

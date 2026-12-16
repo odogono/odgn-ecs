@@ -82,6 +82,54 @@ defmodule OdgnEcs.Memory do
     get_stack!(table) != []
   end
 
+  # Compare fields inside ETS so that inspecting a populated destination
+  # only copies booleans out of the table, never the World's rows.
+  @impl true
+  def present_state(%__MODULE__{table: table}) do
+    defaults = %Data{}
+
+    fields = [
+      :entities,
+      :definitions,
+      :system_runs,
+      :host_collections,
+      :engine_timers,
+      :engine_waiting,
+      :engine_receipts,
+      :engine_world_time,
+      :edl_hash,
+      :edl_atoms,
+      :edl_entity_lineage,
+      :edl_entity_scripts,
+      :edl_deleted_names,
+      :edl_values
+    ]
+
+    projection =
+      Map.new(fields, fn key ->
+        {key, {:"=/=", {:map_get, key, :"$1"}, {:const, Map.fetch!(defaults, key)}}}
+      end)
+
+    [flags] = :ets.select(table, [{{:state, :"$1"}, [], [projection]}])
+
+    %{
+      entities: flags.entities,
+      components: flags.definitions,
+      systems: flags.system_runs,
+      host: flags.host_collections,
+      timers: flags.engine_timers,
+      waiting: flags.engine_waiting,
+      receipts: flags.engine_receipts,
+      world_time: flags.engine_world_time,
+      edl:
+        flags.edl_hash or flags.edl_atoms or flags.edl_entity_lineage or
+          flags.edl_entity_scripts or flags.edl_deleted_names or flags.edl_values,
+      frame_time: false,
+      custom_tables: false,
+      unknown_metadata: false
+    }
+  end
+
   @impl true
   def close(%__MODULE__{table: table}) do
     try do

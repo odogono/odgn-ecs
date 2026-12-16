@@ -119,6 +119,8 @@ defmodule OdgnEcsTalk.PortableBackend do
   @impl true
   def in_transaction?(%{mod: m, inner: s}), do: m.in_transaction?(s)
   @impl true
+  def present_state(%{mod: m, inner: s}), do: m.present_state(s)
+  @impl true
   def definitions(%{mod: m, inner: s}), do: m.definitions(s)
   @impl true
   def definition(%{mod: m, inner: s}, name), do: m.definition(s, name)

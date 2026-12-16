@@ -140,28 +140,27 @@ const resolveDestination = (target?: Store | StoreBackend): Store => {
   return isStore(target) ? target : openStore(target);
 };
 
-const assertEmptyDestination = (store: Store) => {
-  const b = store.backend;
-  if (b.inTransaction()) {
+const assertIdle = (store: Store) => {
+  if (store.backend.inTransaction()) {
     throw new StoreError(
       'uncommitted_transaction',
       'Cannot transfer into a destination with an open transaction.'
     );
   }
-  if (
-    b.entities().length > 0 ||
-    b.definitions().length > 0 ||
-    b.host.collections().size > 0 ||
-    b.systemRuns().size > 0 ||
-    b.engine.listTimers().length > 0 ||
-    b.engine.listReceipts().length > 0 ||
-    b.engine.listWaiting().length > 0
-  ) {
+};
+
+const assertNoState = (store: Store) => {
+  if (Object.values(store.backend.presentState()).some(Boolean)) {
     throw new StoreError(
       'lossy_transfer',
       'Destination World must be empty before Restore or Fork.'
     );
   }
+};
+
+const assertEmptyDestination = (store: Store) => {
+  assertIdle(store);
+  assertNoState(store);
 };
 
 const cloneHost = (host: SnapshotHost): SnapshotHost => ({
@@ -231,6 +230,25 @@ const captureSnapshot = (
   options: SnapshotWorldOptions
 ): WorldSnapshot => {
   const b = store.backend;
+  const { host, ignoredCustomTables } = captureHost(b, options);
+  const entities = b.entities();
+  return {
+    ...captureComponents(b),
+    edl: captureEdl(b, entities),
+    engine: captureEngine(b),
+    entities,
+    format: 2,
+    frameTime: b.frameTime(),
+    host,
+    ignoredCustomTables,
+    systems: [...b.systemRuns().entries()].sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0
+    ),
+    worldId: b.worldId()
+  };
+};
+
+const captureHost = (b: StoreBackend, options: SnapshotWorldOptions) => {
   const hostCollectionsMap = b.host.collections();
   const host: SnapshotHost = {
     collections: Object.fromEntries(hostCollectionsMap),
@@ -309,7 +327,19 @@ const captureSnapshot = (
     }
   }
 
-  const entities = b.entities();
+  return { host, ignoredCustomTables };
+};
+
+const loadHost = (store: Store, host: SnapshotHost) => {
+  for (const [name, keyType] of Object.entries(host.collections)) {
+    defineCollection(store, name, keyType);
+    for (const [key, value] of host.items[name] ?? []) {
+      hostPut(store, name, key, value);
+    }
+  }
+};
+
+const captureComponents = (b: StoreBackend) => {
   const components = b.definitions().map(c => deepClone(c));
   const data: Record<string, [Eid, Data][]> = {};
   for (const comp of components) {
@@ -323,6 +353,22 @@ const captureSnapshot = (
     ]);
   }
 
+  return { components, data };
+};
+
+const loadComponents = (store: Store, snapshot: WorldSnapshot) => {
+  for (const comp of snapshot.components) {
+    define(store, deepClone(comp));
+  }
+  for (const comp of snapshot.components) {
+    const rows = snapshot.data[comp.name];
+    if (rows && rows.length > 0) {
+      putMany(store, comp.name, rows);
+    }
+  }
+};
+
+const captureEdl = (b: StoreBackend, entities: Eid[]): SnapshotEdl => {
   // EDL history
   const scriptOwners = b.edl.scriptOwners();
   const atomScriptByName = new Map<string, string>();
@@ -356,32 +402,76 @@ const captureSnapshot = (
   );
 
   return {
-    components,
-    data,
-    edl: {
-      atoms,
-      deletedNames,
-      entityLineage,
-      entityScripts,
-      hash: b.edl.hash() ?? null,
-      values
-    },
-    engine: {
-      receipts: b.engine.listReceipts().map(r => deepClone(r)),
-      timers: b.engine.listTimers().map(t => ({ ...t })),
-      waiting: b.engine.listWaiting().map(w => ({ ...w })),
-      worldTime: b.engine.worldTime()
-    },
-    entities,
-    format: 2,
-    frameTime: b.frameTime(),
-    host,
-    ignoredCustomTables,
-    systems: [...b.systemRuns().entries()].sort(([a], [b]) =>
-      a < b ? -1 : a > b ? 1 : 0
-    ),
-    worldId: b.worldId()
+    atoms,
+    deletedNames,
+    entityLineage,
+    entityScripts,
+    hash: b.edl.hash() ?? null,
+    values
   };
+};
+
+const loadEdl = (b: StoreBackend, edl: SnapshotEdl) => {
+  const hasEdl =
+    edl.hash !== null ||
+    edl.atoms.length > 0 ||
+    edl.entityLineage.length > 0 ||
+    edl.entityScripts.length > 0 ||
+    edl.deletedNames.length > 0 ||
+    edl.values.length > 0;
+  if (hasEdl) {
+    b.edl.ensure();
+    if (edl.hash !== null) {
+      b.edl.setHash(edl.hash);
+    }
+    if (edl.atoms.length > 0) {
+      b.edl.replaceAtoms(edl.atoms);
+    }
+    for (const [eid, bases] of edl.entityLineage) {
+      b.edl.setEntityLineage(eid, bases);
+    }
+    if (edl.entityScripts.length > 0) {
+      b.edl.syncEntityScripts(
+        edl.entityScripts.map(([eid, src]) => ({ eid, src }))
+      );
+    }
+    for (const [name, eid] of edl.deletedNames) {
+      b.edl.putDeletedName(name, eid);
+    }
+    for (const [eid, saved] of edl.values) {
+      b.edl.setValues(eid, saved);
+    }
+  }
+};
+
+const captureEngine = (b: StoreBackend): SnapshotEngine => ({
+  receipts: b.engine.listReceipts().map(r => deepClone(r)),
+  timers: b.engine.listTimers().map(t => ({ ...t })),
+  waiting: b.engine.listWaiting().map(w => ({ ...w })),
+  worldTime: b.engine.worldTime()
+});
+
+const loadEngine = (b: StoreBackend, engine: SnapshotEngine) => {
+  const hasEngine =
+    engine.worldTime !== 0 ||
+    engine.timers.length > 0 ||
+    engine.receipts.length > 0 ||
+    engine.waiting.length > 0;
+  if (hasEngine) {
+    b.engine.ensure();
+    if (engine.worldTime !== 0) {
+      b.engine.setWorldTime(engine.worldTime);
+    }
+    for (const timer of engine.timers) {
+      b.engine.restoreTimer(timer);
+    }
+    for (const receipt of engine.receipts) {
+      b.engine.putReceipt(deepClone(receipt));
+    }
+    for (const waiting of engine.waiting) {
+      b.engine.insertWaiting(waiting.actor, waiting.input);
+    }
+  }
 };
 
 const checkNonEmptyUtf8 = (value: unknown, label: string): string => {
@@ -408,10 +498,7 @@ const checkUtf8 = (value: unknown, label: string): string => {
   return value;
 };
 
-const validateEngineSnapshot = (
-  engine: SnapshotEngine,
-  mode: 'fork' | 'restore'
-) => {
+const validateEngineSnapshot = (engine: SnapshotEngine) => {
   if (
     typeof engine.worldTime !== 'number' ||
     !Number.isSafeInteger(engine.worldTime) ||
@@ -450,101 +537,58 @@ const validateEngineSnapshot = (
     checkNonEmptyUtf8(timer.message, 'Snapshot timer message');
     checkUtf8(timer.args, 'Snapshot timer args');
   }
-  if (mode === 'restore') {
-    for (const receipt of engine.receipts) {
-      checkNonEmptyUtf8(receipt.key, 'Step idempotency key');
-      if (
-        typeof receipt.worldTime !== 'number' ||
-        !Number.isSafeInteger(receipt.worldTime)
-      ) {
-        throw new StoreError(
-          'invalid_value',
-          'Snapshot receipt worldTime must be a safe integer.'
-        );
-      }
-      if (receipt.hasResult) {
-        checkJsonValue(receipt.result);
-      }
+  for (const receipt of engine.receipts) {
+    checkNonEmptyUtf8(receipt.key, 'Step idempotency key');
+    if (
+      typeof receipt.worldTime !== 'number' ||
+      !Number.isSafeInteger(receipt.worldTime)
+    ) {
+      throw new StoreError(
+        'invalid_value',
+        'Snapshot receipt worldTime must be a safe integer.'
+      );
     }
-    for (const waiting of engine.waiting) {
-      if (
-        waiting.actor !== null &&
-        (typeof waiting.actor !== 'number' ||
-          !Number.isSafeInteger(waiting.actor))
-      ) {
-        throw new StoreError(
-          'invalid_value',
-          'Snapshot waiting actor must be null or a safe integer.'
-        );
-      }
-      checkUtf8(waiting.input, 'Snapshot waiting input');
+    if (receipt.hasResult) {
+      checkJsonValue(receipt.result);
     }
+  }
+  for (const waiting of engine.waiting) {
+    if (
+      waiting.actor !== null &&
+      (typeof waiting.actor !== 'number' ||
+        !Number.isSafeInteger(waiting.actor))
+    ) {
+      throw new StoreError(
+        'invalid_value',
+        'Snapshot waiting actor must be null or a safe integer.'
+      );
+    }
+    checkUtf8(waiting.input, 'Snapshot waiting input');
   }
 };
 
 const loadSnapshot = (
   snapshot: WorldSnapshot,
   store: Store,
-  targetWorldId: string,
-  host: SnapshotHost,
-  mode: 'fork' | 'restore'
+  targetWorldId: string
 ) => {
-  validateEngineSnapshot(snapshot.engine, mode);
+  validateEngineSnapshot(snapshot.engine);
   const b = store.backend;
+  // A Fork transformation can reach the destination through a closure.
+  // Do not start or roll back a transaction belonging to the Host.
+  assertIdle(store);
   begin(store);
   try {
+    assertNoState(store);
     b.setWorldId(targetWorldId);
 
-    // 1. Entities first so all eid References resolve on write
+    // Entities first so all eid References resolve on write
     for (const eid of snapshot.entities) {
       ensureEntity(store, eid);
     }
 
-    // 2. Component definitions and rows
-    for (const comp of snapshot.components) {
-      define(store, deepClone(comp));
-    }
-    for (const comp of snapshot.components) {
-      const rows = snapshot.data[comp.name];
-      if (rows && rows.length > 0) {
-        putMany(store, comp.name, rows);
-      }
-    }
-
-    // 3. EDL history (only ensure EDL tables if source had any EDL history)
-    const { edl } = snapshot;
-    const hasEdl =
-      edl.hash !== null ||
-      edl.atoms.length > 0 ||
-      edl.entityLineage.length > 0 ||
-      edl.entityScripts.length > 0 ||
-      edl.deletedNames.length > 0 ||
-      edl.values.length > 0;
-    if (hasEdl) {
-      b.edl.ensure();
-      if (edl.hash !== null) {
-        b.edl.setHash(edl.hash);
-      }
-      if (edl.atoms.length > 0) {
-        b.edl.replaceAtoms(edl.atoms);
-      }
-      for (const [eid, bases] of edl.entityLineage) {
-        b.edl.setEntityLineage(eid, bases);
-      }
-      if (edl.entityScripts.length > 0) {
-        b.edl.syncEntityScripts(
-          edl.entityScripts.map(([eid, src]) => ({ eid, src }))
-        );
-      }
-      for (const [name, eid] of edl.deletedNames) {
-        b.edl.putDeletedName(name, eid);
-      }
-      for (const [eid, saved] of edl.values) {
-        b.edl.setValues(eid, saved);
-      }
-    }
-
-    // 4. Frame time and System schedules
+    loadComponents(store, snapshot);
+    loadEdl(b, snapshot.edl);
     if (snapshot.frameTime !== 0) {
       setFrameTime(store, snapshot.frameTime);
     }
@@ -552,38 +596,8 @@ const loadSnapshot = (
       b.recordSystemRun(name, lastRun);
     }
 
-    // 5. Host collections
-    for (const [name, keyType] of Object.entries(host.collections)) {
-      defineCollection(store, name, keyType);
-      for (const [key, value] of host.items[name] ?? []) {
-        hostPut(store, name, key, value);
-      }
-    }
-
-    // 6. Engine state
-    const { engine } = snapshot;
-    const hasEngine =
-      engine.worldTime !== 0 ||
-      engine.timers.length > 0 ||
-      (mode === 'restore' &&
-        (engine.receipts.length > 0 || engine.waiting.length > 0));
-    if (hasEngine) {
-      b.engine.ensure();
-      if (engine.worldTime !== 0) {
-        b.engine.setWorldTime(engine.worldTime);
-      }
-      for (const timer of engine.timers) {
-        b.engine.restoreTimer(timer);
-      }
-      if (mode === 'restore') {
-        for (const receipt of engine.receipts) {
-          b.engine.putReceipt(deepClone(receipt));
-        }
-        for (const waiting of engine.waiting) {
-          b.engine.insertWaiting(waiting.actor, waiting.input);
-        }
-      }
-    }
+    loadHost(store, snapshot.host);
+    loadEngine(b, snapshot.engine);
 
     commit(store);
   } catch (error) {
@@ -626,7 +640,7 @@ export const restoreWorld = (
   assertEmptyDestination(store);
 
   const worldId = normaliseWorldId(snapshot.worldId);
-  loadSnapshot(snapshot, store, worldId, cloneHost(snapshot.host), 'restore');
+  loadSnapshot(snapshot, store, worldId);
 
   return {
     ignoredCustomTables: [...(snapshot.ignoredCustomTables ?? [])],
@@ -660,6 +674,8 @@ export const forkWorld = (
     snapshot.host,
     options.transformHostCollections
   );
-  loadSnapshot(snapshot, store, targetId, host, 'fork');
+  // Select the Fork's state once, before validation and loading.
+  const engine = { ...snapshot.engine, receipts: [], waiting: [] };
+  loadSnapshot({ ...snapshot, engine, host }, store, targetId);
   return store;
 };

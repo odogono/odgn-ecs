@@ -34,9 +34,28 @@ defmodule OdgnEcs.TransferTest do
     }
   end
 
-  defp run_case(backend_name, c) do
-    {:ok, source} = CorpusBackends.open(backend_name)
-    setup = c["setup"]
+  defp timer(owner),
+    do: %{owner: owner, script: "test", name: "timer", message: "fire", at: 10, args: "[]"}
+
+  defp populate(source, setup) do
+    last_timer =
+      if count = setup["retired_timers"] do
+        :ok = source.backend.engine_ensure(source.state)
+        {:ok, owner} = OdgnEcs.create(source)
+
+        last =
+          Enum.reduce(1..count, 0, fn _, _ ->
+            {:ok, id} = source.backend.engine_schedule_timer(source.state, timer(owner))
+            id
+          end)
+
+        :ok = OdgnEcs.delete(source, owner)
+        last
+      else
+        0
+      end
+
+    if hash = setup["edl_hash"], do: :ok = source.backend.edl_put_hash(source.state, hash)
 
     source =
       Enum.reduce(setup["components"] || [], source, fn comp, w ->
@@ -107,10 +126,24 @@ defmodule OdgnEcs.TransferTest do
       end
     end
 
+    {source, ids, last_timer}
+  end
+
+  defp run_case(backend_name, c) do
+    {:ok, source} = CorpusBackends.open(backend_name)
+    {source, ids, _} = populate(source, c["setup"])
     if c["open_transaction"], do: :ok = OdgnEcs.begin(source)
 
     {:ok, dest} = CorpusBackends.open(backend_name)
+    {dest, _, last_timer} = populate(dest, c["destination"] || %{})
+    # The owner alone would block transfer, so also check the timer category.
+    if (c["destination"]["timers"] || []) != [] do
+      assert dest.backend.present_state(dest.state).timers
+    end
+
     if c["non_empty_destination"], do: {:ok, _} = OdgnEcs.create(dest)
+
+    {:ok, before} = OdgnEcs.snapshot(dest)
 
     result =
       with {:ok, snap} <- OdgnEcs.snapshot(source) do
@@ -156,6 +189,16 @@ defmodule OdgnEcs.TransferTest do
         end
 
         assert OdgnEcs.entities(target) == Enum.map(exp["entities"], &Map.fetch!(ids, &1))
+
+        for [label, name, data] <- exp["get"] || [] do
+          assert OdgnEcs.get(target, Map.fetch!(ids, label), name) == resolve_refs(data, ids)
+        end
+
+        timer_ids = Enum.map(source.backend.engine_list_timers(source.state, []), & &1["id"])
+
+        assert Enum.map(target.backend.engine_list_timers(target.state, []), & &1["id"]) ==
+                 timer_ids
+
         assert target.backend.engine_world_time(target.state) == exp["world_time"]
         assert OdgnEcs.system_runs(target) == exp["system_runs"]
 
@@ -204,7 +247,13 @@ defmodule OdgnEcs.TransferTest do
         {:ok, next_eid} = OdgnEcs.create(target)
         assert next_eid == Map.fetch!(ids, exp["next_eid_after"]) + 1
 
+        if timer_ids != [] do
+          {:ok, id} = target.backend.engine_schedule_timer(target.state, timer(next_eid))
+          assert id > Enum.max([last_timer | timer_ids])
+        end
+
       kind ->
+        assert {:ok, ^before} = OdgnEcs.snapshot(dest)
         assert {:error, %Error{kind: actual}} = result
         assert Atom.to_string(actual) == kind
     end
@@ -214,6 +263,48 @@ defmodule OdgnEcs.TransferTest do
   end
 
   for backend_name <- CorpusBackends.names() do
+    test "#{backend_name} Fork leaves a Host transaction open for the Host to commit" do
+      {:ok, dest} = CorpusBackends.open(unquote(backend_name))
+      {:ok, snap} = OdgnEcs.snapshot(dest)
+
+      transform = fn host ->
+        :ok = OdgnEcs.begin(dest)
+        {:ok, _} = OdgnEcs.create(dest)
+        host
+      end
+
+      assert {:error, %Error{kind: :uncommitted_transaction}} =
+               OdgnEcs.fork(snap, dest, transform_host_collections: transform)
+
+      assert dest.backend.in_transaction?(dest.state)
+      assert :ok = OdgnEcs.commit(dest)
+      assert OdgnEcs.entities(dest) == [1]
+      assert OdgnEcs.world_id(dest) == snap.world_id
+      OdgnEcs.close(dest)
+    end
+
+    test "#{backend_name} Fork rechecks the destination without undoing or repeating a Host write" do
+      {:ok, dest} = CorpusBackends.open(unquote(backend_name))
+      {:ok, snap} = OdgnEcs.snapshot(dest)
+
+      transform = fn host ->
+        send(self(), :transform)
+        {:ok, _} = OdgnEcs.create(dest)
+        host
+      end
+
+      for _ <- 1..2 do
+        assert {:error, %Error{kind: :lossy_transfer}} =
+                 OdgnEcs.fork(snap, dest, transform_host_collections: transform)
+      end
+
+      assert_received :transform
+      refute_received :transform
+      assert OdgnEcs.entities(dest) == [1]
+      assert OdgnEcs.world_id(dest) == snap.world_id
+      OdgnEcs.close(dest)
+    end
+
     for {_path, label, spec} <- Corpus.suite!("transfer") do
       describe "#{backend_name} > #{label}" do
         for c <- spec["cases"] do

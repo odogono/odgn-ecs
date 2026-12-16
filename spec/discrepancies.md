@@ -97,8 +97,8 @@ Found by running both implementations side by side for [#5](https://github.com/o
 **S1. `ecs_meta`.**
 
 - **TypeScript:** its World creates this table on SQLite backends, for the Frame loop's time.
-- **Elixir:** doesn't.
-- **Effect:** allowed. Other implementations leave it alone, and the interchange checks ignore it while it is empty.
+- **Elixir:** reads the table during transfer but never creates or writes it.
+- **Effect:** allowed. Both SQLite implementations accept an empty table or just `time = '0'` in a destination. A non-zero Frame time or an unknown key prevents Restore and Fork. When capturing a source, Elixir requires an explicit mapping or opt-out for a populated table. Interchange checks ignore the table while empty.
 
 **S2. SQL text.**
 

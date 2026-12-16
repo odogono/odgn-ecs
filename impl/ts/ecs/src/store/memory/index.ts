@@ -920,6 +920,30 @@ export const memoryBackend = (
       return journal.active();
     },
     name: 'memory',
+    presentState: () => {
+      ensureOpen();
+      const { edl, engine } = state;
+      return {
+        components: state.definitions.size > 0,
+        customTables: false,
+        edl:
+          edl.hash !== undefined ||
+          edl.atoms.length > 0 ||
+          edl.deletedNames.size > 0 ||
+          edl.entityLineage.size > 0 ||
+          edl.entityScripts.length > 0 ||
+          edl.values.size > 0,
+        entities: state.entities.size > 0,
+        frameTime: state.frameTime !== 0,
+        host: state.host.collections.size > 0,
+        receipts: engine.receipts.size > 0,
+        systems: state.systemRuns.size > 0,
+        timers: engine.timers.length > 0,
+        unknownMetadata: false,
+        waiting: engine.waiting.length > 0,
+        worldTime: engine.worldTime !== 0
+      };
+    },
     recordSystemRun: (name, at) => {
       ensureOpen();
       journal.set(state.systemRuns, name, at);

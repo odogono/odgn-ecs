@@ -71,6 +71,25 @@ defmodule OdgnEcs.Store do
   @doc "True when a transaction or savepoint is currently open on this backend."
   @callback in_transaction?(state()) :: boolean()
 
+  @doc """
+  Reports committed state without materialising a snapshot or creating tables.
+  Clocks count when non-zero. Identity, Change sets and allocation counters are excluded.
+  """
+  @callback present_state(state()) :: %{
+              entities: boolean(),
+              components: boolean(),
+              edl: boolean(),
+              systems: boolean(),
+              host: boolean(),
+              timers: boolean(),
+              receipts: boolean(),
+              waiting: boolean(),
+              world_time: boolean(),
+              frame_time: boolean(),
+              custom_tables: boolean(),
+              unknown_metadata: boolean()
+            }
+
   @doc "The definitions the World holds."
   @callback definitions(state()) :: [Component.t()]
 
