@@ -20,7 +20,11 @@ export const styles = {
     speed: -0.35,
     trait: 'Counter-rotating shields'
   },
-  Hive: { hues: [61, 158, 95], speed: 0.29, trait: 'Rapid mine launches' },
+  Hive: {
+    hues: [61, 158, 95],
+    speed: 0.29,
+    trait: 'Drone swarm · shoot clusters'
+  },
   Vortex: {
     hues: [185, 230, 283],
     speed: 0.72,

@@ -6,8 +6,11 @@ import { FRAME_MS, createSim, type InputState } from './sim/sim';
 export const WARMUP = 200;
 export const FRAMES = 1000;
 export const SEED = DEMO_SEED;
-export const workloads = ['classic', 'linked'] as const;
-export type Workload = (typeof workloads)[number];
+export type Workload = 'classic' | 'linked' | 'swarm' | 'debris';
+export type Selection =
+  { kind: 'default' } | { kind: 'debris' } | { kind: 'swarm'; size: number };
+export const workloads = (selection: Selection): Workload[] =>
+  selection.kind === 'default' ? ['classic', 'linked'] : [selection.kind];
 export type Backend = 'memory' | 'sqlite';
 
 // Burn towards the repair link, then coast, turning and firing through the
@@ -32,16 +35,25 @@ export const median = (values: number[]) => {
 export type Trial = {
   backend: Backend;
   driver: DatabaseType;
+  swarmSize?: number;
   workload: Workload;
 };
 
-export const replay = async ({ backend, driver, workload }: Trial) => {
+export const replay = async ({
+  backend,
+  driver,
+  swarmSize,
+  workload
+}: Trial) => {
   const linked = workload === 'linked';
+  const breakup = workload === 'debris';
   const sim = await createSim({
     ...(backend === 'sqlite' && { dbType: driver, path: ':memory:' }),
-    linkedPractice: linked,
-    scenario: linked ? 'sector' : 'castle',
-    seed: SEED
+    godMode: breakup || workload === 'swarm',
+    practice: linked ? 'linked' : workload === 'swarm' ? 'hive' : undefined,
+    scenario: linked || breakup ? 'sector' : 'castle',
+    seed: SEED,
+    swarmSize
   });
   try {
     const actual = sim.world.store.backend.name;
@@ -56,7 +68,10 @@ export const replay = async ({ backend, driver, workload }: Trial) => {
             }[]
           )[0]!.version
         : undefined;
-    const input = linked ? linkedInput : demoInput;
+    const input = workload === 'classic' || breakup ? demoInput : linkedInput;
+    let peakDebris = 0;
+    let breakupMaxMs = 0;
+    let droneFrames = 0;
     const totals: number[] = [];
     const flush: number[] = [];
     const steps: number[] = [];
@@ -74,12 +89,37 @@ export const replay = async ({ backend, driver, workload }: Trial) => {
         steps.push(advanced - start);
         snapshots.push(end - advanced);
         flush.push(timing.flush);
+        if (breakup) {
+          let count = 0;
+          for (const entity of snapshot.entities) {
+            if (entity.kind === 'debris') {
+              count++;
+            }
+          }
+          // A short burst can peak and fade between full snapshot samples.
+          checkpoints.push(String(count));
+          peakDebris = Math.max(peakDebris, count);
+          // Include the core hit and every frame of the shockwave.
+          if (snapshot.castles?.some(c => c.explosionAt !== undefined)) {
+            breakupMaxMs = Math.max(breakupMaxMs, end - start);
+          }
+        }
+        if (workload === 'swarm') {
+          for (const e of snapshot.entities) {
+            if (e.kind === 'drone') {
+              droneFrames++;
+            }
+          }
+        }
       }
       // Compare the full simulation snapshots, including shield health and positions.
       // Keep serialisation and hashing outside the timed intervals.
       if ((frame + 1) % 60 === 0 || frame + 1 === WARMUP + FRAMES) {
         checkpoints.push(JSON.stringify(snapshot));
       }
+    }
+    if (breakup && !peakDebris) {
+      throw new Error('Debris replay did not destroy a castle');
     }
     const digest = await crypto.subtle.digest(
       'SHA-256',
@@ -92,6 +132,11 @@ export const replay = async ({ backend, driver, workload }: Trial) => {
     totals.sort((a, b) => a - b);
     return {
       backend,
+      ...(breakup && { breakupMaxMs, peakDebris }),
+      ...(workload === 'swarm' && {
+        meanDrones: droneFrames / FRAMES,
+        swarmSize
+      }),
       fingerprint,
       flush: median(flush),
       lives,
@@ -117,16 +162,22 @@ export type Result = Awaited<ReturnType<typeof replay>>;
 export const compare = async <T extends { fingerprint: string }>(
   driver: DatabaseType,
   pairs: number,
-  run: (trial: Trial) => Promise<T>
+  run: (trial: Trial) => Promise<T>,
+  selection: Selection = { kind: 'default' }
 ) => {
   const results: T[] = [];
-  for (const workload of workloads) {
+  for (const workload of workloads(selection)) {
     let expected: string | undefined;
     for (let i = 0; i < pairs; i++) {
       const order: Backend[] =
         i % 2 ? ['sqlite', 'memory'] : ['memory', 'sqlite'];
       for (const backend of order) {
-        const result = await run({ backend, driver, workload });
+        const result = await run({
+          backend,
+          driver,
+          swarmSize: selection.kind === 'swarm' ? selection.size : undefined,
+          workload
+        });
         expected ??= result.fingerprint;
         if (result.fingerprint !== expected) {
           throw new Error(

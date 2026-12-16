@@ -15,9 +15,9 @@ const setup = async (linkedPractice = false) => {
   const cues: ArcadeCue[] = [];
   const impacts: ArcadeImpact[] = [];
   const sim = await createBattle({
-    linkedPractice,
     onCue: cue => cues.push(cue),
     onImpact: impact => impacts.push(impact),
+    practice: linkedPractice ? 'linked' : undefined,
     scenario: 'sector'
   });
   const { world } = sim;

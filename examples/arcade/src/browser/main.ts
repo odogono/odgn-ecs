@@ -25,7 +25,12 @@ import {
 import { HUNTER_LOCK_MS } from '../sim/hunters';
 import { CHAIN_MS, POWERS, POWER_MS, type Power } from '../sim/rewards';
 import { LOCK_MS } from '../sim/sentries';
-import { BREAKUP_MS, FRAME_MS, type InputState } from '../sim/sim';
+import {
+  BREAKUP_MS,
+  FRAME_MS,
+  type InputState,
+  type Practice
+} from '../sim/sim';
 import { castleForWave } from '../sim/waves';
 import { createCabinet } from './cabinet';
 import { createCamera } from './camera';
@@ -34,7 +39,13 @@ import { DEMO_MS } from './demo';
 import { createGlow } from './glow';
 import { styles } from './keep';
 import { createLinks } from './links';
-import { KIND, STRIDE, type FromWorker, type ToWorker } from './protocol';
+import {
+  DEADLINE,
+  KIND,
+  STRIDE,
+  type FromWorker,
+  type ToWorker
+} from './protocol';
 import { bearing, createRadar, follow, screenPosition } from './sector';
 import { createShip } from './ship';
 import { createSky } from './sky';
@@ -46,6 +57,8 @@ import {
   drawBolt,
   drawBullet,
   drawCharge,
+  drawDebris,
+  drawDrone,
   drawHunter,
   drawMine,
   drawPickup,
@@ -72,7 +85,7 @@ const slots = new Map<number, number>();
 const radar = createRadar(document.querySelector<HTMLCanvasElement>('#radar')!);
 const stageLabel = document.querySelector('#stage-label')!;
 let sector = false;
-let practice = false;
+let practice: Practice | undefined;
 const linkPanel = document.querySelector<HTMLElement>('#links')!;
 const coreHealth = document.querySelector('#core-health')!;
 const repairLabel = document.querySelector('#repair-link')!;
@@ -174,8 +187,8 @@ const controls = new Set([
 const held = new Set<string>();
 const thrustHeld = () => held.has('ArrowUp') || held.has('KeyW');
 let sent = '';
-const cabinet = createCabinet((mode, useSector, linkedPractice) => {
-  practice = linkedPractice;
+const cabinet = createCabinet((mode, useSector, practiceRun) => {
+  practice = practiceRun;
   linkPanel.hidden = true;
   sector = useSector;
   links.model.count = 0;
@@ -411,7 +424,8 @@ const draw = () => {
       age,
       state.variant,
       coreRadius(state.role),
-      Math.max(0, INTRO_MS - untilLaunch)
+      Math.max(0, INTRO_MS - untilLaunch),
+      remaining.length > 0
     );
     if (state.armour && state.armour.shieldUntil > now) {
       const pulse = Math.min(
@@ -479,8 +493,19 @@ const draw = () => {
         bank,
         current.powerUp?.kind === 'shield' && blastAge === null
       );
+    } else if (kind === KIND.debris) {
+      drawDebris(
+        actors,
+        x,
+        y,
+        rotation,
+        entities[i + 5]!,
+        entities[i + DEADLINE]! - now
+      );
+    } else if (kind === KIND.drone) {
+      drawDrone(actors, x, y, rotation, seconds, entities[i + 1]!);
     } else if (kind === KIND.hunter) {
-      const fireAt = entities[i + 7]!;
+      const fireAt = entities[i + DEADLINE]!;
       if (untilLaunch < FLIGHT_MS) {
         drawHunter(
           actors,
@@ -493,7 +518,7 @@ const draw = () => {
         );
       }
     } else if (kind === KIND.sentry) {
-      const fireAt = entities[i + 7]!;
+      const fireAt = entities[i + DEADLINE]!;
       drawSentry(
         actors,
         x,

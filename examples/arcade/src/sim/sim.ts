@@ -27,6 +27,14 @@ import {
   type RingState
 } from './castle';
 import { arcadeComponents, type CastleRole, type Player } from './components';
+import {
+  clearDebris,
+  debris,
+  fragments,
+  queueDebris,
+  shatter,
+  type Fragment
+} from './debris';
 import { createHunters, hunters } from './hunters';
 import { powerLinks, severLinks, type Feed } from './links';
 import { createMines } from './mines';
@@ -43,6 +51,7 @@ import {
 import { createRng } from './rng';
 import { createScenario, spawnAsteroid } from './scenario';
 import { createSentryFire, patrol, sentries } from './sentries';
+import { burst, createSwarm, drones } from './swarm';
 
 export const FRAME_MS = 1000 / 60;
 export { HEIGHT, WIDTH } from './arena';
@@ -72,6 +81,8 @@ export type ArcadeImpact = {
   | { deflection: number; kind: 'hit' | 'break'; normal: number }
   | {
       kind:
+        | 'debris'
+        | 'drone'
         | 'armour'
         | 'hunter'
         | 'rebound'
@@ -85,6 +96,7 @@ export type ArcadeImpact = {
 /** Transient actions that can start and finish between Worker snapshots. */
 export type ArcadeCue = {
   kind:
+    | 'swarm'
     | 'shot'
     | 'charge'
     | 'bolt'
@@ -97,15 +109,16 @@ export type ArcadeCue = {
   x: number;
 };
 
+export type Practice = 'hive' | 'linked';
 export type SimOptions = {
   dbType?: DatabaseType;
   /** Benchmark only: the ship never loses a life */
   godMode?: boolean;
-  linkedPractice?: boolean;
   onCue?: (cue: ArcadeCue) => void;
   onImpact?: (impact: ArcadeImpact) => void;
   /** A database file; in memory without one */
   path?: string;
+  practice?: Practice;
   scenario?: 'castle' | 'asteroids' | 'sector';
   seed?: number;
   /**
@@ -114,6 +127,7 @@ export type SimOptions = {
    * asteroid only into the room left under it.
    */
   steadyAsteroids?: number;
+  swarmSize?: number;
   /** The benchmark disables cross-edge hits to replay its original scenario. */
   wrapCollisions?: boolean;
 };
@@ -123,12 +137,15 @@ export type EntityKind =
   | 'asteroid'
   | 'bolt'
   | 'bullet'
+  | 'debris'
+  | 'drone'
   | 'hunter'
   | 'mine'
   | 'sentry'
   | 'ship';
 
 export type SnapshotEntry = {
+  expiresAt?: number;
   fireAt?: number;
   homing?: boolean;
   hp?: number;
@@ -435,6 +452,21 @@ export const createSim = async (options: SimOptions = {}) => {
         });
       };
       const bolts: typeof shots = [];
+      const shards = sector ? fragments(w) : [];
+      // Defer new entities until the last hit is known. A final kill or
+      // game over must also cancel debris created in this very Frame.
+      const broken: Fragment[] = [];
+      const breaks: { origin: Position; rings: RingState[] }[] = [];
+      const smash = (shard: Fragment) => {
+        onImpact?.({
+          kind: 'debris',
+          time: w.time,
+          x: shard.transform.x,
+          y: shard.transform.y
+        });
+        broken.push(shard);
+      };
+      let flock = drones(w);
       let guards = [...sentries(w), ...(sector ? hunters(w) : [])];
       let activeMines = w.queryAll({
         with: ['mine', 'transform', 'collider']
@@ -447,6 +479,23 @@ export const createSim = async (options: SimOptions = {}) => {
         const target = nearest(b.transform);
         const hit = shotHit(b, target);
         if (!hit) {
+          const shardIndex = shards.findIndex(d =>
+            overlaps(d, b.transform, b.collider.radius)
+          );
+          if (shardIndex !== -1) {
+            smash(shards.splice(shardIndex, 1)[0]!);
+            award(15);
+            w.delete(b);
+            continue;
+          }
+          const drone = flock.find(d =>
+            overlaps(d, b.transform, b.collider.radius)
+          );
+          if (drone) {
+            award(10 * burst(w, flock, drone, arena, onImpact));
+            w.delete(b);
+            continue;
+          }
           const guard = guards.find(
             g =>
               g.health.current > 0 &&
@@ -560,6 +609,12 @@ export const createSim = async (options: SimOptions = {}) => {
           if (target.castle.role !== 'standard') {
             severLinks(w, targets, target.id);
           }
+          if (!last) {
+            breaks.push({
+              origin: { x, y },
+              rings: snapshotRings(w, target.id)
+            });
+          }
           target.destroy();
           if (!last) {
             targets.splice(targets.indexOf(target), 1);
@@ -571,8 +626,12 @@ export const createSim = async (options: SimOptions = {}) => {
             guards = guards.filter(
               g => 'hunter' in g || g.patrol.castle !== target.id
             );
+            flock = flock.filter(d => d.drone.castle !== target.id);
             activeMines = activeMines.filter(m => m.mine.castle !== target.id);
             continue;
+          }
+          if (sector) {
+            clearDebris(w);
           }
           // Keep the remaining boost time for the next playable Frame.
           if (s.powerUp) {
@@ -607,14 +666,20 @@ export const createSim = async (options: SimOptions = {}) => {
       // A core hit takes priority over simultaneous enemy contacts.
       const checkContact = (
         enemy:
+          | (typeof flock)[number]
           | (typeof bolts)[number]
           | (typeof activeMines)[number]
           | (typeof guards)[number]
       ) => {
         if (!s.ship.destroyedAt && overlaps(enemy, s.transform, SHIP_RADIUS)) {
-          if ('patrol' in enemy || 'hunter' in enemy) {
+          if ('drone' in enemy || 'patrol' in enemy || 'hunter' in enemy) {
             onImpact?.({
-              kind: 'hunter' in enemy ? 'hunter' : 'sentry',
+              kind:
+                'drone' in enemy
+                  ? 'drone'
+                  : 'hunter' in enemy
+                    ? 'hunter'
+                    : 'sentry',
               time: w.time,
               x: enemy.transform.x,
               y: enemy.transform.y
@@ -649,6 +714,17 @@ export const createSim = async (options: SimOptions = {}) => {
         }
         checkContact(b);
       }
+      for (const shard of shards) {
+        if (!s.ship.destroyedAt && overlaps(shard, s.transform, SHIP_RADIUS)) {
+          smash(shard);
+          if (!protectedShip) {
+            loseLife(s);
+          }
+        }
+      }
+      for (const d of flock) {
+        checkContact(d);
+      }
       for (const mine of activeMines) {
         checkContact(mine);
       }
@@ -658,10 +734,19 @@ export const createSim = async (options: SimOptions = {}) => {
         }
       }
       if (s.ship.lives > 0) {
+        for (const shard of broken) {
+          shatter(w, shard);
+        }
+        for (const { origin, rings } of breaks) {
+          queueDebris(w, rings, origin);
+        }
         for (const { kind, origin, position, spin } of drops) {
           spawnPickup(w, kind, position, spin, origin);
         }
       } else {
+        if (sector) {
+          clearDebris(w);
+        }
         for (const item of pickups(w)) {
           w.delete(item);
         }
@@ -850,7 +935,16 @@ export const createSim = async (options: SimOptions = {}) => {
       movement,
       bullets,
       ...(castle
-        ? [patrol, siege, regeneration, castleFire, sentryFire, mines]
+        ? [
+            patrol,
+            siege,
+            ...(sector ? [debris] : []),
+            regeneration,
+            castleFire,
+            sentryFire,
+            mines,
+            createSwarm(arena, onCue, options.swarmSize)
+          ]
         : [collision, waves]),
       ...(sector ? [createHunters(onCue)] : [])
     ],
@@ -903,6 +997,11 @@ export const createSim = async (options: SimOptions = {}) => {
         y: e.transform.y
       });
     if (castle) {
+      for (const d of world.queryAll({
+        with: ['drone', 'transform', 'collider']
+      })) {
+        push('drone', d);
+      }
       for (const item of pickups(world)) {
         push(item.powerUp.kind, item);
       }
@@ -912,6 +1011,18 @@ export const createSim = async (options: SimOptions = {}) => {
         push('mine', e, { homing: e.mine.homing });
       }
       if (sector) {
+        for (const d of world.queryAll({
+          maybe: ['collider'],
+          with: ['debris', 'transform']
+        })) {
+          entities.push({
+            id: d.id,
+            kind: 'debris',
+            ...d.transform,
+            expiresAt: d.debris.expiresAt,
+            radius: d.collider?.radius ?? 0
+          });
+        }
         for (const fighter of hunters(world)) {
           push(
             'hunter',

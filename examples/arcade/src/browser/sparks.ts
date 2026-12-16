@@ -29,6 +29,8 @@ export const createSparks = () => {
     const count = {
       armour: 48,
       break: 50,
+      debris: 24,
+      drone: 12,
       hit: 22,
       hunter: 48,
       mine: 58,

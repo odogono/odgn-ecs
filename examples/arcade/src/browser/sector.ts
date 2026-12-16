@@ -15,7 +15,7 @@ import { BREAKUP_MS, type CastleState } from '../sim/sim';
 import { castleForWave } from '../sim/waves';
 import { styles } from './keep';
 import { connections, linkColours } from './links';
-import { KIND, STRIDE, type FromWorker } from './protocol';
+import { DEADLINE, KIND, STRIDE, type FromWorker } from './protocol';
 import { hue, type Vectors } from './vectors';
 
 type Frame = Extract<FromWorker, { type: 'frame' }>;
@@ -255,16 +255,22 @@ export const createRadar = (canvas: HTMLCanvasElement) => {
         kind !== KIND.mine &&
         kind !== KIND.homingMine &&
         kind !== KIND.sentry &&
+        kind !== KIND.drone &&
         kind !== KIND.hunter
       ) {
         continue;
       }
       const { x, y } = plot({ x: entities[i + 2]!, y: entities[i + 3]! });
+      if (kind === KIND.drone) {
+        ctx.fillStyle = '#ffca45';
+        ctx.fillRect(x - 1, y - 1, 2, 2);
+        continue;
+      }
       if (kind === KIND.hunter) {
         ctx.save();
         ctx.translate(x, y);
         ctx.rotate(entities[i + 4]!);
-        ctx.fillStyle = entities[i + 7] ? '#fff1fa' : '#ff459a';
+        ctx.fillStyle = entities[i + DEADLINE] ? '#fff1fa' : '#ff459a';
         ctx.beginPath();
         ctx.moveTo(5, 0);
         ctx.lineTo(-3.5, 3);

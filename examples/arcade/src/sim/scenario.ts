@@ -93,7 +93,12 @@ export const createScenario = (
       return !!core && world.time >= core.castle.launchAt;
     },
     castle: true,
-    initialWave: sector && options.linkedPractice ? 1 : 0,
+    initialWave:
+      sector && options.practice === 'linked'
+        ? 1
+        : !sector && options.practice === 'hive'
+          ? 2
+          : 0,
     planRespawn(s: Player, fallen?: Position) {
       if (!sector) {
         return;

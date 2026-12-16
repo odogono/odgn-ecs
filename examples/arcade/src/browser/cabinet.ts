@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+import type { Practice } from '../sim/sim';
 import {
   SCORE_LIMIT,
   initialsFor,
@@ -13,7 +14,7 @@ const number = (value: number, digits = 5) =>
   String(value).padStart(digits, '0');
 
 export const createCabinet = (
-  change: (mode: Mode, sector: boolean, practice: boolean) => void
+  change: (mode: Mode, sector: boolean, practice: Practice | undefined) => void
 ) => {
   const switchTable = document.querySelector('#switch-table')!;
   const best = document.querySelector('#best')!;
@@ -21,7 +22,7 @@ export const createCabinet = (
   const summary = document.querySelector('#summary')!;
   const initials = document.querySelector<HTMLInputElement>('#initials')!;
   const form = document.querySelector<HTMLFormElement>('#entry')!;
-  let practice = false;
+  let practice: Practice | undefined;
   let sector = false;
   let scores = loadScores();
   let latest: Score | undefined;
@@ -55,10 +56,10 @@ export const createCabinet = (
     }
   };
 
-  const show = (next: Mode, playSector = sector, linkedPractice = false) => {
+  const show = (next: Mode, playSector = sector, practiceRun?: Practice) => {
     // Game over offers a restart of the run that just ended.
     if (next !== 'over') {
-      practice = next === 'play' && linkedPractice;
+      practice = next === 'play' ? practiceRun : undefined;
     }
     const useSector = next !== 'demo' && next !== 'title' && playSector;
     if (sector !== useSector) {
@@ -130,7 +131,9 @@ export const createCabinet = (
     show('scores', mode === 'scores' || mode === 'over' ? !sector : sector);
   switchTable.addEventListener('click', toggleScores);
   const start = () => show('play', sector, practice);
-  const practise = () => show('play', true, true);
+  const swarm = () => show('play', false, 'hive');
+  document.querySelector('#swarm')!.addEventListener('click', swarm);
+  const practise = () => show('play', true, 'linked');
   document.querySelector('#practice')!.addEventListener('click', practise);
   document
     .querySelector('#sector')!
@@ -177,9 +180,16 @@ export const createCabinet = (
       }
       return true;
     }
-    if (mode !== 'play' && code === 'KeyL') {
+    if (
+      (mode !== 'play' && code === 'KeyL') ||
+      (mode === 'title' && code === 'KeyW')
+    ) {
       if (!repeat) {
-        practise();
+        if (code === 'KeyW') {
+          swarm();
+        } else {
+          practise();
+        }
       }
       return true;
     }

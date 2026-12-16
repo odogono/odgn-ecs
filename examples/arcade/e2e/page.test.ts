@@ -100,7 +100,14 @@ test('the ship breaches the shields and destroys the castle in the Worker', asyn
       !document.querySelector('#banner')!.textContent
   );
   await page.keyboard.up('Space');
-  await page.getByText('Castle destroyed').waitFor();
+  // The banner lasts 600 ms. Check each rendered frame so a locator
+  // retry interval cannot skip the whole announcement.
+  await page.waitForFunction(() => {
+    const banner = document.querySelector('#banner')!;
+    return (
+      banner.textContent === 'Castle destroyed' && banner.checkVisibility()
+    );
+  });
   await page.waitForFunction(
     () => document.querySelector('#wave')!.textContent === '02'
   );
@@ -210,6 +217,9 @@ test('linked practice starts at the fortress and leaves classic play unchanged',
   expect(await page.textContent('#stage-label')).toBe('PRACTICE');
   await page.locator('body[data-mode="over"]').waitFor({ timeout: 60_000 });
   expect(await page.textContent('#summary')).toContain('Practice');
+  // A late thrust tap must not launch a different practice run.
+  await page.keyboard.press('w');
+  expect(await page.getAttribute('body', 'data-mode')).toBe('over');
   await page.keyboard.press('r');
   await page.locator('#links').waitFor();
   expect(await page.textContent('#stage-label')).toBe('PRACTICE');
@@ -222,3 +232,26 @@ test('linked practice starts at the fortress and leaves classic play unchanged',
   expect(errors).toEqual([]);
   await page.close();
 }, 100_000);
+
+test('swarm practice launches Hive in classic space and restarts there', async () => {
+  const page = await browser.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(server.url.href);
+  await page.locator('#swarm').click();
+  await page.locator('#hud').waitFor();
+  expect(await page.textContent('#stage-label')).toBe('PRACTICE');
+  expect(await page.textContent('#wave')).toBe('03');
+  expect(await page.textContent('#castle-name')).toBe('Hive');
+  await page.locator('[aria-label="2 lives"]').waitFor({ timeout: 45_000 });
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('w');
+  await page.locator('#hud').waitFor();
+  expect(await page.textContent('#castle-name')).toBe('Hive');
+  await page.keyboard.press('r');
+  await page.locator('#hud').waitFor();
+  expect(await page.textContent('#stage-label')).toBe('PRACTICE');
+  expect(await page.locator('#radar').isVisible()).toBe(false);
+  expect(errors).toEqual([]);
+  await page.close();
+}, 60_000);

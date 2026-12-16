@@ -427,6 +427,88 @@ export const drawPickup = (
   });
 };
 
+// Harmless chips cool to violet. A shard with a collider keeps a
+// red silhouette and a pulsing white fracture until it burns out.
+export const drawDebris = (
+  vectors: Vectors,
+  x: number,
+  y: number,
+  rotation: number,
+  radius: number,
+  remaining: number
+) => {
+  const cx = x - WIDTH / 2,
+    cy = y - HEIGHT / 2;
+  const dx = Math.cos(rotation),
+    dy = Math.sin(rotation);
+  if (!radius) {
+    const fade = Math.min(1, Math.max(0, remaining / 500));
+    vectors.line(
+      cx - 5 * dx,
+      cy - 5 * dy,
+      cx + 5 * dx,
+      cy + 5 * dy,
+      remaining > 620 ? 0xff_c5_52 : 0xbb_65_ff,
+      2.4,
+      fade
+    );
+    return;
+  }
+  const pulse =
+    0.7 + 0.3 * Math.sin(remaining * (remaining < 650 ? 0.04 : 0.013));
+  const stroke = (
+    a: number,
+    b: number,
+    u: number,
+    v: number,
+    color: number,
+    width: number,
+    light = 1
+  ) =>
+    vectors.line(
+      cx + radius * (a * dx - b * dy),
+      cy + radius * (a * dy + b * dx),
+      cx + radius * (u * dx - v * dy),
+      cy + radius * (u * dy + v * dx),
+      color,
+      width,
+      light
+    );
+  stroke(-1, -0.55, 0.25, -0.85, 0xff_32_13, 3);
+  stroke(0.25, -0.85, 1, 0.25, 0xff_ae_49, 3);
+  stroke(1, 0.25, -0.65, 0.84, 0xff_29_12, 3);
+  stroke(-0.65, 0.84, -1, -0.55, 0xff_36_17, 3);
+  stroke(-1, -0.55, 1, 0.25, 0xff_20_04, 7, 0.36);
+  stroke(0.25, -0.85, -0.22, 0, 0xff_f3_bb, 2.5, pulse);
+  stroke(-0.22, 0, 0.48, 0.43, 0xff_b4_39, 2.5, pulse);
+};
+
+// Amber dart with flickering wings and a short red wake.
+export const drawDrone = (
+  vectors: Vectors,
+  x: number,
+  y: number,
+  rotation: number,
+  seconds: number,
+  id: number
+) => {
+  const dx = Math.cos(rotation),
+    dy = Math.sin(rotation);
+  const wing = 6 + 2 * Math.sin(seconds * 38 + id);
+  vectors.visit(x, y, 19, (px, py) => {
+    const cx = px - WIDTH / 2,
+      cy = py - HEIGHT / 2;
+    vectors.line(cx, cy, cx - 16 * dx, cy - 16 * dy, 0xff_32_07, 3, 0.72);
+    for (const side of [-1, 1]) {
+      const wx = cx - 5 * dx - side * wing * dy,
+        wy = cy - 5 * dy + side * wing * dx;
+      vectors.line(cx + 8 * dx, cy + 8 * dy, wx, wy, 0xff_b8_18, 2.4);
+      vectors.line(wx, wy, cx, cy, 0xff_60_06, 1.8);
+    }
+    vectors.line(cx, cy, cx + 6 * dx, cy + 6 * dy, 0xff_f9_ae, 3);
+  });
+};
+
 // Swept pink wings and twin violet exhausts. A charging hunter holds a
 // straight course, with the locked shot marked out ahead of its nose.
 export const drawHunter = (
