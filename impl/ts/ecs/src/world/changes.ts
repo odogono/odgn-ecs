@@ -127,7 +127,7 @@ export class ChangeScope<TComponents extends Components = Components> {
 }
 
 /**
- * One frame on `World`'s transaction/savepoint rollback stack.
+ * The World's checkpoint for one Store transaction or savepoint.
  *
  * Only entities that were ALREADY dirty or queued for deletion when the
  * transaction or savepoint opened are snapshotted up front. Clean entities
@@ -146,8 +146,7 @@ export class TxFrame<TComponents extends Components = Components> {
   >();
   readonly flushedDeleted: Set<number>[] = [];
   readonly flushedDirty: Map<number, Set<keyof TComponents>>[] = [];
-  readonly kind: 'savepoint' | 'tx';
-  readonly name: string | undefined;
+  private readonly world: World<TComponents>;
   readonly priorDirty = new Map<number, EntitySnapshot>();
   readonly removedData = new Map<
     number,
@@ -156,13 +155,8 @@ export class TxFrame<TComponents extends Components = Components> {
   readonly scopeEntries: [ChangeScope<TComponents>, number][] = [];
   readonly time: number;
 
-  constructor(
-    world: World<TComponents>,
-    kind: 'savepoint' | 'tx',
-    name?: string
-  ) {
-    this.kind = kind;
-    this.name = name;
+  constructor(world: World<TComponents>) {
+    this.world = world;
     this.time = world.time;
     this.defs = new Map(world.defs);
     this.componentTypes = [...world.componentTypes];
@@ -204,13 +198,13 @@ export class TxFrame<TComponents extends Components = Components> {
     }
   }
 
-  noteDeleted(world: World<TComponents>, eid: number) {
+  noteDeleted(eid: number) {
     if (this.created.has(eid) || this.priorDirty.has(eid)) {
       return;
     }
     this.deleted.add(eid);
     if (!this.deletedCaches.has(eid)) {
-      const cache = world.entityCache.get(eid);
+      const cache = this.world.entityCache.get(eid);
       if (cache) {
         this.deletedCaches.set(
           eid,
@@ -280,7 +274,8 @@ export class TxFrame<TComponents extends Components = Components> {
   }
 
   /** Restores World memory to match the rolled-back Store */
-  restore(world: World<TComponents>) {
+  restore() {
+    const { world } = this;
     world.time = this.time;
     world.defs.clear();
     for (const [k, v] of this.defs) {
