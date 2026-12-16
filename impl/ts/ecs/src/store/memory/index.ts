@@ -2,9 +2,8 @@
  * Pure in-memory StoreBackend implementation (ADR 0004, ADR 0005).
  *
  * Holds a fresh, private World in JS Maps/Sets with no SQLite dependency.
- * Transactions and nested savepoints use full-state snapshots so failed
- * operations, Segments and Steps roll back atomically while monotonic timer
- * and waiting-input IDs keep advancing across the open backend.
+ * Transactions, savepoints and atomic operations share an undo journal.
+ * Timer and waiting-input IDs advance even when an operation rolls back.
  */
 import type {
   ChangeNote,
@@ -37,6 +36,7 @@ import {
 } from '../component';
 import { StoreError } from '../error';
 import { generateWorldId, normaliseWorldId } from '../format';
+import { createJournal } from './journal';
 
 type EdlAtomRecord = {
   bases: string[];
@@ -85,12 +85,6 @@ type MemoryState = {
   worldId: string;
 };
 
-type TxFrame = {
-  kind: 'savepoint' | 'tx';
-  name?: string;
-  snapshot: MemoryState;
-};
-
 const asciiLower = (s: string): string =>
   s.replaceAll(/[A-Z]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 32));
 
@@ -98,86 +92,6 @@ const clone = <T>(value: T): T =>
   value === null || value === undefined || typeof value !== 'object'
     ? value
     : structuredClone(value);
-
-const cloneState = (s: MemoryState): MemoryState => {
-  const tables = new Map<string, Map<Eid, Data>>();
-  for (const [name, rows] of s.tables) {
-    const copy = new Map<Eid, Data>();
-    for (const [eid, data] of rows) {
-      copy.set(eid, clone(data));
-    }
-    tables.set(name, copy);
-  }
-  const changeNotes = new Map<string, ChangeNote>();
-  for (const [k, note] of s.changeNotes) {
-    changeNotes.set(k, { ...note });
-  }
-  const definitions = new Map<string, Component>();
-  for (const [name, comp] of s.definitions) {
-    definitions.set(name, clone(comp));
-  }
-  const atomMap = new Map<string, string[]>();
-  for (const [name, bases] of s.edl.atomMap) {
-    atomMap.set(name, [...bases]);
-  }
-  const entityLineage = new Map<Eid, string[]>();
-  for (const [eid, bases] of s.edl.entityLineage) {
-    entityLineage.set(eid, [...bases]);
-  }
-  const values = new Map<Eid, Record<string, Data>>();
-  for (const [eid, record] of s.edl.values) {
-    values.set(eid, clone(record));
-  }
-  const hostItems = new Map<string, Map<HostKey, unknown>>();
-  for (const [col, entries] of s.host.items) {
-    const copy = new Map<HostKey, unknown>();
-    for (const [k, v] of entries) {
-      copy.set(k, clone(v));
-    }
-    hostItems.set(col, copy);
-  }
-  const receipts = new Map<string, StoredReceipt>();
-  for (const [k, r] of s.engine.receipts) {
-    receipts.set(k, {
-      hasResult: r.hasResult,
-      key: r.key,
-      ...(r.hasResult ? { result: clone(r.result) } : {}),
-      worldTime: r.worldTime
-    });
-  }
-  return {
-    changeNotes,
-    definitions,
-    edl: {
-      atomMap,
-      atoms: s.edl.atoms.map(a => ({
-        bases: [...a.bases],
-        name: a.name,
-        ...(a.src === undefined ? {} : { src: a.src })
-      })),
-      deletedNames: new Map(s.edl.deletedNames),
-      entityLineage,
-      entityScripts: s.edl.entityScripts.map(e => ({ ...e })),
-      hash: s.edl.hash,
-      values
-    },
-    engine: {
-      receipts,
-      timers: s.engine.timers.map(t => ({ ...t })),
-      waiting: s.engine.waiting.map(w => ({ ...w })),
-      worldTime: s.engine.worldTime
-    },
-    entities: new Set(s.entities),
-    frameTime: s.frameTime,
-    host: {
-      collections: new Map(s.host.collections),
-      items: hostItems
-    },
-    systemRuns: new Map(s.systemRuns),
-    tables,
-    worldId: s.worldId
-  };
-};
 
 const emptyState = (worldId: string): MemoryState => ({
   changeNotes: new Map(),
@@ -368,7 +282,7 @@ export const memoryBackend = (
       ? generateWorldId()
       : normaliseWorldId(options.worldId);
   let state = emptyState(initialId);
-  const stack: TxFrame[] = [];
+  const journal = createJournal();
   let nextTimerId = 1;
   let nextWaitingId = 1;
   let closed = false;
@@ -379,10 +293,19 @@ export const memoryBackend = (
     }
   };
 
+  const addEntity = (eid: Eid) => {
+    journal.record(() => state.entities.delete(eid));
+    state.entities.add(eid);
+    // A reused ID starts with no EDL history.
+    journal.remove(state.edl.entityLineage, eid);
+    journal.remove(state.edl.values, eid);
+    journal.removeWhere(state.edl.entityScripts, e => e.eid === eid);
+  };
+
   const noteChange = (eid: Eid, name: string, existed: boolean) => {
     const key = changeKey(eid, name);
     if (!state.changeNotes.has(key)) {
-      state.changeNotes.set(key, { eid, existed, name });
+      journal.set(state.changeNotes, key, { eid, existed, name });
     }
   };
 
@@ -423,7 +346,7 @@ export const memoryBackend = (
     },
     deleteDeletedName: name => {
       ensureOpen();
-      state.edl.deletedNames.delete(name);
+      journal.remove(state.edl.deletedNames, name);
     },
     deletedNames: () => {
       ensureOpen();
@@ -445,17 +368,23 @@ export const memoryBackend = (
     },
     putDeletedName: (name, eid) => {
       ensureOpen();
-      state.edl.deletedNames.set(name, eid);
+      journal.set(state.edl.deletedNames, name, eid);
     },
     replaceAtoms: atoms => {
       ensureOpen();
-      state.edl.atoms = atoms.map(a => ({
-        bases: [...a.bases],
-        name: a.name,
-        ...(a.src === undefined ? {} : { src: a.src })
-      }));
-      state.edl.atomMap = new Map(
-        state.edl.atoms.map(a => [a.name, [...a.bases]])
+      journal.replace(
+        state.edl,
+        'atoms',
+        atoms.map(a => ({
+          bases: [...a.bases],
+          name: a.name,
+          ...(a.src === undefined ? {} : { src: a.src })
+        }))
+      );
+      journal.replace(
+        state.edl,
+        'atomMap',
+        new Map(state.edl.atoms.map(a => [a.name, [...a.bases]]))
       );
     },
     scriptOwners: () => {
@@ -476,17 +405,17 @@ export const memoryBackend = (
     setEntityLineage: (eid, bases) => {
       ensureOpen();
       if (state.entities.has(eid)) {
-        state.edl.entityLineage.set(eid, [...bases]);
+        journal.set(state.edl.entityLineage, eid, [...bases]);
       }
     },
     setHash: hash => {
       ensureOpen();
-      state.edl.hash = hash;
+      journal.replace(state.edl, 'hash', hash);
     },
     setValues: (eid, values) => {
       ensureOpen();
       if (state.entities.has(eid)) {
-        state.edl.values.set(eid, clone(values));
+        journal.set(state.edl.values, eid, clone(values));
       }
     },
     syncEntityScripts: entries => {
@@ -503,7 +432,7 @@ export const memoryBackend = (
           next.push(existing);
         }
       }
-      state.edl.entityScripts = next;
+      journal.replace(state.edl, 'entityScripts', next);
     },
     values: eid => {
       ensureOpen();
@@ -517,13 +446,14 @@ export const memoryBackend = (
   const engine: StoreEngineBackend = {
     cancelTimer: (owner, script, name) => {
       ensureOpen();
-      state.engine.timers = state.engine.timers.filter(
-        t => !(t.owner === owner && t.script === script && t.name === name)
+      journal.removeWhere(
+        state.engine.timers,
+        t => t.owner === owner && t.script === script && t.name === name
       );
     },
     deleteWaiting: id => {
       ensureOpen();
-      state.engine.waiting = state.engine.waiting.filter(w => w.id !== id);
+      journal.removeWhere(state.engine.waiting, w => w.id === id);
     },
     ensure: () => {
       ensureOpen();
@@ -544,7 +474,7 @@ export const memoryBackend = (
     insertWaiting: (actor, input) => {
       ensureOpen();
       const id = nextWaitingId++;
-      state.engine.waiting.push({ actor, id, input });
+      journal.append(state.engine.waiting, { actor, id, input });
       return id;
     },
     listReceipts: () => {
@@ -614,7 +544,7 @@ export const memoryBackend = (
         ) {
           continue;
         }
-        state.engine.receipts.delete(k);
+        journal.remove(state.engine.receipts, k);
         pruned += 1;
       }
       return pruned;
@@ -630,11 +560,11 @@ export const memoryBackend = (
         const encoded = JSON.stringify(receipt.result);
         stored.result = JSON.parse(encoded);
       }
-      state.engine.receipts.set(receipt.key, stored);
+      journal.set(state.engine.receipts, receipt.key, stored);
     },
     removeTimer: id => {
       ensureOpen();
-      state.engine.timers = state.engine.timers.filter(t => t.id !== id);
+      journal.removeWhere(state.engine.timers, t => t.id === id);
     },
     restoreTimer: timer => {
       ensureOpen();
@@ -644,16 +574,15 @@ export const memoryBackend = (
           `Timer owner entity ${timer.owner} does not exist.`
         );
       }
-      state.engine.timers = state.engine.timers.filter(
+      journal.removeWhere(
+        state.engine.timers,
         t =>
-          t.id !== timer.id &&
-          !(
-            t.owner === timer.owner &&
+          t.id === timer.id ||
+          (t.owner === timer.owner &&
             t.script === timer.script &&
-            t.name === timer.name
-          )
+            t.name === timer.name)
       );
-      state.engine.timers.push({ ...timer });
+      journal.append(state.engine.timers, { ...timer });
       if (timer.id >= nextTimerId) {
         nextTimerId = timer.id + 1;
       }
@@ -667,20 +596,19 @@ export const memoryBackend = (
         );
       }
       const id = nextTimerId++;
-      state.engine.timers = state.engine.timers.filter(
+      journal.removeWhere(
+        state.engine.timers,
         t =>
-          !(
-            t.owner === timer.owner &&
-            t.script === timer.script &&
-            t.name === timer.name
-          )
+          t.owner === timer.owner &&
+          t.script === timer.script &&
+          t.name === timer.name
       );
-      state.engine.timers.push({ ...timer, id });
+      journal.append(state.engine.timers, { ...timer, id });
       return id;
     },
     setWorldTime: ms => {
       ensureOpen();
-      state.engine.worldTime = ms;
+      journal.replace(state.engine, 'worldTime', ms);
     },
     takeWaiting: (): StoredWaiting[] => {
       ensureOpen();
@@ -688,7 +616,7 @@ export const memoryBackend = (
         actor,
         input
       }));
-      state.engine.waiting = [];
+      journal.replace(state.engine, 'waiting', []);
       return out;
     },
     worldTime: () => {
@@ -708,14 +636,17 @@ export const memoryBackend = (
     },
     define: (collection, keyType) => {
       ensureOpen();
-      state.host.collections.set(collection, keyType);
+      journal.set(state.host.collections, collection, keyType);
       if (!state.host.items.has(collection)) {
-        state.host.items.set(collection, new Map());
+        journal.set(state.host.items, collection, new Map());
       }
     },
     delete: (collection, _keyType, key) => {
       ensureOpen();
-      state.host.items.get(collection)?.delete(key);
+      const map = state.host.items.get(collection);
+      if (map) {
+        journal.remove(map, key);
+      }
     },
     get: (collection, _keyType, key): HostGetResult => {
       ensureOpen();
@@ -730,11 +661,11 @@ export const memoryBackend = (
       let map = state.host.items.get(collection);
       if (!map) {
         map = new Map();
-        state.host.items.set(collection, map);
+        journal.set(state.host.items, collection, map);
       }
       // Round-trip through JSON so memory matches SQLite (e.g. -0 becomes 0)
       const encoded = JSON.stringify(value);
-      map.set(key, JSON.parse(encoded));
+      journal.set(map, key, JSON.parse(encoded));
     },
     scan: (collection, keyType, options: HostScanOptions = {}) => {
       ensureOpen();
@@ -772,22 +703,16 @@ export const memoryBackend = (
   return {
     begin: () => {
       ensureOpen();
-      stack.push({ kind: 'tx', snapshot: cloneState(state) });
+      journal.begin();
     },
     close: () => {
       closed = true;
-      stack.length = 0;
+      journal.clear();
       state = emptyState('');
     },
     commit: () => {
       ensureOpen();
-      for (let i = stack.length - 1; i >= 0; i--) {
-        if (stack[i]!.kind === 'tx') {
-          stack.length = i;
-          return;
-        }
-      }
-      stack.length = 0;
+      journal.commit();
     },
     createEntity: () => {
       ensureOpen();
@@ -798,13 +723,7 @@ export const memoryBackend = (
         }
       }
       const eid = max + 1;
-      state.entities.add(eid);
-      // Fresh entity starts with no EDL history even if ID was previously used
-      state.edl.entityLineage.delete(eid);
-      state.edl.values.delete(eid);
-      state.edl.entityScripts = state.edl.entityScripts.filter(
-        e => e.eid !== eid
-      );
+      addEntity(eid);
       return eid;
     },
     define: (
@@ -813,54 +732,40 @@ export const memoryBackend = (
       changes: readonly Change[]
     ) => {
       ensureOpen();
-      const saved = cloneState(state);
-      try {
-        if (!previous) {
-          state.definitions.set(next.name, clone(next));
-          if (!state.tables.has(next.name)) {
-            state.tables.set(next.name, new Map());
-          }
-          return;
+      journal.atomic(() => {
+        let table = state.tables.get(next.name);
+        if (!table) {
+          table = new Map<Eid, Data>();
+          journal.set(state.tables, next.name, table);
         }
-        const table = state.tables.get(next.name) ?? new Map<Eid, Data>();
-        state.tables.set(next.name, table);
-        for (const change of changes) {
-          switch (change.kind) {
-            case 'add': {
-              for (const row of table.values()) {
-                row[change.col.name] = clone(defaultValue(next, change.col));
+        if (previous && changes.length) {
+          for (const [eid, row] of table) {
+            let updated: Data | undefined;
+            for (const change of changes) {
+              if (change.kind === 'drop') {
+                updated ??= { ...row };
+                delete updated[change.name];
+              } else if (
+                change.kind === 'add' ||
+                (change.kind === 'fill' && row[change.col.name] == null)
+              ) {
+                updated ??= { ...row };
+                updated[change.col.name] = clone(
+                  defaultValue(next, change.col)
+                );
               }
-              break;
             }
-            case 'fill': {
-              for (const row of table.values()) {
-                if (
-                  row[change.col.name] === null ||
-                  row[change.col.name] === undefined
-                ) {
-                  row[change.col.name] = clone(defaultValue(next, change.col));
-                }
-              }
-              break;
-            }
-            case 'drop': {
-              for (const row of table.values()) {
-                delete row[change.name];
-              }
-              break;
-            }
-            case 'rebuild': {
-              break;
+            if (updated) {
+              journal.set(table, eid, updated);
             }
           }
         }
-        validateUnique(next, table, 'incompatible_change');
-        validateReferences(next, table, 'dangling_reference');
-        state.definitions.set(next.name, clone(next));
-      } catch (error) {
-        state = saved;
-        throw error;
-      }
+        if (previous) {
+          validateUnique(next, table, 'incompatible_change');
+          validateReferences(next, table, 'dangling_reference');
+        }
+        journal.set(state.definitions, next.name, clone(next));
+      });
     },
     definition: name => {
       ensureOpen();
@@ -876,8 +781,7 @@ export const memoryBackend = (
       if (!state.entities.has(eid)) {
         return;
       }
-      const saved = cloneState(state);
-      try {
+      journal.atomic(() => {
         // Phase 1: transitive cascade closure
         const toDelete = new Set<Eid>([eid]);
         const queue: Eid[] = [eid];
@@ -943,23 +847,20 @@ export const memoryBackend = (
         for (const target of toDelete) {
           const edlRow = edlDefTable?.get(target);
           if (edlRow && typeof edlRow.name === 'string') {
-            state.edl.deletedNames.set(edlRow.name, target);
+            journal.set(state.edl.deletedNames, edlRow.name, target);
           }
+          journal.record(() => state.entities.add(target));
           state.entities.delete(target);
           for (const [compName, table] of state.tables) {
-            if (table.delete(target)) {
+            if (journal.remove(table, target)) {
               noteChange(target, compName, true);
             }
           }
-          state.edl.entityLineage.delete(target);
-          state.edl.values.delete(target);
+          journal.remove(state.edl.entityLineage, target);
+          journal.remove(state.edl.values, target);
         }
-        state.edl.entityScripts = state.edl.entityScripts.filter(
-          e => !toDelete.has(e.eid)
-        );
-        state.engine.timers = state.engine.timers.filter(
-          t => !toDelete.has(t.owner)
-        );
+        journal.removeWhere(state.edl.entityScripts, e => toDelete.has(e.eid));
+        journal.removeWhere(state.engine.timers, t => toDelete.has(t.owner));
 
         for (const [compName, comp] of state.definitions) {
           const nullifyCols = comp.columns.filter(
@@ -973,7 +874,7 @@ export const memoryBackend = (
             continue;
           }
           for (const [holderEid, row] of table) {
-            let changed = false;
+            let updated: Data | undefined;
             for (const col of nullifyCols) {
               const ref = row[col.name];
               if (
@@ -981,31 +882,24 @@ export const memoryBackend = (
                 ref !== undefined &&
                 toDelete.has(ref as Eid)
               ) {
-                row[col.name] = null;
-                changed = true;
+                updated ??= { ...row };
+                updated[col.name] = null;
               }
             }
-            if (changed) {
+            if (updated) {
+              journal.set(table, holderEid, updated);
               noteChange(holderEid, compName, true);
             }
           }
         }
-      } catch (error) {
-        state = saved;
-        throw error;
-      }
+      });
     },
     edl,
     engine,
     ensureEntity: eid => {
       ensureOpen();
       if (!state.entities.has(eid)) {
-        state.entities.add(eid);
-        state.edl.entityLineage.delete(eid);
-        state.edl.values.delete(eid);
-        state.edl.entityScripts = state.edl.entityScripts.filter(
-          e => e.eid !== eid
-        );
+        addEntity(eid);
       }
     },
     entities: () => {
@@ -1023,61 +917,35 @@ export const memoryBackend = (
     host,
     inTransaction: () => {
       ensureOpen();
-      return stack.length > 0;
+      return journal.active();
     },
     name: 'memory',
     recordSystemRun: (name, at) => {
       ensureOpen();
-      state.systemRuns.set(name, at);
+      journal.set(state.systemRuns, name, at);
     },
     release: name => {
       ensureOpen();
-      for (let i = stack.length - 1; i >= 0; i--) {
-        if (stack[i]!.kind === 'savepoint' && stack[i]!.name === name) {
-          stack.length = i;
-          return;
-        }
-      }
-      throw new StoreError('memory', `No savepoint named '${name}'.`);
+      journal.release(name);
     },
     remove: (component, eid) => {
       ensureOpen();
       const table = state.tables.get(component.name);
-      if (table && table.delete(eid)) {
+      if (table && journal.remove(table, eid)) {
         noteChange(eid, component.name, true);
       }
     },
     rollback: () => {
       ensureOpen();
-      for (let i = stack.length - 1; i >= 0; i--) {
-        if (stack[i]!.kind === 'tx') {
-          state = stack[i]!.snapshot;
-          stack.length = i;
-          return;
-        }
-      }
-      // An outermost savepoint opened outside `begin` starts a transaction
-      if (stack.length > 0) {
-        state = stack[0]!.snapshot;
-        stack.length = 0;
-        return;
-      }
-      throw new StoreError('memory', 'No active transaction to roll back.');
+      journal.rollback();
     },
     rollbackTo: name => {
       ensureOpen();
-      for (let i = stack.length - 1; i >= 0; i--) {
-        if (stack[i]!.kind === 'savepoint' && stack[i]!.name === name) {
-          state = stack[i]!.snapshot;
-          stack.length = i;
-          return;
-        }
-      }
-      throw new StoreError('memory', `No savepoint named '${name}'.`);
+      journal.rollbackTo(name);
     },
     savepoint: name => {
       ensureOpen();
-      stack.push({ kind: 'savepoint', name, snapshot: cloneState(state) });
+      journal.savepoint(name);
     },
     select: (query: StoreQuery, selected: readonly Component[]) => {
       ensureOpen();
@@ -1170,11 +1038,11 @@ export const memoryBackend = (
     },
     setFrameTime: time => {
       ensureOpen();
-      state.frameTime = time;
+      journal.replace(state, 'frameTime', time);
     },
     setWorldId: nextId => {
       ensureOpen();
-      state.worldId = normaliseWorldId(nextId);
+      journal.replace(state, 'worldId', normaliseWorldId(nextId));
     },
     systemRuns: () => {
       ensureOpen();
@@ -1191,6 +1059,10 @@ export const memoryBackend = (
               ? 1
               : 0
       );
+      if (journal.active()) {
+        journal.replace(state, 'changeNotes', new Map());
+        return notes.map(note => ({ ...note }));
+      }
       state.changeNotes.clear();
       return notes;
     },
@@ -1214,6 +1086,15 @@ export const memoryBackend = (
       // is enough to undo the batch, even when an eid occurs several times.
       const previous = new Map<Eid, Data | undefined>();
       const changed = new Set<Eid>();
+      const restore = () => {
+        for (const [eid, row] of previous) {
+          if (row === undefined) {
+            table.delete(eid);
+          } else {
+            table.set(eid, row);
+          }
+        }
+      };
       try {
         for (const [eid, values] of rows) {
           if (!state.entities.has(eid)) {
@@ -1251,15 +1132,10 @@ export const memoryBackend = (
           validateUnique(component, table, 'constraint');
         }
       } catch (error) {
-        for (const [eid, row] of previous) {
-          if (row === undefined) {
-            table.delete(eid);
-          } else {
-            table.set(eid, row);
-          }
-        }
+        restore();
         throw error;
       }
+      journal.record(restore);
       // Leave pending change notes untouched until every row has passed.
       for (const eid of changed) {
         noteChange(eid, component.name, previous.get(eid) !== undefined);
