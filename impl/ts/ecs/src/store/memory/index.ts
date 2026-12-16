@@ -1203,15 +1203,18 @@ export const memoryBackend = (
       if (rows.length === 0) {
         return;
       }
-      const saved = cloneState(state);
+      const table = state.tables.get(component.name);
+      if (!table) {
+        throw new StoreError(
+          'unknown_component',
+          `Component '${component.name}' is not defined.`
+        );
+      }
+      // Writes replace whole rows, so retaining the first row for each eid
+      // is enough to undo the batch, even when an eid occurs several times.
+      const previous = new Map<Eid, Data | undefined>();
+      const changed = new Set<Eid>();
       try {
-        const table = state.tables.get(component.name);
-        if (!table) {
-          throw new StoreError(
-            'unknown_component',
-            `Component '${component.name}' is not defined.`
-          );
-        }
         for (const [eid, values] of rows) {
           if (!state.entities.has(eid)) {
             throw new StoreError(
@@ -1235,17 +1238,31 @@ export const memoryBackend = (
             nextRow[col.name] = val;
           });
           const prevRow = table.get(eid);
-          const existed = prevRow !== undefined;
-          const changed = !existed || !rowEquals(component, prevRow, nextRow);
+          if (!previous.has(eid)) {
+            previous.set(eid, prevRow);
+          }
+          if (
+            prevRow === undefined ||
+            !rowEquals(component, prevRow, nextRow)
+          ) {
+            changed.add(eid);
+          }
           table.set(eid, nextRow);
           validateUnique(component, table, 'constraint');
-          if (changed) {
-            noteChange(eid, component.name, existed);
-          }
         }
       } catch (error) {
-        state = saved;
+        for (const [eid, row] of previous) {
+          if (row === undefined) {
+            table.delete(eid);
+          } else {
+            table.set(eid, row);
+          }
+        }
         throw error;
+      }
+      // Leave pending change notes untouched until every row has passed.
+      for (const eid of changed) {
+        noteChange(eid, component.name, previous.get(eid) !== undefined);
       }
     }
   };
