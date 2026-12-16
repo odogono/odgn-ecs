@@ -7,9 +7,10 @@ export const WARMUP = 200;
 export const FRAMES = 1000;
 export const SEED = DEMO_SEED;
 export type Workload = 'classic' | 'linked' | 'swarm' | 'debris';
-export type Selection = { debris?: boolean; swarmSize?: number };
-export const workloads = ({ debris, swarmSize }: Selection): Workload[] =>
-  debris ? ['debris'] : swarmSize ? ['swarm'] : ['classic', 'linked'];
+export type Selection =
+  { kind: 'default' } | { kind: 'debris' } | { kind: 'swarm'; size: number };
+export const workloads = (selection: Selection): Workload[] =>
+  selection.kind === 'default' ? ['classic', 'linked'] : [selection.kind];
 export type Backend = 'memory' | 'sqlite';
 
 // Burn towards the repair link, then coast, turning and firing through the
@@ -48,15 +49,11 @@ export const replay = async ({
   const breakup = workload === 'debris';
   const sim = await createSim({
     ...(backend === 'sqlite' && { dbType: driver, path: ':memory:' }),
-    ...(workload === 'swarm' && {
-      godMode: true,
-      hivePractice: true,
-      swarmSize
-    }),
-    ...(breakup && { godMode: true }),
-    linkedPractice: linked,
+    godMode: breakup || workload === 'swarm',
+    practice: linked ? 'linked' : workload === 'swarm' ? 'hive' : undefined,
     scenario: linked || breakup ? 'sector' : 'castle',
-    seed: SEED
+    seed: SEED,
+    swarmSize
   });
   try {
     const actual = sim.world.store.backend.name;
@@ -166,7 +163,7 @@ export const compare = async <T extends { fingerprint: string }>(
   driver: DatabaseType,
   pairs: number,
   run: (trial: Trial) => Promise<T>,
-  selection: Selection = {}
+  selection: Selection = { kind: 'default' }
 ) => {
   const results: T[] = [];
   for (const workload of workloads(selection)) {
@@ -178,7 +175,7 @@ export const compare = async <T extends { fingerprint: string }>(
         const result = await run({
           backend,
           driver,
-          swarmSize: selection.swarmSize,
+          swarmSize: selection.kind === 'swarm' ? selection.size : undefined,
           workload
         });
         expected ??= result.fingerprint;

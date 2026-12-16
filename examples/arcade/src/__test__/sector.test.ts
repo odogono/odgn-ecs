@@ -212,7 +212,7 @@ test('either core can fall first without cancelling the other castle’s repairs
 
 const linked = async () => {
   const sim = await createBattle({
-    linkedPractice: true,
+    practice: 'linked',
     scenario: 'sector',
     seed: 1
   });

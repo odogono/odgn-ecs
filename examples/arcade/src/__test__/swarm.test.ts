@@ -19,8 +19,8 @@ const awaitLaunch = (sim: Sim) => {
 test('Hive launches a capped fan, pursues the pilot and replaces only lost slots', async () => {
   const cues: string[] = [];
   const sim = await createBattle({
-    hivePractice: true,
-    onCue: c => cues.push(c.kind)
+    onCue: c => cues.push(c.kind),
+    practice: 'hive'
   });
   const { world } = sim;
   const hive = world.query({ with: ['swarm'] })!;
@@ -60,8 +60,8 @@ test('Hive launches a capped fan, pursues the pilot and replaces only lost slots
 test('a shot across the seam bursts a cluster once and scatters survivors', async () => {
   const impacts: string[] = [];
   const sim = await createBattle({
-    hivePractice: true,
     onImpact: i => impacts.push(i.kind),
+    practice: 'hive',
     swarmSize: 3
   });
   const { world } = sim;
@@ -93,7 +93,7 @@ test('a shot across the seam bursts a cluster once and scatters survivors', asyn
 });
 
 test('drone contact wraps, costs one life and scores nothing', async () => {
-  const sim = await createBattle({ hivePractice: true });
+  const sim = await createBattle({ practice: 'hive' });
   const { world } = sim;
   awaitLaunch(sim);
   world.query({ with: ['ship', 'transform'] })!.transform.x = 2;
@@ -109,7 +109,7 @@ test('drone contact wraps, costs one life and scores nothing', async () => {
 });
 
 test('destroying the Hive clears drones before the next wave', async () => {
-  const sim = await createBattle({ hivePractice: true });
+  const sim = await createBattle({ practice: 'hive' });
   const { world } = sim;
   awaitLaunch(sim);
   world.create({
@@ -143,7 +143,7 @@ test('only a full Hive launches drones in Sector Patrol', async () => {
   await world.close();
 
   const linked = await createBattle({
-    linkedPractice: true,
+    practice: 'linked',
     scenario: 'sector'
   });
   expect(linked.world.query({ with: ['swarm'] })).toBeNull();

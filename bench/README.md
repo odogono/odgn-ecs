@@ -14,7 +14,7 @@ bun run bench:stores
 
 Use `bun run bench:stores --runtime bun` to run without a browser or `--runtime browser` for the game’s Worker environment alone. To save every trial, use `bun run bench:stores --pairs 4 --json > stores.json`. Run on an idle machine, with the same Bun version and lockfile for repeat measurements.
 
-[The runner](../examples/arcade/scripts/bench-stores.ts) compares the private ECS memory store with a fresh SQLite database at `:memory:`. Both keep the data in RAM. The Chromium Worker uses SQLite WASM like the game, while Bun uses its native SQLite driver. Compare stores **within** a runtime. Each trial checks the actual backend name before collecting timings. The game’s default backend is unchanged.
+[The runner](../examples/arcade/scripts/bench-stores.ts) compares the memory storage backend with the SQLite backend using a fresh database at `:memory:`. Both keep the data in RAM. The Chromium Worker uses SQLite WASM like the game, while Bun uses its native SQLite driver. Compare backends **within** a runtime. Each trial checks the actual backend name before collecting timings. The game’s default backend is unchanged.
 
 [The replays](../examples/arcade/src/store-bench.ts) use seed 1 and ordinary controls at a fixed 60 simulation frames per second. They run as fast as possible, with no display pacing.
 
@@ -25,9 +25,9 @@ For a separate **Swarm** workload, run `bun run bench:stores --swarm 1000 --pair
 
 Run `bun run bench:stores --debris --pairs 1` for a **Debris** comparison. The classic demo controls attack Citadel in sector one with life loss disabled. A second castle keeps play active while the first one breaks apart. The replay fails if no debris appears. It includes each timed frame’s live fragment count in the fingerprint alongside the usual snapshots.
 
-The report shows the peak live fragment count (`peakDebris`) and the slowest simulation plus snapshot frame during the 1.5-second explosion (`breakupMaxMs`). For multiple pairs the text report takes the median of those maxima per store. Use this to spot short stalls from creating and deleting entities. The timing excludes rendering and counting fragments.
+The report shows the peak live fragment count (`peakDebris`) and the slowest simulation plus snapshot frame during the 1.5-second explosion (`breakupMaxMs`). For multiple pairs the text report takes the median of those maxima per storage backend. Use this to spot short stalls from creating and deleting entities. The timing excludes rendering and counting fragments.
 
-Each trial creates a fresh World, warms up for 200 frames through the entrance, then measures 1,000 frames. Every 60 frames, including the last, it samples the full game snapshot. A SHA-256 digest of those checkpoints must agree across all trials of each workload within a runtime. A mismatch stops the benchmark. The default runs four pairs per workload, reversing which store goes first on each pair.
+Each trial creates a fresh World, warms up for 200 frames through the entrance, then measures 1,000 frames. Every 60 frames, including the last, it samples the full game snapshot. A SHA-256 digest of those checkpoints must agree across all trials of each workload within a runtime. A mismatch stops the benchmark. The default runs four pairs per workload, reversing which backend goes first on each pair.
 
 **Reading the output**
 
@@ -39,7 +39,7 @@ Each trial creates a fresh World, warms up for 200 frames through the entrance, 
 
 [Individual trials and replay digests](results/2026-12-16/afterglow-stores.json) from an Apple M1 Pro on macOS 26.7.3, using the game at `13ae389`. Chromium 156.0.8078.4 used SQLite WASM 3.54.1. Bun 1.4.5 used native SQLite 3.51.0. The command was `bun run bench:stores --json` with four pairs per workload and runtime.
 
-All 32 trials finished with matching checkpoints for the two stores within each runtime. Classic ended on wave two with 3,850 points and three lives. Linked ended with 545 points and one life. Digests can differ between JS engines. Compare timings only after confirming that the store replays match in the same engine.
+All 32 trials finished with matching checkpoints for the two backends within each runtime. Classic ended on wave two with 3,850 points and three lives. Linked ended with 545 points and one life. Digests can differ between JS engines. Compare timings only after confirming that the replay fingerprints match in the same engine.
 
 Times are milliseconds. **Over** counts frames over budget out of 4,000 per row.
 

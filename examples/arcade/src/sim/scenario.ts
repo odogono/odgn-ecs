@@ -94,9 +94,9 @@ export const createScenario = (
     },
     castle: true,
     initialWave:
-      sector && options.linkedPractice
+      sector && options.practice === 'linked'
         ? 1
-        : !sector && options.hivePractice
+        : !sector && options.practice === 'hive'
           ? 2
           : 0,
     planRespawn(s: Player, fallen?: Position) {

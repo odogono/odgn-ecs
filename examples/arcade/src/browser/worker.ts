@@ -10,6 +10,7 @@ import {
   type ArcadeCue,
   type ArcadeImpact,
   type InputState,
+  type Practice,
   type Sim
 } from '../sim/sim';
 import { DEMO_SEED, demoInput } from './demo';
@@ -33,16 +34,15 @@ const recent: number[] = [];
 const cues: ArcadeCue[] = [];
 const impacts: ArcadeImpact[] = [];
 
-const start = async (practice: boolean) => {
+const start = async (practice: Practice | undefined) => {
   const old = sim;
   sim = undefined;
   await old?.world.close();
   sim = await createSim({
     dbType: 'wasm',
-    hivePractice: practice && !sector,
-    linkedPractice: practice && sector,
     onCue: cue => cues.push(cue),
     onImpact: impact => impacts.push(impact),
+    practice,
     scenario: sector ? 'sector' : 'castle',
     seed: demo ? DEMO_SEED : Date.now() % 100_000
   });
@@ -63,7 +63,11 @@ const post = (current: Sim) => {
         e.rotation,
         e.radius,
         e.hp ?? 0,
-        e.expiresAt ?? e.fireAt ?? 0
+        e.kind === 'debris'
+          ? e.expiresAt!
+          : e.kind === 'hunter' || e.kind === 'sentry'
+            ? (e.fireAt ?? 0)
+            : 0
       ],
       i * STRIDE
     );

@@ -25,7 +25,12 @@ import {
 import { HUNTER_LOCK_MS } from '../sim/hunters';
 import { CHAIN_MS, POWERS, POWER_MS, type Power } from '../sim/rewards';
 import { LOCK_MS } from '../sim/sentries';
-import { BREAKUP_MS, FRAME_MS, type InputState } from '../sim/sim';
+import {
+  BREAKUP_MS,
+  FRAME_MS,
+  type InputState,
+  type Practice
+} from '../sim/sim';
 import { castleForWave } from '../sim/waves';
 import { createCabinet } from './cabinet';
 import { createCamera } from './camera';
@@ -34,7 +39,13 @@ import { DEMO_MS } from './demo';
 import { createGlow } from './glow';
 import { styles } from './keep';
 import { createLinks } from './links';
-import { KIND, STRIDE, type FromWorker, type ToWorker } from './protocol';
+import {
+  DEADLINE,
+  KIND,
+  STRIDE,
+  type FromWorker,
+  type ToWorker
+} from './protocol';
 import { bearing, createRadar, follow, screenPosition } from './sector';
 import { createShip } from './ship';
 import { createSky } from './sky';
@@ -74,7 +85,7 @@ const slots = new Map<number, number>();
 const radar = createRadar(document.querySelector<HTMLCanvasElement>('#radar')!);
 const stageLabel = document.querySelector('#stage-label')!;
 let sector = false;
-let practice = false;
+let practice: Practice | undefined;
 const linkPanel = document.querySelector<HTMLElement>('#links')!;
 const coreHealth = document.querySelector('#core-health')!;
 const repairLabel = document.querySelector('#repair-link')!;
@@ -489,12 +500,12 @@ const draw = () => {
         y,
         rotation,
         entities[i + 5]!,
-        entities[i + 7]! - now
+        entities[i + DEADLINE]! - now
       );
     } else if (kind === KIND.drone) {
       drawDrone(actors, x, y, rotation, seconds, entities[i + 1]!);
     } else if (kind === KIND.hunter) {
-      const fireAt = entities[i + 7]!;
+      const fireAt = entities[i + DEADLINE]!;
       if (untilLaunch < FLIGHT_MS) {
         drawHunter(
           actors,
@@ -507,7 +518,7 @@ const draw = () => {
         );
       }
     } else if (kind === KIND.sentry) {
-      const fireAt = entities[i + 7]!;
+      const fireAt = entities[i + DEADLINE]!;
       drawSentry(
         actors,
         x,

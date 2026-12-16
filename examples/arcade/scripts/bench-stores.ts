@@ -15,6 +15,7 @@ import {
   replay,
   workloads,
   type Result,
+  type Selection,
   type Trial
 } from '../src/store-bench';
 
@@ -102,7 +103,6 @@ const { values } = parseArgs({
 });
 const pairs = Number(values.pairs);
 const swarmSize = values.swarm === undefined ? undefined : Number(values.swarm);
-const selection = { debris: values.debris, swarmSize };
 if (
   !Number.isSafeInteger(pairs) ||
   pairs < 1 ||
@@ -115,6 +115,12 @@ if (
     'Usage: bun run bench:stores [--runtime bun|browser|both] [--pairs N] [--swarm 1-5000 | --debris] [--json]'
   );
 }
+const selection: Selection =
+  swarmSize !== undefined
+    ? { kind: 'swarm', size: swarmSize }
+    : values.debris
+      ? { kind: 'debris' }
+      : { kind: 'default' };
 const runs = [];
 if (values.runtime !== 'browser') {
   console.error(`Running ${pairs} pairs per workload in Bun…`);
@@ -161,7 +167,7 @@ if (values.json) {
     console.log(
       `\n${runtime} ${version} · SQLite ${results.find(r => r.sqliteVersion)!.sqliteVersion} · replays matched`
     );
-    if (values.debris) {
+    if (selection.kind === 'debris') {
       for (const backend of ['memory', 'sqlite']) {
         const trials = results.filter(r => r.backend === backend);
         const worst = median(trials.map(r => r.breakupMaxMs!));
@@ -170,9 +176,9 @@ if (values.json) {
         );
       }
     }
-    if (swarmSize) {
+    if (selection.kind === 'swarm') {
       console.log(
-        `Hive capacity ${swarmSize} · mean live drones ${results[0]!.meanDrones}`
+        `Hive capacity ${selection.size} · mean live drones ${results[0]!.meanDrones}`
       );
     }
     console.log(

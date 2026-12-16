@@ -109,7 +109,7 @@ bun run bench     # the benchmark: see below
 
 ## Benchmarks
 
-Run `bun run bench:stores` to compare the private ECS memory store with in-memory SQLite in Chromium and Bun. It replays the classic demo and a linked-sector battle, checks that each store produces the same snapshots, and reports simulation and snapshot timings. Use `bun run bench:stores --swarm 1000 --pairs 1` for a single comparison with a larger Hive. See [the benchmark guide](../../bench/README.md#afterglow-store-comparison) for setup, options and results.
+Run `bun run bench:stores` to compare the memory and SQLite storage backends with both running in RAM in Chromium and Bun. It replays the classic demo and a linked-sector battle, checks that each backend produces the same snapshots, and reports simulation and snapshot timings. Use `bun run bench:stores --swarm 1000 --pairs 1` for a single comparison with a larger Hive. See [the benchmark guide](../../bench/README.md#afterglow-store-comparison) for setup, options and results.
 
 `bun run bench`, here or at the repository root, runs [`bench/arcade.ts`](../../bench/arcade.ts). It selects the original asteroid scenario, checks that its replay matches the pre-extraction baseline, then times the in-memory and SQLite variants for K = 100 … 5000 asteroids. [`bench/README.md`](../../bench/README.md) has the parameters and the recorded results.
 

@@ -217,6 +217,9 @@ test('linked practice starts at the fortress and leaves classic play unchanged',
   expect(await page.textContent('#stage-label')).toBe('PRACTICE');
   await page.locator('body[data-mode="over"]').waitFor({ timeout: 60_000 });
   expect(await page.textContent('#summary')).toContain('Practice');
+  // A late thrust tap must not launch a different practice run.
+  await page.keyboard.press('w');
+  expect(await page.getAttribute('body', 'data-mode')).toBe('over');
   await page.keyboard.press('r');
   await page.locator('#links').waitFor();
   expect(await page.textContent('#stage-label')).toBe('PRACTICE');

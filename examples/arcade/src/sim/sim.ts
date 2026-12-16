@@ -109,16 +109,16 @@ export type ArcadeCue = {
   x: number;
 };
 
+export type Practice = 'hive' | 'linked';
 export type SimOptions = {
   dbType?: DatabaseType;
   /** Benchmark only: the ship never loses a life */
   godMode?: boolean;
-  hivePractice?: boolean;
-  linkedPractice?: boolean;
   onCue?: (cue: ArcadeCue) => void;
   onImpact?: (impact: ArcadeImpact) => void;
   /** A database file; in memory without one */
   path?: string;
+  practice?: Practice;
   scenario?: 'castle' | 'asteroids' | 'sector';
   seed?: number;
   /**

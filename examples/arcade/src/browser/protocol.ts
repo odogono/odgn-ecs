@@ -1,7 +1,16 @@
-import type { ArcadeCue, ArcadeImpact, InputState, Snapshot } from '../sim/sim';
+import type {
+  ArcadeCue,
+  ArcadeImpact,
+  InputState,
+  Practice,
+  Snapshot
+} from '../sim/sim';
 
-/** Floats per entity in a Frame message: kind, id, x, y, rotation, radius, hp, fireAt or debris expiry */
+/** Floats per entity in a Frame message: kind, id, x, y, rotation, radius, hp, deadline */
 export const STRIDE = 8;
+// World time in ms. Hunters and sentries send fireAt, debris sends
+// expiresAt, and all other kinds send zero.
+export const DEADLINE = 7;
 
 export const KIND = {
   asteroid: 0,
@@ -22,7 +31,12 @@ export const KIND = {
 /** What the page posts to the Worker */
 export type ToWorker =
   | { input: InputState; type: 'input' }
-  | { demo: boolean; practice: boolean; sector: boolean; type: 'start' };
+  | {
+      demo: boolean;
+      practice: Practice | undefined;
+      sector: boolean;
+      type: 'start';
+    };
 
 /** What the Worker posts after each batch of Frames */
 export type FromWorker =
