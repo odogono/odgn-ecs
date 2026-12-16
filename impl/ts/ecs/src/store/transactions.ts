@@ -1,0 +1,182 @@
+import type { Eid, StoreBackend } from './backend';
+import type { Component } from './component';
+
+/** A full snapshot only needs restore. Incremental state also absorbs inner changes. */
+type Checkpoint = {
+  mergeFrom?(inner: Checkpoint): void;
+  restore(): void;
+};
+
+// Each participant has a stable capture function. It doubles as its key.
+type Capture = () => Checkpoint;
+
+class Transaction {
+  readonly checkpoints = new Map<Capture, Checkpoint>();
+  readonly generations = new Map<Eid, number>();
+  readonly name?: string;
+
+  constructor(name?: string) {
+    this.name = name;
+  }
+
+  /** Merge oldest first. The earliest saved value wins, even across ID reuse. */
+  mergeFrom(inner: Transaction) {
+    for (const [eid, previous] of inner.generations) {
+      if (!this.generations.has(eid)) {
+        this.generations.set(eid, previous);
+      }
+    }
+    for (const [capture, checkpoint] of inner.checkpoints) {
+      const existing = this.checkpoints.get(capture);
+      if (existing) {
+        existing.mergeFrom?.(checkpoint);
+      } else {
+        // A lazy participant first used inside a released savepoint now
+        // belongs to the enclosing transaction, with its original snapshot.
+        this.checkpoints.set(capture, checkpoint);
+      }
+    }
+  }
+}
+
+/** One stack for Store state and all in-process rollback participants.
+ * A backend failure leaves the stack intact until the operation succeeds. */
+export class StoreTransactions {
+  private readonly backend: StoreBackend;
+  private readonly components: Map<string, Component>;
+  private readonly eager = new Set<Capture>();
+  private readonly generations = new Map<Eid, number>();
+  private nextGeneration = 1;
+  private readonly stack: Transaction[] = [];
+
+  constructor(backend: StoreBackend, components: Map<string, Component>) {
+    this.backend = backend;
+    this.components = components;
+  }
+
+  /** Register eager snapshots during Store setup, before any transaction. */
+  register(capture: Capture) {
+    this.eager.add(capture);
+  }
+
+  current<T extends Checkpoint>(capture: () => T): T | undefined {
+    // Entries are always keyed by the function that produced them.
+    return this.stack.at(-1)?.checkpoints.get(capture) as T | undefined;
+  }
+
+  /** Save on first use. No reference survives the enclosing transaction. */
+  remember(capture: Capture) {
+    const tx = this.stack.at(-1);
+    if (tx && !tx.checkpoints.has(capture)) {
+      tx.checkpoints.set(capture, capture());
+    }
+  }
+
+  generation(eid: Eid) {
+    return this.generations.get(eid) ?? 0;
+  }
+
+  recordCreation(eid: Eid) {
+    const tx = this.stack.at(-1);
+    if (tx && !tx.generations.has(eid)) {
+      tx.generations.set(eid, this.generation(eid));
+    }
+    // Never give a rolled-back creation's token to a later Entity.
+    this.generations.set(eid, this.nextGeneration++);
+  }
+
+  private snapshot(name?: string, skip?: Capture) {
+    const tx = new Transaction(name);
+    for (const capture of this.eager) {
+      if (capture !== skip) {
+        tx.checkpoints.set(capture, capture());
+      }
+    }
+    return tx;
+  }
+
+  begin() {
+    const tx = this.snapshot();
+    this.backend.begin();
+    this.stack.push(tx);
+  }
+
+  savepoint(name: string, skip?: Capture) {
+    const tx = this.snapshot(name, skip);
+    this.backend.savepoint(name);
+    this.stack.push(tx);
+  }
+
+  /** Without an explicit begin, the outermost savepoint starts the transaction. */
+  private target(name?: string) {
+    const index = this.stack.findLastIndex(tx => tx.name === name);
+    return name === undefined ? Math.max(index, 0) : index;
+  }
+
+  commit() {
+    this.backend.commit();
+    this.stack.length = this.target();
+  }
+
+  release(name: string) {
+    this.backend.release(name);
+    const index = this.target(name);
+    if (index < 0) {
+      return;
+    }
+    const parent = this.stack[index - 1];
+    if (parent) {
+      for (let i = index; i < this.stack.length; i++) {
+        parent.mergeFrom(this.stack[i]!);
+      }
+    }
+    this.stack.length = index;
+  }
+
+  rollback(name?: string) {
+    if (name === undefined) {
+      this.backend.rollback();
+    } else {
+      this.backend.rollbackTo(name);
+    }
+    const index = this.target(name);
+    const target = this.stack[index];
+    if (target) {
+      for (let i = index + 1; i < this.stack.length; i++) {
+        target.mergeFrom(this.stack[i]!);
+      }
+      this.stack.length = index;
+      for (const [eid, previous] of target.generations) {
+        if (previous === 0) {
+          this.generations.delete(eid);
+        } else {
+          this.generations.set(eid, previous);
+        }
+      }
+    }
+
+    // Proxies read through the Store during restoration. Restore all Store
+    // state first, then participants in capture order.
+    this.components.clear();
+    for (const c of this.backend.definitions()) {
+      this.components.set(c.name, c);
+    }
+    if (target) {
+      for (const checkpoint of target.checkpoints.values()) {
+        checkpoint.restore();
+      }
+    }
+  }
+
+  inSavepoint<T>(name: string, fn: () => T, skip?: Capture): T {
+    this.savepoint(name, skip);
+    try {
+      const result = fn();
+      this.release(name);
+      return result;
+    } catch (error) {
+      this.rollback(name);
+      throw error;
+    }
+  }
+}

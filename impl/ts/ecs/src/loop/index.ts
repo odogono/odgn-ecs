@@ -1,4 +1,4 @@
-import { discardChanges, inSavepoint, onStoreTransaction } from '../store';
+import { discardChanges, inSavepoint } from '../store';
 import type { Components } from '../types';
 import type { World } from '../world';
 
@@ -59,79 +59,21 @@ export const createFrameLoop = <
     frameMs = 1000 / 60
   }: FrameLoopOptions = {}
 ) => {
-  const lastRun = new Map<string, number>();
+  let lastRun = new Map<string, number>();
   let frames = 0;
 
-  // Track `lastRun` across both `frame()`'s own savepoint and any enclosing
-  // Store transaction/savepoint so an outer rollback restores the schedule too.
-  const scheduleStack: {
-    kind: 'savepoint' | 'tx';
-    name?: string;
-    snapshot: Map<string, number>;
-  }[] = [];
-
-  const restoreSchedule = (snapshot: Map<string, number>) => {
-    lastRun.clear();
-    for (const [k, v] of snapshot) {
-      lastRun.set(k, v);
-    }
+  // The first Frame in a savepoint supplies its enclosing rollback state
+  // on release, including when this loop was created mid-transaction.
+  const capture = () => {
+    const schedule = new Map(lastRun);
+    const count = frames;
+    return {
+      restore() {
+        lastRun = schedule;
+        frames = count;
+      }
+    };
   };
-
-  onStoreTransaction(world.store, {
-    onBegin: () => {
-      scheduleStack.push({ kind: 'tx', snapshot: new Map(lastRun) });
-    },
-    onCommit: () => {
-      for (let i = scheduleStack.length - 1; i >= 0; i--) {
-        if (scheduleStack[i]!.kind === 'tx') {
-          scheduleStack.length = i;
-          return;
-        }
-      }
-      scheduleStack.length = 0;
-    },
-    onRelease: name => {
-      for (let i = scheduleStack.length - 1; i >= 0; i--) {
-        if (
-          scheduleStack[i]!.kind === 'savepoint' &&
-          scheduleStack[i]!.name === name
-        ) {
-          scheduleStack.length = i;
-          return;
-        }
-      }
-    },
-    onRollback: () => {
-      for (let i = scheduleStack.length - 1; i >= 0; i--) {
-        if (scheduleStack[i]!.kind === 'tx') {
-          const { snapshot } = scheduleStack[i]!;
-          scheduleStack.length = i;
-          restoreSchedule(snapshot);
-          return;
-        }
-      }
-    },
-    onRollbackTo: name => {
-      for (let i = scheduleStack.length - 1; i >= 0; i--) {
-        if (
-          scheduleStack[i]!.kind === 'savepoint' &&
-          scheduleStack[i]!.name === name
-        ) {
-          const { snapshot } = scheduleStack[i]!;
-          scheduleStack.length = i;
-          restoreSchedule(snapshot);
-          return;
-        }
-      }
-    },
-    onSavepoint: name => {
-      scheduleStack.push({
-        kind: 'savepoint',
-        name,
-        snapshot: new Map(lastRun)
-      });
-    }
-  });
 
   const due = (system: FrameSystem<W>, now: number) => {
     if (system.every === undefined) {
@@ -155,6 +97,7 @@ export const createFrameLoop = <
     const timing: FrameTiming = { flush: 0, systems: {}, total: 0 };
 
     inSavepoint(world.store, 'ecs_frame', () => {
+      world.store.transactions.remember(capture);
       world.advanceTime(frameMs);
       const now = world.time;
 

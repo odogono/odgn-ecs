@@ -34,6 +34,7 @@ import { StoreError } from './error';
 import { normaliseWorldId } from './format';
 import { checkJsonValue } from './json';
 import { memoryBackend } from './memory';
+import { StoreTransactions } from './transactions';
 
 export * from './component';
 export { StoreError } from './error';
@@ -69,35 +70,13 @@ export type {
 export const tableName = (c: Component | string) =>
   `c_${typeof c === 'string' ? c : c.name}`;
 
-/** @internal Transaction lifecycle hooks for layers above the Store (e.g. World) */
-export type StoreTxListener = {
-  onBegin?: () => void;
-  onCommit?: () => void;
-  onRelease?: (name: string) => void;
-  onRollback?: () => void;
-  onRollbackTo?: (name: string) => void;
-  onSavepoint?: (name: string) => void;
-};
-
-type GenFrame = {
-  kind: 'savepoint' | 'tx';
-  name?: string;
-  saved: Map<Eid, number>;
-};
-
 export type Store = {
   /** The World's storage backend */
   readonly backend: StoreBackend;
   /** The definitions the World holds, by name */
   components: Map<string, Component>;
-  /** @internal Transaction-aware entity creation tokens for ID reuse detection */
-  readonly generations: Map<Eid, number>;
-  /** @internal Rollback stack for `generations` */
-  readonly genStack: GenFrame[];
-  /** @internal Monotonic token source (never rolled back) */
-  nextGeneration: number;
-  /** @internal Transaction lifecycle subscribers */
-  readonly txListeners: Set<StoreTxListener>;
+  /** @internal Coordinates rollback of Store and in-process state. */
+  readonly transactions: StoreTransactions;
 };
 
 export type OpenStoreOptions = {
@@ -128,21 +107,7 @@ export const openStore = (
   return {
     backend: b,
     components,
-    generations: new Map(),
-    genStack: [],
-    nextGeneration: 1,
-    txListeners: new Set()
-  };
-};
-
-/** @internal Subscribes to transaction lifecycle events on `store` */
-export const onStoreTransaction = (
-  store: Store,
-  listener: StoreTxListener
-): (() => void) => {
-  store.txListeners.add(listener);
-  return () => {
-    store.txListeners.delete(listener);
+    transactions: new StoreTransactions(b, components)
   };
 };
 
@@ -154,142 +119,22 @@ export const worldId = (store: Store): string => store.backend.worldId();
 
 // -- Transactions -------------------------------------------------------------
 
-const refreshDefinitions = (store: Store) => {
-  store.components.clear();
-  for (const c of store.backend.definitions()) {
-    store.components.set(c.name, c);
-  }
-};
-
-const bumpGeneration = (store: Store, eid: Eid) => {
-  const prev = store.generations.get(eid) ?? 0;
-  const top = store.genStack.at(-1);
-  if (top && !top.saved.has(eid)) {
-    top.saved.set(eid, prev);
-  }
-  // Draw from a monotonic counter that survives rollback so a rolled-back
-  // creation's token is never handed out to a later entity reusing `eid`.
-  store.generations.set(eid, store.nextGeneration++);
-};
-
-const restoreGenerations = (store: Store, frames: GenFrame[]) => {
-  for (let i = frames.length - 1; i >= 0; i--) {
-    for (const [eid, prev] of frames[i]!.saved) {
-      if (prev === 0) {
-        store.generations.delete(eid);
-      } else {
-        store.generations.set(eid, prev);
-      }
-    }
-  }
-};
-
 /** Begins a transaction (spec/store.md#transactions) */
-export const begin = (store: Store) => {
-  store.backend.begin();
-  store.genStack.push({ kind: 'tx', saved: new Map() });
-  for (const l of store.txListeners) {
-    l.onBegin?.();
-  }
-};
-export const commit = (store: Store) => {
-  store.backend.commit();
-  let popped = false;
-  for (let i = store.genStack.length - 1; i >= 0; i--) {
-    if (store.genStack[i]!.kind === 'tx') {
-      store.genStack.length = i;
-      popped = true;
-      break;
-    }
-  }
-  if (!popped) {
-    store.genStack.length = 0;
-  }
-  for (const l of store.txListeners) {
-    l.onCommit?.();
-  }
-};
-export const rollback = (store: Store) => {
-  store.backend.rollback();
-  let restored = false;
-  for (let i = store.genStack.length - 1; i >= 0; i--) {
-    if (store.genStack[i]!.kind === 'tx') {
-      restoreGenerations(store, store.genStack.splice(i));
-      restored = true;
-      break;
-    }
-  }
-  if (!restored && store.genStack.length > 0) {
-    restoreGenerations(store, store.genStack.splice(0));
-  }
-  refreshDefinitions(store);
-  for (const l of store.txListeners) {
-    l.onRollback?.();
-  }
-};
+export const begin = (store: Store) => store.transactions.begin();
+export const commit = (store: Store) => store.transactions.commit();
+export const rollback = (store: Store) => store.transactions.rollback();
 /** Opens a savepoint, which starts a transaction if none is open */
-export const savepoint = (store: Store, name: string) => {
-  store.backend.savepoint(name);
-  store.genStack.push({ kind: 'savepoint', name, saved: new Map() });
-  for (const l of store.txListeners) {
-    l.onSavepoint?.(name);
-  }
-};
+export const savepoint = (store: Store, name: string) =>
+  store.transactions.savepoint(name);
 /** Ends a savepoint, keeping its work in whatever encloses it */
-export const release = (store: Store, name: string) => {
-  store.backend.release(name);
-  for (let i = store.genStack.length - 1; i >= 0; i--) {
-    const f = store.genStack[i]!;
-    if (f.kind === 'savepoint' && f.name === name) {
-      const popped = store.genStack.splice(i);
-      const enclosing = store.genStack.at(-1);
-      if (enclosing) {
-        for (const frame of popped) {
-          for (const [eid, prev] of frame.saved) {
-            if (!enclosing.saved.has(eid)) {
-              enclosing.saved.set(eid, prev);
-            }
-          }
-        }
-      }
-      break;
-    }
-  }
-  for (const l of store.txListeners) {
-    l.onRelease?.(name);
-  }
-};
+export const release = (store: Store, name: string) =>
+  store.transactions.release(name);
 /** Undoes everything since the savepoint opened, and ends it */
-export const rollbackTo = (store: Store, name: string) => {
-  store.backend.rollbackTo(name);
-  for (let i = store.genStack.length - 1; i >= 0; i--) {
-    const f = store.genStack[i]!;
-    if (f.kind === 'savepoint' && f.name === name) {
-      restoreGenerations(store, store.genStack.splice(i));
-      break;
-    }
-  }
-  refreshDefinitions(store);
-  for (const l of store.txListeners) {
-    l.onRollbackTo?.(name);
-  }
-};
-
-/**
- * Runs `fn` inside a savepoint: released if it returns, rolled back if it
- * throws, with the Store's definitions as they were.
- */
-export const inSavepoint = <T>(store: Store, name: string, fn: () => T): T => {
-  savepoint(store, name);
-  try {
-    const result = fn();
-    release(store, name);
-    return result;
-  } catch (error) {
-    rollbackTo(store, name);
-    throw error;
-  }
-};
+export const rollbackTo = (store: Store, name: string) =>
+  store.transactions.rollback(name);
+/** Releases the savepoint on success, rolls it back if the function throws. */
+export const inSavepoint = <T>(store: Store, name: string, fn: () => T): T =>
+  store.transactions.inSavepoint(name, fn);
 
 // -- Components ---------------------------------------------------------------
 
@@ -342,13 +187,13 @@ const fetchComponent = (store: Store, name: string) => {
 /** Makes an entity with no components */
 export const createEntity = (store: Store): Eid => {
   const eid = store.backend.createEntity();
-  bumpGeneration(store, eid);
+  store.transactions.recordCreation(eid);
   return eid;
 };
 
 /** @internal Current creation generation of `eid` on this open Store (0 if not recreated since open) */
 export const entityGeneration = (store: Store, eid: Eid): number =>
-  store.generations.get(eid) ?? 0;
+  store.transactions.generation(eid);
 
 /** @internal Ensures entity `eid` exists (for JSON import preserving IDs) */
 export const ensureEntity = (store: Store, eid: Eid): void => {
@@ -361,7 +206,7 @@ export const ensureEntity = (store: Store, eid: Eid): void => {
   const existed = store.backend.exists(eid);
   store.backend.ensureEntity(eid);
   if (!existed) {
-    bumpGeneration(store, eid);
+    store.transactions.recordCreation(eid);
   }
 };
 

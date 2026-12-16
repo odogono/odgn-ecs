@@ -30,7 +30,7 @@ const stats = defineComponent({
 - `world.get(id)` returns `{ id, world }` with no components loaded, or `null`, also for an entity deleted but not yet flushed.
 - `world.delete(entity)` marks the entity for deletion when the world is next flushed.
 - `world.query(opts)` returns one entity or `null`; `world.queryAll(opts)` returns an array; `world.queryIterator(opts)` returns a `using`-disposable iterator.
-- `world.flush()` writes the pending changes and deletions in one transaction.
+- `world.flush()` writes the pending changes and deletions in one transaction. If the flush fails, correct the pending writes and retry. Rolling back an enclosing savepoint still restores the earlier pending state, even for a Host savepoint named `ecs_flush`.
 - `world.executeEDL(source, { path })`: see `docs/EDL.md`. `migrateEDL(world, source, { dryRun, prune })` brings a built world up to date with a changed EDL (`docs/EDL.md`, Migrating a world).
 - Lineage and Scripts: `getEntityLineage(eid)`, `getAtomLineage(name)` and `getScriptOwners()`.
 - `saveWorld` / `loadWorld` and `world.saveToJSON` / `loadFromJSON` persist a world.
@@ -94,5 +94,6 @@ A free-running game loop, TypeScript-only like Events (Hero World ADR 0019). `cr
 
 - A FrameSystem is `{ name, every?, run(world, frameMs) }`. It works through the World's proxies, so it sees what earlier FrameSystems in the Frame changed. This is unlike a store System, which reads committed rows and records each run in `ecs_systems`. One with `every` first runs one interval later, then once per interval. When each one last ran is kept in memory, not in the World.
 - Run Events inside a Frame with `runEvents(…, { flush: false })`, so they commit with it.
+- Rolling back an enclosing transaction or savepoint restores each loop’s schedule and Frame count along with World time. This also applies to loops created inside that transaction. Only Frames that survive rollback count towards `discardEvery`. Effects outside the World, such as logging from a System, remain the Host’s responsibility.
 - A loop takes no change sets, so by default it clears the recorded changes every `discardEvery` Frames (60), or they would pile up. With `changes: 'keep'` it leaves them for a caller that calls `takeChanges` itself.
 - `examples/arcade` runs a game on it, and `bun run bench` there measures Frame times.

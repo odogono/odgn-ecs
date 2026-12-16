@@ -32,7 +32,6 @@ import {
   get as getFromStore,
   inSavepoint as inStoreSavepoint,
   memoryBackend,
-  onStoreTransaction,
   openStore,
   put as putInStore,
   putMany as putManyInStore,
@@ -272,10 +271,11 @@ export class World<TComponents extends Components> {
   activeChanges: ChangeScope<TComponents> | undefined;
   /** The open Change Scope holding each entity it has touched */
   changeHolders: Map<number, ChangeScope<TComponents>>;
-  /** Unified transaction/savepoint rollback stack driven by Store tx hooks */
-  private txStack: TxFrame<TComponents>[] = [];
-  /** True while `flush()` is running its internal `ecs_flush` savepoint */
-  private flushing = false;
+  private readonly capture = () => new TxFrame(this);
+
+  private get checkpoint() {
+    return this.store.transactions.current(this.capture);
+  }
 
   constructor(options: CreateWorldOptions) {
     this.options = options;
@@ -307,90 +307,9 @@ export class World<TComponents extends Components> {
     setStoredFrameTime(this.store, time);
   }
 
-  /** @internal Subscribes this World's rollback stack to Store transactions */
+  /** @internal Capture pending writes when a transaction opens. */
   attachStore() {
-    onStoreTransaction(this.store, {
-      onBegin: () => {
-        this.txStack.push(new TxFrame(this, 'tx'));
-      },
-      onCommit: () => {
-        // Discard frames down to the matching 'tx' frame
-        for (let i = this.txStack.length - 1; i >= 0; i--) {
-          if (this.txStack[i]!.kind === 'tx') {
-            this.txStack.length = i;
-            return;
-          }
-        }
-        this.txStack.length = 0;
-      },
-      onRelease: name => {
-        if (this.flushing && name === 'ecs_flush') {
-          return;
-        }
-        for (let i = this.txStack.length - 1; i >= 0; i--) {
-          if (
-            this.txStack[i]!.kind === 'savepoint' &&
-            this.txStack[i]!.name === name
-          ) {
-            // Merge this frame and any unreleased inner frames into the enclosing frame
-            const enclosing = i > 0 ? this.txStack[i - 1] : undefined;
-            if (enclosing) {
-              for (let j = i; j < this.txStack.length; j++) {
-                enclosing.mergeFrom(this.txStack[j]!);
-              }
-            }
-            this.txStack.length = i;
-            return;
-          }
-        }
-      },
-      onRollback: () => {
-        for (let i = this.txStack.length - 1; i >= 0; i--) {
-          if (this.txStack[i]!.kind === 'tx') {
-            const target = this.txStack[i]!;
-            for (let j = i + 1; j < this.txStack.length; j++) {
-              target.mergeFrom(this.txStack[j]!);
-            }
-            this.txStack.length = i;
-            target.restore(this);
-            return;
-          }
-        }
-        if (this.txStack.length > 0) {
-          const target = this.txStack[0]!;
-          for (let j = 1; j < this.txStack.length; j++) {
-            target.mergeFrom(this.txStack[j]!);
-          }
-          this.txStack.length = 0;
-          target.restore(this);
-        }
-      },
-      onRollbackTo: name => {
-        if (this.flushing && name === 'ecs_flush') {
-          return;
-        }
-        for (let i = this.txStack.length - 1; i >= 0; i--) {
-          if (
-            this.txStack[i]!.kind === 'savepoint' &&
-            this.txStack[i]!.name === name
-          ) {
-            const target = this.txStack[i]!;
-            for (let j = i + 1; j < this.txStack.length; j++) {
-              target.mergeFrom(this.txStack[j]!);
-            }
-            this.txStack.length = i;
-            target.restore(this);
-            return;
-          }
-        }
-      },
-      onSavepoint: name => {
-        if (this.flushing && name === 'ecs_flush') {
-          return;
-        }
-        this.txStack.push(new TxFrame(this, 'savepoint', name));
-      }
-    });
+    this.store.transactions.register(this.capture);
   }
 
   /**
@@ -406,16 +325,14 @@ export class World<TComponents extends Components> {
       }
     }
     this.activeChanges?.noteChange(eid, created);
-    if (created && this.txStack.length > 0) {
-      this.txStack.at(-1)!.noteCreated(eid);
+    if (created) {
+      this.checkpoint?.noteCreated(eid);
     }
   }
 
   /** @internal Records a ChangeScope registration made inside an open transaction */
   noteScopeEntry(scope: ChangeScope<TComponents>, eid: number) {
-    if (this.txStack.length > 0) {
-      this.txStack.at(-1)!.noteScopeEntry(scope, eid);
-    }
+    this.checkpoint?.noteScopeEntry(scope, eid);
   }
 
   /** @internal Preserves a removed component's data object ref for proxy-preserving rollback */
@@ -424,9 +341,7 @@ export class World<TComponents extends Components> {
     componentName: string,
     data: Record<string, unknown>
   ) {
-    if (this.txStack.length > 0) {
-      this.txStack.at(-1)!.noteRemovedComponent(eid, componentName, data);
-    }
+    this.checkpoint?.noteRemovedComponent(eid, componentName, data);
   }
 
   /**
@@ -626,9 +541,7 @@ export class World<TComponents extends Components> {
     }
 
     this.noteChange(targetEid);
-    if (this.txStack.length > 0) {
-      this.txStack.at(-1)!.noteDeleted(this, targetEid);
-    }
+    this.checkpoint?.noteDeleted(targetEid);
 
     inStoreSavepoint(this.store, 'ecs_copy', () => {
       for (const def of this.defs.values()) {
@@ -671,9 +584,7 @@ export class World<TComponents extends Components> {
   delete(entity: { id: number }) {
     const { id } = entity;
     this.noteChange(id);
-    if (this.txStack.length > 0) {
-      this.txStack.at(-1)!.noteDeleted(this, id);
-    }
+    this.checkpoint?.noteDeleted(id);
 
     // Mark entity for deletion instead of immediate deletion
     this.entitiesToDelete.add(id);
@@ -747,9 +658,11 @@ export class World<TComponents extends Components> {
     const removedCache: [Record<string, unknown>, string][] = [];
     const written: { exists?: boolean }[] = [];
 
-    this.flushing = true;
-    try {
-      inStoreSavepoint(this.store, 'ecs_flush', () => {
+    // A failed flush leaves pending writes available for retry. Skip only
+    // this World's checkpoint, even if a Host savepoint has the same name.
+    this.store.transactions.inSavepoint(
+      'ecs_flush',
+      () => {
         // Handle entity deletions first
         for (const eid of entitiesToDelete) {
           deleteInStore(this.store, eid);
@@ -790,15 +703,12 @@ export class World<TComponents extends Components> {
         for (const [name, rows] of writes) {
           putManyInStore(this.store, name, rows);
         }
-      });
-    } finally {
-      this.flushing = false;
-    }
+      },
+      this.capture
+    );
 
     // Apply in-memory cache/tracking updates only after the Store flush succeeds
-    if (this.txStack.length > 0) {
-      this.txStack.at(-1)!.noteFlushed(dirtyEntities, entitiesToDelete);
-    }
+    this.checkpoint?.noteFlushed(dirtyEntities, entitiesToDelete);
     for (const [cache, name] of removedCache) {
       delete cache[name];
     }

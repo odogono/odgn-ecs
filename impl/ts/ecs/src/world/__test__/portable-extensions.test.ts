@@ -108,7 +108,7 @@ for (const backend of backends) {
       await world.close();
     });
 
-    test('engine.step rollback restores World pending proxy writes, defs, and Frame time via Store tx hooks', async () => {
+    test('engine.step rollback restores World pending proxy writes, defs, and Frame time', async () => {
       const world = await createWorld([pos], await backend.worldOptions());
       const e = world.create({ pos: { x: 5, y: 6 } });
       world.flush();
