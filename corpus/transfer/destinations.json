@@ -107,6 +107,27 @@
       "expect_error": "lossy_transfer"
     },
     {
+      "name": "restore rejects a destination with a live timer and its owner",
+      "mode": "restore",
+      "writer_generation": 1,
+      "setup": {"components": [], "entities": []},
+      "destination": {
+        "entities": [{"id": "lamp"}],
+        "timers": [{"owner": "lamp", "script": "bell", "name": "chime", "at": 9000000, "message": "ring", "args": "[]"}]
+      },
+      "expect_error": "lossy_transfer"
+    },
+    {
+      "name": "fork rejects a destination with a live timer and its owner",
+      "mode": "fork",
+      "setup": {"components": [], "entities": []},
+      "destination": {
+        "entities": [{"id": "lamp"}],
+        "timers": [{"owner": "lamp", "script": "bell", "name": "chime", "at": 9000000, "message": "ring", "args": "[]"}]
+      },
+      "expect_error": "lossy_transfer"
+    },
+    {
       "name": "fork rejects a destination containing only an Entity",
       "mode": "fork",
       "setup": {"components": [], "entities": []},

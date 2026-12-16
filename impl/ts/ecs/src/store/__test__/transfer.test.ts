@@ -15,6 +15,7 @@ import { createWorld } from '../../world';
 import {
   begin,
   closeStore,
+  commit,
   component,
   createEntity,
   define,
@@ -225,6 +226,10 @@ const runCase = async (backend: CorpusBackend, c: TransferCase) => {
 
     const dest = await backend.open();
     const { lastTimer } = populate(dest, c.destination ?? {});
+    // A live timer always has an owner, which alone would also block transfer.
+    if (c.destination?.timers?.length) {
+      expect(dest.backend.presentState().timers).toBe(true);
+    }
     if (c.non_empty_destination) {
       createEntity(dest);
     }
@@ -360,6 +365,28 @@ const runCase = async (backend: CorpusBackend, c: TransferCase) => {
 
 for (const backend of backends) {
   describe(`${backend.name} > transfer corpus`, () => {
+    test('Fork leaves a transaction opened by the Host callback for the Host to commit', async () => {
+      const dest = await backend.open();
+      try {
+        const snap = snapshotWorld(dest);
+        expect(() =>
+          forkWorld(snap, dest, {
+            transformHostCollections: host => {
+              begin(dest);
+              createEntity(dest);
+              return host;
+            }
+          })
+        ).toThrow(expect.objectContaining({ code: 'uncommitted_transaction' }));
+        expect(dest.backend.inTransaction()).toBe(true);
+        commit(dest);
+        expect(entities(dest)).toEqual([1]);
+        expect(worldId(dest)).toBe(snap.worldId);
+      } finally {
+        closeStore(dest);
+      }
+    });
+
     test('Fork rechecks the destination without undoing or repeating a Host write', async () => {
       const source = await backend.open();
       const dest = await backend.open();

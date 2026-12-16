@@ -123,24 +123,15 @@ defmodule OdgnEcs.SQLite do
     end
   end
 
-  @standard_tables MapSet.new([
-                     "entities",
-                     "ecs_components",
-                     "ecs_world_meta",
-                     "ecs_systems",
-                     "ecs_engine_meta",
-                     "ecs_engine_waiting",
-                     "ecs_engine_receipts",
-                     "ecs_engine_timers",
-                     "ecs_host_collections",
-                     "ecs_host_items_string",
-                     "ecs_host_items_int",
-                     "edl_lineage",
-                     "edl_script_owner",
-                     "edl_deleted_name",
-                     "edl_meta",
-                     "edl_value"
-                   ])
+  @edl_tables ~w(edl_meta edl_lineage edl_deleted_name edl_script_owner edl_value)
+  @host_tables ~w(ecs_host_collections ecs_host_items_int ecs_host_items_string)
+  @engine_tables ~w(ecs_engine_meta ecs_engine_waiting ecs_engine_receipts ecs_engine_timers)
+  @standard_tables MapSet.new(
+                     @edl_tables ++
+                       @host_tables ++
+                       @engine_tables ++
+                       ~w(entities ecs_components ecs_world_meta ecs_systems ecs_meta)
+                   )
 
   defp init_flags(conn) do
     flags = :atomics.new(4, [])
@@ -262,9 +253,9 @@ defmodule OdgnEcs.SQLite do
     %{
       entities: rows?.("entities", "1"),
       components: rows?.("ecs_components", "1"),
-      edl: any_rows?.(~w(edl_meta edl_lineage edl_deleted_name edl_script_owner edl_value)),
+      edl: any_rows?.(@edl_tables),
       systems: rows?.("ecs_systems", "1"),
-      host: any_rows?.(~w(ecs_host_collections ecs_host_items_int ecs_host_items_string)),
+      host: any_rows?.(@host_tables),
       receipts: rows?.("ecs_engine_receipts", "1"),
       waiting: rows?.("ecs_engine_waiting", "1"),
       timers: rows?.("ecs_engine_timers", "1"),
@@ -291,7 +282,7 @@ defmodule OdgnEcs.SQLite do
 
     Enum.reject(tables, fn name ->
       String.starts_with?(name, "sqlite_") or MapSet.member?(@standard_tables, name) or
-        MapSet.member?(component_tables, name) or name == "ecs_meta"
+        MapSet.member?(component_tables, name)
     end)
   end
 

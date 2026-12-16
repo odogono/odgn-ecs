@@ -136,6 +136,11 @@ defmodule OdgnEcs.TransferTest do
 
     {:ok, dest} = CorpusBackends.open(backend_name)
     {dest, _, last_timer} = populate(dest, c["destination"] || %{})
+    # The owner alone would block transfer, so also check the timer category.
+    if (c["destination"]["timers"] || []) != [] do
+      assert dest.backend.present_state(dest.state).timers
+    end
+
     if c["non_empty_destination"], do: {:ok, _} = OdgnEcs.create(dest)
 
     {:ok, before} = OdgnEcs.snapshot(dest)
@@ -258,6 +263,26 @@ defmodule OdgnEcs.TransferTest do
   end
 
   for backend_name <- CorpusBackends.names() do
+    test "#{backend_name} Fork leaves a Host transaction open for the Host to commit" do
+      {:ok, dest} = CorpusBackends.open(unquote(backend_name))
+      {:ok, snap} = OdgnEcs.snapshot(dest)
+
+      transform = fn host ->
+        :ok = OdgnEcs.begin(dest)
+        {:ok, _} = OdgnEcs.create(dest)
+        host
+      end
+
+      assert {:error, %Error{kind: :uncommitted_transaction}} =
+               OdgnEcs.fork(snap, dest, transform_host_collections: transform)
+
+      assert dest.backend.in_transaction?(dest.state)
+      assert :ok = OdgnEcs.commit(dest)
+      assert OdgnEcs.entities(dest) == [1]
+      assert OdgnEcs.world_id(dest) == snap.world_id
+      OdgnEcs.close(dest)
+    end
+
     test "#{backend_name} Fork rechecks the destination without undoing or repeating a Host write" do
       {:ok, dest} = CorpusBackends.open(unquote(backend_name))
       {:ok, snap} = OdgnEcs.snapshot(dest)

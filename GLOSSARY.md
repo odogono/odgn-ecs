@@ -10,7 +10,7 @@ _Avoid_: store, database (for the concept), scene
 
 **Empty World**
 
-A **World** whose current committed state matches that of a newly created **World** apart from its **World ID**. A declared **Host collection** or a custom **Host** table counts as state even when it holds no records.
+A **World** whose current committed state matches that of a newly created **World** apart from its **World ID**. A declared **Host collection** or a custom SQL table counts as state even when it holds no records.
 _Avoid_: unused World, World without Entities
 
 **World ID**

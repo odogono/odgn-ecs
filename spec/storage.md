@@ -65,7 +65,7 @@ If any step fails, such as on a definition that can't be read (`invalid_componen
 | `ecs_engine_meta` | table | engine | World time |
 | `ecs_engine_timers`, index `ecs_engine_timers_at` | table | engine | durable timers |
 | `ecs_engine_waiting` | table | engine | inputs still waiting at the last commit |
-| `ecs_meta` | table | TypeScript World only | the Frame loop's time, which the engine doesn't use. Other implementations leave it alone. |
+| `ecs_meta` | table | TypeScript World only | the Frame loop's time, which the engine doesn't use. Elixir inspects it during transfer without writing it (see [S1](discrepancies.md#storage-and-values)). |
 
 The adapter creates nothing in the file.
 

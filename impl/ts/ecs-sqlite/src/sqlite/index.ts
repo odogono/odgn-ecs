@@ -60,23 +60,29 @@ CREATE TEMP TABLE IF NOT EXISTS ecs_changes (
   name TEXT NOT NULL, eid INTEGER NOT NULL, existed INTEGER NOT NULL,
   PRIMARY KEY (name, eid));`;
 
+const HOST_TABLES = [
+  'ecs_host_collections',
+  'ecs_host_items_int',
+  'ecs_host_items_string'
+];
+const EDL_TABLES = [
+  'edl_deleted_name',
+  'edl_lineage',
+  'edl_meta',
+  'edl_script_owner',
+  'edl_value'
+];
 const STANDARD_TABLES = new Set([
+  ...HOST_TABLES,
+  ...EDL_TABLES,
   'ecs_components',
   'ecs_engine_meta',
   'ecs_engine_receipts',
   'ecs_engine_timers',
   'ecs_engine_waiting',
-  'ecs_host_collections',
-  'ecs_host_items_int',
-  'ecs_host_items_string',
   'ecs_meta',
   'ecs_systems',
   'ecs_world_meta',
-  'edl_deleted_name',
-  'edl_lineage',
-  'edl_meta',
-  'edl_script_owner',
-  'edl_value',
   'entities'
 ]);
 
@@ -1339,20 +1345,10 @@ export const sqliteBackend = (
       return {
         components: hasRows('ecs_components'),
         customTables: customTables(names).length > 0,
-        edl: [
-          'edl_meta',
-          'edl_lineage',
-          'edl_deleted_name',
-          'edl_script_owner',
-          'edl_value'
-        ].some(table => hasRows(table)),
+        edl: EDL_TABLES.some(table => hasRows(table)),
         entities: hasRows('entities'),
         frameTime: hasRows('ecs_meta', "key = 'time' AND value <> '0'"),
-        host: [
-          'ecs_host_collections',
-          'ecs_host_items_int',
-          'ecs_host_items_string'
-        ].some(table => hasRows(table)),
+        host: HOST_TABLES.some(table => hasRows(table)),
         receipts: hasRows('ecs_engine_receipts'),
         systems: hasRows('ecs_systems'),
         timers: hasRows('ecs_engine_timers'),

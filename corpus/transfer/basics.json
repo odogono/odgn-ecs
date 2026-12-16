@@ -4,7 +4,7 @@
     {
       "name": "restore preserves world ID, sparse entity IDs, components, references, timers, host collections, receipts and waiting inputs while discarding changes",
       "mode": "restore",
-      "destination": { "retired_timers": 4 },
+      "destination": { "retired_timers": 4, "world_time": 0 },
       "writer_generation": 2,
       "setup": {
         "components": [
@@ -82,6 +82,7 @@
     {
       "name": "fork generates a new world ID, preserves IDs/references/timers, transforms host collections, and clears waiting and receipts",
       "mode": "fork",
+      "destination": { "world_time": 0 },
       "clear_host_collections": ["outbox"],
       "setup": {
         "components": [
