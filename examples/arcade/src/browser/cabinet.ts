@@ -55,10 +55,10 @@ export const createCabinet = (
     }
   };
 
-  const show = (next: Mode, playSector = sector, linkedPractice = false) => {
+  const show = (next: Mode, playSector = sector, practiceRun = false) => {
     // Game over offers a restart of the run that just ended.
     if (next !== 'over') {
-      practice = next === 'play' && linkedPractice;
+      practice = next === 'play' && practiceRun;
     }
     const useSector = next !== 'demo' && next !== 'title' && playSector;
     if (sector !== useSector) {
@@ -130,6 +130,8 @@ export const createCabinet = (
     show('scores', mode === 'scores' || mode === 'over' ? !sector : sector);
   switchTable.addEventListener('click', toggleScores);
   const start = () => show('play', sector, practice);
+  const swarm = () => show('play', false, true);
+  document.querySelector('#swarm')!.addEventListener('click', swarm);
   const practise = () => show('play', true, true);
   document.querySelector('#practice')!.addEventListener('click', practise);
   document
@@ -177,9 +179,13 @@ export const createCabinet = (
       }
       return true;
     }
-    if (mode !== 'play' && code === 'KeyL') {
+    if (mode !== 'play' && (code === 'KeyL' || code === 'KeyW')) {
       if (!repeat) {
-        practise();
+        if (code === 'KeyW') {
+          swarm();
+        } else {
+          practise();
+        }
       }
       return true;
     }

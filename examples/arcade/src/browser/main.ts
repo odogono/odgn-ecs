@@ -46,6 +46,7 @@ import {
   drawBolt,
   drawBullet,
   drawCharge,
+  drawDrone,
   drawHunter,
   drawMine,
   drawPickup,
@@ -174,8 +175,8 @@ const controls = new Set([
 const held = new Set<string>();
 const thrustHeld = () => held.has('ArrowUp') || held.has('KeyW');
 let sent = '';
-const cabinet = createCabinet((mode, useSector, linkedPractice) => {
-  practice = linkedPractice;
+const cabinet = createCabinet((mode, useSector, practiceRun) => {
+  practice = practiceRun;
   linkPanel.hidden = true;
   sector = useSector;
   links.model.count = 0;
@@ -479,6 +480,8 @@ const draw = () => {
         bank,
         current.powerUp?.kind === 'shield' && blastAge === null
       );
+    } else if (kind === KIND.drone) {
+      drawDrone(actors, x, y, rotation, seconds, entities[i + 1]!);
     } else if (kind === KIND.hunter) {
       const fireAt = entities[i + 7]!;
       if (untilLaunch < FLIGHT_MS) {

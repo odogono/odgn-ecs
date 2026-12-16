@@ -222,3 +222,26 @@ test('linked practice starts at the fortress and leaves classic play unchanged',
   expect(errors).toEqual([]);
   await page.close();
 }, 100_000);
+
+test('swarm practice launches Hive in classic space and restarts there', async () => {
+  const page = await browser.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(server.url.href);
+  await page.locator('#swarm').click();
+  await page.locator('#hud').waitFor();
+  expect(await page.textContent('#stage-label')).toBe('PRACTICE');
+  expect(await page.textContent('#wave')).toBe('03');
+  expect(await page.textContent('#castle-name')).toBe('Hive');
+  await page.locator('[aria-label="2 lives"]').waitFor({ timeout: 45_000 });
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('w');
+  await page.locator('#hud').waitFor();
+  expect(await page.textContent('#castle-name')).toBe('Hive');
+  await page.keyboard.press('r');
+  await page.locator('#hud').waitFor();
+  expect(await page.textContent('#stage-label')).toBe('PRACTICE');
+  expect(await page.locator('#radar').isVisible()).toBe(false);
+  expect(errors).toEqual([]);
+  await page.close();
+}, 60_000);

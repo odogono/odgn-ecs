@@ -427,6 +427,32 @@ export const drawPickup = (
   });
 };
 
+// Amber dart with flickering wings and a short red wake.
+export const drawDrone = (
+  vectors: Vectors,
+  x: number,
+  y: number,
+  rotation: number,
+  seconds: number,
+  id: number
+) => {
+  const dx = Math.cos(rotation),
+    dy = Math.sin(rotation);
+  const wing = 6 + 2 * Math.sin(seconds * 38 + id);
+  vectors.visit(x, y, 19, (px, py) => {
+    const cx = px - WIDTH / 2,
+      cy = py - HEIGHT / 2;
+    vectors.line(cx, cy, cx - 16 * dx, cy - 16 * dy, 0xff_32_07, 3, 0.72);
+    for (const side of [-1, 1]) {
+      const wx = cx - 5 * dx - side * wing * dy,
+        wy = cy - 5 * dy + side * wing * dx;
+      vectors.line(cx + 8 * dx, cy + 8 * dy, wx, wy, 0xff_b8_18, 2.4);
+      vectors.line(wx, wy, cx, cy, 0xff_60_06, 1.8);
+    }
+    vectors.line(cx, cy, cx + 6 * dx, cy + 6 * dy, 0xff_f9_ae, 3);
+  });
+};
+
 // Swept pink wings and twin violet exhausts. A charging hunter holds a
 // straight course, with the locked shot marked out ahead of its nose.
 export const drawHunter = (

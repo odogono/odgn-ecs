@@ -23,7 +23,7 @@ const castles = [
     armour: [3, 3, 3],
     fireMs: 1350,
     mineMs: 1700,
-    mines: 4,
+    mines: 1,
     name: 'Hive',
     repairMs: 3800,
     spin: [-0.45, 0.38, -0.27]

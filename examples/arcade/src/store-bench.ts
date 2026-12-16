@@ -7,7 +7,7 @@ export const WARMUP = 200;
 export const FRAMES = 1000;
 export const SEED = DEMO_SEED;
 export const workloads = ['classic', 'linked'] as const;
-export type Workload = (typeof workloads)[number];
+export type Workload = (typeof workloads)[number] | 'swarm';
 export type Backend = 'memory' | 'sqlite';
 
 // Burn towards the repair link, then coast, turning and firing through the
@@ -32,13 +32,24 @@ export const median = (values: number[]) => {
 export type Trial = {
   backend: Backend;
   driver: DatabaseType;
+  swarmSize?: number;
   workload: Workload;
 };
 
-export const replay = async ({ backend, driver, workload }: Trial) => {
+export const replay = async ({
+  backend,
+  driver,
+  swarmSize,
+  workload
+}: Trial) => {
   const linked = workload === 'linked';
   const sim = await createSim({
     ...(backend === 'sqlite' && { dbType: driver, path: ':memory:' }),
+    ...(workload === 'swarm' && {
+      godMode: true,
+      hivePractice: true,
+      swarmSize
+    }),
     linkedPractice: linked,
     scenario: linked ? 'sector' : 'castle',
     seed: SEED
@@ -56,7 +67,8 @@ export const replay = async ({ backend, driver, workload }: Trial) => {
             }[]
           )[0]!.version
         : undefined;
-    const input = linked ? linkedInput : demoInput;
+    const input = workload === 'classic' ? demoInput : linkedInput;
+    let droneFrames = 0;
     const totals: number[] = [];
     const flush: number[] = [];
     const steps: number[] = [];
@@ -74,6 +86,13 @@ export const replay = async ({ backend, driver, workload }: Trial) => {
         steps.push(advanced - start);
         snapshots.push(end - advanced);
         flush.push(timing.flush);
+        if (workload === 'swarm') {
+          for (const e of snapshot.entities) {
+            if (e.kind === 'drone') {
+              droneFrames++;
+            }
+          }
+        }
       }
       // Compare the full simulation snapshots, including shield health and positions.
       // Keep serialisation and hashing outside the timed intervals.
@@ -92,6 +111,10 @@ export const replay = async ({ backend, driver, workload }: Trial) => {
     totals.sort((a, b) => a - b);
     return {
       backend,
+      ...(workload === 'swarm' && {
+        meanDrones: droneFrames / FRAMES,
+        swarmSize
+      }),
       fingerprint,
       flush: median(flush),
       lives,
@@ -117,16 +140,17 @@ export type Result = Awaited<ReturnType<typeof replay>>;
 export const compare = async <T extends { fingerprint: string }>(
   driver: DatabaseType,
   pairs: number,
-  run: (trial: Trial) => Promise<T>
+  run: (trial: Trial) => Promise<T>,
+  swarmSize?: number
 ) => {
   const results: T[] = [];
-  for (const workload of workloads) {
+  for (const workload of swarmSize ? (['swarm'] as const) : workloads) {
     let expected: string | undefined;
     for (let i = 0; i < pairs; i++) {
       const order: Backend[] =
         i % 2 ? ['sqlite', 'memory'] : ['memory', 'sqlite'];
       for (const backend of order) {
-        const result = await run({ backend, driver, workload });
+        const result = await run({ backend, driver, swarmSize, workload });
         expected ??= result.fingerprint;
         if (result.fingerprint !== expected) {
           throw new Error(

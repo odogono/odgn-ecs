@@ -33,13 +33,14 @@ const recent: number[] = [];
 const cues: ArcadeCue[] = [];
 const impacts: ArcadeImpact[] = [];
 
-const start = async (linkedPractice: boolean) => {
+const start = async (practice: boolean) => {
   const old = sim;
   sim = undefined;
   await old?.world.close();
   sim = await createSim({
     dbType: 'wasm',
-    linkedPractice,
+    hivePractice: practice && !sector,
+    linkedPractice: practice && sector,
     onCue: cue => cues.push(cue),
     onImpact: impact => impacts.push(impact),
     scenario: sector ? 'sector' : 'castle',

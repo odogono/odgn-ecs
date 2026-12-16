@@ -21,6 +21,8 @@ Use `bun run bench:stores --runtime bun` to run without a browser or `--runtime 
 - **Classic** plays the title-screen demo through Citadel and into Vortex.
 - **Linked** starts in sector two, heads towards the repair link and fires through the hunter patrol. The fortress, both satellites, repairs, mines, collisions and respawns are active.
 
+For a separate **Swarm** workload, run `bun run bench:stores --swarm 1000 --pairs 1`. Choose a capacity from 1 to 5000. The replay starts at Hive on wave three, uses the linked flight controls and prevents life loss so the run lasts the full trial. It uses the game's ordinary steering, collisions and nine-second replenishment timer. Kills and collisions reduce the live population between launches. Compare the reported mean live count (`meanDrones` in JSON) alongside the requested capacity (`swarmSize`). Counting drones happens outside the timed interval.
+
 Each trial creates a fresh World, warms up for 200 frames through the entrance, then measures 1,000 frames. Every 60 frames, including the last, it samples the full game snapshot. A SHA-256 digest of those checkpoints must agree across all trials of each workload within a runtime. A mismatch stops the benchmark. The default runs four pairs per workload, reversing which store goes first on each pair.
 
 **Reading the output**

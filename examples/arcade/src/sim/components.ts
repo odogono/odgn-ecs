@@ -78,6 +78,20 @@ export const targetingComponent = defineComponent({
   schema: { fireAt: s.float(), interval: s.float(), locked: s.boolean() }
 });
 
+export const swarmComponent = defineComponent({
+  id: 'swarm' as const,
+  schema: { nextAt: s.float(), x: s.float(), y: s.float() }
+});
+export const droneComponent = defineComponent({
+  id: 'drone' as const,
+  schema: {
+    castle: s.entityId().required(),
+    launchAt: s.float(),
+    scatterUntil: s.float().default(0),
+    slot: s.int()
+  }
+});
+
 export const mineSpawnerComponent = defineComponent({
   id: 'mineSpawner' as const,
   schema: {
@@ -201,6 +215,8 @@ export const arcadeComponents = [
   squadronComponent,
   hunterComponent,
   targetingComponent,
+  swarmComponent,
+  droneComponent,
   mineSpawnerComponent,
   mineComponent,
   explosionComponent,

@@ -82,7 +82,7 @@ const browserRuns = async (pairs: number) => {
         trial
       );
     return {
-      results: await compare('wasm', pairs, run),
+      results: await compare('wasm', pairs, run, swarmSize),
       runtime: 'Chromium',
       version: browser.version()
     };
@@ -95,24 +95,28 @@ const { values } = parseArgs({
   options: {
     json: { type: 'boolean' },
     pairs: { default: '4', type: 'string' },
-    runtime: { default: 'both', type: 'string' }
+    runtime: { default: 'both', type: 'string' },
+    swarm: { type: 'string' }
   }
 });
 const pairs = Number(values.pairs);
+const swarmSize = values.swarm === undefined ? undefined : Number(values.swarm);
 if (
   !Number.isSafeInteger(pairs) ||
   pairs < 1 ||
+  (swarmSize !== undefined &&
+    (!Number.isSafeInteger(swarmSize) || swarmSize < 1 || swarmSize > 5000)) ||
   !['bun', 'browser', 'both'].includes(values.runtime)
 ) {
   throw new Error(
-    'Usage: bun run bench:stores [--runtime bun|browser|both] [--pairs N] [--json]'
+    'Usage: bun run bench:stores [--runtime bun|browser|both] [--pairs N] [--swarm 1-5000] [--json]'
   );
 }
 const runs = [];
 if (values.runtime !== 'browser') {
   console.error(`Running ${pairs} pairs per workload in Bun…`);
   runs.push({
-    results: await compare('bun', pairs, replay),
+    results: await compare('bun', pairs, replay, swarmSize),
     runtime: 'Bun',
     version: Bun.version
   });
@@ -154,10 +158,15 @@ if (values.json) {
     console.log(
       `\n${runtime} ${version} · SQLite ${results.find(r => r.sqliteVersion)!.sqliteVersion} · replays matched`
     );
+    if (swarmSize) {
+      console.log(
+        `Hive capacity ${swarmSize} · mean live drones ${results[0]!.meanDrones}`
+      );
+    }
     console.log(
       'Scenario Store      mean     p50     p95     p99    step   flush    snap  >16.67ms'
     );
-    for (const workload of workloads) {
+    for (const workload of swarmSize ? ['swarm'] : workloads) {
       for (const backend of ['memory', 'sqlite']) {
         const trials = results.filter(
           r => r.workload === workload && r.backend === backend

@@ -31,3 +31,16 @@ test('a different replay stops the comparison even on a later repetition', async
   );
   expect(count).toBe(3);
 });
+
+test('swarm comparison uses the requested capacity on both stores', async () => {
+  const trials = await compare(
+    'bun',
+    1,
+    async trial => ({ ...trial, fingerprint: 'same' }),
+    1000
+  );
+  expect(trials.map(t => [t.workload, t.backend, t.swarmSize])).toEqual([
+    ['swarm', 'memory', 1000],
+    ['swarm', 'sqlite', 1000]
+  ]);
+});

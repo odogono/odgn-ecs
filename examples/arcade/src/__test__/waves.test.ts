@@ -25,7 +25,7 @@ test('every castle can be breached and the next cycle keeps the score', async ()
     const core = world.query({ with: ['castle', 'mineSpawner'] })!;
     expect(core.castle.points).toBe(500 + 100 * index);
     expect(core.castle.fireInterval).toBe(plan.fireMs);
-    expect(core.mineSpawner.limit).toBe(name === 'Hive' ? 4 : 3);
+    expect(core.mineSpawner.limit).toBe(name === 'Hive' ? 1 : 3);
     expect(core.mineSpawner.interval).toBe(plan.mineMs);
     expect(state.rings!.map(r => r.spin)).toEqual(plan.spin);
     expect(

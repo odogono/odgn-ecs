@@ -7,6 +7,7 @@ export const KIND = {
   asteroid: 0,
   bolt: 3,
   bullet: 1,
+  drone: 11,
   homingMine: 5,
   hunter: 10,
   mine: 4,

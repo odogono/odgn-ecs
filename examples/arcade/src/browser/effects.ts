@@ -27,6 +27,7 @@ export const durations = {
   break: 0.36,
   castle: 1.48,
   charge: CHARGE_MS / 1000,
+  drone: 0.16,
   engine: 2,
   gameOver: 1.2,
   hit: 0.19,
@@ -44,7 +45,8 @@ export const durations = {
   sentryHit: 0.16,
   sever: 0.72,
   ship: 0.76,
-  shot: 0.13
+  shot: 0.13,
+  swarm: 0.62
 } satisfies Record<Effect, number>;
 
 export const SAMPLE_RATE = 24_000;
@@ -146,6 +148,16 @@ export const renderEffect = (effect: Effect) => {
         tone(delay, 0.32, 295, 910, 0.17, 0.3);
         tone(delay, 0.29, 300, 810, 0.14);
       }
+      break;
+    case 'swarm':
+      for (const delay of [0, 0.09, 0.18]) {
+        tone(delay, 0.4, 165, 930, 0.13, 0.35);
+        tone(delay, 0.37, 173, 1050, 0.09);
+      }
+      break;
+    case 'drone':
+      tone(0, duration, 1240, 125, 0.095, 0.3);
+      noise(0, 0.08, 0.075, 0.7);
       break;
     case 'hunter':
       noise(0, 0.34, 0.46, 0.75);

@@ -87,6 +87,10 @@ export const spawnCastle = (
     },
     collider: { radius: coreRadius(role) },
     health: { current: 1, max: 1 },
+    ...(plan.name === 'Hive' &&
+      !satellite && {
+        swarm: { nextAt: launchAt + 550, x: origin.x, y: origin.y }
+      }),
     mineSpawner: {
       interval: fortress ? 1350 : plan.mineMs,
       limit: satellite ? 1 : plan.mines,
@@ -501,6 +505,12 @@ export const getCastles = (world: ArcadeWorld) =>
           with: ['patrol']
         })) {
           world.delete(guard);
+        }
+        for (const drone of world.queryAll({
+          where: [['drone', 'castle', core.id]],
+          with: ['drone']
+        })) {
+          world.delete(drone);
         }
         cancelRepairs();
         world.delete(core);
