@@ -14,7 +14,7 @@ test('the attract replay breaches Citadel and fights Vortex on ordinary controls
   expect(state.lives).toBeGreaterThan(0);
   expect(state.score).toBeGreaterThan(500);
   expect(state.rings!.some(r => r.plates.some(p => p.hp < p.max))).toBe(true);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('the top five rank by score, then wave, keeping earlier ties ahead', () => {

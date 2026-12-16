@@ -2,31 +2,23 @@ import { describe, expect, test } from 'bun:test';
 
 import { createFrameLoop, type FrameSystem } from '..';
 import { defineComponent, s } from '../../component';
-import { DatabaseType } from '../../db';
 import { eventComponent, runEvents, scheduleEvent } from '../../events';
+import { select, takeChanges } from '../../store';
 import { createWorld } from '../../world';
-
-const dbType = (process.env.DB_TYPE as DatabaseType) ?? DatabaseType.BUN;
 
 const counter = defineComponent({
   id: 'counter' as const,
   schema: { n: s.int() }
 });
 
-const createTestWorld = () =>
-  createWorld([counter, eventComponent], { dbType });
+const createTestWorld = () => createWorld([counter, eventComponent]);
 
 type W = Awaited<ReturnType<typeof createTestWorld>>;
 
 const stored = (world: W) =>
-  (world.db.query('SELECT n FROM c_counter') as { n: number }[]).map(r => r.n);
+  select(world.store, ['counter']).map(([, c]) => c.counter!.n);
 
-const recorded = (world: W) =>
-  (
-    world.db.query('SELECT count(*) AS n FROM temp.ecs_changes') as {
-      n: number;
-    }[]
-  )[0]!.n;
+const recorded = (world: W) => takeChanges(world.store).length;
 
 const increment: FrameSystem<W> = {
   name: 'increment',

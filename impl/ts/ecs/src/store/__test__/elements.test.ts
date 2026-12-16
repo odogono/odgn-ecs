@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
 
-import { DatabaseType, createDatabase } from '../../db';
 import {
   component,
   createEntity,
@@ -11,8 +10,7 @@ import {
 } from '../index';
 
 const setup = async () => {
-  const db = await createDatabase({ type: DatabaseType.BUN });
-  const store = openStore(db);
+  const store = openStore();
   define(store, component('location', [{ name: 'in', type: 'eid' }], true));
   define(store, component('described', [{ name: 'name', type: 'string' }]));
   define(store, component('held', [{ name: 'by', type: 'eid' }]));

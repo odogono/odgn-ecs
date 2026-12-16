@@ -7,16 +7,30 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 
 import { fromValue, type Value } from '@northtalk/ts';
+import { DatabaseType, createDatabase, sqliteBackend } from '@odgn/ecs-sqlite';
 import { defineComponent, s } from '@odgn/ecs/component';
-import { DatabaseType } from '@odgn/ecs/db';
 import {
   createEngine,
+  pruneReceipts,
   type Delivery,
   type Engine,
   type Input,
+  type StepOptions,
   type StepResult
 } from '@odgn/ecs/engine';
-import { armSystems, get, query, type Eid, type Store } from '@odgn/ecs/store';
+import type { StoreBackend } from '@odgn/ecs/experimental/store';
+import {
+  armSystems,
+  closeStore,
+  defineCollection,
+  get,
+  hostDelete,
+  hostPut,
+  hostScan,
+  query,
+  type Eid,
+  type Store
+} from '@odgn/ecs/store';
 import { createWorld } from '@odgn/ecs/world';
 
 import {
@@ -119,7 +133,91 @@ const written = (o: Outcome) => {
   }
 };
 
-const build = async (spec: Spec) => {
+/**
+ * Wraps `inner` behind only the portable `StoreBackend` contract (no `db`,
+ * `isSqlite` is false), proving the adapter and Step corpus never reach into
+ * SQLite.
+ */
+const portable = (inner: StoreBackend): StoreBackend => ({
+  begin: () => inner.begin(),
+  close: () => inner.close(),
+  commit: () => inner.commit(),
+  createEntity: () => inner.createEntity(),
+  define: (p, n, c) => inner.define(p, n, c),
+  definition: name => inner.definition(name),
+  definitions: () => inner.definitions(),
+  deleteEntity: eid => inner.deleteEntity(eid),
+  edl: {
+    atomLineage: name => inner.edl.atomLineage(name),
+    atomNames: () => inner.edl.atomNames(),
+    deleteDeletedName: name => inner.edl.deleteDeletedName(name),
+    deletedNames: () => inner.edl.deletedNames(),
+    ensure: () => inner.edl.ensure(),
+    entityLineage: eid => inner.edl.entityLineage(eid),
+    hash: () => inner.edl.hash(),
+    putDeletedName: (name, eid) => inner.edl.putDeletedName(name, eid),
+    replaceAtoms: atoms => inner.edl.replaceAtoms(atoms),
+    scriptOwners: () => inner.edl.scriptOwners(),
+    setEntityLineage: (eid, bases) => inner.edl.setEntityLineage(eid, bases),
+    setHash: hash => inner.edl.setHash(hash),
+    setValues: (eid, values) => inner.edl.setValues(eid, values),
+    syncEntityScripts: entries => inner.edl.syncEntityScripts(entries),
+    values: eid => inner.edl.values(eid)
+  },
+  engine: {
+    cancelTimer: (owner, script, name) =>
+      inner.engine.cancelTimer(owner, script, name),
+    deleteWaiting: id => inner.engine.deleteWaiting(id),
+    ensure: () => inner.engine.ensure(),
+    getReceipt: key => inner.engine.getReceipt(key),
+    insertWaiting: (actor, input) => inner.engine.insertWaiting(actor, input),
+    listReceipts: () => inner.engine.listReceipts(),
+    listTimers: filter => inner.engine.listTimers(filter),
+    listWaiting: () => inner.engine.listWaiting(),
+    nextTimerAt: () => inner.engine.nextTimerAt(),
+    pruneReceipts: opts => inner.engine.pruneReceipts(opts),
+    putReceipt: r => inner.engine.putReceipt(r),
+    removeTimer: id => inner.engine.removeTimer(id),
+    restoreTimer: t => inner.engine.restoreTimer(t),
+    scheduleTimer: t => inner.engine.scheduleTimer(t),
+    setWorldTime: ms => inner.engine.setWorldTime(ms),
+    takeWaiting: () => inner.engine.takeWaiting(),
+    worldTime: () => inner.engine.worldTime()
+  },
+  ensureEntity: eid => inner.ensureEntity(eid),
+  entities: () => inner.entities(),
+  exists: eid => inner.exists(eid),
+  frameTime: () => inner.frameTime(),
+  host: {
+    collections: () => inner.host.collections(),
+    count: (collection, keyType) => inner.host.count(collection, keyType),
+    define: (collection, keyType) => inner.host.define(collection, keyType),
+    delete: (collection, keyType, key) =>
+      inner.host.delete(collection, keyType, key),
+    get: (collection, keyType, key) => inner.host.get(collection, keyType, key),
+    put: (collection, keyType, key, value) =>
+      inner.host.put(collection, keyType, key, value),
+    scan: (collection, keyType, options) =>
+      inner.host.scan(collection, keyType, options)
+  },
+  inTransaction: () => inner.inTransaction(),
+  name: 'portable',
+  recordSystemRun: (name, at) => inner.recordSystemRun(name, at),
+  release: name => inner.release(name),
+  remove: (c, eid) => inner.remove(c, eid),
+  rollback: () => inner.rollback(),
+  rollbackTo: name => inner.rollbackTo(name),
+  savepoint: name => inner.savepoint(name),
+  select: (q, selected) => inner.select(q, selected),
+  setFrameTime: time => inner.setFrameTime(time),
+  setWorldId: id => inner.setWorldId(id),
+  systemRuns: () => inner.systemRuns(),
+  takeChanges: () => inner.takeChanges(),
+  worldId: () => inner.worldId(),
+  write: (c, r) => inner.write(c, r)
+});
+
+const build = async (spec: Spec, kind: 'memory' | 'portable' | 'sqlite') => {
   const defs = spec.components.map(c =>
     defineComponent({
       id: c.name,
@@ -128,9 +226,22 @@ const build = async (spec: Spec) => {
       )
     })
   );
-  const world = await createWorld([location, ...defs], {
-    type: DatabaseType.BUN
-  });
+  const world = await createWorld(
+    [location, ...defs],
+    kind === 'memory'
+      ? undefined
+      : kind === 'portable'
+        ? {
+            backend: portable(
+              sqliteBackend(await createDatabase({ type: DatabaseType.BUN }))
+            )
+          }
+        : {
+            backend: sqliteBackend(
+              await createDatabase({ type: DatabaseType.BUN })
+            )
+          }
+  );
   world.executeEDL(spec.edl);
   world.flush();
   const { store } = world;
@@ -143,20 +254,27 @@ const build = async (spec: Spec) => {
     return eid;
   };
 
-  // Output goes to a table in the World's transaction, as a Host's outbox
-  // would, so a Segment or Step that rolls back sends nothing
-  store.db.exec(
-    'CREATE TABLE step_output (id INTEGER PRIMARY KEY, actor INTEGER, text TEXT)'
-  );
+  // Output goes to a transactional Host collection in the World, so a Segment
+  // or Step rollback sends nothing across every backend.
+  defineCollection(store, 'step_output', 'int');
+  let nextSeq = 0;
+  const onShow = (eid: Eid, text: string) => {
+    nextSeq += 1;
+    hostPut(store, 'step_output', nextSeq, [eid, text]);
+  };
+  const takeOutput = () => {
+    const rows = hostScan(store, 'step_output');
+    for (const [key] of rows) {
+      hostDelete(store, 'step_output', key);
+    }
+    return rows.map(([, value]) => value as [Eid, string]);
+  };
+
   const start = (scripts: Json[]) => {
     const talk = createEcsTalk(world, {
       capabilities: [timerCapability(store)],
       limits: { fuelPerRun: 5000 },
-      onShow: (eid, text) =>
-        store.db.exec('INSERT INTO step_output (actor, text) VALUES (?1, ?2)', [
-          eid,
-          text
-        ])
+      onShow
     });
     for (const script of scripts) {
       const source = script.source as string;
@@ -176,13 +294,7 @@ const build = async (spec: Spec) => {
   const steps: StepResult[] = [];
   const engine = createEngine(store, talk, {
     onStep: result => steps.push(result),
-    output: () => {
-      const rows = store.db.query(
-        'SELECT actor, text FROM step_output ORDER BY id'
-      ) as { actor: Eid; text: string }[];
-      store.db.exec('DELETE FROM step_output');
-      return rows.map(({ actor, text }) => [actor, text]);
-    },
+    output: takeOutput,
     // A case's System delivers its message to each entity it selects
     systems: (spec.systems ?? []).map(sys => ({
       every: sys.every,
@@ -284,10 +396,20 @@ const checkStep = (built: Built, exp: Json, result: StepResult) => {
         kind,
         data
       ]),
-      output: (out.output as [Eid, string][]).map(([eid, text]) => [
-        labels.get(eid),
-        text
-      ]),
+      deduplicated: result.deduplicated,
+      output: ((out.output as [Eid, string][] | undefined) ?? []).map(
+        ([eid, text]) => [labels.get(eid), text]
+      ),
+      receipt: result.receipt
+        ? {
+            has_result: result.receipt.hasResult,
+            key: result.receipt.key,
+            ...(result.receipt.hasResult
+              ? { result: result.receipt.result }
+              : {}),
+            world_time: result.receipt.worldTime
+          }
+        : undefined,
       result: out.result,
       world_time: out.world_time
     };
@@ -319,34 +441,65 @@ const checkDeadline = (engine: Engine<Value>, holder: Json) => {
   }
 };
 
-for (const [file, spec] of suite<Spec>('steps')) {
-  describe(`steps/${file}`, () => {
-    for (const c of spec.cases) {
-      test(c.name, async () => {
-        const built = await build(spec);
-        answered = undefined;
-        for (const s of c.steps) {
-          if ('step' in s) {
-            const result = await built.engine.step(
-              input(built, s.step as Json),
-              s.at === undefined ? {} : { at: s.at as number }
-            );
-            built.steps.length = 0;
-            checkStep(built, s.expect as Json, result);
-            checkDeadline(built.engine, s.expect as Json);
-          } else {
-            await built.engine.advance(s.advance as number);
-            const ran = built.steps.splice(0);
-            const expected = s.expect as Json[];
-            expect(ran.length, `advance ${String(s.advance)}`).toBe(
-              expected.length
-            );
-            ran.forEach((result, i) => checkStep(built, expected[i]!, result));
-            checkDeadline(built.engine, s);
+for (const kind of ['sqlite', 'memory', 'portable'] as const) {
+  for (const [file, spec] of suite<Spec>('steps')) {
+    describe(`${kind} steps/${file}`, () => {
+      for (const c of spec.cases) {
+        test(c.name, async () => {
+          const built = await build(spec, kind);
+          answered = undefined;
+          for (const s of c.steps) {
+            if ('step' in s) {
+              const stepOpts: StepOptions = {};
+              if (s.at !== undefined) {
+                stepOpts.at = s.at as number;
+              }
+              if (s.idempotency_key !== undefined) {
+                stepOpts.idempotencyKey = s.idempotency_key as string;
+              }
+              if ('receipt_result' in s) {
+                stepOpts.receiptResult =
+                  s.receipt_result as StepOptions['receiptResult'];
+              }
+              const result = await built.engine.step(
+                input(built, s.step as Json),
+                stepOpts
+              );
+              const emitted = built.steps.splice(0);
+              if (result.ok && result.deduplicated) {
+                expect(emitted.length).toBe(0);
+              }
+              checkStep(built, s.expect as Json, result);
+              checkDeadline(built.engine, s.expect as Json);
+            } else if ('prune_receipts' in s) {
+              const raw = s.prune_receipts as Json;
+              const pruned = pruneReceipts(built.store, {
+                ...(raw.keys === undefined
+                  ? {}
+                  : { keys: raw.keys as string[] }),
+                ...(raw.before_world_time === undefined
+                  ? {}
+                  : { beforeWorldTime: raw.before_world_time as number })
+              });
+              if ('expect' in s) {
+                expect(pruned).toBe(s.expect as number);
+              }
+            } else {
+              await built.engine.advance(s.advance as number);
+              const ran = built.steps.splice(0);
+              const expected = s.expect as Json[];
+              expect(ran.length, `advance ${String(s.advance)}`).toBe(
+                expected.length
+              );
+              ran.forEach((result, i) =>
+                checkStep(built, expected[i]!, result)
+              );
+              checkDeadline(built.engine, s);
+            }
           }
-        }
-        built.store.db.close();
-      });
-    }
-  });
+          closeStore(built.store);
+        });
+      }
+    });
+  }
 }

@@ -58,7 +58,7 @@ test('sector movement, view projection and contacts wrap at the world edge only'
   world.flush();
   sim.frame();
   expect(sim.snapshot().lives).toBe(2);
-  world.db.close();
+  await world.close();
 });
 
 test('the outpost wakes on approach, spawns its own mine and provides a local respawn', async () => {
@@ -96,7 +96,7 @@ test('the outpost wakes on approach, spawns its own mine and provides a local re
   }
   expect(pilot(sim).transform).toMatchObject(state.respawn!);
   expect(sim.snapshot().invulnerable).toBe(true);
-  world.db.close();
+  await world.close();
 });
 
 test('either core can fall first without cancelling the other castle’s repairs or stopping flight', async () => {
@@ -177,7 +177,7 @@ test('either core can fall first without cancelling the other castle’s repairs
     expect(next.castles!.map(c => c.variant)).toEqual([2, 3, 4]);
     expect(world.queryAll({ with: ['powerLink'] })).toHaveLength(2);
     expect(next.score).toBe(1100);
-    world.db.close();
+    await world.close();
   }
 });
 
@@ -247,7 +247,7 @@ test('cutting the repair link cancels pending repairs but leaves mine power inta
   sim.frame();
   expect(plate().repairAt).toBe(0);
   expect(plate().hp).toBe(plate().max - 2);
-  world.db.close();
+  await world.close();
 });
 
 test('the mine satellite prevents new fortress launches even on a launch Frame', async () => {
@@ -288,7 +288,7 @@ test('the mine satellite prevents new fortress launches even on a launch Frame',
     'standard'
   ]);
   expect(world.queryAll({ with: ['explosion'] })).toHaveLength(0);
-  world.db.close();
+  await world.close();
 });
 
 test('destroying the fortress first releases both satellites and their two-ring mines still home', async () => {
@@ -336,7 +336,7 @@ test('destroying the fortress first releases both satellites and their two-ring 
   sim.frame();
   expect(sim.snapshot().explosionAt).toBe(world.time);
   expect(world.queryAll({ with: ['castle'] })).toHaveLength(0);
-  world.db.close();
+  await world.close();
 });
 
 test('energy streams cross the nearest seams and stay aligned at both ends', async () => {
@@ -355,7 +355,7 @@ test('energy streams cross the nearest seams and stay aligned at both ends', asy
     expect(right.x - left.x).toBe(-2);
     expect(right.y).toBe(left.y);
   }
-  world.db.close();
+  await world.close();
 });
 
 test('both satellites and the unpowered fortress can be breached with ordinary shots', async () => {
@@ -373,5 +373,5 @@ test('both satellites and the unpowered fortress can be breached with ordinary s
     expect(alive()).toBe(false);
   }
   expect(sim.snapshot().explosionAt).toBe(world.time);
-  world.db.close();
+  await world.close();
 });

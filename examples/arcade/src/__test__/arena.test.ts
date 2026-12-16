@@ -69,7 +69,7 @@ test('a bullet hits once across a corner and a near miss continues', async () =>
   expect(entities.filter(e => e.kind === 'bullet').map(e => e.x)).toEqual([
     WIDTH - 12
   ]);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('the ship can hit an asteroid when only the ship crosses the edge', async () => {
@@ -81,5 +81,5 @@ test('the ship can hit an asteroid when only the ship crosses the edge', async (
   sim.frame();
   expect(sim.snapshot().lives).toBe(2);
   expect(sim.snapshot().entities.some(e => e.kind === 'asteroid')).toBe(false);
-  sim.world.db.close();
+  await sim.world.close();
 });

@@ -64,7 +64,7 @@ export const fingerprint = async ({
         checkpoints.push(sha256(JSON.stringify(last)));
       }
     }
-    sim.world.db.close();
+    await sim.world.close();
     const kinds: Record<string, number> = {};
     for (const e of last.entities) {
       kinds[e.kind] = (kinds[e.kind] ?? 0) + 1;

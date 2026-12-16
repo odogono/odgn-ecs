@@ -1,7 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'bun:test';
 
 import { defineComponent, s } from '../../component';
-import { DatabaseType } from '../../db';
 import { createWorld } from '../../world';
 
 describe('World EDL', () => {
@@ -19,10 +18,7 @@ describe('World EDL', () => {
     }
     `;
 
-    const world = await createWorld(edl, {
-      path: ':memory:',
-      type: DatabaseType.BUN
-    });
+    const world = await createWorld(edl);
 
     const entity = world.create({
       health: {
@@ -81,10 +77,7 @@ describe('World EDL', () => {
     }
     `;
 
-    const world = await createWorld(edl, {
-      path: ':memory:',
-      type: DatabaseType.BUN
-    });
+    const world = await createWorld(edl);
 
     const box = world.query({ with: ['position', 'measured'] })!;
     expect(box.position.x).toBe(10);
@@ -110,10 +103,7 @@ describe('World EDL', () => {
       }
     });
 
-    const world = await createWorld([containerDef], {
-      path: ':memory:',
-      type: DatabaseType.BUN
-    });
+    const world = await createWorld([containerDef]);
 
     const edl = `
     entity box {

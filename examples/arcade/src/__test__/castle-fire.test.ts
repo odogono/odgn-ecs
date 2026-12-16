@@ -91,7 +91,7 @@ test('the castle can return fire during a brief breach under sustained fire', as
     }
   }
   expect(fired).toBe(true);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('a sustained opening allows a second shot within a second and a half', async () => {
@@ -103,7 +103,7 @@ test('a sustained opening allows a second shot within a second and a half', asyn
   expect(
     advance(sim, 300).entities.filter(e => e.kind === 'bolt')
   ).toHaveLength(1);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('the ship can dodge from rest by turning and thrusting after the warning', async () => {
@@ -116,7 +116,7 @@ test('the ship can dodge from rest by turning and thrusting after the warning', 
     sim.frame({ fire: false, thrust: true, turn: i < 24 ? 1 : 0 });
   }
   expect(sim.snapshot().lives).toBe(3);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('solid shields, misaligned gaps and a plate with one hit left all block fire', async () => {
@@ -140,7 +140,7 @@ test('solid shields, misaligned gaps and a plate with one hit left all block fir
   firstPlate(sim, 1).health.current = 0;
   const clear = advance(sim, FRAME_MS);
   expect(clear.charge!.fireAt - clear.time).toBeCloseTo(CHARGE_MS);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('a rotating plate cancels the warning and reopening requires a full charge', async () => {
@@ -159,7 +159,7 @@ test('a rotating plate cancels the warning and reopening requires a full charge'
   expect(cues).toEqual(['charge', 'charge']);
   advance(sim, CHARGE_MS + FRAME_MS);
   expect(cues).toEqual(['charge', 'charge', 'bolt']);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('a repair on the launch Frame stops the shot', async () => {
@@ -175,7 +175,7 @@ test('a repair on the launch Frame stops the shot', async () => {
   expect(closed.rings![1]!.plates[0]!.hp).toBe(1);
   expect(closed.charge).toBeUndefined();
   expect(closed.entities.map(e => e.kind)).toEqual(['ship']);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('a plate closing after launch absorbs the bolt without taking damage', async () => {
@@ -187,7 +187,7 @@ test('a plate closing after launch absorbs the bolt without taking damage', asyn
   expect(stopped.entities.map(e => e.kind)).toEqual(['ship']);
   expect(stopped.rings![1]!.plates[0]!.hp).toBe(1);
   expect(stopped.score).toBe(0);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('a single missing plate on each moving ring can give the castle a shot', async () => {
@@ -201,7 +201,7 @@ test('a single missing plate on each moving ring can give the castle a shot', as
     ring.transform.rotation -= shape.spin;
   }
   expect(advance(sim, 1900).lives).toBe(2);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('the charge locks in a dodgeable direction and the bolt wraps without damaging plates', async () => {
@@ -234,7 +234,7 @@ test('the charge locks in a dodgeable direction and the bolt wraps without damag
   const next = advance(sim, 1400);
   expect(next.charge).toBeUndefined();
   expect(next.entities.some(e => e.id === bolt.id)).toBe(false);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('castle fire costs one life and respects respawn protection', async () => {
@@ -270,7 +270,7 @@ test('castle fire costs one life and respects respawn protection', async () => {
   expect(advance(sim, 1950).invulnerable).toBe(true);
   expect(advance(sim, 80).invulnerable).toBe(false);
   expect(advance(sim, 700).lives).toBe(1);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('a hostile bolt can hit across a corner', async () => {
@@ -283,7 +283,7 @@ test('a hostile bolt can hit across a corner', async () => {
   sim.world.flush();
   sim.frame();
   expect(sim.snapshot().lives).toBe(2);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('destroying the core cancels a charge and takes priority over a simultaneous bolt hit', async () => {
@@ -299,7 +299,7 @@ test('destroying the core cancels a charge and takes priority over a simultaneou
   expect(blast.score).toBe(500);
   expect(blast.lives).toBe(3);
   expect(advance(sim, 1000).entities.map(e => e.kind)).toEqual(['ship']);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('a shot in flight can win the wave without rebuilding the ship during the blast', async () => {
@@ -326,5 +326,5 @@ test('a shot in flight can win the wave without rebuilding the ship during the b
   expect(next.lives).toBe(2);
   expect(next.wreck).toBeUndefined();
   expect(next.entities.map(e => e.kind)).toEqual(['ship']);
-  sim.world.db.close();
+  await sim.world.close();
 });

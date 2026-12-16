@@ -295,6 +295,30 @@
           }
         ]
       ]
+    },
+    {
+      "name": "rollback undoes a transaction started by an outermost savepoint",
+      "ops": [
+        ["savepoint", "outer"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 99
+          }
+        ],
+        ["rollback"],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 5
+          }
+        ]
+      ],
+      "expect": []
     }
   ]
 }

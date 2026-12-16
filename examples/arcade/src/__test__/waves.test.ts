@@ -54,7 +54,7 @@ test('every castle can be breached and the next cycle keeps the score', async ()
     expect(cleared.score).toBeGreaterThanOrEqual(score + plan.points);
     score = cleared.score;
   }
-  world.db.close();
+  await world.close();
 }, 15_000);
 
 test('each cycle raises the pace until the fifth, while points keep growing', () => {

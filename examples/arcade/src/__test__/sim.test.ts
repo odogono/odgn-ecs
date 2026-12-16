@@ -35,7 +35,7 @@ const play = async (
     sim.frame(input(i));
   }
   const snapshot = sim.snapshot();
-  sim.world.db.close();
+  await sim.world.close();
   return snapshot;
 };
 
@@ -105,7 +105,7 @@ describe('castle', () => {
     sim.frame(held);
     expect(cues.filter(cue => cue === 'shot')).toHaveLength(1);
     expect(sim.snapshot().entities.some(e => e.kind === 'bullet')).toBe(true);
-    sim.world.db.close();
+    await sim.world.close();
   });
 
   test('turning and coasting across a wrap preserve both velocity components', async () => {
@@ -122,7 +122,7 @@ describe('castle', () => {
     expect(after.velocity).toMatchObject({ x: -140, y: 30 });
     expect(after.transform.x).toBeCloseTo(1340);
     expect(after.transform.y).toBeCloseTo(110);
-    sim.world.db.close();
+    await sim.world.close();
   });
 
   test('the ship faces three full rings that spin independently', async () => {
@@ -178,7 +178,7 @@ describe('castle', () => {
         6
       );
     }
-    sim.world.db.close();
+    await sim.world.close();
   });
 
   test('a destroyed plate leaves a rotating opening and the ends still collide', async () => {
@@ -216,7 +216,7 @@ describe('castle', () => {
     expect(hit(Math.PI / 2, 2)).toBe(first.id);
     first.health.current = 0;
     expect(hit(Math.PI / 2, 2)).toBeUndefined();
-    sim.world.db.close();
+    await sim.world.close();
   });
 
   test('shots crossing the plate midline reflect sparks from their entry faces', async () => {
@@ -259,7 +259,7 @@ describe('castle', () => {
     expect(inside.x).toBeCloseTo(x - SHIELD_WIDTH / 2);
     expect(Math.abs(inside.normal)).toBeCloseTo(Math.PI);
     expect(inside.deflection).toBeCloseTo(0);
-    sim.world.db.close();
+    await sim.world.close();
   });
 
   test('three hits break the same moving plate and only the last scores', async () => {
@@ -340,7 +340,7 @@ describe('castle', () => {
       world.query({ entity: plate, with: ['health'] })!.health.current
     ).toBe(1);
     expect(sim.snapshot().score).toBe(10);
-    sim.world.db.close();
+    await sim.world.close();
   });
 
   test('repairs wait for the ship, recharge in place and stop at full health', async () => {
@@ -386,7 +386,7 @@ describe('castle', () => {
         with: ['event']
       })
     ).toHaveLength(0);
-    sim.world.db.close();
+    await sim.world.close();
   });
 
   test('a plate hit and core hit in one Frame leave no repair Event behind', async () => {
@@ -405,7 +405,7 @@ describe('castle', () => {
     expect(
       sim.world.queryAll({ with: ['event'] }).map(e => e.event.type)
     ).toEqual(['wave:start']);
-    sim.world.db.close();
+    await sim.world.close();
   });
 
   test('shots break shields, clear the core and leave the next wave intact', async () => {
@@ -461,7 +461,7 @@ describe('castle', () => {
       );
     }
     expect(state.entities.map(e => e.kind)).toEqual(['ship']);
-    sim.world.db.close();
+    await sim.world.close();
   });
 
   test('thrusting into the outer shield rebounds without losing a life or damaging a plate', async () => {
@@ -502,7 +502,7 @@ describe('castle', () => {
     expect(sim.world.queryAll({ with: ['event'] })).toHaveLength(0);
     sim.frame({ fire: false, thrust: false, turn: 0 });
     expect(ship().transform.x).toBeLessThan(x);
-    sim.world.db.close();
+    await sim.world.close();
   });
 
   test('glancing off an inner face preserves tangential velocity', async () => {
@@ -529,7 +529,7 @@ describe('castle', () => {
     expect(after.velocity.y).toBeCloseTo(60);
     expect(after.transform.x).toBeLessThanOrEqual(limit);
     expect(after.ship.lives).toBe(3);
-    world.db.close();
+    await world.close();
   });
 
   test('a rotating plate end pushes a stationary ship into the gap', async () => {
@@ -561,7 +561,7 @@ describe('castle', () => {
     expect(after.velocity.y).toBeGreaterThan(outer.radius * spins[2]!);
     expect(after.velocity.x).toBeCloseTo(0);
     expect(after.ship.lives).toBe(3);
-    world.db.close();
+    await world.close();
   });
 
   test('colliding with the core still costs a life', async () => {
@@ -580,7 +580,7 @@ describe('castle', () => {
       with: ['event']
     })!;
     expect(pending.event.at - state.time).toBeCloseTo(RESPAWN_MS);
-    sim.world.db.close();
+    await sim.world.close();
   });
 
   test('the last life leaves a drifting wreck and never schedules a respawn', async () => {
@@ -610,6 +610,6 @@ describe('castle', () => {
     }
     expect(sim.snapshot().entities).toEqual([]);
     expect(sim.world.query({ with: ['event'] })).toBeNull();
-    sim.world.db.close();
+    await sim.world.close();
   });
 });

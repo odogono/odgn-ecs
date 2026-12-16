@@ -72,11 +72,11 @@ Break a plate or destroy a mine, sentry or hunter to start a chain. Each further
 
 The first plate broken at each castle releases a glowing diamond. Another drops every four breaks after that. The diamonds drift outwards, wrap at the edges and disappear after seven seconds. Fly through one to collect it. The first drop rotates with the wave, starting with Twin shot on Citadel.
 
-| Colour | Power-up   | Effect                                                         |
-| ------ | ---------- | -------------------------------------------------------------- |
-| Cyan   | Twin shot  | Fire two parallel shots for seven seconds.                     |
-| Gold   | Rapid fire | Halve the firing cooldown for seven seconds.                   |
-| Violet | Shield     | Survive core, bolt, mine and sentry contacts for five seconds. |
+| Colour | Power-up   | Effect                                       |
+| ------ | ---------- | -------------------------------------------- |
+| Cyan   | Twin shot  | Fire two parallel shots for seven seconds.   |
+| Gold   | Rapid fire | Halve the firing cooldown for seven seconds. |
+| Violet | Shield     | Survive all enemy contacts for five seconds. |
 
 The meter below the lives shows the active power and remaining time. Collecting another diamond replaces the current power or refreshes its timer. Active power pauses between waves, while uncollected diamonds disappear with the last castle. Losing a life removes the power.
 
@@ -84,7 +84,7 @@ The meter below the lives shows the active power and remaining time. Collecting 
 
 The simulation (`src/sim/`) is 2D, seeded and deterministic. A Frame (`@odgn/ecs/loop`) advances World time, runs every due System through the World, and commits once. Events on World time start waves, repair plates and end the ship's invulnerability.
 
-It uses only `@odgn/ecs`'s public exports: `@odgn/ecs/component`, `@odgn/ecs/db`, `@odgn/ecs/world`, `@odgn/ecs/events`, `@odgn/ecs/types` and `@odgn/ecs/loop`.
+The simulation uses the public component, World, Event, type and Frame loop APIs from `@odgn/ecs`. It registers `@odgn/ecs-sqlite` when the caller supplies a database driver or path.
 
 ```sh
 bun run play      # the browser game at http://localhost:5180
@@ -97,7 +97,7 @@ bun run bench     # the benchmark: see below
 
 ## The benchmark
 
-`bun run bench`, here or at the repository root, runs [`bench/arcade.ts`](../../bench/arcade.ts). It selects the original asteroid scenario, checks that its replay matches the pre-extraction baseline, then times it on Bun's SQLite for K = 100 … 5000 asteroids. [`bench/README.md`](../../bench/README.md) has the parameters and the recorded results.
+`bun run bench`, here or at the repository root, runs [`bench/arcade.ts`](../../bench/arcade.ts). It selects the original asteroid scenario, checks that its replay matches the pre-extraction baseline, then times the in-memory and SQLite variants for K = 100 … 5000 asteroids. [`bench/README.md`](../../bench/README.md) has the parameters and the recorded results.
 
 ## How the game uses the ECS
 

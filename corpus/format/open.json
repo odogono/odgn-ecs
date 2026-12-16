@@ -1,11 +1,21 @@
 {
   "cases": [
     {
-      "name": "an empty database is a new World, made in format 1",
+      "name": "an empty database is a new World, made in format 2",
       "setup": [],
       "format": { "format": null, "marked": false, "status": "new" },
       "open": { "components": [] },
-      "after": { "marker": 1, "tables": ["ecs_components", "entities"] }
+      "after": {
+        "marker": 2,
+        "tables": [
+          "ecs_components",
+          "ecs_host_collections",
+          "ecs_host_items_int",
+          "ecs_host_items_string",
+          "ecs_world_meta",
+          "entities"
+        ]
+      }
     },
     {
       "name": "a database holding only a Host's tables is a new World",
@@ -16,13 +26,21 @@
       "format": { "format": null, "marked": false, "status": "new" },
       "open": { "components": [] },
       "after": {
-        "marker": 1,
-        "tables": ["ecs_components", "entities", "host_outbox"],
+        "marker": 2,
+        "tables": [
+          "ecs_components",
+          "ecs_host_collections",
+          "ecs_host_items_int",
+          "ecs_host_items_string",
+          "ecs_world_meta",
+          "entities",
+          "host_outbox"
+        ],
         "rows": { "host_outbox": [[1, "kept"]] }
       }
     },
     {
-      "name": "an unmarked World is format 1, and opening marks it",
+      "name": "an unmarked format 1 World upgrades to format 2",
       "setup": [
         "CREATE TABLE entities (eid INTEGER PRIMARY KEY)",
         "CREATE TABLE ecs_components (name TEXT PRIMARY KEY, columns TEXT NOT NULL)",
@@ -33,19 +51,28 @@
         "CREATE TABLE host_outbox (id INTEGER PRIMARY KEY, text TEXT NOT NULL)",
         "INSERT INTO host_outbox (id, text) VALUES (1, 'kept')"
       ],
-      "format": { "format": 1, "marked": false, "status": "current" },
+      "format": { "format": 1, "marked": false, "status": "older" },
       "open": {
         "components": ["stats"],
         "get": [[1, "stats", { "hp": 5 }]]
       },
       "after": {
-        "marker": 1,
-        "tables": ["c_stats", "ecs_components", "entities", "host_outbox"],
+        "marker": 2,
+        "tables": [
+          "c_stats",
+          "ecs_components",
+          "ecs_host_collections",
+          "ecs_host_items_int",
+          "ecs_host_items_string",
+          "ecs_world_meta",
+          "entities",
+          "host_outbox"
+        ],
         "rows": { "c_stats": [[1, 5]], "host_outbox": [[1, "kept"]] }
       }
     },
     {
-      "name": "an unmarked World with a definition in an older form is format 1",
+      "name": "an unmarked World with a definition in an older form upgrades to format 2",
       "setup": [
         "CREATE TABLE entities (eid INTEGER PRIMARY KEY)",
         "CREATE TABLE ecs_components (name TEXT PRIMARY KEY, columns TEXT NOT NULL)",
@@ -54,31 +81,114 @@
         "INSERT INTO entities (eid) VALUES (1)",
         "INSERT INTO c_stats (eid, hp) VALUES (1, 7)"
       ],
-      "format": { "format": 1, "marked": false, "status": "current" },
+      "format": { "format": 1, "marked": false, "status": "older" },
       "open": {
         "components": ["stats"],
         "get": [[1, "stats", { "hp": 7 }]]
       },
       "after": {
-        "marker": 1,
-        "tables": ["c_stats", "ecs_components", "entities"],
+        "marker": 2,
+        "tables": [
+          "c_stats",
+          "ecs_components",
+          "ecs_host_collections",
+          "ecs_host_items_int",
+          "ecs_host_items_string",
+          "ecs_world_meta",
+          "entities"
+        ],
         "rows": { "c_stats": [[1, 7]] }
       }
     },
     {
-      "name": "a marked format 1 World opens as it is",
+      "name": "a marked format 1 World with EDL, engine and system state upgrades to format 2 without losing data",
       "setup": [
         "CREATE TABLE entities (eid INTEGER PRIMARY KEY)",
         "CREATE TABLE ecs_components (name TEXT PRIMARY KEY, columns TEXT NOT NULL)",
+        "CREATE TABLE ecs_systems (name TEXT PRIMARY KEY, last_run INTEGER NOT NULL)",
+        "CREATE TABLE edl_lineage (kind TEXT NOT NULL, name TEXT NOT NULL, bases TEXT NOT NULL, PRIMARY KEY (kind, name))",
+        "CREATE TABLE edl_script_owner (kind TEXT NOT NULL, name TEXT NOT NULL, src TEXT NOT NULL, PRIMARY KEY (kind, name))",
+        "CREATE TABLE edl_deleted_name (name TEXT PRIMARY KEY, eid INTEGER NOT NULL)",
+        "CREATE TABLE edl_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        "CREATE TABLE edl_value (eid INTEGER NOT NULL, component TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (eid, component))",
+        "CREATE TABLE ecs_engine_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        "CREATE TABLE ecs_engine_waiting (id INTEGER PRIMARY KEY, actor INTEGER, input TEXT NOT NULL)",
+        "CREATE TABLE ecs_engine_timers (id INTEGER PRIMARY KEY, owner INTEGER NOT NULL REFERENCES entities (eid) ON DELETE CASCADE, script TEXT NOT NULL, name TEXT NOT NULL, at INTEGER NOT NULL, message TEXT NOT NULL, args TEXT NOT NULL, UNIQUE (owner, script, name))",
         "INSERT INTO entities (eid) VALUES (1)",
+        "INSERT INTO ecs_systems (name, last_run) VALUES ('decay', 500)",
+        "INSERT INTO edl_lineage (kind, name, bases) VALUES ('atom', 'bell', '[]')",
+        "INSERT INTO edl_script_owner (kind, name, src) VALUES ('atom', 'bell', 'bell.talk')",
+        "INSERT INTO edl_deleted_name (name, eid) VALUES ('old_bell', 2)",
+        "INSERT INTO edl_meta (key, value) VALUES ('hash', 'abc123')",
+        "INSERT INTO edl_value (eid, component, value) VALUES (1, 'stats', '{\"hp\":5}')",
+        "INSERT INTO ecs_engine_meta (key, value) VALUES ('world_time', '1000')",
+        "INSERT INTO ecs_engine_waiting (id, actor, input) VALUES (1, 1, 'ring')",
+        "INSERT INTO ecs_engine_timers (id, owner, script, name, at, message, args) VALUES (1, 1, 'bell', 'chime', 2000000, 'ding', '[]')",
         "PRAGMA user_version = 1"
       ],
-      "format": { "format": 1, "marked": true, "status": "current" },
+      "format": { "format": 1, "marked": true, "status": "older" },
       "open": { "components": [] },
       "after": {
-        "marker": 1,
-        "tables": ["ecs_components", "entities"],
-        "rows": { "entities": [[1]] }
+        "marker": 2,
+        "tables": [
+          "ecs_components",
+          "ecs_engine_meta",
+          "ecs_engine_timers",
+          "ecs_engine_waiting",
+          "ecs_host_collections",
+          "ecs_host_items_int",
+          "ecs_host_items_string",
+          "ecs_systems",
+          "ecs_world_meta",
+          "edl_deleted_name",
+          "edl_lineage",
+          "edl_meta",
+          "edl_script_owner",
+          "edl_value",
+          "entities"
+        ],
+        "rows": {
+          "ecs_engine_meta": [["world_time", "1000"]],
+          "ecs_engine_timers": [[1, 1, "bell", "chime", 2000000, "ding", "[]"]],
+          "ecs_engine_waiting": [[1, 1, "ring"]],
+          "ecs_systems": [["decay", 500]],
+          "edl_deleted_name": [["old_bell", 2]],
+          "edl_lineage": [["atom", "bell", "[]"]],
+          "edl_meta": [["hash", "abc123"]],
+          "edl_script_owner": [["atom", "bell", "bell.talk"]],
+          "edl_value": [[1, "stats", "{\"hp\":5}"]],
+          "entities": [[1]]
+        }
+      }
+    },
+    {
+      "name": "a marked format 2 World opens as current and preserves its World ID",
+      "setup": [
+        "CREATE TABLE entities (eid INTEGER PRIMARY KEY)",
+        "CREATE TABLE ecs_components (name TEXT PRIMARY KEY, columns TEXT NOT NULL)",
+        "CREATE TABLE ecs_world_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        "INSERT INTO ecs_world_meta (key, value) VALUES ('world_id', '550e8400-e29b-41d4-a716-446655440000')",
+        "INSERT INTO entities (eid) VALUES (1)",
+        "PRAGMA user_version = 2"
+      ],
+      "format": { "format": 2, "marked": true, "status": "current" },
+      "open": { "components": [] },
+      "after": {
+        "marker": 2,
+        "tables": [
+          "ecs_components",
+          "ecs_host_collections",
+          "ecs_host_items_int",
+          "ecs_host_items_string",
+          "ecs_world_meta",
+          "entities"
+        ],
+        "rows": {
+          "ecs_world_meta": [
+            ["world_id", "550e8400-e29b-41d4-a716-446655440000"]
+          ],
+          "entities": [[1]]
+        }
       }
     },
     {
@@ -90,15 +200,15 @@
         "INSERT INTO ecs_world (key, value) VALUES ('id', 'from a later release')",
         "CREATE TABLE host_outbox (id INTEGER PRIMARY KEY, text TEXT NOT NULL)",
         "INSERT INTO host_outbox (id, text) VALUES (1, 'kept')",
-        "PRAGMA user_version = 2"
+        "PRAGMA user_version = 3"
       ],
-      "format": { "format": 2, "marked": true, "status": "newer" },
+      "format": { "format": 3, "marked": true, "status": "newer" },
       "open": {
         "error": "newer_format",
-        "mentions": ["format 2", "format 1"]
+        "mentions": ["format 3", "format 2"]
       },
       "after": {
-        "marker": 2,
+        "marker": 3,
         "journal_mode": "delete",
         "tables": ["ecs_components", "ecs_world", "entities", "host_outbox"],
         "rows": {
@@ -113,7 +223,7 @@
       "format": { "format": 7, "marked": true, "status": "newer" },
       "open": {
         "error": "newer_format",
-        "mentions": ["format 7", "format 1"]
+        "mentions": ["format 7", "format 2"]
       },
       "after": { "marker": 7, "journal_mode": "delete", "tables": [] }
     },
@@ -125,12 +235,34 @@
         "CREATE TABLE host_outbox (id INTEGER PRIMARY KEY, text TEXT NOT NULL)",
         "INSERT INTO host_outbox (id, text) VALUES (1, 'kept')"
       ],
-      "format": { "format": 1, "marked": false, "status": "current" },
+      "format": { "format": 1, "marked": false, "status": "older" },
       "open": { "error": "invalid_component", "mentions": ["broken"] },
       "after": {
         "marker": 0,
         "journal_mode": "delete",
         "tables": ["ecs_components", "host_outbox"],
+        "rows": {
+          "ecs_components": [["broken", "not json"]],
+          "host_outbox": [[1, "kept"]]
+        }
+      }
+    },
+    {
+      "name": "a failed upgrade leaves a marked format 1 file untouched",
+      "setup": [
+        "CREATE TABLE entities (eid INTEGER PRIMARY KEY)",
+        "CREATE TABLE ecs_components (name TEXT PRIMARY KEY, columns TEXT NOT NULL)",
+        "INSERT INTO ecs_components (name, columns) VALUES ('broken', 'not json')",
+        "CREATE TABLE host_outbox (id INTEGER PRIMARY KEY, text TEXT NOT NULL)",
+        "INSERT INTO host_outbox (id, text) VALUES (1, 'kept')",
+        "PRAGMA user_version = 1"
+      ],
+      "format": { "format": 1, "marked": true, "status": "older" },
+      "open": { "error": "invalid_component", "mentions": ["broken"] },
+      "after": {
+        "marker": 1,
+        "journal_mode": "delete",
+        "tables": ["ecs_components", "entities", "host_outbox"],
         "rows": {
           "ecs_components": [["broken", "not json"]],
           "host_outbox": [[1, "kept"]]

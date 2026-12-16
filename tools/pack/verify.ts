@@ -24,8 +24,9 @@ const ROOT = resolve(import.meta.dir, '../..');
 const TARBALLS = resolve(process.argv[2] ?? join(ROOT, 'dist/packages'));
 const NAMES = PACKAGES.map(p => p.name);
 /** The @northtalk/ts release the adapter must name, as the workspace does */
+const TALK_PKG = PACKAGES.find(p => p.name === '@odgn/ecs-talk')!;
 const NORTHTALK = (
-  (await Bun.file(join(ROOT, PACKAGES[1].dir, 'package.json')).json()) as {
+  (await Bun.file(join(ROOT, TALK_PKG.dir, 'package.json')).json()) as {
     dependencies: Record<string, string>;
   }
 ).dependencies['@northtalk/ts']!;
@@ -89,13 +90,24 @@ for (const name of NAMES) {
     ),
     `${name}: ships only dist/, README.md, LICENSE and package.json`
   );
-  const text = files
-    .filter(f => /\.(js|ts|json)$/.test(f))
-    .map(f => Bun.file(join(pkg, f)).text());
-  const leaks = (await Promise.all(text)).filter(t =>
+  const fileTexts = await Promise.all(
+    files
+      .filter(f => /\.(js|ts|json)$/.test(f))
+      .map(f => Bun.file(join(pkg, f)).text())
+  );
+  const leaks = fileTexts.filter(t =>
     /workspace:|\/Users\/|\/home\/|impl\/(ts|elixir)\//.test(t)
   );
   check(leaks.length === 0, `${name}: no workspace or local paths`);
+  if (name === '@odgn/ecs') {
+    const sqliteRefs = fileTexts.filter(t =>
+      /bun:sqlite|@sqlite\.org\/sqlite-wasm|sqlite3\.wasm/.test(t)
+    );
+    check(
+      sqliteRefs.length === 0,
+      `${name}: built dist/ has no SQLite driver or WASM references`
+    );
+  }
   check(
     Object.values(manifest.exports).every(
       e => existsSync(join(pkg, e.import)) && existsSync(join(pkg, e.types))
@@ -115,8 +127,13 @@ for (const [name, manifest] of manifests) {
   }
   check(
     manifest.dependencies?.['@northtalk/ts'] ===
-      (name === '@odgn/ecs' ? undefined : NORTHTALK),
-    `${name}: ${name === '@odgn/ecs' ? 'no NorthTalk' : `@northtalk/ts ${NORTHTALK}`}`
+      (name === '@odgn/ecs-talk' ? NORTHTALK : undefined),
+    `${name}: ${name === '@odgn/ecs-talk' ? `@northtalk/ts ${NORTHTALK}` : 'no NorthTalk'}`
+  );
+  check(
+    (manifest.dependencies?.['@sqlite.org/sqlite-wasm'] !== undefined) ===
+      (name === '@odgn/ecs-sqlite'),
+    `${name}: ${name === '@odgn/ecs-sqlite' ? 'depends on @sqlite.org/sqlite-wasm' : 'no @sqlite.org/sqlite-wasm'}`
   );
 }
 
@@ -156,11 +173,12 @@ const install = (dir: string) => {
 const SCENARIO = `
 import * as ecs from '@odgn/ecs';
 import { defineComponent, s } from '@odgn/ecs/component';
-import { DatabaseType } from '@odgn/ecs/db';
 import { createWorld } from '@odgn/ecs/world';
+import { DatabaseType, registerSqliteBackend } from '@odgn/ecs-sqlite';
 import { createEcsTalk, location, timerCapability, toValue } from '@odgn/ecs-talk';
 import { createEngine, ensureTables, timersOf } from '@odgn/ecs/engine';
 
+registerSqliteBackend();
 const meta = defineComponent({ id: 'meta', schema: { props: s.json().optional() } });
 const world = await createWorld([location, meta], { path: ':memory:', type: DatabaseType.BUN });
 world.executeEDL('atom bell {}\\nentity tower: bell { meta { props: { id: "tower" } } }');
@@ -168,7 +186,7 @@ world.flush();
 ensureTables(world.store);
 const talk = createEcsTalk(world, { capabilities: [timerCapability(world.store)] });
 talk.loadAtomScript('bell', \`on arm secs
-  ask clock to now
+  ask clock for now
   tell timer to schedule "bell", it + secs * 1 s, "ring", [secs]
 end arm\`);
 const tower = world.getDefinitionNames().get('tower')!;
@@ -260,15 +278,16 @@ await Bun.write(
   join(full, 'worker.ts'),
   `
 import { defineComponent, s } from '@odgn/ecs/component';
-import { DatabaseType } from '@odgn/ecs/db';
 import { createWorld } from '@odgn/ecs/world';
+import { DatabaseType, registerSqliteBackend } from '@odgn/ecs-sqlite';
 
+registerSqliteBackend();
 const position = defineComponent({ id: 'position', schema: { x: s.int() } });
-const run = async (opfs: boolean) => {
+const run = async (mode: 'nopath' | 'memory' | 'opfs') => {
   const world = await createWorld([position], {
-    path: opfs ? '/verify.db' : ':memory:',
-    type: DatabaseType.WASM,
-    ...(opfs ? { opfs: true } : {})
+    ...(mode === 'memory' ? { path: ':memory:' } : {}),
+    ...(mode === 'opfs' ? { opfs: true, path: '/verify.db' } : {}),
+    type: DatabaseType.WASM
   });
   world.create({ position: { x: 3 } });
   world.flush();
@@ -277,7 +296,11 @@ const run = async (opfs: boolean) => {
   return n;
 };
 try {
-  self.postMessage({ memory: await run(false), opfs: await run(true) });
+  self.postMessage({
+    memory: await run('memory'),
+    nopath: await run('nopath'),
+    opfs: await run('opfs')
+  });
 } catch (e) {
   self.postMessage({ error: String((e as Error)?.stack ?? e) });
 }
@@ -343,44 +366,214 @@ try {
   const result = await browserPage.evaluate(read);
   await browser.close();
   check(
-    JSON.stringify(result) === '{"memory":1,"opfs":1}',
-    `a Chromium Worker runs the store on sqlite-wasm in memory and in OPFS: ${JSON.stringify(result)}`
+    JSON.stringify(result) === '{"memory":1,"nopath":1,"opfs":1}',
+    `a Chromium Worker runs @odgn/ecs-sqlite on sqlite-wasm (no path, :memory:, and OPFS): ${JSON.stringify(result)}`
   );
 } finally {
   server.stop(true);
 }
 
-// -- 6. The store alone ----------------------------------------------------------
+// -- 6. The core alone (Bun, Node.js, browser main thread & Web Worker) --------
 
 const alone = consumer(['@odgn/ecs']);
 install(alone);
-await Bun.write(
-  join(alone, 'quick-start.ts'),
-  `
+const QUICK_START = `
 import { defineComponent, s } from '@odgn/ecs/component';
 import { createWorld } from '@odgn/ecs/world';
 import * as all from '@odgn/ecs';
 const position = defineComponent({ id: 'position', schema: { x: s.int(), y: s.int() } });
-const world = await createWorld([position], { path: ':memory:' });
-world.create({ position: { x: 1, y: 2 } });
+const idComp = defineComponent({ id: 'tag', schema: { uid: s.uuid() } });
+const world = await createWorld([position, idComp]);
+if (world.store.backend.name !== 'memory') throw new Error('expected memory backend');
+const e = world.create({ position: { x: 1, y: 2 }, tag: {} });
 world.flush();
+if (typeof e.tag.uid !== 'string' || e.tag.uid.length < 32) throw new Error('uuid default failed');
 const found = world.queryAll({ where: [['position', 'x', '<', 3]], with: ['position'] });
 if (found.length !== 1 || typeof all.createWorld !== 'function') throw new Error('quick start failed');
 const engine = all.createEngine(world.store);
 const result = await engine.step(() => all.parseEDL('entity bell {}').length);
 if (!result.ok || result.output.result !== 1) throw new Error('standalone engine failed');
+let rejected = false;
+try {
+  await createWorld([position], { path: ':memory:' });
+} catch (err) {
+  rejected = err?.code === 'unavailable_backend';
+}
+if (!rejected) throw new Error('unavailable SQLite backend fell back to memory');
+await world.close();
 console.log('quick start ok');
-`
-);
+`;
+await Bun.write(join(alone, 'quick-start.mjs'), QUICK_START);
 check(
   !existsSync(join(alone, 'node_modules/@northtalk')) &&
-    !existsSync(join(alone, 'node_modules/@odgn/ecs-talk')),
-  'the store alone installs neither NorthTalk nor the adapter'
+    !existsSync(join(alone, 'node_modules/@odgn/ecs-talk')) &&
+    !existsSync(join(alone, 'node_modules/@odgn/ecs-sqlite')) &&
+    !existsSync(join(alone, 'node_modules/@sqlite.org')),
+  'the core alone installs neither NorthTalk nor SQLite'
 );
-const quick = sh(['bun', 'quick-start.ts'], alone);
-check(quick.ok, `the store alone runs the quick start: ${quick.out.trim()}`);
+const quickBun = sh(['bun', 'quick-start.mjs'], alone);
+check(
+  quickBun.ok,
+  `the core alone runs on Bun without SQLite: ${quickBun.out.trim()}`
+);
+const quickNode = sh(['node', 'quick-start.mjs'], alone);
+check(
+  quickNode.ok,
+  `the core alone runs on Node.js without SQLite: ${quickNode.out.trim()}`
+);
 
-for (const dir of [unpacked, full, alone]) {
+// Pure-memory browser bundle (main thread + Web Worker), zero SQLite
+const aloneSite = join(alone, 'site');
+const browserScript = `
+import { defineComponent, s } from '@odgn/ecs/component';
+import { createWorld } from '@odgn/ecs/world';
+const position = defineComponent({ id: 'position', schema: { x: s.int() } });
+export const runMemory = async () => {
+  const world = await createWorld([position]);
+  world.create({ position: { x: 7 } });
+  world.flush();
+  const n = world.queryAll({ with: ['position'] }).length;
+  let rejected = false;
+  try {
+    await createWorld([position], { path: ':memory:' });
+  } catch (err) {
+    rejected = (err as { code?: string })?.code === 'unavailable_backend';
+  }
+  await world.close();
+  return { n, rejected };
+};
+`;
+await Bun.write(join(alone, 'shared.ts'), browserScript);
+await Bun.write(
+  join(alone, 'main-thread.ts'),
+  `import { runMemory } from './shared';
+(globalThis as { mainResult?: unknown }).mainResult = await runMemory();
+`
+);
+await Bun.write(
+  join(alone, 'mem-worker.ts'),
+  `import { runMemory } from './shared';
+try {
+  self.postMessage(await runMemory());
+} catch (e) {
+  self.postMessage({ error: String((e as Error)?.stack ?? e) });
+}
+`
+);
+const aloneBundle = await Bun.build({
+  entrypoints: [join(alone, 'main-thread.ts'), join(alone, 'mem-worker.ts')],
+  format: 'esm',
+  outdir: aloneSite,
+  target: 'browser'
+});
+check(aloneBundle.success, 'a pure-memory browser bundle of @odgn/ecs builds');
+const bundleTexts = await Promise.all(aloneBundle.outputs.map(o => o.text()));
+check(
+  bundleTexts.every(
+    t => !/bun:sqlite|@sqlite\.org\/sqlite-wasm|sqlite3\.wasm/.test(t)
+  ),
+  'the pure-memory browser bundle contains no SQLite references'
+);
+const alonePage = `<!doctype html><script type="module">
+import '/main-thread.js';
+const w = new Worker('/mem-worker.js', { type: 'module' });
+w.onmessage = e => { window.workerResult = e.data; };
+w.onerror = e => { window.workerResult = { error: e.message }; };
+</script>`;
+const aloneServer = Bun.serve({
+  fetch: req => {
+    const path = new URL(req.url).pathname;
+    return path === '/'
+      ? new Response(alonePage, {
+          headers: { 'Content-Type': 'text/html' }
+        })
+      : new Response(Bun.file(join(aloneSite, path)));
+  },
+  port: 0
+});
+try {
+  type Page = {
+    evaluate: <T>(fn: () => T) => Promise<T>;
+    goto: (url: string) => Promise<unknown>;
+    waitForFunction: (
+      fn: () => unknown,
+      arg: null,
+      options: { timeout: number }
+    ) => Promise<unknown>;
+  };
+  const { chromium } = (await import(
+    Bun.resolveSync('playwright', join(ROOT, 'examples/arcade'))
+  )) as {
+    chromium: {
+      launch: () => Promise<{
+        close: () => Promise<void>;
+        newPage: () => Promise<Page>;
+      }>;
+    };
+  };
+  const browser = await chromium.launch();
+  const browserPage = await browser.newPage();
+  await browserPage.goto(aloneServer.url.href);
+  const readBoth = () => {
+    const g = globalThis as { mainResult?: unknown; workerResult?: unknown };
+    return g.mainResult && g.workerResult
+      ? { main: g.mainResult, worker: g.workerResult }
+      : undefined;
+  };
+  await browserPage.waitForFunction(readBoth, null, { timeout: 30_000 });
+  const both = await browserPage.evaluate(readBoth);
+  await browser.close();
+  check(
+    JSON.stringify(both) ===
+      '{"main":{"n":1,"rejected":true},"worker":{"n":1,"rejected":true}}',
+    `Chromium main thread and Web Worker run @odgn/ecs in memory without SQLite: ${JSON.stringify(both)}`
+  );
+} finally {
+  aloneServer.stop(true);
+}
+
+// -- 7. Adapter on memory alone (no SQLite installed) --------------------------
+
+const talkOnly = consumer(['@odgn/ecs', '@odgn/ecs-talk']);
+install(talkOnly);
+check(
+  !existsSync(join(talkOnly, 'node_modules/@odgn/ecs-sqlite')) &&
+    !existsSync(join(talkOnly, 'node_modules/@sqlite.org')),
+  '@odgn/ecs + @odgn/ecs-talk installs without SQLite'
+);
+await Bun.write(
+  join(talkOnly, 'talk-memory.mjs'),
+  `
+import { defineComponent, s } from '@odgn/ecs/component';
+import { createEngine, ensureTables, timersOf } from '@odgn/ecs/engine';
+import { createWorld } from '@odgn/ecs/world';
+import { createEcsTalk, location, timerCapability, toValue } from '@odgn/ecs-talk';
+
+const meta = defineComponent({ id: 'meta', schema: { props: s.json().optional() } });
+const world = await createWorld([location, meta]);
+world.executeEDL('atom bell {}\\nentity tower: bell { meta { props: { id: "tower" } } }');
+world.flush();
+ensureTables(world.store);
+const talk = createEcsTalk(world, { capabilities: [timerCapability(world.store)] });
+talk.loadAtomScript('bell', \`on arm secs
+  ask clock for now
+  tell timer to schedule "bell", it + secs * 1 s, "ring", [secs]
+end arm\`);
+const tower = world.getDefinitionNames().get('tower');
+const engine = createEngine(world.store, talk);
+const result = await engine.step([{ args: [toValue(5)], message: 'arm', to: tower }], { at: 1000 });
+if (!result.ok || timersOf(world.store, 'bell').length !== 1) throw new Error('memory talk step failed');
+await world.close();
+console.log('talk memory ok');
+`
+);
+const talkMem = sh(['bun', 'talk-memory.mjs'], talkOnly);
+check(
+  talkMem.ok,
+  `@odgn/ecs-talk runs on memory alone without SQLite: ${talkMem.out.trim()}`
+);
+
+for (const dir of [unpacked, full, alone, talkOnly]) {
   rmSync(dir, { force: true, recursive: true });
 }
 console.log(failed ? 'packages: FAILED' : 'packages: all checks passed');

@@ -85,7 +85,7 @@ test('plate breaks and mine kills share one chain, capped at five and paid out o
   expect(blast.score).toBe(total + 2500);
   expect(blast.combo).toBeUndefined();
   expect(pickups(sim.world)).toHaveLength(0);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('an expired chain and missed pickup disappear, the next kill pays base points', async () => {
@@ -104,7 +104,7 @@ test('an expired chain and missed pickup disappear, the next kill pays base poin
   sim.world.flush();
   sim.frame();
   expect(sim.snapshot().score).toBe(50);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('a wrapped pickup gives twin shots, then rapid fire replaces it and expires', async () => {
@@ -143,7 +143,7 @@ test('a wrapped pickup gives twin shots, then rapid fire replaces it and expires
   sim.frame();
   sim.frame();
   expect(sim.snapshot().powerUp).toBeUndefined();
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('shield protects immediately and death clears the chain and active power', async () => {
@@ -163,7 +163,7 @@ test('shield protects immediately and death clears the chain and active power', 
   expect(sim.snapshot().lives).toBe(2);
   expect(sim.snapshot().powerUp).toBeUndefined();
   expect(sim.snapshot().combo).toBeUndefined();
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('wave changes pause the boost and discard even a same-frame drop', async () => {
@@ -182,5 +182,5 @@ test('wave changes pause the boost and discard even a same-frame drop', async ()
     POWER_MS.twin,
     -2
   );
-  sim.world.db.close();
+  await sim.world.close();
 });

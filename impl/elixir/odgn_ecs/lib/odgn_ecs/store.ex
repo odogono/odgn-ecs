@@ -62,6 +62,15 @@ defmodule OdgnEcs.Store do
   @doc "Closes the World. Changes not yet committed are lost."
   @callback close(state()) :: :ok
 
+  @doc "The World's stable UUID."
+  @callback world_id(state()) :: String.t()
+
+  @doc "Updates the World's canonical UUID (used by Restore and Fork on an empty destination)."
+  @callback set_world_id(state(), String.t()) :: :ok | {:error, Error.t()}
+
+  @doc "True when a transaction or savepoint is currently open on this backend."
+  @callback in_transaction?(state()) :: boolean()
+
   @doc "The definitions the World holds."
   @callback definitions(state()) :: [Component.t()]
 
@@ -78,6 +87,9 @@ defmodule OdgnEcs.Store do
 
   @doc "Makes an entity, with an id one more than the largest."
   @callback create(state()) :: {:ok, eid()}
+
+  @doc "Ensures entity `eid` exists (preserving explicit IDs on Restore and Fork)."
+  @callback ensure_entity(state(), eid()) :: :ok
 
   @doc "Whether the entity exists."
   @callback exists?(state(), eid()) :: boolean()
@@ -130,4 +142,213 @@ defmodule OdgnEcs.Store do
 
   @doc "Records that the System ran at `at`."
   @callback record_system_run(state(), name :: String.t(), at :: integer()) :: :ok
+
+  # -- EDL history ------------------------------------------------------------
+
+  @typedoc "An atom or entity that owns a Script, with the Script's source path."
+  @type script_owner ::
+          %{kind: :atom, name: String.t(), src: String.t()}
+          | %{kind: :entity, eid: eid(), src: String.t()}
+
+  @typedoc "An atom's Lineage and optional Script path, in EDL declaration order."
+  @type edl_atom :: %{name: String.t(), bases: [String.t()], src: String.t() | nil}
+
+  @doc "Ensures EDL storage and deleted-name tracking are ready."
+  @callback edl_ensure(state()) :: :ok
+
+  @doc "The hash of the EDL the World was last built or migrated from, or `nil`."
+  @callback edl_hash(state()) :: String.t() | nil
+
+  @doc "Records the EDL hash."
+  @callback edl_put_hash(state(), hash :: String.t()) :: :ok
+
+  @doc "Every recorded atom name, in EDL declaration order."
+  @callback edl_atom_names(state()) :: [String.t()]
+
+  @doc "The ordered base atoms an atom extends, or `nil` if no such atom."
+  @callback edl_atom_lineage(state(), name :: String.t()) :: [String.t()] | nil
+
+  @doc "Replaces all atoms' Lineage and Script ownership in declaration order."
+  @callback edl_replace_atoms(state(), [edl_atom()]) :: :ok
+
+  @doc "The ordered base atoms a live entity was built from (empty if none or deleted)."
+  @callback edl_entity_lineage(state(), eid()) :: [String.t()]
+
+  @doc "Records an entity's ordered base atoms."
+  @callback edl_put_entity_lineage(state(), eid(), bases :: [String.t()]) :: :ok
+
+  @doc """
+  Live Script owners: current Atoms in declaration order, then current entities
+  in declaration order, then surviving unmentioned entities in their previous
+  relative order. Deleted entities are excluded.
+  """
+  @callback edl_script_owners(state()) :: [script_owner()]
+
+  @doc """
+  Updates Script ownership for the mentioned entities in declaration order
+  (`nil` removes a Script) and appends any surviving unmentioned entity Script
+  owners in their previous relative order.
+  """
+  @callback edl_sync_entity_scripts(state(), [{eid(), String.t() | nil}]) :: :ok
+
+  @doc "Every deleted Definition name with the entity ID it previously held."
+  @callback edl_deleted_names(state()) :: %{String.t() => eid()}
+
+  @doc "Records a deleted Definition name with its historical entity ID."
+  @callback edl_put_deleted_name(state(), name :: String.t(), eid()) :: :ok
+
+  @doc "Forgets a deleted Definition name."
+  @callback edl_delete_deleted_name(state(), name :: String.t()) :: :ok
+
+  @doc "The normalised component values the EDL last set on a live entity."
+  @callback edl_values(state(), eid()) :: %{String.t() => map()}
+
+  @doc "Replaces the normalised component values the EDL last set on an entity."
+  @callback edl_replace_values(state(), eid(), %{String.t() => map()}) :: :ok
+
+  # -- Engine state -----------------------------------------------------------
+
+  @typedoc "A scheduled timer as the Store holds it."
+  @type stored_timer :: %{
+          required(String.t()) => term()
+        }
+
+  @typedoc "A timer to schedule, with already-encoded arguments."
+  @type new_timer :: %{
+          owner: eid(),
+          script: String.t(),
+          name: String.t(),
+          at: integer(),
+          message: String.t(),
+          args: String.t()
+        }
+
+  @typedoc "Filter options for `engine_list_timers/2`."
+  @type timer_filter :: [
+          {:due_at, integer()} | {:id, integer()} | {:owner, eid()} | {:script, String.t()}
+        ]
+
+  @typedoc "A Waiting input as a restart reports it."
+  @type stored_waiting :: %{actor: eid() | nil, input: String.t()}
+
+  @typedoc "A committed Step receipt keyed by its Host-supplied Idempotency key."
+  @type engine_receipt :: %{
+          required(:key) => String.t(),
+          required(:world_time) => integer(),
+          required(:has_result) => boolean(),
+          optional(:result) => term()
+        }
+
+  @typedoc "Options for `engine_prune_receipts/2`."
+  @type prune_receipts_opt :: {:keys, [String.t()]} | {:before_world_time, integer()}
+
+  @doc "Ensures engine storage is ready."
+  @callback engine_ensure(state()) :: :ok
+
+  @doc "Last committed integer World time in milliseconds (0 if unset)."
+  @callback engine_world_time(state()) :: integer()
+
+  @doc "Records integer World time in milliseconds."
+  @callback engine_put_world_time(state(), ms :: integer()) :: :ok
+
+  @doc """
+  Schedules a timer, atomically replacing any existing timer of the same
+  `{owner, script, name}`. Returns `{:ok, id}` with an id strictly higher than
+  any previously allocated id on this open backend.
+  """
+  @callback engine_schedule_timer(state(), new_timer()) :: {:ok, integer()}
+
+  @doc "Removes the timer of this owner, script and name, if any."
+  @callback engine_cancel_timer(state(), owner :: eid(), script :: String.t(), name :: String.t()) ::
+              :ok
+
+  @doc "Removes a timer by id."
+  @callback engine_remove_timer(state(), id :: integer()) :: :ok
+
+  @doc "Restores a timer preserving its exact `id` and advances the timer ID counter past it."
+  @callback engine_restore_timer(state(), stored_timer()) :: :ok
+
+  @doc """
+  Lists timers matching `filter`. Ordered by `(at, id)` when `:due_at` is set,
+  and by `id` otherwise.
+  """
+  @callback engine_list_timers(state(), timer_filter()) :: [stored_timer()]
+
+  @doc "Earliest scheduled timer deadline in microseconds, or `nil`."
+  @callback engine_next_timer_at(state()) :: integer() | nil
+
+  @doc "Inserts a Waiting input and returns `{:ok, id}`."
+  @callback engine_insert_waiting(state(), actor :: eid() | nil, input :: String.t()) ::
+              {:ok, integer()}
+
+  @doc "Removes a Waiting input row by id."
+  @callback engine_delete_waiting(state(), id :: integer()) :: :ok
+
+  @doc "Lists all Waiting inputs in insertion order without removing them."
+  @callback engine_list_waiting(state()) :: [stored_waiting()]
+
+  @doc "Takes all Waiting inputs in insertion order and clears them."
+  @callback engine_take_waiting(state()) :: [stored_waiting()]
+
+  @doc "Reads a Step receipt by Idempotency key, or `:not_found`."
+  @callback engine_get_receipt(state(), key :: String.t()) ::
+              {:ok, engine_receipt()} | :not_found
+
+  @doc "Persists a Step receipt atomically in the active transaction."
+  @callback engine_put_receipt(state(), engine_receipt()) :: :ok
+
+  @doc "Lists all committed Step receipts ordered by key ascending."
+  @callback engine_list_receipts(state()) :: [engine_receipt()]
+
+  @doc "Prunes matching Step receipts and returns `{:ok, count}`."
+  @callback engine_prune_receipts(state(), [prune_receipts_opt()]) :: {:ok, non_neg_integer()}
+
+  # -- Host collections -------------------------------------------------------
+
+  @typedoc "Key type for a transactional Host collection."
+  @type host_key_type :: :string | :int
+
+  @typedoc "A Host collection key: UTF-8 string or safe integer in ±(2^53 - 1)."
+  @type host_key :: String.t() | integer()
+
+  @typedoc "Options for `host_scan/4`."
+  @type host_scan_opt ::
+          {:from, host_key()}
+          | {:to, host_key()}
+          | {:limit, non_neg_integer()}
+          | {:order, :asc | :desc}
+
+  @doc "Declared Host collections and their key types."
+  @callback host_collections(state()) :: %{String.t() => host_key_type()}
+
+  @doc "Declares a Host collection with `key_type`."
+  @callback host_define_collection(state(), name :: String.t(), host_key_type()) :: :ok
+
+  @doc "Reads `key` from `collection`, distinguishing stored `nil` (`{:ok, nil}`) from `:not_found`."
+  @callback host_get(state(), collection :: String.t(), host_key_type(), host_key()) ::
+              {:ok, term()} | :not_found
+
+  @doc "Stores JSON-compatible `value` under `key` in `collection`."
+  @callback host_put(state(), collection :: String.t(), host_key_type(), host_key(), term()) ::
+              :ok
+
+  @doc "Removes `key` from `collection`, if present."
+  @callback host_delete(state(), collection :: String.t(), host_key_type(), host_key()) :: :ok
+
+  @doc "Scans entries in `collection`, ordered numerically (`:int`) or by UTF-8 bytes (`:string`)."
+  @callback host_scan(state(), collection :: String.t(), host_key_type(), [host_scan_opt()]) ::
+              [{host_key(), term()}]
+
+  @doc "Number of entries in `collection`."
+  @callback host_count(state(), collection :: String.t(), host_key_type()) :: non_neg_integer()
+
+  # -- Optional custom SQL table inspection (SQLite backends only) ------------
+
+  @doc "Lists custom SQL table names outside the standard format 2 schema."
+  @callback custom_tables(state()) :: [String.t()]
+
+  @doc "Reads all rows from a custom SQL table as maps keyed by column name."
+  @callback read_custom_table(state(), table :: String.t()) :: [map()]
+
+  @optional_callbacks [custom_tables: 1, read_custom_table: 2]
 end

@@ -7,7 +7,7 @@
 // another runtime wrote, into OPFS with `replaceDatabase`, as loading a save
 // does; runs the stage; and posts back the report with the file's bytes, read
 // from OPFS once the World is closed.
-import { DatabaseType, replaceDatabase } from '@odgn/ecs/db';
+import { DatabaseType, replaceDatabase } from '@odgn/ecs-sqlite';
 
 import { runStage, type Stage } from './stages';
 
@@ -29,6 +29,9 @@ self.addEventListener('message', async event => {
     stage: Stage;
   };
   const target = {
+    clearTarget: async () => {
+      await (await root()).removeEntry(NAME).catch(() => undefined);
+    },
     opfs: true,
     optionalReferences: optionalReferences === true,
     path: `/${NAME}`,

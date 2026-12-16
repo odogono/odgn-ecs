@@ -6,7 +6,7 @@ defmodule OdgnEcsTalk.ElementsTest do
   @mark %Component{name: "mark", columns: [%Column{name: "n", type: :int}]}
 
   setup do
-    {:ok, world} = OdgnEcs.open(":memory:")
+    {:ok, world} = OdgnEcs.open()
 
     world =
       Enum.reduce(OdgnEcsTalk.components() ++ [@mark], world, &elem(OdgnEcs.define(&2, &1), 1))

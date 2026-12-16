@@ -9,8 +9,10 @@ defmodule OdgnEcs do
   `savepoint/2`, `release/2`, `rollback_to/2`, `commit/1` and `rollback/1`.
 
   The functions here check every operation, then hand it to the World's
-  backend (`OdgnEcs.Store`), which holds its state. `OdgnEcs.SQLite` is the
-  only backend so far. Component and property names are strings.
+  backend (`OdgnEcs.Store`), which holds its state. `OdgnEcs.Memory` is the
+  default when opening a World without a path; passing a path (including
+  `":memory:"`) selects `OdgnEcs.SQLite`. Component and property names are
+  strings.
   """
 
   alias OdgnEcs.{Component, Error, Format}
@@ -29,35 +31,80 @@ defmodule OdgnEcs do
   # -- Opening ----------------------------------------------------------------
 
   @doc """
-  Opens the World at `path` (or `":memory:"`), with the components already
-  defined in it.
+  Opens a World.
 
-  The backend is `OdgnEcs.SQLite` unless `backend:` names another
-  `OdgnEcs.Store`. On SQLite, a file from a newer storage format is refused
-  with a `:newer_format` error before anything is written to it. Otherwise
-  the World's tables are made, its definitions read and the file marked
-  with the current format in one transaction, so a failed open leaves the
-  file as it was. Only then is the journal mode set. `storage_format/1`
-  reads a file's format without opening it.
+  With no arguments (`open/0`) or an options keyword list (`open/1` with no
+  path), opens a fresh private in-memory World backed by `OdgnEcs.Memory`
+  unless `backend:` names another `OdgnEcs.Store`. Passing a `path` string
+  (including `":memory:"`) selects `OdgnEcs.SQLite` unless `backend:` names
+  another `OdgnEcs.Store`. If the requested backend is unavailable, opening
+  fails with `:unavailable_backend` rather than falling back to memory.
+
+  On SQLite, a file from a newer storage format is refused with a
+  `:newer_format` error before anything is written to it. Otherwise the
+  World's tables are made, its definitions read and the file marked with the
+  current format in one transaction, so a failed open leaves the file as it
+  was. Only then is the journal mode set. `storage_format/1` reads a file's
+  format without opening it.
 
   With `exclusive: true`, SQLite's connection keeps its lock once it has
   written, until it closes, so no other process can write the World
   meanwhile, as a World process needs while it runs.
   """
-  @spec open(String.t(), keyword()) :: {:ok, t()} | {:error, Error.t()}
-  def open(path, opts \\ []) do
-    backend = Keyword.get(opts, :backend, OdgnEcs.SQLite)
+  @spec open() :: {:ok, t()} | {:error, Error.t()}
+  def open, do: open(nil, [])
 
-    with {:ok, state} <- backend.open(path, Keyword.delete(opts, :backend)) do
-      defs = backend.definitions(state)
-      # Shared across copies of the same open World, including NorthTalk callbacks
-      # running in Task processes that read definitions or roll back Segments.
-      # If the opener process exits and ETS reaps the table, lookups fall back to
-      # the backend so the World remains usable without leaking processes or tables.
-      cache = :ets.new(:odgn_ecs_definitions, [:set, :public, read_concurrency: true])
-      sync_cache(cache, defs)
-      components = Map.new(defs, &{&1.name, &1})
-      {:ok, %__MODULE__{backend: backend, state: state, components: components, cache: cache}}
+  @spec open(String.t() | keyword() | nil) :: {:ok, t()} | {:error, Error.t()}
+  def open(opts) when is_list(opts), do: open(nil, opts)
+  def open(target), do: open(target, [])
+
+  @spec open(String.t() | nil, keyword()) :: {:ok, t()} | {:error, Error.t()}
+  def open(target, opts) when is_list(opts) do
+    default_backend = if is_binary(target), do: OdgnEcs.SQLite, else: OdgnEcs.Memory
+    backend = Keyword.get(opts, :backend, default_backend)
+
+    cond do
+      not is_atom(backend) or not Code.ensure_loaded?(backend) or
+          not function_exported?(backend, :open, 2) ->
+        {:error,
+         Error.new(
+           :unavailable_backend,
+           "Storage backend #{inspect(backend)} is not available."
+         )}
+
+      backend == OdgnEcs.SQLite and not is_binary(target) ->
+        {:error,
+         Error.new(
+           :unavailable_backend,
+           "OdgnEcs.SQLite requires a path (or \":memory:\")."
+         )}
+
+      backend == OdgnEcs.Memory and Keyword.has_key?(opts, :exclusive) ->
+        {:error,
+         Error.new(
+           :unavailable_backend,
+           "SQLite option :exclusive requires a path (or \":memory:\")."
+         )}
+
+      backend == OdgnEcs.Memory and is_binary(target) ->
+        {:error,
+         Error.new(
+           :unavailable_backend,
+           "OdgnEcs.Memory does not accept a file path."
+         )}
+
+      true ->
+        with {:ok, state} <- backend.open(target, Keyword.delete(opts, :backend)) do
+          defs = backend.definitions(state)
+          # Shared across copies of the same open World, including NorthTalk callbacks
+          # running in Task processes that read definitions or roll back Segments.
+          # If the opener process exits and ETS reaps the table, lookups fall back to
+          # the backend so the World remains usable without leaking processes or tables.
+          cache = :ets.new(:odgn_ecs_definitions, [:set, :public, read_concurrency: true])
+          sync_cache(cache, defs)
+          components = Map.new(defs, &{&1.name, &1})
+          {:ok, %__MODULE__{backend: backend, state: state, components: components, cache: cache}}
+        end
     end
   end
 
@@ -81,6 +128,216 @@ defmodule OdgnEcs do
     end
 
     backend.close(state)
+  end
+
+  @doc "The World's stable UUID."
+  @spec world_id(t()) :: String.t()
+  def world_id(%__MODULE__{backend: backend, state: state}), do: backend.world_id(state)
+
+  # -- Host collections -------------------------------------------------------
+
+  @collection_name ~r/^[a-z][a-z0-9_]*$/
+  @max_safe_int 9_007_199_254_740_991
+  @min_safe_int -9_007_199_254_740_991
+
+  @doc """
+  Declares a transactional Host collection with one key type (`:string` or
+  `:int`). Redeclaring with the same key type is a no-op; redeclaring with
+  a different key type returns `{:error, %OdgnEcs.Error{kind: :incompatible_change}}`.
+  """
+  @spec define_collection(t(), String.t(), OdgnEcs.Store.host_key_type()) ::
+          :ok | {:error, Error.t()}
+  def define_collection(%__MODULE__{backend: backend, state: state}, name, key_type) do
+    cond do
+      not is_binary(name) or not Regex.match?(@collection_name, name) ->
+        {:error,
+         Error.new(:invalid_value, "Collection name #{inspect(name)} is not an identifier.")}
+
+      key_type not in [:string, :int] ->
+        {:error,
+         Error.new(
+           :invalid_value,
+           "Collection '#{name}' has unknown key type #{inspect(key_type)}."
+         )}
+
+      true ->
+        case Map.get(backend.host_collections(state), name) do
+          nil ->
+            backend.host_define_collection(state, name, key_type)
+
+          ^key_type ->
+            :ok
+
+          existing ->
+            {:error,
+             Error.new(
+               :incompatible_change,
+               "Collection '#{name}' is already declared with key type #{inspect(existing)}, not #{inspect(key_type)}."
+             )}
+        end
+    end
+  end
+
+  @doc "Declared Host collections and their key types."
+  @spec host_collections(t()) :: %{String.t() => OdgnEcs.Store.host_key_type()}
+  def host_collections(%__MODULE__{backend: backend, state: state}),
+    do: backend.host_collections(state)
+
+  @doc """
+  Reads `key` from Host collection `name`. Returns `{:ok, value}` when present
+  (including `{:ok, nil}` for stored JSON `null`), `:not_found` when missing,
+  or `{:error, error}` if the collection is undefined or the key is invalid.
+  """
+  @spec host_get(t(), String.t(), OdgnEcs.Store.host_key()) ::
+          {:ok, term()} | :not_found | {:error, Error.t()}
+  def host_get(%__MODULE__{backend: backend, state: state} = world, name, key) do
+    with {:ok, key_type} <- require_collection(world, name),
+         :ok <- check_host_key(name, key_type, key) do
+      backend.host_get(state, name, key_type, key)
+    end
+  end
+
+  @doc "Stores JSON-compatible `value` under `key` in Host collection `name`."
+  @spec host_put(t(), String.t(), OdgnEcs.Store.host_key(), term()) :: :ok | {:error, Error.t()}
+  def host_put(%__MODULE__{backend: backend, state: state} = world, name, key, value) do
+    with {:ok, key_type} <- require_collection(world, name),
+         :ok <- check_host_key(name, key_type, key),
+         :ok <- check_json_value(value) do
+      backend.host_put(state, name, key_type, key, value)
+    end
+  end
+
+  @doc "Removes `key` from Host collection `name`, if present."
+  @spec host_delete(t(), String.t(), OdgnEcs.Store.host_key()) :: :ok | {:error, Error.t()}
+  def host_delete(%__MODULE__{backend: backend, state: state} = world, name, key) do
+    with {:ok, key_type} <- require_collection(world, name),
+         :ok <- check_host_key(name, key_type, key) do
+      backend.host_delete(state, name, key_type, key)
+    end
+  end
+
+  @doc "Scans entries in Host collection `name` in key order."
+  @spec host_scan(t(), String.t(), [OdgnEcs.Store.host_scan_opt()]) ::
+          {:ok, [{OdgnEcs.Store.host_key(), term()}]} | {:error, Error.t()}
+  def host_scan(%__MODULE__{backend: backend, state: state} = world, name, opts \\ []) do
+    with {:ok, key_type} <- require_collection(world, name),
+         :ok <- check_scan_opts(name, key_type, opts) do
+      {:ok, backend.host_scan(state, name, key_type, opts)}
+    end
+  end
+
+  @doc "Number of entries in Host collection `name`."
+  @spec host_count(t(), String.t()) :: {:ok, non_neg_integer()} | {:error, Error.t()}
+  def host_count(%__MODULE__{backend: backend, state: state} = world, name) do
+    with {:ok, key_type} <- require_collection(world, name) do
+      {:ok, backend.host_count(state, name, key_type)}
+    end
+  end
+
+  defp require_collection(%__MODULE__{backend: backend, state: state}, name) do
+    case Map.get(backend.host_collections(state), name) do
+      nil -> {:error, Error.new(:unknown_collection, "Host collection '#{name}' is not defined.")}
+      key_type -> {:ok, key_type}
+    end
+  end
+
+  defp check_host_key(name, :string, key) when is_binary(key) do
+    if String.valid?(key) do
+      :ok
+    else
+      {:error,
+       Error.new(:invalid_value, "Collection '#{name}' expects a valid UTF-8 string key.")}
+    end
+  end
+
+  defp check_host_key(name, :string, _key),
+    do:
+      {:error,
+       Error.new(:invalid_value, "Collection '#{name}' expects a valid UTF-8 string key.")}
+
+  defp check_host_key(_name, :int, key)
+       when is_integer(key) and key >= @min_safe_int and key <= @max_safe_int,
+       do: :ok
+
+  defp check_host_key(name, :int, _key),
+    do:
+      {:error,
+       Error.new(
+         :invalid_value,
+         "Collection '#{name}' expects a safe integer key in ±(2^53 - 1)."
+       )}
+
+  @doc false
+  def validate_json_value(value), do: check_json_value(value)
+
+  defp check_json_value(v) when is_nil(v) or is_boolean(v) or is_number(v),
+    do: :ok
+
+  defp check_json_value(v) when is_binary(v) do
+    if String.valid?(v) do
+      :ok
+    else
+      {:error, Error.new(:invalid_value, "Host collection string values must be valid UTF-8.")}
+    end
+  end
+
+  defp check_json_value(list) when is_list(list) do
+    Enum.reduce_while(list, :ok, fn item, :ok ->
+      case check_json_value(item) do
+        :ok -> {:cont, :ok}
+        err -> {:halt, err}
+      end
+    end)
+  end
+
+  defp check_json_value(map) when is_map(map) and not is_struct(map) do
+    Enum.reduce_while(map, :ok, fn {k, v}, :ok ->
+      cond do
+        not is_binary(k) or not String.valid?(k) ->
+          {:halt,
+           {:error,
+            Error.new(:invalid_value, "Host collection map keys must be valid UTF-8 strings.")}}
+
+        true ->
+          case check_json_value(v) do
+            :ok -> {:cont, :ok}
+            err -> {:halt, err}
+          end
+      end
+    end)
+  end
+
+  defp check_json_value(other),
+    do:
+      {:error,
+       Error.new(
+         :invalid_value,
+         "Host collection values must be JSON-compatible (got #{inspect(other)})."
+       )}
+
+  defp check_scan_opts(name, key_type, opts) do
+    Enum.reduce_while(opts, :ok, fn
+      {bound, k}, :ok when bound in [:from, :to] ->
+        case check_host_key(name, key_type, k) do
+          :ok -> {:cont, :ok}
+          err -> {:halt, err}
+        end
+
+      {:limit, n}, :ok when is_integer(n) and n >= 0 ->
+        {:cont, :ok}
+
+      {:limit, _}, :ok ->
+        {:halt, {:error, Error.new(:invalid_value, "Scan limit must be a non-negative integer.")}}
+
+      {:order, dir}, :ok when dir in [:asc, :desc] ->
+        {:cont, :ok}
+
+      {:order, _}, :ok ->
+        {:halt, {:error, Error.new(:invalid_value, "Scan order must be :asc or :desc.")}}
+
+      {opt, _}, :ok ->
+        {:halt, {:error, Error.new(:invalid_value, "Unknown scan option #{inspect(opt)}.")}}
+    end)
   end
 
   # -- Components -------------------------------------------------------------
@@ -167,7 +424,7 @@ defmodule OdgnEcs do
   def definitions(%__MODULE__{cache: nil, components: components}), do: components
 
   def definitions(%__MODULE__{backend: backend, state: state, cache: cache}) do
-    Map.new(:ets.tab2list(cache))
+    for {name, c} <- :ets.tab2list(cache), is_binary(name), into: %{}, do: {name, c}
   rescue
     ArgumentError -> Map.new(backend.definitions(state), &{&1.name, &1})
   end
@@ -176,7 +433,25 @@ defmodule OdgnEcs do
 
   @doc "Makes an entity with no components."
   @spec create(t()) :: {:ok, eid()}
-  def create(%__MODULE__{backend: backend, state: state}), do: backend.create(state)
+  def create(%__MODULE__{backend: backend, state: state, cache: cache}) do
+    with {:ok, eid} <- backend.create(state) do
+      bump_generation(cache, eid)
+      {:ok, eid}
+    end
+  end
+
+  @doc false
+  @spec entity_generation(t(), eid()) :: {:ok, non_neg_integer()} | :error
+  def entity_generation(%__MODULE__{cache: nil}, _eid), do: :error
+
+  def entity_generation(%__MODULE__{cache: cache}, eid) do
+    case :ets.lookup(cache, {:gen, eid}) do
+      [{{:gen, ^eid}, g}] -> {:ok, g}
+      [] -> {:ok, 0}
+    end
+  rescue
+    ArgumentError -> :error
+  end
 
   @doc """
   Deletes an entity and its components. Entities holding a `:cascade`
@@ -419,17 +694,35 @@ defmodule OdgnEcs do
   defp change(data, false), do: {:added, data}
   defp change(data, true), do: {:changed, data}
 
+  @doc "Starts a new change set without reading the components touched so far."
+  @spec discard_changes(t()) :: :ok
+  def discard_changes(%__MODULE__{backend: backend, state: state}) do
+    backend.take_changes(state)
+    :ok
+  end
+
   # -- Transactions -----------------------------------------------------------
 
   @doc "Starts a transaction."
-  def begin(%__MODULE__{backend: backend, state: state}), do: backend.begin(state)
+  def begin(%__MODULE__{backend: backend, state: state, cache: cache}) do
+    with :ok <- backend.begin(state) do
+      push_gen_frame(cache, {:tx, %{}})
+      :ok
+    end
+  end
 
   @doc "Commits the transaction."
-  def commit(%__MODULE__{backend: backend, state: state}), do: backend.commit(state)
+  def commit(%__MODULE__{backend: backend, state: state, cache: cache}) do
+    with :ok <- backend.commit(state) do
+      commit_gen_frame(cache)
+      :ok
+    end
+  end
 
   @doc "Rolls back the transaction."
-  def rollback(%__MODULE__{backend: backend, state: state} = world) do
+  def rollback(%__MODULE__{backend: backend, state: state, cache: cache} = world) do
     with :ok <- backend.rollback(state) do
+      rollback_gen_frame(cache)
       refresh_definitions(world)
     end
   end
@@ -438,16 +731,25 @@ defmodule OdgnEcs do
   Opens a savepoint. Outside a transaction, a savepoint starts one, and
   releasing it commits.
   """
-  def savepoint(%__MODULE__{backend: backend, state: state}, name),
-    do: backend.savepoint(state, name)
+  def savepoint(%__MODULE__{backend: backend, state: state, cache: cache}, name) do
+    with :ok <- backend.savepoint(state, name) do
+      push_gen_frame(cache, {:savepoint, name, %{}})
+      :ok
+    end
+  end
 
   @doc "Keeps the changes since the savepoint, and closes it."
-  def release(%__MODULE__{backend: backend, state: state}, name),
-    do: backend.release(state, name)
+  def release(%__MODULE__{backend: backend, state: state, cache: cache}, name) do
+    with :ok <- backend.release(state, name) do
+      release_gen_frame(cache, name)
+      :ok
+    end
+  end
 
   @doc "Undoes the changes since the savepoint, and closes it."
-  def rollback_to(%__MODULE__{backend: backend, state: state} = world, name) do
+  def rollback_to(%__MODULE__{backend: backend, state: state, cache: cache} = world, name) do
     with :ok <- backend.rollback_to(state, name) do
+      rollback_gen_to(cache, name)
       refresh_definitions(world)
     end
   end
@@ -472,12 +774,143 @@ defmodule OdgnEcs do
   defp sync_cache(cache, defs) do
     entries = Enum.map(defs, &{&1.name, &1})
     keep = MapSet.new(defs, & &1.name)
-    existing = for {name, _} <- :ets.tab2list(cache), do: name
+    existing = for {name, _} <- :ets.tab2list(cache), is_binary(name), do: name
 
     if entries != [], do: :ets.insert(cache, entries)
 
     for name <- existing, not MapSet.member?(keep, name) do
       :ets.delete(cache, name)
+    end
+
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp get_gen_stack(cache) do
+    case :ets.lookup(cache, :__gen_stack__) do
+      [{:__gen_stack__, stack}] -> stack
+      [] -> []
+    end
+  rescue
+    ArgumentError -> []
+  end
+
+  defp put_gen_stack(cache, stack) do
+    :ets.insert(cache, {:__gen_stack__, stack})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp bump_generation(nil, _eid), do: :ok
+
+  defp bump_generation(cache, eid) do
+    prev =
+      case :ets.lookup(cache, {:gen, eid}) do
+        [{{:gen, ^eid}, g}] -> g
+        [] -> 0
+      end
+
+    case get_gen_stack(cache) do
+      [{:tx, saved} | rest] ->
+        put_gen_stack(cache, [{:tx, Map.put_new(saved, eid, prev)} | rest])
+
+      [{:savepoint, name, saved} | rest] ->
+        put_gen_stack(cache, [{:savepoint, name, Map.put_new(saved, eid, prev)} | rest])
+
+      [] ->
+        :ok
+    end
+
+    # Draw from a monotonic counter that survives rollback so a rolled-back
+    # creation's token is never handed out to a later entity reusing `eid`.
+    token = :ets.update_counter(cache, :__next_gen__, {2, 1}, {:__next_gen__, 0})
+    :ets.insert(cache, {{:gen, eid}, token})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp push_gen_frame(nil, _frame), do: :ok
+  defp push_gen_frame(cache, frame), do: put_gen_stack(cache, [frame | get_gen_stack(cache)])
+
+  defp commit_gen_frame(nil), do: :ok
+
+  defp commit_gen_frame(cache) do
+    case Enum.split_while(get_gen_stack(cache), fn f -> elem(f, 0) != :tx end) do
+      {_, [{:tx, _} | rest]} -> put_gen_stack(cache, rest)
+      _ -> :ok
+    end
+  end
+
+  defp release_gen_frame(nil, _name), do: :ok
+
+  defp release_gen_frame(cache, name) do
+    case Enum.split_while(get_gen_stack(cache), &(!match?({:savepoint, ^name, _}, &1))) do
+      {inner, [{:savepoint, ^name, saved} | rest]} ->
+        # Process oldest-to-newest (released savepoint `saved` first, then
+        # inner frames oldest-to-newest) keeping the earliest saved value per eid.
+        frames_oldest_first = [saved | Enum.reverse(Enum.map(inner, &frame_saved/1))]
+
+        merged_saved =
+          Enum.reduce(frames_oldest_first, %{}, fn m, acc ->
+            Map.merge(m, acc)
+          end)
+
+        new_rest =
+          case rest do
+            [{:tx, enc} | tail] ->
+              [{:tx, Map.merge(merged_saved, enc)} | tail]
+
+            [{:savepoint, n, enc} | tail] ->
+              [{:savepoint, n, Map.merge(merged_saved, enc)} | tail]
+
+            [] ->
+              []
+          end
+
+        put_gen_stack(cache, new_rest)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp rollback_gen_frame(nil), do: :ok
+
+  defp rollback_gen_frame(cache) do
+    case Enum.split_while(get_gen_stack(cache), fn f -> elem(f, 0) != :tx end) do
+      {inner, [{:tx, saved} | rest]} ->
+        restore_gens(cache, inner ++ [{:tx, saved}])
+        put_gen_stack(cache, rest)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp rollback_gen_to(nil, _name), do: :ok
+
+  defp rollback_gen_to(cache, name) do
+    case Enum.split_while(get_gen_stack(cache), &(!match?({:savepoint, ^name, _}, &1))) do
+      {inner, [{:savepoint, ^name, saved} | rest]} ->
+        restore_gens(cache, inner ++ [{:savepoint, name, saved}])
+        put_gen_stack(cache, rest)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp frame_saved({:tx, saved}), do: saved
+  defp frame_saved({:savepoint, _, saved}), do: saved
+
+  defp restore_gens(cache, frames) do
+    for frame <- frames, {eid, prev} <- frame_saved(frame) do
+      if prev == 0,
+        do: :ets.delete(cache, {:gen, eid}),
+        else: :ets.insert(cache, {{:gen, eid}, prev})
     end
 
     :ok
@@ -521,6 +954,17 @@ defmodule OdgnEcs do
   @doc false
   def record_system_run(%__MODULE__{backend: backend, state: state}, name, at),
     do: backend.record_system_run(state, name, at)
+
+  # -- Transfer, Restore and Fork ---------------------------------------------
+
+  @doc "Captures a consistent committed boundary snapshot of `world` (ADR 0004)."
+  defdelegate snapshot(world, opts \\ []), to: OdgnEcs.Transfer
+
+  @doc "Restores a World from `snapshot` into an empty destination, preserving World ID."
+  defdelegate restore(snapshot, destination \\ nil, opts), to: OdgnEcs.Transfer
+
+  @doc "Creates an isolated Fork of a World from `snapshot` with a new World ID."
+  defdelegate fork(snapshot, destination \\ nil, opts \\ []), to: OdgnEcs.Transfer
 
   # -- Helpers ----------------------------------------------------------------
 

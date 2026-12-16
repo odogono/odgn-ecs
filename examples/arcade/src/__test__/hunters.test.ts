@@ -43,7 +43,7 @@ const shoot = (sim: Sim, { x, y }: Position) => {
 test('three hunters hold a V through a wrapped patrol, outside classic play', async () => {
   const classic = await createBattle();
   expect(hunters(classic.world)).toHaveLength(0);
-  classic.world.db.close();
+  await classic.world.close();
   const { cues, sim, squad, world } = await setup(true);
   expect(sim.snapshot().entities.filter(e => e.kind === 'hunter')).toHaveLength(
     3
@@ -67,7 +67,7 @@ test('three hunters hold a V through a wrapped patrol, outside classic play', as
     }
   }
   expect(cues.some(c => c.kind === 'intercept')).toBe(false);
-  world.db.close();
+  await world.close();
 });
 
 test('hunters intercept across a seam, stagger straight firing passes and break away', async () => {
@@ -109,7 +109,7 @@ test('hunters intercept across a seam, stagger straight firing passes and break 
   expect(sim.snapshot().lives).toBe(2);
   expect(squad().squadron.engaged).toBe(false);
   expect(hunters(world).every(f => !f.targeting.locked)).toBe(true);
-  world.db.close();
+  await world.close();
 });
 
 test('shooting the leader on its firing Frame cancels its bolt and the wings survive', async () => {
@@ -143,7 +143,7 @@ test('shooting the leader on its firing Frame cancels its bolt and the wings sur
   expect(hunters(world)).toHaveLength(0);
   expect(squad()).toBeFalsy();
   expect(sim.snapshot().score).toBe(75 * (1 + 2 + 3));
-  world.db.close();
+  await world.close();
 });
 
 test('a patrol reforms after escape and survives until the last castle falls', async () => {
@@ -179,7 +179,7 @@ test('a patrol reforms after escape and survives until the last castle falls', a
     sim.frame();
   }
   expect(hunters(world)).toHaveLength(3);
-  world.db.close();
+  await world.close();
 });
 
 test('ramming a hunter destroys it with no points and respects the shield', async () => {
@@ -198,6 +198,6 @@ test('ramming a hunter destroys it with no points and respects the shield', asyn
     expect(sim.snapshot().lives).toBe(shield ? 3 : 2);
     expect(sim.snapshot().score).toBe(0);
     expect(hunters(world)).toHaveLength(2);
-    world.db.close();
+    await world.close();
   }
 });

@@ -7,17 +7,23 @@
 // first two stages are the baseline scenario, so a candidate's files can be
 // checked against the pre-extraction ones.
 import {
+  createDatabase,
+  sqliteBackend,
+  sqliteDb,
+  type DatabaseType
+} from '@odgn/ecs-sqlite';
+import {
   createEcsTalk,
   location,
   timerCapability,
   toValue
 } from '@odgn/ecs-talk';
 import { defineComponent, s } from '@odgn/ecs/component';
-import type { DatabaseType } from '@odgn/ecs/db';
 import { migrateEDL } from '@odgn/ecs/edl';
 import {
   createEngine,
   ensureTables,
+  listReceipts,
   storedWorldTime,
   takeWaiting,
   timersOf,
@@ -26,15 +32,28 @@ import {
 } from '@odgn/ecs/engine';
 import {
   armSystems,
+  closeStore,
   components as componentsOf,
   createEntity,
+  defineCollection,
   deleteEntity,
+  entities as entitiesOf,
   exists,
+  forkWorld,
   get,
+  hostCollections,
+  hostGet,
+  hostPut,
+  hostScan,
+  memoryBackend,
   put,
+  restoreWorld,
+  snapshotWorld,
   takeChanges,
+  worldId,
   type Eid,
   type Store,
+  type StoreError,
   type System
 } from '@odgn/ecs/store';
 import { createWorld } from '@odgn/ecs/world';
@@ -45,10 +64,12 @@ import MAIN_V2 from '../../spec/ecs-baseline/inputs/main-v2.edl' with { type: 't
 import MAIN from '../../spec/ecs-baseline/inputs/main.edl' with { type: 'text' };
 import ROOMS from '../../spec/ecs-baseline/inputs/rooms.edl' with { type: 'text' };
 
-export const STAGES = ['write', 'migrate', 'play', 'read'] as const;
+export const STAGES = ['write', 'migrate', 'play', 'read', 'transfer'] as const;
 export type Stage = (typeof STAGES)[number];
 
 export type Target = {
+  /** Deletes the target SQLite file so `transfer` can restore into a fresh file */
+  clearTarget?: () => Promise<void>;
   opfs?: boolean;
   /**
    * Declares every Reference optional, as the pre-extraction TypeScript
@@ -142,12 +163,19 @@ const components = (optionalReferences: boolean) =>
     })
   );
 
-const open = (target: Target) =>
-  createWorld([location, ...components(target.optionalReferences === true)], {
+const open = async (target: Target) => {
+  const db = await createDatabase({
     path: target.path,
     type: target.type,
     ...(target.opfs ? { opfs: true } : {})
   });
+  return createWorld(
+    [location, ...components(target.optionalReferences === true)],
+    {
+      backend: sqliteBackend(db)
+    }
+  );
+};
 
 type World = Awaited<ReturnType<typeof open>>;
 
@@ -193,17 +221,22 @@ const stepSummary = (r: StepResult) =>
 /** The adapter and engine as the Host starts them, from the stored World time */
 const start = (world: World, worldTime?: number) => {
   const store: Store = world.store;
+  const db = sqliteDb(store);
   ensureTables(store);
-  store.db.exec(HOST_TABLE);
+  db.exec(HOST_TABLE);
   const talk = createEcsTalk(world, {
     capabilities: [timerCapability(store)],
     onShow: (eid, text) =>
-      store.db.exec('INSERT INTO host_outbox (actor, text) VALUES (?1, ?2)', [
+      db.exec('INSERT INTO host_outbox (actor, text) VALUES (?1, ?2)', [
         eid,
         text
       ])
   });
-  talk.loadAtomScript('bell', BELL);
+  // NorthTalk 0.15.0 (ADR 0185) spells `clock.now` with `for`; keep the baseline file untouched.
+  talk.loadAtomScript(
+    'bell',
+    BELL.replace('ask clock to now', 'ask clock for now')
+  );
   const steps: StepResult[] = [];
   const engine = createEngine(store, talk, {
     onStep: r => steps.push(r),
@@ -318,9 +351,25 @@ const play = async (target: Target) => {
   const shadow = id('shadow');
   deleteEntity(store, guard);
 
+  // transactional Host collections survive reopen and cross-language interchange
+  defineCollection(store, 'host_notes', 'string');
+  hostPut(store, 'host_notes', 'b', null);
+  hostPut(store, 'host_notes', 'a', { tag: 'first' });
+  hostPut(store, 'host_notes', '\uE000', 'pua');
+  hostPut(store, 'host_notes', '😀', 'emoji');
+  defineCollection(store, 'host_seq', 'int');
+  hostPut(store, 'host_seq', 10, 'ten');
+  hostPut(store, 'host_seq', -2, 'neg');
+  hostPut(store, 'host_seq', 2, 'two');
+
   // at 6500 the timer fires with its arguments, and the System catches up
   const { engine, steps } = start(world);
   await engine.advance(6500);
+  // a keyed Step whose receipt survives reopen and deduplicates across languages
+  await engine.step(() => 'committed', {
+    idempotencyKey: 'interchange-step-1',
+    receiptResult: { ok: true, stage: 'play' }
+  });
 
   const report = {
     after: {
@@ -346,18 +395,45 @@ const read = async (target: Target) => {
   const store: Store = world.store;
   const opened = onOpen(store);
   const entities = Object.fromEntries(
-    (store.db.query('SELECT eid FROM entities ORDER BY eid') as { eid: Eid }[])
+    (
+      sqliteDb(store).query('SELECT eid FROM entities ORDER BY eid') as {
+        eid: Eid;
+      }[]
+    )
       .map(({ eid }) => eid)
       .map(eid => [eid, sortKeys(componentsOf(store, eid))])
   );
   const names = sortedNames(world);
   const { engine, steps } = start(world);
+  // retrying the keyed Step from `play` deduplicates without re-running or emitting onStep
+  const retried = await engine.step(
+    () => {
+      throw new Error('interchange retry must not execute');
+    },
+    { idempotencyKey: 'interchange-step-1' }
+  );
   // the System was last run at 6500, so it is next due at 7500
   await engine.advance(7500);
   const report = {
     entities,
+    host: {
+      collections: sortKeys(Object.fromEntries(hostCollections(store))),
+      missing: hostGet(store, 'host_notes', 'missing') === undefined,
+      notes: hostScan(store, 'host_notes'),
+      null_value: hostGet(store, 'host_notes', 'b'),
+      seq: hostScan(store, 'host_seq')
+    },
     names,
     opened,
+    receipts: {
+      deduplicated: retried.ok && retried.deduplicated === true,
+      list: listReceipts(store).map(r => ({
+        has_result: r.hasResult,
+        key: r.key,
+        ...(r.hasResult ? { result: r.result } : {}),
+        world_time: r.worldTime
+      }))
+    },
     steps: steps.map(stepSummary),
     timers: timers(store)
   };
@@ -370,6 +446,114 @@ const sortKeys = (o: Record<string, unknown>) =>
     Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   );
 
+/**
+ * transfer: verifies unmapped custom SQL table fails with `lossy_transfer`
+ * without damaging the source; maps `host_outbox` into a Host collection,
+ * restores into memory, advances in memory, forks with Host transform, and
+ * exports back to a fresh SQLite file at `target.path`.
+ */
+const transfer = async (target: Target) => {
+  const world = await open(target);
+  const store = world.store;
+  const sourceId = worldId(store);
+  const sourceEntities = entitiesOf(store);
+
+  const outboxBefore = sqliteDb(store).query(
+    'SELECT id, actor, text FROM host_outbox ORDER BY id'
+  ) as { actor: number; id: number; text: string }[];
+
+  // 1. Unmapped custom SQL table (`host_outbox`) must fail with lossy_transfer
+  let unmappedCode: string | undefined;
+  try {
+    snapshotWorld(store);
+  } catch (error) {
+    unmappedCode = (error as StoreError).code;
+  }
+  const outboxAfter = sqliteDb(store).query(
+    'SELECT id, actor, text FROM host_outbox ORDER BY id'
+  ) as { actor: number; id: number; text: string }[];
+
+  // 2. Explicit mapping + Restore into memory
+  const snap = snapshotWorld(store, {
+    customTables: {
+      host_outbox: {
+        collection: 'mapped_outbox',
+        key: row => Number(row.id),
+        keyType: 'int',
+        value: row => ({ actor: Number(row.actor), text: String(row.text) })
+      }
+    }
+  });
+  await world.close();
+
+  const restored = restoreWorld(snap, memoryBackend(), {
+    writerGeneration: 2
+  });
+  const mem = restored.store;
+
+  // 3. Advance in memory and confirm saved receipt deduplicates
+  const eng = createEngine(mem);
+  const dedup = await eng.step(
+    () => {
+      throw new Error('transfer retry must not execute');
+    },
+    { idempotencyKey: 'interchange-step-1' }
+  );
+  const advanced = await eng.step(
+    step => {
+      hostPut(step.store, 'host_notes', 'mem_roundtrip', true);
+    },
+    { at: 8000, idempotencyKey: 'transfer-mem-step', receiptResult: 'mem-ok' }
+  );
+  const memSnap = snapshotWorld(mem);
+
+  // 4. Fork from memory, clearing mapped_outbox
+  const forked = forkWorld(memSnap, memoryBackend(), {
+    transformHostCollections: { mapped_outbox: 'clear' }
+  });
+  const forkReport = {
+    entities_match:
+      JSON.stringify(entitiesOf(forked)) === JSON.stringify(sourceEntities),
+    new_world_id: worldId(forked) !== sourceId,
+    outbox_count: hostScan(forked, 'mapped_outbox').length,
+    receipts_count: listReceipts(forked).length,
+    waiting_count: takeWaiting(forked).length
+  };
+  closeStore(forked);
+
+  // 5. Export memory -> fresh SQLite file at target.path
+  if (target.clearTarget) {
+    await target.clearTarget();
+  }
+  const freshDb = await createDatabase({
+    clearExisting: true,
+    path: target.path,
+    type: target.type,
+    ...(target.opfs ? { opfs: true } : {})
+  });
+  const exported = restoreWorld(memSnap, sqliteBackend(freshDb), {
+    writerGeneration: 3
+  });
+  const exportedReport = {
+    advanced_ok: advanced.ok,
+    deduplicated_in_memory: dedup.ok && dedup.deduplicated === true,
+    fork: forkReport,
+    mapped_outbox: hostScan(exported.store, 'mapped_outbox'),
+    mem_roundtrip_value: hostGet(exported.store, 'host_notes', 'mem_roundtrip'),
+    outbox_intact:
+      outboxBefore.length > 0 &&
+      JSON.stringify(outboxAfter) === JSON.stringify(outboxBefore),
+    same_world_id:
+      worldId(mem) === sourceId && worldId(exported.store) === sourceId,
+    unmapped_error: unmappedCode,
+    world_id: worldId(exported.store),
+    world_time: storedWorldTime(exported.store)
+  };
+  closeStore(mem);
+  closeStore(exported.store);
+  return exportedReport;
+};
+
 export const runStage = (stage: Stage, target: Target): Promise<unknown> => {
   switch (stage) {
     case 'write':
@@ -380,5 +564,7 @@ export const runStage = (stage: Stage, target: Target): Promise<unknown> => {
       return play(target);
     case 'read':
       return read(target);
+    case 'transfer':
+      return transfer(target);
   }
 };

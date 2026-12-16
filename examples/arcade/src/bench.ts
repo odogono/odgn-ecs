@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { sqliteDb } from '@odgn/ecs-sqlite';
 import type { FrameTiming } from '@odgn/ecs/loop';
 
 import { scriptedInput } from './bench-input';
@@ -58,16 +59,21 @@ const run = async (variant: Variant, k: number) => {
     seed: 42,
     steadyAsteroids: k,
     wrapCollisions: false,
-    ...(dir ? { path: join(dir, 'world.db') } : {})
+    ...(dir
+      ? { path: join(dir, 'world.db') }
+      : variant === 'memory-no-triggers'
+        ? { path: ':memory:' }
+        : {})
   });
 
   if (variant === 'memory-no-triggers') {
     // Measurement only: what the ecs_changes triggers cost each Frame.
-    const triggers = sim.world.db.query(
+    const db = sqliteDb(sim.world);
+    const triggers = db.query(
       "SELECT name FROM sqlite_temp_master WHERE type = 'trigger'"
     ) as { name: string }[];
     for (const { name } of triggers) {
-      sim.world.db.exec(`DROP TRIGGER temp.${name}`);
+      db.exec(`DROP TRIGGER temp.${name}`);
     }
   }
 
@@ -84,7 +90,7 @@ const run = async (variant: Variant, k: number) => {
     }
   }
 
-  sim.world.db.close();
+  await sim.world.close();
   if (dir) {
     rmSync(dir, { force: true, recursive: true });
   }

@@ -1,6 +1,7 @@
 import {
   begin,
   commit,
+  discardChanges,
   dueSystems,
   nextDue,
   rollback,
@@ -11,15 +12,26 @@ import {
   type Store,
   type System
 } from '../store';
+import { checkJsonValue } from '../store/json';
 import type { EngineAdapter, EngineOutcome, EnginePending } from './adapter';
 import {
+  checkIdempotencyKey,
   deleteWaiting,
   ensureTables,
+  getReceipt,
   insertWaiting,
+  putReceipt,
   putWorldTime,
-  storedWorldTime
+  storedWorldTime,
+  type StepReceipt
 } from './tables';
-import { dueTimers, fireTimer, nextTimerAt, type Timer } from './timers';
+import {
+  dueTimers,
+  fireTimer,
+  nextTimerAt,
+  timerExists,
+  type Timer
+} from './timers';
 
 /** World time 0, 2000-01-01T00:00:00Z, in microseconds since the Unix epoch */
 export const EPOCH_US = 946_684_800_000_000;
@@ -87,7 +99,32 @@ export type StepOutput<R = unknown> = {
 };
 
 export type StepResult<R = unknown> =
-  { ok: true; output: StepOutput<R> } | { error: unknown; ok: false };
+  | {
+      deduplicated?: boolean;
+      ok: true;
+      output: StepOutput<R>;
+      receipt?: StepReceipt;
+    }
+  | { error: unknown; ok: false };
+
+export type StepOptions<R = unknown> = {
+  /** Move World time to this many milliseconds before running the Step */
+  at?: number;
+  /** Optional World-scoped Idempotency key for deduplicating retried Steps */
+  idempotencyKey?: string;
+  /**
+   * Optional JSON-compatible Host result persisted in the Step receipt.
+   * May be a value or a function of the Step's return value.
+   */
+  receiptResult?:
+    | ((result: R) => unknown)
+    | boolean
+    | null
+    | number
+    | readonly unknown[]
+    | Record<string, unknown>
+    | string;
+};
 
 export type Input<R = unknown, V = unknown> =
   readonly Delivery<V>[] | ((step: Step<V>) => Promise<R> | R);
@@ -153,6 +190,16 @@ export const createEngine = <V = unknown>(
   let deadline: number | undefined;
   const waiting = new Map<number, WaitingEntry<V>>();
   let nextKey = 0;
+  let stopped: { reason: unknown } | undefined;
+
+  const ensureRunning = () => {
+    if (stopped) {
+      throw new Error(
+        'Engine has stopped and must be restarted from committed World state',
+        { cause: stopped.reason }
+      );
+    }
+  };
 
   const adapter = () => {
     if (!talk) {
@@ -231,7 +278,10 @@ export const createEngine = <V = unknown>(
   // Every input still waiting whose Run has now ended gets its outcome, in
   // this Step; any still waiting keeps or gains its row. Inputs that start
   // waiting in a continuation are seen by the next Step.
-  const settleWaiting = async (step: Step<V>) => {
+  const settleWaiting = async (
+    step: Step<V>,
+    onConsumedCommitted: () => void
+  ) => {
     // a snapshot: inputs that start waiting in a continuation wait for the
     // next Step
     for (const [key, w] of new Map(waiting)) {
@@ -240,17 +290,21 @@ export const createEngine = <V = unknown>(
         w.row ??= insertWaiting(store, w.actor, w.input);
       } else {
         if (w.row !== undefined) {
+          onConsumedCommitted();
           deleteWaiting(store, w.row);
         }
         waiting.delete(key);
         await w.then(step, result);
       }
     }
+    // Persist any Waiting inputs added by continuations before commit
+    for (const w of waiting.values()) {
+      w.row ??= insertWaiting(store, w.actor, w.input);
+    }
   };
 
-  // After a rollback the inputs waiting before the Step carry on. Any that
-  // started waiting in it are dropped with its work; any it settled had
-  // their answer, whose work is gone, so their rows go too.
+  // After a recoverable rollback the inputs waiting before the Step carry on,
+  // and any that started waiting in it are dropped with its work.
   const restoreWaiting = (before: Map<number, WaitingEntry<V>>) => {
     for (const [key, w] of waiting) {
       if (!before.has(key)) {
@@ -261,56 +315,145 @@ export const createEngine = <V = unknown>(
     for (const [key, w] of before) {
       if (waiting.has(key)) {
         waiting.set(key, w);
-      } else if (w.row !== undefined) {
-        deleteWaiting(store, w.row);
       }
     }
   };
 
   /**
    * Runs `input` as one Step. Option `at` moves World time to that many
-   * milliseconds first, without running what is due.
+   * milliseconds first, without running what is due. Option `idempotencyKey`
+   * deduplicates retries against committed Step receipts in this World.
    */
   const step = async <R = unknown>(
     input: Input<R, V>,
-    stepOptions: { at?: number } = {}
+    stepOptions: StepOptions<R> = {}
   ): Promise<StepResult<R>> => {
+    ensureRunning();
+    const hasKey = stepOptions.idempotencyKey !== undefined;
+    let idempotencyKey: string | undefined;
+    if (hasKey) {
+      try {
+        idempotencyKey = checkIdempotencyKey(stepOptions.idempotencyKey);
+      } catch (error) {
+        const failed: StepResult<R> = { error, ok: false };
+        options.onStep?.(failed);
+        return failed;
+      }
+    }
+
+    begin(store);
+    if (idempotencyKey !== undefined) {
+      let existing: StepReceipt | undefined;
+      try {
+        existing = getReceipt(store, idempotencyKey);
+      } catch (error) {
+        rollback(store);
+        discardChanges(store);
+        const failed: StepResult<R> = { error, ok: false };
+        options.onStep?.(failed);
+        return failed;
+      }
+      if (existing) {
+        rollback(store);
+        return {
+          deduplicated: true,
+          ok: true,
+          output: {
+            changes: [],
+            output: undefined,
+            result: (existing.hasResult ? existing.result : undefined) as R,
+            world_time: existing.worldTime
+          },
+          receipt: existing
+        };
+      }
+    }
+
     if (stepOptions.at !== undefined) {
       worldTime = stepOptions.at;
     }
     const now = worldTime;
-    begin(store);
-    // Changes made since the last Step, outside one, are not this Step's
-    takeChanges(store);
-    putWorldTime(store, now);
     const before = new Map(
       [...waiting].map(([key, w]) => [key, { ...w }] as const)
     );
     const h = handle(now);
 
-    let result: StepResult<R>;
+    let value: R;
+    let output: unknown;
+    let receipt: StepReceipt | undefined;
+    let consumedCommittedWaiting = false;
     try {
-      const value = await runInput(h, input);
-      pump(now);
-      await settleWaiting(h);
+      // Changes made since the last Step, outside one, are not this Step's
+      discardChanges(store);
       putWorldTime(store, now);
-      const output = options.output?.();
-      commit(store);
-      result = {
-        ok: true,
-        output: {
-          changes: takeChanges(store),
-          output,
-          result: value,
-          world_time: now
+      value = await runInput(h, input);
+      pump(now);
+      await settleWaiting(h, () => {
+        consumedCommittedWaiting = true;
+      });
+      putWorldTime(store, now);
+      output = options.output?.();
+      if (idempotencyKey !== undefined) {
+        if (stepOptions.receiptResult === undefined) {
+          receipt = {
+            hasResult: false,
+            key: idempotencyKey,
+            worldTime: now
+          };
+        } else {
+          const raw =
+            typeof stepOptions.receiptResult === 'function'
+              ? (stepOptions.receiptResult as (r: R) => unknown)(value)
+              : stepOptions.receiptResult;
+          checkJsonValue(raw);
+          const encoded = JSON.stringify(raw);
+          receipt = {
+            hasResult: true,
+            key: idempotencyKey,
+            result: JSON.parse(encoded),
+            worldTime: now
+          };
         }
-      };
+        putReceipt(store, receipt);
+      }
     } catch (error) {
+      if (consumedCommittedWaiting) {
+        // The adapter already released the reply to a previously committed
+        // Waiting input and cannot rewind it (ADR 0006). Mark stopped before
+        // cleanup so a rollback/discard failure cannot leave the engine running.
+        stopped = { reason: error };
+      }
       rollback(store);
-      takeChanges(store);
+      discardChanges(store);
+      if (consumedCommittedWaiting) {
+        throw error;
+      }
       restoreWaiting(before);
-      result = { error, ok: false };
+      const failed: StepResult<R> = { error, ok: false };
+      options.onStep?.(failed);
+      return failed;
     }
+
+    try {
+      commit(store);
+    } catch (error) {
+      // Unrecoverable commit failure: do not assume rollback or publish success
+      // (ADR 0006). Stop the engine and propagate to the Host.
+      stopped = { reason: error };
+      throw error;
+    }
+
+    // Post-commit: any failure here propagates with the commit preserved
+    const result: StepResult<R> = {
+      ...(receipt ? { deduplicated: false, receipt } : {}),
+      ok: true,
+      output: {
+        changes: takeChanges(store),
+        output,
+        result: value,
+        world_time: now
+      }
+    };
     options.onStep?.(result);
     return result;
   };
@@ -325,9 +468,15 @@ export const createEngine = <V = unknown>(
    * World time is kept even when nothing is due.
    */
   const advance = async (ms: number) => {
+    ensureRunning();
     worldTime = ms;
     putWorldTime(store, ms);
     for (const timer of dueTimers(store, instantUs(ms))) {
+      // Skip any timer cancelled, replaced or owner-deleted by an earlier Step
+      // in this advance, even if its rowid would otherwise have been reused
+      if (!timerExists(store, timer.id)) {
+        continue;
+      }
       await step(s => fire(s, timer));
     }
     if (deadline !== undefined && deadline <= ms) {
@@ -355,6 +504,10 @@ export const createEngine = <V = unknown>(
 
   return {
     advance,
+    /** Whether the engine has stopped after an unrecoverable failure (ADR 0006) */
+    get isStopped() {
+      return stopped !== undefined;
+    },
     nextDeadline,
     step,
     store,

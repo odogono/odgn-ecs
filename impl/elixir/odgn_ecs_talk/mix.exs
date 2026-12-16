@@ -19,16 +19,17 @@ defmodule OdgnEcsTalk.MixProject do
   def application, do: [extra_applications: [:logger]]
 
   # NorthTalk's Elixir Host isn't on Hex yet (odogono/odgn-talk#1983), so it
-  # is pinned to the commit @northtalk/ts 0.7.0 was released from, which
-  # @odgn/ecs-talk uses too. It has reactor-v0.24.0, Host Commands and
-  # Library declarations (odogono/odgn-talk#1993) and `send_request/4` (#2052).
+  # is pinned to the commit @northtalk/ts 0.15.0 was released from, which
+  # @odgn/ecs-talk uses too. It has reactor-v0.39.0 and segment-bound
+  # fire-and-forget Operations (odogono/odgn-talk#2556).
   defp deps do
     [
       sibling(:odgn_ecs),
+      sibling(:odgn_ecs_sqlite, only: [:dev, :test]),
       {:north_talk,
        github: "odogono/odgn-talk",
        sparse: "impl/elixir",
-       ref: "5bae9a9938925d7609476726b4cc8b5acd33277e"}
+       ref: "1df24ea6acda70b5df6d1d30df1fb886997f6f2d"}
     ]
   end
 
@@ -36,8 +37,8 @@ defmodule OdgnEcsTalk.MixProject do
   # develop in it, and from its release everywhere else: when this
   # project is itself a dependency, and when ODGN_ECS_DEPS=release, which is
   # how a release is built and rehearsed (impl/elixir/README.md).
-  defp sibling(app) do
-    if local?(), do: {app, path: "../#{app}"}, else: released(app)
+  defp sibling(app, opts \\ []) do
+    if local?(), do: {app, [{:path, "../#{app}"} | opts]}, else: released(app, opts)
   end
 
   defp local? do
@@ -58,5 +59,6 @@ defmodule OdgnEcsTalk.MixProject do
   end
 
   # The ECS package is on Hex.
-  defp released(app), do: {app, "~> #{@version}"}
+  defp released(app, []), do: {app, "~> #{@version}"}
+  defp released(app, opts), do: {app, "~> #{@version}", opts}
 end

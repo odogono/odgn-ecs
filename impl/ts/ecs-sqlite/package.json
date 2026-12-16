@@ -1,0 +1,27 @@
+{
+  "name": "@odgn/ecs-sqlite",
+  "description": "SQLite storage backend, Bun/WASM drivers and SQL APIs for @odgn/ecs",
+  "version": "0.2.0",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/odogono/odgn-ecs.git"
+  },
+  "homepage": "https://github.com/odogono/odgn-ecs",
+  "exports": {
+    ".": "./src/index.ts",
+    "./db": "./src/db/index.ts"
+  },
+  "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint --cache .",
+    "lint:fix": "eslint --fix .",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@odgn/ecs": "workspace:*",
+    "@sqlite.org/sqlite-wasm": "^3.54.1-build1"
+  }
+}

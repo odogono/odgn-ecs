@@ -139,7 +139,7 @@ w = Enum.reduce(OdgnEcsTalk.components() ++ OdgnEdl.components(), w, fn c, w -> 
 {:ok, talk} = OdgnEcsTalk.start(w, capabilities: [&OdgnEcsTalk.Timers.capability/1])
 :ok = OdgnEcsTalk.load_atom_script(talk, "bell", """
 on arm secs
-  ask clock to now
+  ask clock for now
   tell timer to schedule "bell", it + secs * 1 s, "ring", [secs]
 end arm
 """)

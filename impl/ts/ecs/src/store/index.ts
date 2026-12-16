@@ -10,10 +10,12 @@
  * `World` keeps pending changes and proxies on top of these functions, and
  * writes through them on flush.
  */
-import type { Database } from '../db';
 import type {
   Data,
   Eid,
+  HostKey,
+  HostKeyType,
+  HostScanOptions,
   Op,
   StoreBackend,
   StoreCondition,
@@ -29,51 +31,126 @@ import {
   type Component
 } from './component';
 import { StoreError } from './error';
-import { isSqlite, sqliteBackend, type RawSql } from './sqlite';
+import { normaliseWorldId } from './format';
+import { checkJsonValue } from './json';
+import { memoryBackend } from './memory';
 
 export * from './component';
 export { StoreError } from './error';
 export * from './format';
-export * from './sqlite/sql';
-export { SCHEMA, type RawSql } from './sqlite';
-export type { Data, Eid, Op } from './backend';
+export { memoryBackend } from './memory';
+export {
+  forkWorld,
+  restoreWorld,
+  snapshotWorld,
+  type CustomTableContext,
+  type CustomTableMapping,
+  type ForkWorldOptions,
+  type HostCollectionTransform,
+  type RestoreWorldOptions,
+  type RestoreWorldResult,
+  type SnapshotEdl,
+  type SnapshotEdlAtom,
+  type SnapshotEngine,
+  type SnapshotHost,
+  type SnapshotWorldOptions,
+  type WorldSnapshot
+} from './transfer';
+export type {
+  Data,
+  Eid,
+  HostKey,
+  HostKeyType,
+  HostScanOptions,
+  Op
+} from './backend';
+
+/** Table name convention for a component (`c_<name>`) */
+export const tableName = (c: Component | string) =>
+  `c_${typeof c === 'string' ? c : c.name}`;
+
+/** @internal Transaction lifecycle hooks for layers above the Store (e.g. World) */
+export type StoreTxListener = {
+  onBegin?: () => void;
+  onCommit?: () => void;
+  onRelease?: (name: string) => void;
+  onRollback?: () => void;
+  onRollbackTo?: (name: string) => void;
+  onSavepoint?: (name: string) => void;
+};
+
+type GenFrame = {
+  kind: 'savepoint' | 'tx';
+  name?: string;
+  saved: Map<Eid, number>;
+};
 
 export type Store = {
   /** The World's storage backend */
   readonly backend: StoreBackend;
   /** The definitions the World holds, by name */
   components: Map<string, Component>;
-  /**
-   * The SQLite connection, for SQL of a caller's own. It throws on a World
-   * whose backend isn't SQLite. It moves to the optional SQLite package in
-   * #27.
-   */
-  readonly db: Database;
+  /** @internal Transaction-aware entity creation tokens for ID reuse detection */
+  readonly generations: Map<Eid, number>;
+  /** @internal Rollback stack for `generations` */
+  readonly genStack: GenFrame[];
+  /** @internal Monotonic token source (never rolled back) */
+  nextGeneration: number;
+  /** @internal Transaction lifecycle subscribers */
+  readonly txListeners: Set<StoreTxListener>;
+};
+
+export type OpenStoreOptions = {
+  /** Optional Host-supplied UUID for a new World (must match if reopening) */
+  worldId?: string;
 };
 
 /**
  * Opens the Store over a backend, with the components already defined in
- * the World. Given a database, it opens the SQLite backend over it.
+ * the World. With no argument, opens a fresh private in-memory World.
  */
-export const openStore = (backend: Database | StoreBackend): Store => {
-  const b = 'write' in backend ? backend : sqliteBackend(backend);
+export const openStore = (
+  backend?: StoreBackend,
+  options: OpenStoreOptions = {}
+): Store => {
+  const b = backend === undefined ? memoryBackend(options) : backend;
+  if (backend !== undefined && options.worldId !== undefined) {
+    const supplied = normaliseWorldId(options.worldId);
+    const actual = b.worldId();
+    if (supplied !== actual) {
+      throw new StoreError(
+        'invalid_value',
+        `World already has ID '${actual}', which differs from supplied '${supplied}'.`
+      );
+    }
+  }
   const components = new Map(b.definitions().map(c => [c.name, c]));
   return {
     backend: b,
     components,
-    get db(): Database {
-      if (!isSqlite(b)) {
-        throw new TypeError(
-          `The World's backend is ${b.name}, not SQLite, so it has no SQL connection.`
-        );
-      }
-      return b.db;
-    }
+    generations: new Map(),
+    genStack: [],
+    nextGeneration: 1,
+    txListeners: new Set()
+  };
+};
+
+/** @internal Subscribes to transaction lifecycle events on `store` */
+export const onStoreTransaction = (
+  store: Store,
+  listener: StoreTxListener
+): (() => void) => {
+  store.txListeners.add(listener);
+  return () => {
+    store.txListeners.delete(listener);
   };
 };
 
 /** Closes the World's backend */
 export const closeStore = (store: Store) => store.backend.close();
+
+/** The World's stable UUID */
+export const worldId = (store: Store): string => store.backend.worldId();
 
 // -- Transactions -------------------------------------------------------------
 
@@ -84,23 +161,118 @@ const refreshDefinitions = (store: Store) => {
   }
 };
 
+const bumpGeneration = (store: Store, eid: Eid) => {
+  const prev = store.generations.get(eid) ?? 0;
+  const top = store.genStack.at(-1);
+  if (top && !top.saved.has(eid)) {
+    top.saved.set(eid, prev);
+  }
+  // Draw from a monotonic counter that survives rollback so a rolled-back
+  // creation's token is never handed out to a later entity reusing `eid`.
+  store.generations.set(eid, store.nextGeneration++);
+};
+
+const restoreGenerations = (store: Store, frames: GenFrame[]) => {
+  for (let i = frames.length - 1; i >= 0; i--) {
+    for (const [eid, prev] of frames[i]!.saved) {
+      if (prev === 0) {
+        store.generations.delete(eid);
+      } else {
+        store.generations.set(eid, prev);
+      }
+    }
+  }
+};
+
 /** Begins a transaction (spec/store.md#transactions) */
-export const begin = (store: Store) => store.backend.begin();
-export const commit = (store: Store) => store.backend.commit();
+export const begin = (store: Store) => {
+  store.backend.begin();
+  store.genStack.push({ kind: 'tx', saved: new Map() });
+  for (const l of store.txListeners) {
+    l.onBegin?.();
+  }
+};
+export const commit = (store: Store) => {
+  store.backend.commit();
+  let popped = false;
+  for (let i = store.genStack.length - 1; i >= 0; i--) {
+    if (store.genStack[i]!.kind === 'tx') {
+      store.genStack.length = i;
+      popped = true;
+      break;
+    }
+  }
+  if (!popped) {
+    store.genStack.length = 0;
+  }
+  for (const l of store.txListeners) {
+    l.onCommit?.();
+  }
+};
 export const rollback = (store: Store) => {
   store.backend.rollback();
+  let restored = false;
+  for (let i = store.genStack.length - 1; i >= 0; i--) {
+    if (store.genStack[i]!.kind === 'tx') {
+      restoreGenerations(store, store.genStack.splice(i));
+      restored = true;
+      break;
+    }
+  }
+  if (!restored && store.genStack.length > 0) {
+    restoreGenerations(store, store.genStack.splice(0));
+  }
   refreshDefinitions(store);
+  for (const l of store.txListeners) {
+    l.onRollback?.();
+  }
 };
 /** Opens a savepoint, which starts a transaction if none is open */
-export const savepoint = (store: Store, name: string) =>
+export const savepoint = (store: Store, name: string) => {
   store.backend.savepoint(name);
+  store.genStack.push({ kind: 'savepoint', name, saved: new Map() });
+  for (const l of store.txListeners) {
+    l.onSavepoint?.(name);
+  }
+};
 /** Ends a savepoint, keeping its work in whatever encloses it */
-export const release = (store: Store, name: string) =>
+export const release = (store: Store, name: string) => {
   store.backend.release(name);
+  for (let i = store.genStack.length - 1; i >= 0; i--) {
+    const f = store.genStack[i]!;
+    if (f.kind === 'savepoint' && f.name === name) {
+      const popped = store.genStack.splice(i);
+      const enclosing = store.genStack.at(-1);
+      if (enclosing) {
+        for (const frame of popped) {
+          for (const [eid, prev] of frame.saved) {
+            if (!enclosing.saved.has(eid)) {
+              enclosing.saved.set(eid, prev);
+            }
+          }
+        }
+      }
+      break;
+    }
+  }
+  for (const l of store.txListeners) {
+    l.onRelease?.(name);
+  }
+};
 /** Undoes everything since the savepoint opened, and ends it */
 export const rollbackTo = (store: Store, name: string) => {
   store.backend.rollbackTo(name);
+  for (let i = store.genStack.length - 1; i >= 0; i--) {
+    const f = store.genStack[i]!;
+    if (f.kind === 'savepoint' && f.name === name) {
+      restoreGenerations(store, store.genStack.splice(i));
+      break;
+    }
+  }
   refreshDefinitions(store);
+  for (const l of store.txListeners) {
+    l.onRollbackTo?.(name);
+  }
 };
 
 /**
@@ -168,7 +340,37 @@ const fetchComponent = (store: Store, name: string) => {
 // -- Entities -------------------------------------------------------------------
 
 /** Makes an entity with no components */
-export const createEntity = (store: Store): Eid => store.backend.createEntity();
+export const createEntity = (store: Store): Eid => {
+  const eid = store.backend.createEntity();
+  bumpGeneration(store, eid);
+  return eid;
+};
+
+/** @internal Current creation generation of `eid` on this open Store (0 if not recreated since open) */
+export const entityGeneration = (store: Store, eid: Eid): number =>
+  store.generations.get(eid) ?? 0;
+
+/** @internal Ensures entity `eid` exists (for JSON import preserving IDs) */
+export const ensureEntity = (store: Store, eid: Eid): void => {
+  if (!Number.isSafeInteger(eid) || eid < 1) {
+    throw new StoreError(
+      'invalid_value',
+      `Entity ID must be a positive safe integer, got ${String(eid)}.`
+    );
+  }
+  const existed = store.backend.exists(eid);
+  store.backend.ensureEntity(eid);
+  if (!existed) {
+    bumpGeneration(store, eid);
+  }
+};
+
+/** TypeScript-only fractional Frame loop clock (0 if unset) */
+export const frameTime = (store: Store): number => store.backend.frameTime();
+
+/** Sets the TypeScript-only fractional Frame loop clock */
+export const setFrameTime = (store: Store, time: number): void =>
+  store.backend.setFrameTime(time);
 
 /** Whether the entity exists */
 export const exists = (store: Store, eid: Eid) => store.backend.exists(eid);
@@ -321,11 +523,6 @@ export type QueryOptions = {
   offset?: number;
   /** Entity id breaks ties */
   orderBy?: readonly Order[];
-  /**
-   * A raw SQL condition (TypeScript, SQLite only). Each component is joined
-   * under its own name, so it can say `stats.hp > ?`.
-   */
-  sql?: RawSql;
   /** Conditions that all hold; each implies its component */
   where?: readonly Condition[];
   /** Components every result has */
@@ -373,7 +570,7 @@ const normaliseOrder = (store: Store, o: Order): StoreOrder => {
  * requires isn't defined, so nothing can match. A malformed one throws a
  * `TypeError`, the caller's mistake rather than a Store error.
  */
-const normaliseQuery = (
+export const normaliseQuery = (
   store: Store,
   opts: QueryOptions
 ): StoreQuery | undefined => {
@@ -405,30 +602,13 @@ const normaliseQuery = (
   };
 };
 
-const run = (
-  store: Store,
-  q: StoreQuery,
-  selected: readonly Component[],
-  sql: RawSql | undefined
-) => {
-  if (!sql) {
-    return store.backend.select(q, selected);
-  }
-  if (!isSqlite(store.backend)) {
-    throw new TypeError(
-      `A raw SQL query needs the SQLite backend, not ${store.backend.name}.`
-    );
-  }
-  return store.backend.selectSql(q, selected, sql);
-};
-
 /**
  * The entities that match every option, in id order unless `orderBy` says
  * otherwise. With no options, every entity.
  */
 export const query = (store: Store, opts: QueryOptions = {}): Eid[] => {
   const q = normaliseQuery(store, opts);
-  return q ? run(store, q, [], opts.sql).map(([eid]) => eid) : [];
+  return q ? store.backend.select(q, []).map(([eid]) => eid) : [];
 };
 
 /**
@@ -447,7 +627,156 @@ export const select = (
   const selected = [...new Set(names)]
     .map(n => store.components.get(n))
     .filter((c): c is Component => c !== undefined);
-  return run(store, q, selected, opts.sql);
+  return store.backend.select(q, selected);
+};
+
+// -- Host collections ---------------------------------------------------------
+
+const COLLECTION_NAME = /^[a-z][\d_a-z]*$/;
+
+const checkHostKey = (
+  collection: string,
+  keyType: HostKeyType,
+  key: unknown
+): HostKey => {
+  if (keyType === 'string') {
+    if (typeof key !== 'string' || !key.isWellFormed()) {
+      throw new StoreError(
+        'invalid_value',
+        `Collection '${collection}' expects a valid UTF-8 string key.`
+      );
+    }
+    return key;
+  }
+  if (typeof key !== 'number' || !Number.isSafeInteger(key)) {
+    throw new StoreError(
+      'invalid_value',
+      `Collection '${collection}' expects a safe integer key in ±(2^53 - 1).`
+    );
+  }
+  return key === 0 ? 0 : key;
+};
+
+const requireCollection = (store: Store, name: string): HostKeyType => {
+  const keyType = store.backend.host.collections().get(name);
+  if (!keyType) {
+    throw new StoreError(
+      'unknown_collection',
+      `Host collection '${name}' is not defined.`
+    );
+  }
+  return keyType;
+};
+
+/**
+ * Declares a transactional Host collection with one key type (`'string'` or
+ * `'int'`). Redeclaring with the same key type is a no-op; redeclaring with
+ * a different key type throws `incompatible_change`.
+ */
+export const defineCollection = (
+  store: Store,
+  name: string,
+  keyType: HostKeyType
+): void => {
+  if (typeof name !== 'string' || !COLLECTION_NAME.test(name)) {
+    throw new StoreError(
+      'invalid_value',
+      `Collection name '${String(name)}' is not an identifier.`
+    );
+  }
+  if (keyType !== 'string' && keyType !== 'int') {
+    throw new StoreError(
+      'invalid_value',
+      `Collection '${name}' has unknown key type '${String(keyType)}'.`
+    );
+  }
+  const existing = store.backend.host.collections().get(name);
+  if (existing !== undefined) {
+    if (existing !== keyType) {
+      throw new StoreError(
+        'incompatible_change',
+        `Collection '${name}' is already declared with key type '${existing}', not '${keyType}'.`
+      );
+    }
+    return;
+  }
+  store.backend.host.define(name, keyType);
+};
+
+/** Declared Host collections and their key types */
+export const hostCollections = (store: Store): Map<string, HostKeyType> =>
+  store.backend.host.collections();
+
+/**
+ * Reads `key` from Host collection `name`. Returns `undefined` when missing,
+ * and `null` when JSON `null` was stored.
+ */
+export const hostGet = (store: Store, name: string, key: HostKey): unknown => {
+  const keyType = requireCollection(store, name);
+  const validKey = checkHostKey(name, keyType, key);
+  const res = store.backend.host.get(name, keyType, validKey);
+  return res.found ? res.value : undefined;
+};
+
+/** Stores JSON-compatible `value` under `key` in Host collection `name` */
+export const hostPut = (
+  store: Store,
+  name: string,
+  key: HostKey,
+  value: unknown
+): void => {
+  const keyType = requireCollection(store, name);
+  const validKey = checkHostKey(name, keyType, key);
+  checkJsonValue(value);
+  store.backend.host.put(name, keyType, validKey, value);
+};
+
+/** Removes `key` from Host collection `name`, if present */
+export const hostDelete = (store: Store, name: string, key: HostKey): void => {
+  const keyType = requireCollection(store, name);
+  const validKey = checkHostKey(name, keyType, key);
+  store.backend.host.delete(name, keyType, validKey);
+};
+
+/** Scans entries in Host collection `name` in key order */
+export const hostScan = (
+  store: Store,
+  name: string,
+  options: HostScanOptions = {}
+): [HostKey, unknown][] => {
+  const keyType = requireCollection(store, name);
+  if (options.from !== undefined) {
+    checkHostKey(name, keyType, options.from);
+  }
+  if (options.to !== undefined) {
+    checkHostKey(name, keyType, options.to);
+  }
+  if (
+    options.limit !== undefined &&
+    (!Number.isInteger(options.limit) || options.limit < 0)
+  ) {
+    throw new StoreError(
+      'invalid_value',
+      'Scan limit must be a non-negative integer.'
+    );
+  }
+  if (
+    options.order !== undefined &&
+    options.order !== 'asc' &&
+    options.order !== 'desc'
+  ) {
+    throw new StoreError(
+      'invalid_value',
+      "Scan order must be 'asc' or 'desc'."
+    );
+  }
+  return store.backend.host.scan(name, keyType, options);
+};
+
+/** Number of entries in Host collection `name` */
+export const hostCount = (store: Store, name: string): number => {
+  const keyType = requireCollection(store, name);
+  return store.backend.host.count(name, keyType);
 };
 
 export { elements, type ElementsOptions } from './elements';

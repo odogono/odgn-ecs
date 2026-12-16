@@ -11,7 +11,7 @@ defmodule OdgnEcs.MixProject do
       elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       description:
-        "An entity-component store on SQLite with EDL, transactional Steps, Systems and durable timers.",
+        "An entity-component store with EDL, transactional Steps, Systems and durable timers.",
       package: package(),
       source_url: @source,
       deps: deps()
@@ -21,7 +21,7 @@ defmodule OdgnEcs.MixProject do
   def application, do: [extra_applications: [:logger]]
 
   defp deps do
-    [{:exqlite, "~> 0.27"}, {:nimble_parsec, "~> 1.4"}, {:telemetry, "~> 1.2"}]
+    [{:nimble_parsec, "~> 1.4"}, {:telemetry, "~> 1.2"}]
   end
 
   defp package do

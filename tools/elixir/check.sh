@@ -20,5 +20,16 @@ for dir in "$root"/impl/elixir/*/; do
     mix format --check-formatted
     mix compile --warnings-as-errors >/dev/null
     mix test
+    if [ "$name" = "odgn_ecs_talk" ]; then
+      MIX_ENV=prod mix compile --warnings-as-errors >/dev/null
+      MIX_ENV=prod mix run -e '
+        false = Code.ensure_loaded?(OdgnEcs.SQLite)
+        {:ok, w} = OdgnEcs.open()
+        {:ok, w} = OdgnEcs.define(w, hd(OdgnEcsTalk.components()))
+        {:ok, talk} = OdgnEcsTalk.start(w)
+        engine = OdgnEcsEngine.new(w, adapter: talk)
+        {{:ok, %{changes: []}}, _} = OdgnEcsEngine.step(engine, [], at: 100)
+      '
+    fi
   )
 done

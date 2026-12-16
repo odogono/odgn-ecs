@@ -9,7 +9,9 @@ Language-neutral cases that every implementation runs. A case states its input a
 | [`references/`](references)   | Reference actions on delete                                            | the same                                                 | the same                                         |
 | [`definitions/`](definitions) | Component Definitions and redefinition                                 | the same                                                 | the same                                         |
 | [`values/`](values)           | writing and reading values, defaults and their errors                  | the same                                                 | the same                                         |
+| [`host/`](host)               | transactional Host collections                                         | the same                                                 | the same                                         |
 | [`systems/`](systems)         | System schedules and runs                                              | the same                                                 | the same                                         |
+| [`transfer/`](transfer)       | lossless World snapshot, Restore and Fork                              | `impl/ts/ecs/src/store/__test__/transfer.test.ts` (and `ecs-sqlite`) | `impl/elixir/odgn_ecs/test/transfer_test.exs` (and `odgn_ecs_sqlite`) |
 | [`steps/`](steps)             | the engine's Steps                                                     | `impl/ts/ecs-talk/src/__test__/steps.test.ts`            | `impl/elixir/odgn_ecs_talk/test/steps_test.exs`  |
 | [`steps/`](steps)             | Steps without an adapter, also run in the core                         | `impl/ts/ecs/src/engine/__test__/steps.test.ts`          | `impl/elixir/odgn_ecs/test/steps_test.exs`       |
 | [`edl/`](edl)                 | EDL's includes, inheritance, References, Build, Migration and rollback | `impl/ts/ecs/src/edl/__test__/corpus.test.ts`            | `impl/elixir/odgn_ecs/test/corpus_test.exs`      |
@@ -50,7 +52,7 @@ Each file builds one World and runs cases against it:
   - `limit`: a number.
 - **`select`** (optional): component names to read with each result. `expect` is then a list of `[label, {component: data}]`, holding only the selected components the entity has. Without `select`, `expect` lists labels in order.
 
-## Store-op cases (`changes/`, `references/`, `definitions/`, `values/`)
+## Store-op cases (`changes/`, `references/`, `definitions/`, `values/`, `host/`)
 
 Each case builds the World from `components` and `entities`, as the query cases do, and takes its change set. It then runs `ops` in order, takes the change set again, and compares it with `expect`.
 
@@ -63,12 +65,17 @@ Each case builds the World from `components` and `entities`, as the query cases 
   - `["delete", label]`
   - `["begin"]`, `["commit"]` and `["rollback"]`
   - `["savepoint", name]`, `["release", name]` and `["rollback_to", name]`. `rollback_to` also ends the savepoint.
+  - `["host_define", name, key_type]`, `["host_put", collection, key, value]`, `["host_delete", collection, key]`
 - **`ops`**, which check it:
   - `["fails", kind, op]` runs `op` and expects it to fail with that error kind, such as `unknown_entity` or `constraint` ([the codes](../spec/store.md#errors)).
   - `["get", label, component, data]`: the entity's component, or `null` when it hasn't one.
   - `["exists", label, true | false]`
   - `["entities", [label, …]]`: every entity in the World, in ascending id order.
   - `["changes", [[label, component, kind, data], …]]`: takes the change set now, as `expect` below describes, which starts the next one.
+  - `["host_collections", {name: key_type, …}]`: the declared Host collections and their key types.
+  - `["host_get", collection, key, "missing" | {"value": data}]`: missing key vs stored JSON value (including `null`).
+  - `["host_scan", collection, options, [[key, value], …]]`: ordered scan with optional `from`, `to`, `limit`, and `order`.
+  - `["host_count", collection, n]`: number of items in the collection.
 - **`expect`** (optional): `[label, component, kind, data]` in entity then component order. `kind` is `added`, `changed` or `removed`. `data` is the component's data now, or `null` when removed. Without `expect`, the change set isn't checked.
 
 ## System cases (`systems/*.json`)
@@ -92,7 +99,7 @@ Cases for the [engine](../spec/engine.md). Each file builds one World, fresh for
 
 World time starts at 0, in milliseconds. A case's `steps` run in order. Each entry is one of two kinds.
 
-**`{"step": input, "at"?: ms, "expect": {...}}`** runs one Step. `at` moves World time first. `input` is one of these fixture shapes:
+**`{"step": input, "at"?: ms, "idempotency_key"?: key, "receipt_result"?: json, "expect": {...}}`** runs one Step. `at` moves World time first. `idempotency_key` deduplicates retries against committed Step receipts, with an optional JSON-compatible `receipt_result`. `input` is one of these fixture shapes:
 
 - **`deliver`**: a list of Deliveries, sent in order.
 - **`decide_until_veto`**: asks each Delivery as a Decision, in order, and stops at the first Veto. The Step's `result` is `{"vetoed": reason}`, or `"passed"` if none vetoed.
@@ -101,11 +108,15 @@ World time starts at 0, in milliseconds. A case's `steps` run in order. Each ent
 
 A Delivery is `{"to": label, "message": ..., "args"?: [...], "asks"?: "deliver" | "request" | "decide"}`. In `args`, `{"$ref": label}` is that entity's Handle.
 
+**`{"prune_receipts": {"keys"?: [...], "before_world_time"?: ms}, "expect"?: count}`** prunes committed Step receipts and checks the count removed.
+
 **`{"advance": ms, "expect": [...], "next_deadline"?: ms | null}`** moves World time to `ms`. `expect` lists, in order, what each Step that `advance` ran should give. At one World time those are the due timers, earliest first, then NorthTalk's deadline, then the due Systems.
 
 A Step's expectation checks only the keys it has:
 
 - **`error: true`**: the Step rolled back. Otherwise it must have committed.
+- **`deduplicated`**: `true` when an `idempotency_key` matched an existing receipt (and no `onStep` notification was emitted), `false` on a fresh keyed commit.
+- **`receipt`**: `{"key", "world_time", "has_result", "result"?}` for a keyed Step.
 - **`result`**: the input's result. An outcome is `{"replied": value}`, `"passed"`, `{"vetoed": reason}`, `"failed"` or `"waiting"`.
 - **`answered`**: the outcome a waiting input was given in this Step.
 - **`output`**: `[label, text]` for each `show`, in order. Output is kept in the World's transaction, as a Host's outbox is, so a Segment or Step that rolls back sends none.
@@ -169,6 +180,9 @@ A `parse`, `build` or `migrate` step may have an `expect`. It checks only the ke
   A key left out of `plan` is expected empty, or `false`.
 
 - **`names`**: every Definition name with its entity's id, including the names of entities deleted in play.
+- **`pruned_eids`**: for a `migrate` step with `prune: true`, the exact list of entity ids passed to the `prune` callback, in call order.
+- **`lineage`**: `{label: [atom, ...]}` checking each labelled entity's live Lineage.
+- **`scripts`**: the live Script owners in order, each `{"atom": name, "src": path}` or `{"entity": eid, "src": path}` (paths are basenames when relative to the case's temp directory).
 - **`components`**: the names of the World's components, sorted, less `edl_definition`.
 - **`definitions`**, for `parse`: the definitions in order, includes expanded:
   - `{"atom": name, "extends": [...], "components": {...}}`
@@ -191,3 +205,16 @@ Cases for [the storage format](../spec/storage.md#the-format). Each case writes 
   - `tables`: every table's name, sorted;
   - `rows` (optional): each named table's rows, as lists, ordered by their first column;
   - `journal_mode` (optional): the file's journal mode, which shows a refused file's header wasn't written.
+
+## Transfer cases (`transfer/*.json`)
+
+Cases for [World transfer, Restore and Fork](../spec/store.md#moving-a-world-between-backends). Each case builds a source World from `setup`, snapshots it, and loads it into a destination World:
+
+- **`mode`**: `"restore"` or `"fork"`.
+- **`writer_generation`** (for `"restore"`): positive integer Writer generation passed to Restore.
+- **`clear_host_collections`** (optional, for `"fork"`): Host collection names cleared during Fork.
+- **`open_transaction`** (optional): opens a transaction on the source before snapshotting.
+- **`non_empty_destination`** (optional): creates an entity in the destination before loading.
+- **`setup`**: `components`, `entities` (with `{"$ref": label}`), optional `delete`, `world_time`, `system_runs`, `timers`, `waiting`, `host_collections`, and `receipts`.
+- **`expect_error`** (optional): expected Store error code (such as `authority_required`, `uncommitted_transaction`, or `lossy_transfer`).
+- **`expect`** (when no error): `same_world_id`, `entities`, `next_eid_after`, `world_time`, `system_runs`, `timers`, `abandoned_waiting` (read through the engine's restart `takeWaiting` path), `host_collections`, `receipts`, and `changes_empty`.

@@ -34,6 +34,9 @@ const cues: ArcadeCue[] = [];
 const impacts: ArcadeImpact[] = [];
 
 const start = async (linkedPractice: boolean) => {
+  const old = sim;
+  sim = undefined;
+  await old?.world.close();
   sim = await createSim({
     dbType: 'wasm',
     linkedPractice,

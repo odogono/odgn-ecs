@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'bun:test';
 
-import { DatabaseType, createDatabase } from '../../db';
-import { component, define, fromJSON, openStore, toJSON } from '../index';
+import {
+  component,
+  define,
+  fromJSON,
+  memoryBackend,
+  openStore,
+  toJSON
+} from '../index';
 
 describe('definitions', () => {
-  it('keeps whether a component is buildable, for a store opened on it', async () => {
-    const db = await createDatabase({ type: DatabaseType.BUN });
-    const store = openStore(db);
+  it('keeps whether a component is buildable, for a store opened on it', () => {
+    const backend = memoryBackend();
+    const store = openStore(backend);
     const item = component(
       'item',
       [{ name: 'weight', type: 'float' }],
@@ -16,11 +22,11 @@ describe('definitions', () => {
     define(store, item);
     expect(store.components.get('item')?.buildable).toBe(true);
 
-    // another store on the same database reads it back
-    expect(openStore(db).components.get('item')?.buildable).toBe(true);
+    // another store on the same backend reads it back
+    expect(openStore(backend).components.get('item')?.buildable).toBe(true);
 
     define(store, { ...item, buildable: false });
-    expect(openStore(db).components.get('item')?.buildable).toBe(false);
+    expect(openStore(backend).components.get('item')?.buildable).toBe(false);
   });
 
   it('reads a definition stored before buildable as not buildable', () => {

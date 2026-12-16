@@ -1,7 +1,7 @@
 import { describe, expect, it, test } from 'bun:test';
 
 import { defineComponent, s } from '../../component';
-import { DatabaseType } from '../../db';
+import { get } from '../../store';
 import { createWorld } from '../../world';
 
 // Component definitions using new system
@@ -11,9 +11,6 @@ const statsComponent = defineComponent({
     health: s.number(),
     level: s.number(),
     mana: s.number()
-  },
-  statements: {
-    statsByLevel: 'SELECT * FROM c_teStats WHERE level = ?'
   }
 });
 
@@ -22,9 +19,6 @@ const inventoryComponent = defineComponent({
   schema: {
     capacity: s.number(),
     items: s.string() // JSON string for simplicity
-  },
-  statements: {
-    inventoryByCapacity: 'SELECT * FROM c_teInventory WHERE capacity = ?'
   }
 });
 
@@ -33,17 +27,10 @@ const locationComponent = defineComponent({
   schema: {
     name: s.string(),
     region: s.string()
-  },
-  statements: {
-    locationSelectByName: 'SELECT eid as id FROM c_teLocation WHERE name = ?'
   }
 });
 
-const worldOpts = {
-  clearExisting: true,
-  dbType: (process.env.DB_TYPE as DatabaseType) ?? DatabaseType.BUN,
-  path: ':memory:'
-};
+const worldOpts = {};
 
 describe('createEntity', () => {
   test('create entity with components', async () => {
@@ -404,29 +391,6 @@ describe('createEntity', () => {
     expect(world.dirtyEntities.has(entity.id)).toBe(false);
   });
 
-  it('should work with custom component statements', async () => {
-    const world = await createWorld([statsComponent], worldOpts);
-
-    world.create({
-      teStats: { health: 75, level: 5, mana: 25 }
-    });
-
-    world.flush();
-
-    // Test custom statement from component definition
-    const def = world.defs.get('teStats');
-    expect(def).toBeDefined();
-    expect(def!.statements.statsByLevel).toBeDefined();
-
-    // Execute custom statement
-    const results = def!.statements.statsByLevel!.all([5]);
-
-    // console.log(results);
-
-    expect(results).toBeDefined();
-    expect(Array.isArray(results)).toBe(true);
-  });
-
   test('should handle complex multi-component scenarios', async () => {
     const world = await createWorld(
       [locationComponent, statsComponent, inventoryComponent],
@@ -562,14 +526,9 @@ describe('delete entity', () => {
     });
     world.flush();
 
-    // Verify components exist in database
-    const locationStmt = world.db.prepare(
-      'SELECT * FROM c_teLocation WHERE eid = ?'
-    );
-    const statsStmt = world.db.prepare('SELECT * FROM c_teStats WHERE eid = ?');
-
-    expect(locationStmt.get(entity.id)).toBeDefined();
-    expect(statsStmt.get(entity.id)).toBeDefined();
+    // Verify components exist in store
+    expect(get(world.store, entity.id, 'teLocation')).toBeDefined();
+    expect(get(world.store, entity.id, 'teStats')).toBeDefined();
 
     // Delete entity
     world.delete(entity);
@@ -583,9 +542,9 @@ describe('delete entity', () => {
     // Verify entity is now removed
     expect(world.get(entity.id)).toBeNull();
 
-    // Verify components are cascade deleted from database
-    expect(locationStmt.get(entity.id)).toBeNull();
-    expect(statsStmt.get(entity.id)).toBeNull();
+    // Verify components are cascade deleted from store
+    expect(get(world.store, entity.id, 'teLocation')).toBeUndefined();
+    expect(get(world.store, entity.id, 'teStats')).toBeUndefined();
   });
 
   test('delete should handle multiple entities independently', async () => {
@@ -735,19 +694,10 @@ describe('delete entity', () => {
     // Verify entity is now removed
     expect(world.get(entity.id)).toBeNull();
 
-    // Verify database cascade delete worked
-
-    const locationStmt = world.db.prepare(
-      'SELECT * FROM c_teLocation WHERE eid = ?'
-    );
-    const statsStmt = world.db.prepare('SELECT * FROM c_teStats WHERE eid = ?');
-    const inventoryStmt = world.db.prepare(
-      'SELECT * FROM c_teInventory WHERE eid = ?'
-    );
-
-    expect(locationStmt.get(entity.id)).toBeNull();
-    expect(statsStmt.get(entity.id)).toBeNull();
-    expect(inventoryStmt.get(entity.id)).toBeNull();
+    // Verify cascade delete removed components
+    expect(get(world.store, entity.id, 'teLocation')).toBeUndefined();
+    expect(get(world.store, entity.id, 'teStats')).toBeUndefined();
+    expect(get(world.store, entity.id, 'teInventory')).toBeUndefined();
   });
 });
 

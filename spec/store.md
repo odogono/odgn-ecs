@@ -2,7 +2,15 @@
 
 The Store is the set of operations a Host uses to query and change a World. This chapter gives the rules every storage backend keeps, whatever holds the World's state. How the SQLite backend lays a World out in a file is in [`storage.md`](storage.md).
 
-[ADR 0004](../docs/adr/0004-separate-worlds-from-storage-backends.md) separates Worlds from storage backends. [ADR 0005](../docs/adr/0005-the-store-backend-contract-is-synchronous-and-checks-before-the-backend.md) divides the work: the Store checks definitions, values and queries the same way for every backend, and each backend carries out References, queries, Change sets and transactions itself. Each backend must give the results and errors below. The contract a backend implements is `StoreBackend` in TypeScript (`@odgn/ecs/experimental/store`) and the `OdgnEcs.Store` behaviour in Elixir. Both are experimental until a second backend has used them. The store suites in [`corpus/`](../corpus) state these rules as cases, and every backend runs them: `query`, `changes`, `references`, `definitions`, `values` and `systems`.
+[ADR 0004](../docs/adr/0004-separate-worlds-from-storage-backends.md) separates Worlds from storage backends. [ADR 0005](../docs/adr/0005-the-store-backend-contract-is-synchronous-and-checks-before-the-backend.md) divides the work: the Store checks definitions, values and queries the same way for every backend, and each backend carries out References, queries, Change sets and transactions itself. Each backend must give the results and errors below. The contract a backend implements is `StoreBackend` in TypeScript (`@odgn/ecs/experimental/store`) and the `OdgnEcs.Store` behaviour in Elixir. Both are experimental until third-party backends are supported. The store suites in [`corpus/`](../corpus) state these rules as cases, and every backend (`sqlite` and `memory`) runs them: `query`, `changes`, `references`, `definitions`, `values`, `host` and `systems`.
+
+## Opening a World
+
+- **Default:** opening a World with no backend or path (`openStore()` / `createWorld(defs)` in TypeScript, `OdgnEcs.open/0` or `OdgnEcs.open/1` with options in Elixir) creates a fresh, private in-memory World with no SQLite connection. Simultaneous memory Worlds are isolated from one another.
+- **Lifetime:** closing a memory World discards its state. On Elixir, its state is also discarded automatically when the process that opened it exits.
+- **Explicit SQLite:** SQLite drivers, raw SQL predicates, connection access, and SQLite file helpers live in the optional `@odgn/ecs-sqlite` (TypeScript) and `odgn_ecs_sqlite` (Elixir) packages. With SQLite configured (`registerSqliteBackend()` or `sqliteBackend(db)` in TypeScript, `odgn_ecs_sqlite` loaded in Elixir), passing a path (including `:memory:`) or explicit SQLite options selects SQLite.
+- **Unavailable backend:** requesting a backend that is not installed or configured fails with `unavailable_backend` rather than falling back to memory.
+- **World ID:** every World has a stable canonical lowercase UUID (`worldId(store)` / `world.worldId` in TypeScript, `OdgnEcs.world_id/1` in Elixir). The Host may supply one at creation (`invalid_value` if not a valid UUID or if it conflicts with an existing persisted ID); otherwise a fresh UUIDv4 is generated. Reopening, EDL Migration and Restore preserve the ID; a Fork receives a new ID.
 
 Where the implementations still differ, [`discrepancies.md`](discrepancies.md) says how. A rule marked **(gap)** is one the libraries don't keep yet.
 
@@ -151,6 +159,58 @@ The Store keeps, for each System, the World time when it last ran. Those records
 - **Next due**: the earliest last run plus interval among the given Systems that have a record, or none.
 - **Running** a System runs its query, records `now` as its last run, and passes the results, with any selected data, to the System. A System that has missed several intervals runs once.
 
+## EDL history
+
+The Store keeps the EDL history a Build or Migration records: atom and entity Lineage, Script owners, deleted Definition names, saved EDL values and the EDL hash. Live Definition names stay in the ordinary `edl_definition` component. Every EDL record takes part in transactions and savepoints like any other state, and values cross the backend contract as structured ECS values (lists and maps), leaving file encoding to the backend.
+
+- **Deleted Definition names:** deleting an entity that holds `edl_definition` (directly or through a `cascade` Reference) records its `(name, eid)` as a deleted Definition name. Deleted Definition names stay separate from live ones and persist even if a later entity reuses the deleted entity's id.
+- **Deleted entities and ID reuse:** deleted entities are excluded from live Lineage, Script owner and saved EDL value lookups. A newly allocated entity starts with no Lineage, Script ownership or saved EDL values, even when it reuses a previously deleted entity's id.
+- **Script owner order:** listing Script owners returns current atoms first in EDL declaration order, then current EDL entities in declaration order, then surviving unmentioned entity owners in their previous relative order, excluding deleted entities.
+
+## Engine state
+
+The Store keeps the engine's persistent state: World time (in milliseconds), scheduled timers and Waiting inputs. Every engine record takes part in transactions and savepoints like any other state.
+
+- **World time:** defaults to `0` in an empty World and updates atomically inside the active transaction or savepoint.
+- **Timers:** each timer belongs to an existing `owner` entity and is identified by a backend-assigned integer `id`, plus `(owner, script, name)`, fire instant `at` (microseconds since the Unix epoch), `message` and JSON `args` text.
+  - Scheduling a timer replaces any existing timer with the same `(owner, script, name)` atomically and assigns a strictly increasing `id` within the open backend (so a cancelled or replaced timer's `id` is not reused during the same session).
+  - Deleting an entity removes every timer whose `owner` is that entity.
+  - Listing due timers (`at <= cutoff`) returns them ordered by `(at, id)` ascending. Listing all timers, or timers for a `script` or `owner`, returns them ordered by `id` ascending.
+  - Querying the next timer instant returns the smallest `at` across all timers, or none.
+- **Waiting inputs:** inserting records `(actor, input)` and returns its row id; deleting removes a row by id; taking returns all remaining rows in insertion order and clears them.
+- **Step receipts:** keyed by a World-scoped, non-empty valid UTF-8 Idempotency key, storing the Step's committed `world_time` and an optional JSON-compatible Host result (distinguishing an omitted result from a stored JSON `null`). Listing orders receipts by `key` ascending; pruning deletes receipts matching optional `keys` and/or `world_time < beforeWorldTime` and returns the count removed.
+
+## Host collections
+
+A World provides named, transactional collections of Host data records (such as Step outboxes, indexes, or session records) that must commit and roll back with ECS state without reaching into SQLite directly ([ADR 0004](../docs/adr/0004-separate-worlds-from-storage-backends.md)).
+
+- **Collection declarations:** each collection is declared with an identifier name (`^[a-z][a-z0-9_]*$`) and one fixed key type: `string` or `int`. Declaring an existing collection with the same key type is idempotent; declaring it with the other key type fails with `incompatible_change`. Operating on an undeclared collection fails with `unknown_collection`.
+- **Key types and ordering:**
+  - `string` keys are valid UTF-8 strings (no lone surrogates or invalid byte sequences), ordered by UTF-8 bytes (equivalent to Unicode code-point order).
+  - `int` keys are safe integers in the closed range `-(2^53 - 1)..(2^53 - 1)` (`-9007199254740991..9007199254740991`), ordered numerically.
+  - Mismatched key types, invalid UTF-8 strings, floats, and out-of-range integers fail with `invalid_value`.
+- **Values:** any JSON-compatible value (including `null`, booleans, finite numbers, valid UTF-8 strings, arrays, and valid UTF-8 string-keyed objects/maps). Non-JSON or invalid UTF-8 values fail with `invalid_value`.
+- **Missing vs stored `null`:** reading a missing key is distinct from reading a key whose stored value is JSON `null` (`undefined` vs `null` in TypeScript; `:not_found` vs `{:ok, nil}` in Elixir).
+- **Operations:** `defineCollection` / `define_collection`, `hostCollections` / `host_collections`, `hostGet` / `host_get`, `hostPut` / `host_put`, `hostDelete` / `host_delete`, `hostScan` / `host_scan` (inclusive `from` and `to` bounds, non-negative integer `limit`, `order`: ascending or descending), and `hostCount` / `host_count`.
+- **Transactions and persistence:** collection declarations and items participate in transactions and nested savepoints alongside ECS state, and persist across World reopen and cross-language interchange.
+
+## Moving a World between backends
+
+A World moves between backends (such as SQLite to memory, memory to SQLite, or between two instances of the same backend) by capturing a committed boundary snapshot and loading it into a fresh, empty destination backend via **Restore** or **Fork** ([ADR 0004](../docs/adr/0004-separate-worlds-from-storage-backends.md#moving-a-world-between-backends)):
+
+- **Committed boundary:** capturing a snapshot (`snapshotWorld` in TypeScript, `OdgnEcs.snapshot/2` in Elixir) refuses to read from an open transaction (`uncommitted_transaction`) and reads the entire World inside a consistent read transaction so concurrent writers cannot interleave. Live Runs, uncommitted `World` writes, and Change sets are excluded, and capturing a snapshot never mutates the source (including its Change set and Waiting inputs).
+- **Custom SQL tables:** when snapshotting a SQLite World that contains tables outside the standard format 2 schema, every such table must have an explicit Host mapping to Host collections, or an explicit `'ignore'` / `:ignore` opt-out (recorded on the snapshot's `ignoredCustomTables` / `ignored_custom_tables`). Any unmapped custom table or key collision during mapping refuses the snapshot with `lossy_transfer` without damaging the source.
+- **Empty destination:** loading a snapshot into a destination with an open transaction fails with `uncommitted_transaction`, and loading into a non-empty destination fails with `lossy_transfer` without modifying the destination.
+- **Restore** (`restoreWorld` / `OdgnEcs.restore/3`):
+  - Requires a fresh positive integer Writer generation (`writerGeneration` / `:writer_generation`); missing or invalid generations fail with `authority_required`. On single-node local backends (memory and SQLite), this gates Restore so the Host explicitly establishes fresh authority after retiring any prior Writer; backend-enforced per-commit fencing against stale Writers belongs to shared/replicated backends.
+  - Preserves the World ID, entity IDs (including sparse IDs), component definitions and rows, References, EDL history, World time, System schedules, timers (with IDs and encoded arguments), Host collections, Step receipts in the saved state, and Waiting inputs (preserved in the destination so the engine's restart path reports them as abandoned once).
+  - Validates snapshot engine records before writing to the destination backend and discards Change sets so the restored World starts with a clean Change set.
+- **Fork** (`forkWorld` / `OdgnEcs.fork/3`):
+  - Always generates a fresh World ID distinct from the source World ID.
+  - Preserves entity IDs, component definitions and rows, References, EDL history, World time, System schedules, and timers.
+  - Copies Host collections with optional Host transformations (such as clearing or dropping an outbox collection).
+  - Clears Waiting inputs and Step receipts, starts independently of source Writer authority (the Host connects any external services explicitly), and discards Change sets.
+
 ## Errors
 
 A failed operation reports one of these codes. Every backend reports the same code for the same failure.
@@ -158,6 +218,7 @@ A failed operation reports one of these codes. Every backend reports the same co
 | Code                  | When                                                                                                              |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `unknown_component`   | a component name that isn't defined                                                                               |
+| `unknown_collection`  | a Host collection name that isn't declared                                                                        |
 | `unknown_entity`      | an entity that doesn't exist                                                                                      |
 | `unknown_property`    | data with a property the definition doesn't have                                                                  |
 | `invalid_value`       | a value of the wrong type                                                                                         |
@@ -168,7 +229,11 @@ A failed operation reports one of these codes. Every backend reports the same co
 | `dangling_reference`  | a stored Reference to an entity that doesn't exist, found when an older World's References are brought up to date |
 | `referenced`          | a delete refused by a `restrict` Reference                                                                        |
 | `constraint`          | a unique clash, or a Reference to an entity that doesn't exist                                                    |
-| `newer_format`        | opening a World file whose format is newer than the library reads ([`storage.md`](storage.md#the-format))         |
-| `invalid_format`      | opening a World file whose format marker isn't valid ([`storage.md`](storage.md#the-format))                      |
+| `newer_format`            | opening a World file whose format is newer than the library reads ([`storage.md`](storage.md#the-format))         |
+| `invalid_format`          | opening a World file whose format marker isn't valid ([`storage.md`](storage.md#the-format))                      |
+| `unavailable_backend`     | requesting a storage backend that is not installed or configured                                                  |
+| `uncommitted_transaction` | capturing a World snapshot or loading one into a destination while a transaction or savepoint is open             |
+| `lossy_transfer`          | a transfer that would lose data (unmapped custom SQL table or non-empty destination)                              |
+| `authority_required`      | restoring a World without establishing fresh Writer authority                                                     |
 
 A backend reports any other failure under its own name, such as `sqlite`, with the cause. The corpus never asserts those codes.

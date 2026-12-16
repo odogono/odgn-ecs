@@ -3,32 +3,51 @@
 defmodule OdgnEcsEngine.StepsTest do
   use ExUnit.Case, async: true
 
-  alias OdgnEcs.{Column, Component, SQL}
+  alias OdgnEcs.{Column, Component}
   alias OdgnEcsEngine.Delivery
 
-  for {file, label, spec} <- OdgnEcsEngine.Corpus.suite!("steps") do
+  for {file, label, spec} <- OdgnEcsEngine.Corpus.suite!("steps"),
+      backend <- [:sqlite, :memory, :portable] do
     @external_resource file
 
-    describe label do
+    describe "#{backend} #{label}" do
       for c <- spec["cases"] do
         test c["name"] do
-          run_case(unquote(Macro.escape(spec)), unquote(Macro.escape(c)))
+          run_case(unquote(Macro.escape(spec)), unquote(Macro.escape(c)), unquote(backend))
         end
       end
     end
   end
 
   # The case's Steps, each checked as it runs
-  defp run_case(spec, c) do
-    engine = engine(spec)
+  defp run_case(spec, c, backend) do
+    engine = engine(spec, backend)
     Enum.reduce(c["steps"], engine, &run_step/2)
+    OdgnEcs.close(engine.world)
   end
 
   defp run_step(%{"step" => input} = s, engine) do
     {result, engine} = OdgnEcsEngine.step(engine, input(engine, input), step_opts(s))
-    take(:steps)
+    emitted = take(:steps)
+
+    if match?({:ok, %{deduplicated: true}}, result) do
+      assert emitted == []
+    end
+
     check_step(engine, s["expect"], result)
     check_deadline(engine, s)
+    engine
+  end
+
+  defp run_step(%{"prune_receipts" => raw} = s, engine) do
+    opts =
+      Enum.flat_map(raw, fn
+        {"keys", keys} -> [keys: keys]
+        {"before_world_time", ms} -> [before_world_time: ms]
+      end)
+
+    {:ok, pruned} = OdgnEcsEngine.prune_receipts(engine, opts)
+    if Map.has_key?(s, "expect"), do: assert(pruned == s["expect"])
     engine
   end
 
@@ -45,13 +64,29 @@ defmodule OdgnEcsEngine.StepsTest do
     engine
   end
 
-  defp step_opts(%{"at" => ms}), do: [at: ms]
-  defp step_opts(_), do: []
+  defp step_opts(s) do
+    opts = []
+    opts = if Map.has_key?(s, "at"), do: Keyword.put(opts, :at, s["at"]), else: opts
+
+    opts =
+      if Map.has_key?(s, "idempotency_key"),
+        do: Keyword.put(opts, :idempotency_key, s["idempotency_key"]),
+        else: opts
+
+    if Map.has_key?(s, "receipt_result"),
+      do: Keyword.put(opts, :receipt_result, s["receipt_result"]),
+      else: opts
+  end
 
   # -- Building ---------------------------------------------------------------
 
-  defp engine(spec) do
-    {:ok, world} = OdgnEcs.open(":memory:")
+  defp engine(spec, backend) do
+    {:ok, world} =
+      case backend do
+        :sqlite -> OdgnEcs.open(":memory:")
+        :memory -> OdgnEcs.open()
+        :portable -> OdgnEcs.open(":memory:", backend: OdgnEcsTalk.PortableBackend)
+      end
 
     world =
       Enum.reduce(
@@ -61,24 +96,30 @@ defmodule OdgnEcsEngine.StepsTest do
       )
 
     {:ok, world, _} = OdgnEdl.load(world, spec["edl"])
-    # Output goes to a table in the World's transaction, as a Host's outbox
-    # would, so a Segment or Step that rolls back sends nothing
-    SQL.exec!(
-      OdgnEcs.SQLite.conn!(world),
-      "CREATE TABLE step_output (id INTEGER PRIMARY KEY, actor INTEGER, text TEXT)"
-    )
+
+    # Output goes to a transactional Host collection in the World, so a Segment
+    # or Step that rolls back sends nothing across every backend.
+    :ok = OdgnEcs.define_collection(world, "step_output", :int)
+    seq = :atomics.new(1, [])
+
+    on_show = fn eid, text ->
+      key = :atomics.add_get(seq, 1, 1)
+      :ok = OdgnEcs.host_put(world, "step_output", key, [eid, text])
+    end
 
     take_shown = fn ->
-      rows =
-        SQL.all!(OdgnEcs.SQLite.conn!(world), "SELECT actor, text FROM step_output ORDER BY id")
+      {:ok, rows} = OdgnEcs.host_scan(world, "step_output")
 
-      SQL.exec!(OdgnEcs.SQLite.conn!(world), "DELETE FROM step_output")
-      rows
+      for {key, _} <- rows do
+        :ok = OdgnEcs.host_delete(world, "step_output", key)
+      end
+
+      for {_, value} <- rows, do: value
     end
 
     Process.put(:steps, [])
 
-    talk = start_adapter(world, spec["scripts"])
+    talk = start_adapter(world, spec["scripts"], on_show)
     systems = Enum.map(spec["systems"] || [], &system/1)
     :ok = OdgnEcs.System.arm(world, systems, 0)
 
@@ -92,21 +133,12 @@ defmodule OdgnEcsEngine.StepsTest do
     )
   end
 
-  defp start_adapter(_world, nil), do: nil
+  defp start_adapter(_world, nil, _on_show), do: nil
 
-  defp start_adapter(world, scripts) do
+  defp start_adapter(world, scripts, on_show) do
     {:ok, talk} =
       OdgnEcsTalk.start(world,
-        on_show: fn eid, text ->
-          SQL.run!(
-            OdgnEcs.SQLite.conn!(world),
-            "INSERT INTO step_output (actor, text) VALUES (?1, ?2)",
-            [
-              eid,
-              text
-            ]
-          )
-        end,
+        on_show: on_show,
         limits: [fuel_per_run: 5_000],
         capabilities: [&OdgnEcsTalk.Timers.capability/1]
       )
@@ -234,8 +266,28 @@ defmodule OdgnEcsEngine.StepsTest do
         check(expect, "result", out.result)
         check(expect, "answered", answered)
         check(expect, "world_time", out.world_time)
+        check(expect, "deduplicated", Map.get(out, :deduplicated))
 
-        check(expect, "output", for([eid, text] <- out.output, do: [labels[eid], text]))
+        if Map.has_key?(expect, "receipt") do
+          receipt =
+            case Map.get(out, :receipt) do
+              nil ->
+                nil
+
+              r ->
+                base = %{
+                  "key" => r.key,
+                  "world_time" => r.world_time,
+                  "has_result" => r.has_result
+                }
+
+                if r.has_result, do: Map.put(base, "result", r.result), else: base
+            end
+
+          assert receipt == expect["receipt"], "receipt"
+        end
+
+        check(expect, "output", for([eid, text] <- out.output || [], do: [labels[eid], text]))
 
         check(
           expect,

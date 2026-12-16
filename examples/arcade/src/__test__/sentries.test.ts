@@ -88,7 +88,7 @@ test('a sentry patrols past blocked shots and locks onto the shortest wrapped ro
     world.query({ with: ['bullet', 'transform'] })!.transform.y
   ).toBeGreaterThan(HEIGHT - 50);
   expect(cues).toHaveLength(2);
-  world.db.close();
+  await world.close();
 });
 
 test('the second hit can cancel a shot on its launch Frame and only scores once', async () => {
@@ -113,7 +113,7 @@ test('the second hit can cancel a shot on its launch Frame and only scores once'
   expect(sim.snapshot().entities.filter(e => e.kind === 'bullet')).toHaveLength(
     1
   );
-  world.db.close();
+  await world.close();
 });
 
 test('ramming destroys the sentry without scoring and costs a life unless shielded', async () => {
@@ -136,7 +136,7 @@ test('ramming destroys the sentry without scoring and costs a life unless shield
     expect(sim.snapshot().score).toBe(0);
     expect(sim.snapshot().lives).toBe(shield ? 3 : 2);
     expect(impacts[0]?.kind).toBe('sentry');
-    world.db.close();
+    await world.close();
   }
 });
 
@@ -163,5 +163,5 @@ test('a lost life cancels a lock and the sentry waits out respawn protection', a
   }
   expect(cues.map(c => c.kind)).toEqual(['lock', 'lock']);
   expect(sentries(world)[0]!.targeting.fireAt).toBeGreaterThan(world.time);
-  world.db.close();
+  await world.close();
 });

@@ -25,14 +25,17 @@ defmodule OdgnEcsTalk do
     has one parent, so an atom that sits on several paths with different
     atoms above it gets a Host Object for each, owning a copy of its Script
     named `atom@path`. Copies don't share Script Variables.
-  - **`world`:** `change`, `remove`, `moveTo` and `destroy` are Segment-bound:
-    each Segment is a Store savepoint, so a Segment that rolls back leaves no trace.
-    `destroy` deletes the entity and every component it has, and refuses one
-    that another entity's `:restrict` Reference names, such as the Location
-    of something inside it. Its Handle stays, so a rollback that brings the
-    entity back finds it again; until then it reads as gone. `find`,
-    `resolve`, `named` and `show` are not; `show` calls the `:on_show`
-    option. `named` finds an entity by its Definition name.
+  - **`world`:** `change`, `remove`, `moveTo`, `destroy` and `show` are
+    Segment-bound: each Segment is a Store savepoint, so a Segment that rolls
+    back leaves no trace. `destroy` deletes the entity and every component it
+    has, and refuses one that another entity's `:restrict` Reference names,
+    such as the Location of something inside it. Its Handle stays, so a
+    rollback that brings the entity back finds it again; until then it reads
+    as gone. `show` calls the `:on_show` option (which shares the Segment's
+    savepoint when it writes to the Store). `find`, `resolve` and `named` are
+    read-only; `named` finds an entity by its Definition name. Other
+    Store-backed Capabilities (such as `OdgnEcsTalk.Timers`) can join the
+    same Segment Coordinator via `talk.segment_coordinator`.
   - **`clock`:** `now`, the Pump's Clock reading.
   - **Deliveries:** `deliver`, `request` and `decide` (and their Service
     forms) take a `:host` option, a term of the Host's own that a Capability
@@ -57,7 +60,8 @@ defmodule OdgnEcsTalk do
     :grants,
     :limits,
     :location,
-    :naming
+    :naming,
+    :segment_coordinator
   ]
 
   @entity "entity"
@@ -96,7 +100,7 @@ defmodule OdgnEcsTalk do
   def start(%OdgnEcs{} = world, opts \\ []) do
     owner =
       opts[:owner] ||
-        elem(NorthTalk.start_link(drive: :manual), 1)
+        elem(NorthTalk.start_link(drive: :manual, fuel_slice: 0), 1)
 
     talk = %__MODULE__{
       owner: owner,
@@ -104,7 +108,8 @@ defmodule OdgnEcsTalk do
       table: :ets.new(:odgn_ecs_talk, [:set, :public]),
       location: Keyword.get(opts, :location, {"location", "in"}),
       naming: Keyword.get(opts, :naming, {"meta", ["props", "id"]}),
-      limits: Keyword.get(opts, :limits, [])
+      limits: Keyword.get(opts, :limits, []),
+      segment_coordinator: fn phase, effect -> segment(world, phase, effect.segment) end
     }
 
     group = NorthTalk.new_group!(owner, Keyword.get(opts, :name, "world"), [])
@@ -152,6 +157,25 @@ defmodule OdgnEcsTalk do
   @doc "The Handle of an entity, made the first time it is asked for."
   @spec handle(t(), OdgnEcs.eid()) :: Object.t()
   def handle(%__MODULE__{} = talk, eid) do
+    current_gen =
+      case OdgnEcs.entity_generation(talk.world, eid) do
+        {:ok, gen} ->
+          gen
+
+        :error ->
+          raise ArgumentError,
+                "World generation state is unavailable; keep the World's opener alive or open a fresh World."
+      end
+
+    case :ets.lookup(talk.table, {:handle_gen, eid}) do
+      [{_, known_gen}] when known_gen != current_gen ->
+        raise ArgumentError,
+              "Entity #{eid} was replaced; rebuild the Script Group from committed state before dispatching to it."
+
+      _ ->
+        :ok
+    end
+
     case :ets.lookup(talk.table, {:handle, eid}) do
       [{_, obj}] ->
         obj
@@ -164,15 +188,30 @@ defmodule OdgnEcsTalk do
             parent: parent
           )
 
-        :ets.insert(talk.table, {{:handle, eid}, obj})
+        :ets.insert(talk.table, [{{:handle, eid}, obj}, {{:handle_gen, eid}, current_gen}])
         obj
     end
   end
 
-  # A callback's Handle: only one already made, since callbacks can't make Objects
+  defp current_entity?(talk, eid) do
+    case {:ets.lookup(talk.table, {:handle_gen, eid}), OdgnEcs.entity_generation(talk.world, eid)} do
+      {[{_, gen}], {:ok, gen}} -> OdgnEcs.exists?(talk.world, eid)
+      _ -> false
+    end
+  end
+
+  defp current_element_ids(talk, eid) do
+    if current_entity?(talk, eid) do
+      talk |> element_ids(eid) |> Enum.filter(&current_entity?(talk, &1))
+    else
+      []
+    end
+  end
+
+  # A callback's Handle: only one already made, of the same entity (not a replacement)
   defp existing_handle(talk, eid) do
     case :ets.lookup(talk.table, {:handle, eid}) do
-      [{_, obj}] -> if OdgnEcs.exists?(talk.world, eid), do: obj
+      [{_, obj}] -> if current_entity?(talk, eid), do: obj
       [] -> nil
     end
   end
@@ -454,7 +493,9 @@ defmodule OdgnEcsTalk do
 
   @doc "Pumps the Group once, with the Clock at `now` (a `DateTime`)."
   def pump(%__MODULE__{} = talk, now) do
-    with {:ok, %{reports: reports}} = result <- NorthTalk.pump(talk.group, now: now) do
+    # Exclusive manual pumping with Fuel Slices disabled; per-Run limits stay active
+    with {:ok, %{reports: reports}} = result <-
+           NorthTalk.pump(talk.group, now: now, fuel_slice: 0) do
       forget_ended(talk, reports)
       result
     end
@@ -587,7 +628,7 @@ defmodule OdgnEcsTalk do
 
   defp clock_capability do
     Capability.from_functions("clock", %{
-      "now" => {[result: "any", cost: 1], fn [], call -> {:ok, call_now(call)} end}
+      "now" => {[result: "any", cost: 1, ask: "for"], fn [], call -> {:ok, call_now(call)} end}
     })
   end
 
@@ -610,29 +651,29 @@ defmodule OdgnEcsTalk do
         "change" =>
           {[args: [entity, "text", "any"], cost: 1, segment_bound: true, command: true],
            fn [thing, name, value], _ ->
-             with {:ok, eid} <- live(world, thing),
+             with {:ok, eid} <- live(talk, thing),
                   :ok <- put(world, eid, name, Values.from_value(value)),
                   do: {:ok, nil}
            end},
         "remove" =>
           {[args: [entity, "text"], cost: 1, segment_bound: true, command: true],
            fn [thing, name], _ ->
-             with {:ok, eid} <- live(world, thing),
+             with {:ok, eid} <- live(talk, thing),
                   :ok <- remove(world, eid, name),
                   do: {:ok, nil}
            end},
         "destroy" =>
           {[args: [entity], cost: 1, segment_bound: true, command: true],
            fn [thing], _ ->
-             with {:ok, eid} <- live(world, thing),
+             with {:ok, eid} <- live(talk, thing),
                   :ok <- delete(world, eid),
                   do: {:ok, nil}
            end},
         "moveTo" =>
           {[args: [entity, entity], cost: 1, segment_bound: true, command: true],
            fn [thing, place], _ ->
-             with {:ok, eid} <- live(world, thing),
-                  {:ok, place} <- live(world, place),
+             with {:ok, eid} <- live(talk, thing),
+                  {:ok, place} <- live(talk, place),
                   :ok <- put(world, eid, location, %{field => place}),
                   do: {:ok, nil}
            end},
@@ -641,7 +682,7 @@ defmodule OdgnEcsTalk do
            fn [place, name], _ ->
              if OdgnEcs.component(world, name) do
                found =
-                 for eid <- element_ids(talk, Values.from_value(place)),
+                 for eid <- current_element_ids(talk, Values.from_value(place)),
                      OdgnEcs.get(world, eid, name) != nil,
                      h = existing_handle(talk, eid),
                      do: h
@@ -668,13 +709,19 @@ defmodule OdgnEcsTalk do
              end
            end},
         "show" =>
-          {[args: [entity, "text"], cost: 1, mode: :fire_and_forget, command: true],
+          {[
+             args: [entity, "text"],
+             cost: 1,
+             mode: :fire_and_forget,
+             segment_bound: true,
+             command: true
+           ],
            fn [actor, text], _ ->
              on_show.(Values.from_value(actor), text)
              :noreply
            end}
       },
-      effect: fn phase, effect -> segment(world, phase, effect.segment) end
+      coordinator: fn _ -> talk.segment_coordinator end
     )
   end
 
@@ -689,13 +736,13 @@ defmodule OdgnEcsTalk do
         :rollback -> OdgnEcs.rollback_to(world, name)
       end
 
-    if result == :ok, do: {:ok, :ok}, else: {:ok, {:failed, inspect(result)}}
+    if result == :ok, do: :ok, else: {:failed, inspect(result)}
   end
 
-  defp live(world, %Object{kind: @entity} = obj) do
+  defp live(talk, %Object{kind: @entity} = obj) do
     eid = Values.from_value(obj)
 
-    if OdgnEcs.exists?(world, eid),
+    if current_entity?(talk, eid),
       do: {:ok, eid},
       else: {:error, %{code: "object gone", message: "Entity #{eid} is gone"}}
   end
@@ -732,7 +779,7 @@ defmodule OdgnEcsTalk do
          [
            get_cost: 1,
            get: fn eid ->
-             case OdgnEcs.exists?(world, eid) && OdgnEcs.get(world, eid, name) do
+             case current_entity?(talk, eid) && OdgnEcs.get(world, eid, name) do
                data when is_map(data) ->
                  {:ok, Values.component(component, data, &existing_handle(talk, &1))}
 
@@ -751,14 +798,14 @@ defmodule OdgnEcsTalk do
         count_cost: 2,
         at_cost: 2,
         find_cost: 2,
-        count: fn eid -> {:ok, length(element_ids(talk, eid))} end,
+        count: fn eid -> {:ok, length(current_element_ids(talk, eid))} end,
         at: fn eid, i ->
-          ids = element_ids(talk, eid)
+          ids = current_element_ids(talk, eid)
           member = if i > 0, do: Enum.at(ids, i - 1), else: Enum.at(ids, i)
           {:ok, member && existing_handle(talk, member)}
         end,
         find: fn eid, name ->
-          member = Enum.find(element_ids(talk, eid), &(element_name(talk, &1) == name))
+          member = Enum.find(current_element_ids(talk, eid), &(element_name(talk, &1) == name))
           {:ok, member && existing_handle(talk, member)}
         end
       ]

@@ -15,6 +15,7 @@ const ROOT = resolve(import.meta.dir, '../..');
 /** The packages, in dependency order */
 export const PACKAGES = [
   { dir: 'impl/ts/ecs', name: '@odgn/ecs' },
+  { dir: 'impl/ts/ecs-sqlite', name: '@odgn/ecs-sqlite' },
   { dir: 'impl/ts/ecs-talk', name: '@odgn/ecs-talk' }
 ] as const;
 

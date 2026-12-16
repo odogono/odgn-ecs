@@ -86,7 +86,7 @@ test('a mine rides each rotating plate in turn before homing outside the shields
   });
   expect(state.rings!.every(r => r.plates.every(p => p.hp === 3))).toBe(true);
   expect(state.score).toBe(0);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('breaking a plate releases its rider and a gap skips the next ride', async () => {
@@ -134,7 +134,7 @@ test('breaking a plate releases its rider and a gap skips the next ride', async 
   const next = mines(sim)[0]!;
   expect(next.mine.level).toBe(2);
   expect(next.mine.leaveAt).toBeGreaterThan(sim.world.time);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('homing takes the shortest wrapped route and stays active inside the shields', async () => {
@@ -156,7 +156,7 @@ test('homing takes the shortest wrapped route and stays active inside the shield
   wrapped.transform.y = CASTLE.y;
   sim.frame();
   expect(mines(sim)[0]!.mine.homing).toBe(true);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('two shots across a corner destroy one mine and score once', async () => {
@@ -175,7 +175,7 @@ test('two shots across a corner destroy one mine and score once', async () => {
   expect(sim.snapshot().score).toBe(25);
   expect(impacts.map(i => i.kind)).toEqual(['mine']);
   expect(sim.world.queryAll({ with: ['bullet'] })).toHaveLength(1);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('contact across an edge consumes the mine and respects respawn protection', async () => {
@@ -196,7 +196,7 @@ test('contact across an edge consumes the mine and respects respawn protection',
   sim.frame();
   expect(mines(sim).filter(m => m.mine.homing)).toHaveLength(0);
   expect(sim.snapshot().lives).toBe(2);
-  sim.world.db.close();
+  await sim.world.close();
 });
 
 test('the active mine count is capped and game over clears them', async () => {
@@ -210,5 +210,5 @@ test('the active mine count is capped and game over clears them', async () => {
   sim.world.query({ with: ['ship'] })!.ship.lives = 0;
   advance(sim, 180);
   expect(mines(sim)).toHaveLength(0);
-  sim.world.db.close();
+  await sim.world.close();
 });

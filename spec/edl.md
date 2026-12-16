@@ -9,7 +9,7 @@ EDL describes a World in text. A Build makes a World from it once, and a Migrati
 - **`$name` is the entity's id,** wherever that entity is defined in the text, before or after.
 - **A path is the value the EDL gives,** with the entity's atoms merged in and before defaults are applied. A value that is itself a Reference resolves through it, as does every Reference in a list or map the path leads to. A path can't step into a Reference: `$b.shape.x.path`, where `x` is `$c`, is `missing_property`.
 - **These fail the Build or Migration:**
-  - a name no entity has, or an atom's name: `unknown_reference`;
+  - a name no entity has, an atom's name, or a bare `$name` whose entity was deleted in play: `unknown_reference` (a path such as `$name.component.property` still resolves from the EDL source);
   - a component the entity isn't given: `missing_component`;
   - a property it isn't given, or a step past the end of a list: `missing_property`;
   - Reference values that lead in a circle: `circular`.
@@ -20,7 +20,7 @@ EDL describes a World in text. A Build makes a World from it once, and a Migrati
 
 - **Atoms only:** an atom or entity lists the atoms it extends: `entity gate : portal heavy {}`. Extending an entity is `invalid_extend`. Atoms that extend each other in a circle are `circular`.
 - **Merging:** components merge property by property. Later bases win over earlier ones, and the definition's own properties win last. A `json` property's value is replaced whole.
-- **Lineage:** each entity's bases are kept in `edl_lineage`, and a Migration reports a change to them.
+- **Lineage and Scripts:** each atom's and live entity's bases and Script ownership are kept through the Store. Deleted entities are excluded from live Lineage and Script owner lookups, and reusing a deleted entity's id clears any previous entity-specific EDL records. Script owners are listed in declaration order: current atoms first, then current entities in EDL declaration order, then surviving unmentioned entity owners in their previous relative order.
 
 ## Includes
 
@@ -47,21 +47,21 @@ A Build that failed can run again, and a corrected Migration runs after a failed
 
 For each component the new text gives a named entity:
 
-| The World holds | The Migration |
-| --- | --- |
-| no such component | adds it (`added`) |
-| what the text now says | leaves it |
-| what the EDL last set, saved in `edl_value` | sets it (`changed`) |
-| anything else | keeps it, and lists it in `kept` |
-| no saved value: a static component | sets it |
-| no saved value: a Play state component | keeps it |
+| The World holds                             | The Migration                    |
+| ------------------------------------------- | -------------------------------- |
+| no such component                           | adds it (`added`)                |
+| what the text now says                      | leaves it                        |
+| what the EDL last set, saved in `edl_value` | sets it (`changed`)              |
+| anything else                               | keeps it, and lists it in `kept` |
+| no saved value: a static component          | sets it                          |
+| no saved value: a Play state component      | keeps it                         |
 
 The saved value and the World's are compared as JSON values, not text. Key order doesn't count, and nor does `2` against `2.0`. A static component the text no longer gives is removed, and a Play state one stays. Entities without a Definition name are never touched, and only a Build makes the text's unnamed entities.
 
 **Names:**
 
-- **Renamed:** `entity b was a` keeps `a`'s entity under the new name. If the text still defines `a`, that is `invalid_rename`.
-- **Gone from the text:** reported in `gone`, and taken out of play only by `prune`, which also forgets the name.
-- **Deleted in play:** reported in `missing`, and never made again.
+- **Renamed:** `entity b was a` keeps `a`'s entity under the new name. If play deleted `a`, the historical name moves to `b` and `b` is reported as both `renamed` and `missing`. If the text still defines `a`, that is `invalid_rename`.
+- **Gone from the text:** reported in `gone`, and taken out of play only by `prune`, which also forgets the name. Live ownership is checked before each `prune` callback, so names already deleted in play or cascade-deleted by an earlier callback are forgotten without invoking `prune`.
+- **Deleted in play:** reported in `missing`, and never made again, even if a later entity created during play reuses the deleted entity's id.
 
 [`discrepancies.md`](discrepancies.md#edl) lists where the two implementations still differ.

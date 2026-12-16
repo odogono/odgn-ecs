@@ -1,41 +1,26 @@
 import { applyComponentDefaults } from '../component/defaults';
+import { stableJson, type Data } from '../store';
 import type { Components, GenericEntity } from '../types';
 import type { World } from '../world';
 
-/** JSON with sorted keys, so field order doesn't count as a change */
-const stable = (value: unknown): string =>
-  JSON.stringify(value, (_key, v: unknown) =>
-    v && typeof v === 'object' && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([a], [b]) =>
-            a.localeCompare(b)
-          )
-        )
-      : v
-  );
-
-/** A component's fields as the world would store them */
+/** A component's fields as the world would store them, as a structured object */
 export const normalise = <T extends Components>(
   world: World<T>,
   name: string,
   data: Record<string, unknown> | null | undefined
-): string => {
+): Data => {
   const columns = world.defs.get(name)?.schema.columns ?? [];
   const withDefaults = applyComponentDefaults(world, name, data ?? {});
-  return stable(
-    Object.fromEntries(
-      columns.map(({ name: field }) => [field, withDefaults[field] ?? null])
-    )
+  return Object.fromEntries(
+    columns.map(({ name: field }) => [field, withDefaults[field] ?? null])
   );
 };
 
 /**
- * Whether a saved EDL value and a stored one hold the same JSON. They are
- * compared as values, not text: another implementation may have saved the
- * value, writing a whole-number float as `1.0` or ordering keys its own way.
+ * Whether two normalised component values hold the same JSON. They are
+ * compared as values, not text: key order and `1` vs `1.0` do not differ.
  */
-export const sameValue = (saved: string, stored: string) =>
-  stable(JSON.parse(saved)) === stable(JSON.parse(stored));
+export const sameValue = (a: Data, b: Data) => stableJson(a) === stableJson(b);
 
 export const isPlayState = <T extends Components>(
   world: World<T>,
@@ -60,11 +45,11 @@ export const readComponents = <T extends Components>(
 export const edlValues = <T extends Components>(
   world: World<T>,
   components: Record<string, Record<string, unknown> | undefined>
-): Map<string, string> => {
-  const values = new Map<string, string>();
+): Record<string, Data> => {
+  const values: Record<string, Data> = {};
   for (const [component, data] of Object.entries(components)) {
     if (data) {
-      values.set(component, normalise(world, component, data));
+      values[component] = normalise(world, component, data);
     }
   }
   return values;

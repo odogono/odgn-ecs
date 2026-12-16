@@ -1,15 +1,9 @@
 import { describe, expect, it, test } from 'bun:test';
 
-import { deleteTempFile, makeTempFile } from '../../__test__/support/temp-file';
 import { defineComponent, s } from '../../component';
-import { DatabaseType } from '../../db';
 import { createWorld } from '../../world';
 
-const worldOpts = {
-  clearExisting: true,
-  dbType: (process.env.DB_TYPE as DatabaseType) ?? DatabaseType.BUN,
-  path: ':memory:'
-};
+const worldOpts = {};
 
 describe('Entity', () => {
   describe('sanity', () => {
@@ -47,8 +41,7 @@ describe('Entity', () => {
 
   describe('clone', () => {
     it('should clone an entity', async () => {
-      const path = makeTempFile();
-      const opts = { ...worldOpts, clearExisting: false, path };
+      const opts = worldOpts;
 
       const nameComponent = defineComponent({
         id: 'name',
@@ -71,8 +64,7 @@ describe('Entity', () => {
 
       // Query the cloned entity to verify components were copied
       const queriedClone = world.query({
-        args: [clonedEntity.id],
-        where: 'e.eid = ?',
+        entity: clonedEntity,
         with: ['name']
       });
 
@@ -87,25 +79,19 @@ describe('Entity', () => {
       expect(entities).toHaveLength(2);
       const nicknames = entities.map(e => e!.name!.nickname).sort();
       expect(nicknames).toEqual(['test', 'test2']);
-      world.close();
-
-      // create a new world with the same db
-      const anotherWorld = await createWorld([nameComponent], opts);
+      world.entityCache.clear();
 
       // query entities which are not in the cache
-      const entities2 = anotherWorld.queryAll({ with: ['name'] });
+      const entities2 = world.queryAll({ with: ['name'] });
       expect(entities2).toHaveLength(2);
       const nicknames2 = entities2.map(e => e!.name!.nickname).sort();
       expect(nicknames2).toEqual(['test', 'test2']);
 
-      anotherWorld.close();
-
-      deleteTempFile(path);
+      await world.close();
     });
 
     it('should clone an entity outside of cache', async () => {
-      const path = makeTempFile();
-      const opts = { ...worldOpts, clearExisting: false, path };
+      const opts = worldOpts;
       const nameComponent = defineComponent({
         id: 'name',
         schema: {
@@ -117,31 +103,27 @@ describe('Entity', () => {
         name: { nickname: 'test' }
       });
       world.flush();
-      world.close();
+      world.entityCache.clear();
 
-      const anotherWorld = await createWorld([nameComponent], opts);
-      const clonedEntity = anotherWorld.clone(entity.id);
+      const clonedEntity = world.clone(entity.id);
       expect(clonedEntity).toBeDefined();
       expect(clonedEntity.id).not.toBe(entity.id);
 
       // Query the cloned entity to verify components were copied
-      const queriedClone = anotherWorld.query({
-        args: [clonedEntity.id],
-        where: 'e.eid = ?',
+      const queriedClone = world.query({
+        entity: clonedEntity,
         with: ['name']
       });
       expect(queriedClone!.name!.nickname).toBe('test');
 
       queriedClone!.name!.nickname = 'test2';
-      anotherWorld.flush();
+      world.flush();
 
-      const entities = anotherWorld.queryAll({ with: ['name'] });
+      const entities = world.queryAll({ with: ['name'] });
       const nicknames = entities.map(e => e!.name!.nickname).sort();
       expect(nicknames).toEqual(['test', 'test2']);
 
-      anotherWorld.close();
-
-      deleteTempFile(path);
+      await world.close();
     });
 
     it('should clone entity with multiple components', async () => {
@@ -174,8 +156,7 @@ describe('Entity', () => {
 
       // Query the cloned entity to verify components were copied
       const queriedClone = world.query({
-        args: [clonedEntity.id],
-        where: 'e.eid = ?',
+        entity: clonedEntity,
         with: ['position', 'velocity', 'name']
       });
       expect(queriedClone).not.toBeNull();
@@ -223,8 +204,7 @@ describe('Entity', () => {
 
       // Query the cloned entity to verify components were copied
       const queriedClone = world.query({
-        args: [clonedEntity.id],
-        where: 'e.eid = ?',
+        entity: clonedEntity,
         with: ['inventory', 'stats']
       });
       expect(queriedClone!.inventory!.items).toEqual([
@@ -289,8 +269,7 @@ describe('Entity', () => {
 
       // Query the cloned entity to verify components were copied
       const queriedClone = world.query({
-        args: [clonedEntity.id],
-        where: 'e.eid = ?',
+        entity: clonedEntity,
         with: ['stats']
       });
       expect(queriedClone!.stats!.health).toBe(200);
@@ -329,8 +308,7 @@ describe('Entity', () => {
 
       // Query the cloned entity to verify components were copied
       const queriedClone = world.query({
-        args: [clonedEntity.id],
-        where: 'e.eid = ?',
+        entity: clonedEntity,
         with: ['mixed']
       });
       expect(queriedClone!.mixed!.str).toBe('test');
@@ -358,8 +336,7 @@ describe('Entity', () => {
 
       // Query the cloned entity to verify components were copied
       const queriedClone = world.query({
-        args: [clonedEntity.id],
-        where: 'e.eid = ?',
+        entity: clonedEntity,
         with: ['counter']
       });
       expect(queriedClone!.counter!.value).toBe(1);

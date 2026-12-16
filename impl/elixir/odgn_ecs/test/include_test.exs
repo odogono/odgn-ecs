@@ -63,7 +63,7 @@ defmodule OdgnEdl.IncludeTest do
 
   test "an entity the base already declares fails the build", %{dir: dir} do
     write(dir, "base/base.edl", ~s(def m { v: int }\nentity verbs_here { m { v: 1 } }))
-    {:ok, world} = OdgnEcs.open(":memory:")
+    {:ok, world} = OdgnEcs.open()
 
     assert {:error, %Error{kind: :duplicate_name}} =
              OdgnEdl.build(world, ~s(include "lib:base.edl"\nentity verbs_here { m { v: 2 } }),
@@ -75,7 +75,7 @@ defmodule OdgnEdl.IncludeTest do
     base = write(dir, "base/base.edl", ~s(entity a { m { v: 1 } }))
     opts = [roots: %{"lib" => Path.join(dir, "base")}]
     main = ~s(def m { v: int }\ninclude "lib:base.edl")
-    {:ok, world} = OdgnEcs.open(":memory:")
+    {:ok, world} = OdgnEcs.open()
 
     assert {:ok, world, :built} = OdgnEdl.load(world, main, opts)
     assert {:ok, world, :resumed} = OdgnEdl.load(world, main, opts)

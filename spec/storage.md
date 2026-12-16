@@ -2,7 +2,7 @@
 
 The SQLite backend holds a World in one SQLite database ([Hero World ADR 0017](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0017-the-world-is-one-sqlite-database-with-one-writer.md)), which is also the portable World file ([ADR 0004](../docs/adr/0004-separate-worlds-from-storage-backends.md#moving-a-world-between-backends)). This chapter is the contract every implementation keeps with a World file: its tables, encodings and ranges. How the Store behaves, whatever the backend, is in [`store.md`](store.md). A file written by one implementation opens in every other, and [`tools/interchange`](../tools/interchange) checks that in both directions.
 
-The layout below is **format 1**. A file names its format in its header ([The format](#the-format)), apart from the packages' versions ([ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md)).
+The layout below is **format 2**. A file names its format in its header ([The format](#the-format)), apart from the packages' versions ([ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md)).
 
 Where the implementations still differ, [`discrepancies.md`](discrepancies.md) says how. A rule marked **(gap)** is one the libraries don't enforce yet.
 
@@ -19,27 +19,26 @@ A World file's format is `PRAGMA user_version`, its **marker**, a positive integ
 | above the current format | any | newer | refuses it, with a `newer_format` error |
 | below 0 | any | invalid: no format has a negative marker | refuses it, with an `invalid_format` error |
 
-The current format is 1. A marker of 0 with no tables is the only empty case: a file with a higher marker and no tables is still newer.
+The current format is 2. A marker of 0 with no tables is the only empty case: a file with a higher marker and no tables is still newer.
 
 **Opening a file** runs in this order:
 
-1. It reads the marker. A newer or invalid file is refused before anything is written to it. A newer file's error message names both formats, as `format 2` and `format 1`. A marker that can't be read, as in a file that isn't SQLite or is locked, is an error too.
-2. It sets the connection's settings.
-3. In one transaction, it makes the tables the World lacks, reads every Component Definition, and, as the transaction's last statement, sets an unmarked file's `user_version` to 1. A read-only connection doesn't mark the file.
-4. Only then does a writer set the journal mode, such as WAL, as that writes the file's header.
+1. It reads the marker. A newer or invalid file is refused before anything is written to it. A newer file's error message names both formats, as `format 3` and `format 2`. A marker that can't be read, as in a file that isn't SQLite or is locked, is an error too.
+2. It validates any Host-supplied World ID (`invalid_value` if not a valid UUID).
+3. It sets the connection's settings.
+4. In one transaction, it makes the tables the World lacks, reads every Component Definition, upgrades older formats in place (creating the format 2 tables and generating or preserving `ecs_world_meta.world_id`), and, as the transaction's last statement, sets `user_version` to 2 when it was below 2. A read-only connection leaves the file unchanged.
+5. Only then does a writer set the journal mode, such as WAL, as that writes the file's header.
 
-If any step fails, such as on a definition that can't be read (`invalid_component`), the transaction rolls back and the opener closes its connection. The file keeps its marker, its journal mode, its tables and its rows.
+If any step fails, such as on a definition that can't be read (`invalid_component`) or a mismatched World ID (`invalid_value`), the transaction rolls back and the opener closes its connection. The file keeps its marker, its journal mode, its tables and its rows.
 
 **Asking first:** a Host can read a file's format without writing to it, to back the file up before an upgrade, or to report a newer file without trying to open it. It reports the file's format (null for a new World), whether the file is marked, the status (`new`, `current`, `older` or `newer`) and the newest format the library knows:
 
 - TypeScript: `storageFormat(db)`, from `@odgn/ecs/store`, over a connection such as `createDatabase({ path, readonly: true, type })`. On Bun, a read-only connection to a closed WAL file with no `-shm` beside it, such as a copied backup, reads a read-only copy of the file in memory. sqlite-wasm opens it read-only, and doesn't create a missing file.
 - Elixir: `OdgnEcs.storage_format(path)`, which opens the file read-only. A path that doesn't exist is a new World. A file that can't be read is an error tuple.
 
-**An upgrade step** goes from format N to N + 1 inside one transaction, and sets `user_version` to N + 1 as its last statement, so a step that fails leaves the file at N. There are no steps yet: format 1 is the first format. A format change brings its step to every implementation, and a corpus fixture of the older format, in one PR ([ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md)).
+**An upgrade step** goes from format N to N + 1 inside one transaction, and sets `user_version` to N + 1 as its last statement, so a step that fails leaves the file at N. Upgrading format 1 (marked or unmarked) to format 2 creates `ecs_world_meta`, `ecs_host_collections`, `ecs_host_items_string` and `ecs_host_items_int`, generates a fresh UUIDv4 World ID in `ecs_world_meta`, preserves all existing entities, components, Systems, EDL history, engine state and Host tables, and sets `user_version = 2` last. (`ecs_engine_receipts` is owned by the engine and created lazily with the other engine tables.) Two copies of a format 1 file upgraded independently receive distinct World IDs. A copy made after the upgrade shares the ID (counting as a Restore until explicitly forked; a Fork receives a new World ID). Hosts must back up format 1 files before opening them for upgrade (use `storageFormat` / `OdgnEcs.storage_format/1` to detect `status: older`). Older releases that only know format 1 cannot roll back or open format 2 files and refuse them with `newer_format`. A read-only connection leaves a format 1 file unchanged (and cannot assign or persist a World ID; `worldId` is `""` until opened read-write to upgrade, and passing a `worldId` on read-only open of a format 1 file fails with `invalid_value`). A format change brings its step to every implementation, and a corpus fixture of the older format, in one PR ([ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md)).
 
-A release that doesn't know the marker opens a marked format 1 file as it always has, since the marker leaves the layout as it was.
-
-[`corpus/format`](../corpus/format) holds the cases: a new World, unmarked and marked format 1 files, newer files, and an open that fails.
+[`corpus/format`](../corpus/format) holds the cases: a new World, unmarked and marked format 1 files (including one carrying Systems, EDL history and engine state), marked format 2 files, newer files, failed open/upgrade rollback, and negative markers. Behavioral corpus cases for Host collections and Step receipts live in [`corpus/host`](../corpus/host) and [`corpus/steps/receipts.json`](../corpus/steps/receipts.json).
 
 ## What a World file holds
 
@@ -51,6 +50,11 @@ A release that doesn't know the marker opens a marked format 1 file as it always
 | `i_c_<component>_<property>` | index | store | an index on a Reference, or on an `index` property |
 | `t_c_<component>_<property>` | trigger on `entities` | store | deletes the holders of a `cascade` Reference |
 | `ecs_systems` | table | store | each System's last run |
+| `ecs_world_meta` | table | store | World identity (`world_id`, canonical lowercase UUID) |
+| `ecs_host_collections` | table | store | declared Host collections and their key type (`string` or `int`) |
+| `ecs_host_items_string` | table | store | string-keyed Host collection entries (JSON values, ordered by UTF-8 bytes) |
+| `ecs_host_items_int` | table | store | integer-keyed Host collection entries (JSON values, ordered numerically) |
+| `ecs_engine_receipts` | table | engine | transactional Step receipts keyed by Idempotency key |
 | `edl_definition` component, `c_edl_definition` | component table | EDL | each entity's Definition name |
 | `edl_deleted_name` | table | EDL | the names of entities deleted in play |
 | `edl_definition_deleted` | trigger on `entities` | EDL | moves a deleted entity's name into `edl_deleted_name` |
@@ -84,7 +88,27 @@ Every fixed table is created with `CREATE TABLE IF NOT EXISTS`, so opening a Wor
 CREATE TABLE entities (eid INTEGER PRIMARY KEY);
 CREATE TABLE ecs_components (name TEXT PRIMARY KEY, columns TEXT NOT NULL);
 CREATE TABLE ecs_systems (name TEXT PRIMARY KEY, last_run INTEGER NOT NULL);
+CREATE TABLE ecs_world_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE ecs_host_collections (
+  name TEXT PRIMARY KEY,
+  key_type TEXT NOT NULL CHECK (key_type IN ('string', 'int'))
+);
+CREATE TABLE ecs_host_items_string (
+  collection TEXT NOT NULL REFERENCES ecs_host_collections (name) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (collection, key)
+);
+CREATE TABLE ecs_host_items_int (
+  collection TEXT NOT NULL REFERENCES ecs_host_collections (name) ON DELETE CASCADE,
+  key INTEGER NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (collection, key)
+);
 ```
+
+- **World ID (`ecs_world_meta`):** holds `key = 'world_id'` with the World's canonical lowercase RFC 4122 UUID. Preserved across reopening, EDL Migration and Restore; a Fork receives a new World ID.
+- **Host collections (`ecs_host_collections`, `ecs_host_items_string`, `ecs_host_items_int`):** each collection declares `key_type` as `'string'` or `'int'`. `value` is JSON text (`"null"` for a stored `null`, distinct from a missing key). String keys order by SQLite's default `BINARY` (UTF-8 byte) collation; integer keys order numerically within ±(2<sup>53</sup> − 1).
 
 **Entity ids.** An id is `INTEGER PRIMARY KEY` without `AUTOINCREMENT`, which gives the id rule in [`store.md`](store.md#entities).
 
@@ -128,6 +152,7 @@ The EDL tables have no foreign keys. Their rows for a deleted entity stay, as `e
 ```sql
 CREATE TABLE ecs_engine_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE ecs_engine_waiting (id INTEGER PRIMARY KEY, actor INTEGER, input TEXT NOT NULL);
+CREATE TABLE ecs_engine_receipts (key TEXT PRIMARY KEY, world_time INTEGER NOT NULL, result TEXT);
 CREATE TABLE ecs_engine_timers (
   id INTEGER PRIMARY KEY,
   owner INTEGER NOT NULL REFERENCES entities (eid) ON DELETE CASCADE,
@@ -144,6 +169,7 @@ CREATE INDEX ecs_engine_timers_at ON ecs_engine_timers (at);
 - **`ecs_engine_meta`** holds one key, `world_time`.
 - **A timer** is scoped to its owner, script name and own name. Storing one with the same three replaces it. Deleting the owner deletes its timers.
 - **A waiting input** is recorded only while its Run hasn't ended at a commit. A restarted Host takes these rows and tells each `actor` its input was abandoned. The Run itself is not kept ([Hero World ADR 0014](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0014-a-restart-keeps-timers-and-abandons-waiting-scripts.md)).
+- **A Step receipt (`ecs_engine_receipts`)** stores the Step's Idempotency `key` (UTF-8 `TEXT`), the committed `world_time` (`INTEGER` ms), and `result`: SQL `NULL` when no Host result was supplied, or canonical JSON text (`"null"` for a stored JSON `null`).
 
 ## Encodings
 

@@ -1,174 +1,230 @@
 {
-  "entities": {
-    "1": {
-      "described": {
-        "name": "Hall",
-        "note": null
-      },
-      "edl_definition": {
-        "name": "hall"
-      },
-      "exits": {
-        "to": {
-          "north": 2
-        }
-      },
-      "meta": {
-        "props": {
-          "id": "hall"
-        }
-      }
-    },
-    "2": {
-      "described": {
-        "name": "Yard",
-        "note": null
-      },
-      "edl_definition": {
-        "name": "yard"
-      },
-      "exits": {
-        "to": {
-          "south": 1
-        }
-      },
-      "meta": {
-        "props": {
-          "id": "yard"
-        }
-      }
-    },
-    "3": {
-      "described": {
-        "name": "Great bell",
-        "note": "Rings on the hour"
-      },
-      "edl_definition": {
-        "name": "tower"
-      },
-      "location": {
-        "in": 1
-      },
-      "meta": {
-        "props": {
-          "id": "tower"
-        }
-      }
-    },
-    "4": {
-      "described": {
-        "name": "Gate",
-        "note": null
-      },
-      "door": {
-        "is_open": true
-      },
-      "edl_definition": {
-        "name": "gate"
-      },
-      "location": {
-        "in": 2
-      }
-    },
-    "5": {
-      "described": {
-        "name": "Key",
-        "note": null
-      },
-      "edl_definition": {
-        "name": "key"
-      },
-      "location": {
-        "in": 1
-      },
-      "stats": {
-        "hp": 3,
-        "speed": 1.5,
-        "tags": null
-      }
-    },
-    "9": {
-      "described": {
-        "name": "Bench",
-        "note": null
-      },
-      "edl_definition": {
-        "name": "old_bench"
-      }
-    },
-    "10": {
-      "described": {
-        "name": "Pat",
-        "note": null
-      },
-      "holder": {
-        "item": null
-      },
-      "location": {
-        "in": 1
-      }
-    },
-    "11": {
-      "described": {
-        "name": "Garden",
-        "note": null
-      },
-      "edl_definition": {
-        "name": "garden"
-      },
-      "exits": {
-        "to": {
-          "east": 2
-        }
-      },
-      "holder": {
-        "item": 5
-      }
-    },
-    "12": {
-      "described": {
-        "name": "Quinn",
-        "note": null
-      },
-      "location": {
-        "in": 11
-      }
+ "entities": {
+  "1": {
+   "described": {
+    "name": "Hall",
+    "note": null
+   },
+   "edl_definition": {
+    "name": "hall"
+   },
+   "exits": {
+    "to": {
+     "north": 2
     }
+   },
+   "meta": {
+    "props": {
+     "id": "hall"
+    }
+   }
   },
-  "names": {
-    "garden": 11,
-    "gate": 4,
-    "guard": 6,
-    "hall": 1,
-    "key": 5,
-    "old_bench": 9,
-    "shadow": 7,
-    "sign": 8,
-    "tower": 3,
-    "yard": 2
+  "2": {
+   "described": {
+    "name": "Yard",
+    "note": null
+   },
+   "edl_definition": {
+    "name": "yard"
+   },
+   "exits": {
+    "to": {
+     "south": 1
+    }
+   },
+   "meta": {
+    "props": {
+     "id": "yard"
+    }
+   }
   },
-  "opened": {
-    "changes": [],
-    "waiting": [],
-    "world_time": 6500
+  "3": {
+   "described": {
+    "name": "Great bell",
+    "note": "Rings on the hour"
+   },
+   "edl_definition": {
+    "name": "tower"
+   },
+   "location": {
+    "in": 1
+   },
+   "meta": {
+    "props": {
+     "id": "tower"
+    }
+   }
   },
-  "steps": [
+  "4": {
+   "described": {
+    "name": "Gate",
+    "note": null
+   },
+   "door": {
+    "is_open": true
+   },
+   "edl_definition": {
+    "name": "gate"
+   },
+   "location": {
+    "in": 2
+   }
+  },
+  "5": {
+   "described": {
+    "name": "Key",
+    "note": null
+   },
+   "edl_definition": {
+    "name": "key"
+   },
+   "location": {
+    "in": 1
+   },
+   "stats": {
+    "hp": 3,
+    "speed": 1.5,
+    "tags": null
+   }
+  },
+  "9": {
+   "described": {
+    "name": "Bench",
+    "note": null
+   },
+   "edl_definition": {
+    "name": "old_bench"
+   }
+  },
+  "10": {
+   "described": {
+    "name": "Pat",
+    "note": null
+   },
+   "holder": {
+    "item": null
+   },
+   "location": {
+    "in": 1
+   }
+  },
+  "11": {
+   "described": {
+    "name": "Garden",
+    "note": null
+   },
+   "edl_definition": {
+    "name": "garden"
+   },
+   "exits": {
+    "to": {
+     "east": 2
+    }
+   },
+   "holder": {
+    "item": 5
+   }
+  },
+  "12": {
+   "described": {
+    "name": "Quinn",
+    "note": null
+   },
+   "location": {
+    "in": 11
+   }
+  }
+ },
+ "host": {
+  "collections": {
+   "host_notes": "string",
+   "host_seq": "int"
+  },
+  "missing": true,
+  "notes": [
+   [
+    "a",
     {
-      "changes": [
-        [
-          5,
-          "stats",
-          "changed",
-          {
-            "hp": 2,
-            "speed": 1.5,
-            "tags": null
-          }
-        ]
-      ],
-      "ok": true,
-      "world_time": 7500
+     "tag": "first"
     }
+   ],
+   [
+    "b",
+    null
+   ],
+   [
+    "",
+    "pua"
+   ],
+   [
+    "😀",
+    "emoji"
+   ]
   ],
-  "timers": []
+  "null_value": null,
+  "seq": [
+   [
+    -2,
+    "neg"
+   ],
+   [
+    2,
+    "two"
+   ],
+   [
+    10,
+    "ten"
+   ]
+  ]
+ },
+ "names": {
+  "garden": 11,
+  "gate": 4,
+  "guard": 6,
+  "hall": 1,
+  "key": 5,
+  "old_bench": 9,
+  "shadow": 7,
+  "sign": 8,
+  "tower": 3,
+  "yard": 2
+ },
+ "opened": {
+  "changes": [],
+  "waiting": [],
+  "world_time": 6500
+ },
+ "receipts": {
+  "deduplicated": true,
+  "list": [
+   {
+    "has_result": true,
+    "key": "interchange-step-1",
+    "result": {
+     "ok": true,
+     "stage": "play"
+    },
+    "world_time": 6500
+   }
+  ]
+ },
+ "steps": [
+  {
+   "changes": [
+    [
+     5,
+     "stats",
+     "changed",
+     {
+      "hp": 2,
+      "speed": 1.5,
+      "tags": null
+     }
+    ]
+   ],
+   "ok": true,
+   "world_time": 7500
+  }
+ ],
+ "timers": []
 }

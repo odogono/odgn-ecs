@@ -13,7 +13,7 @@ import {
 import { EDLError, EDLErrorCodes, EDLExecutionError } from './errors';
 import { cdefFromEDL } from './helpers';
 import { readEDL, type ReadOptions } from './includes';
-import { edlRecord, forgetEDLRecord } from './record';
+import { edlRecord } from './record';
 
 export type MigrateOptions = ReadOptions & {
   /**
@@ -117,23 +117,13 @@ export const migrate = <T extends Components>(
 ): MigrationPlan => {
   world.flush();
   // the record's tables exist before the savepoint, as OdgnEdl's do
-  edlRecord(world);
+  edlRecord(world).ensure();
   const keep = !options.dryRun;
-  try {
-    const plan = world.inSavepoint(
-      'edl_migration',
-      () => applyEDL(world, edl, options),
-      { keep }
-    );
-    if (!keep) {
-      forgetEDLRecord(world);
-    }
-    return plan;
-  } catch (error) {
-    // the record's memory follows its tables back
-    forgetEDLRecord(world);
-    throw error;
-  }
+  return world.inSavepoint(
+    'edl_migration',
+    () => applyEDL(world, edl, options),
+    { keep }
+  );
 };
 
 const applyEDL = <T extends Components>(
@@ -155,7 +145,8 @@ const applyEDL = <T extends Components>(
 
   const compiled = compileNodes(nodes);
   const named = compiled.entities.filter(entity => entity.name);
-  const stored = record.getDefinitionNames();
+  const liveNames = record.getLiveDefinitionNames();
+  const deletedNames = record.getDeletedDefinitionNames();
 
   const plan: MigrationPlan = {
     atoms: { added: [], changed: [], removed: [] },
@@ -184,12 +175,19 @@ const applyEDL = <T extends Components>(
     }
   }
 
-  // Match each EDL entity to the entity it made, if it is still in play
+  // Match each EDL entity to the live entity it made, or its deleted name
   const edlNames = new Set(named.map(entity => entity.name!));
   const existing = new Map<string, number>();
+  const renamedDeleted = new Set<string>();
   for (const { name, was } of named) {
-    let eid = stored.get(name!);
-    if (eid === undefined && was !== undefined) {
+    let liveEid = liveNames.get(name!);
+    let deletedEid =
+      liveEid === undefined ? deletedNames.get(name!) : undefined;
+    if (
+      liveEid === undefined &&
+      deletedEid === undefined &&
+      was !== undefined
+    ) {
       if (edlNames.has(was)) {
         throw new EDLError(
           `'${name}' was '${was}', but the EDL still defines '${was}'`,
@@ -197,29 +195,44 @@ const applyEDL = <T extends Components>(
           EDLErrorCodes.EDL_INVALID_RENAME
         );
       }
-      eid = stored.get(was);
-      if (eid !== undefined) {
-        plan.renamed.push({ eid, from: was, to: name! });
-        stored.delete(was);
-        stored.set(name!, eid);
+      const wasLive = liveNames.get(was);
+      if (wasLive !== undefined) {
+        liveEid = wasLive;
+        plan.renamed.push({ eid: wasLive, from: was, to: name! });
+        liveNames.delete(was);
+        liveNames.set(name!, wasLive);
+      } else {
+        const wasDeleted = deletedNames.get(was);
+        if (wasDeleted !== undefined) {
+          deletedEid = wasDeleted;
+          plan.renamed.push({ eid: wasDeleted, from: was, to: name! });
+          renamedDeleted.add(name!);
+          deletedNames.delete(was);
+          deletedNames.set(name!, wasDeleted);
+        }
       }
     }
-    if (eid === undefined) {
-      plan.created.push(name!);
-    } else if (world.get(eid)) {
-      existing.set(name!, eid);
+    if (liveEid !== undefined) {
+      existing.set(name!, liveEid);
+    } else if (deletedEid !== undefined) {
+      plan.missing.push({ eid: deletedEid, name: name! });
     } else {
-      plan.missing.push({ eid, name: name! });
+      plan.created.push(name!);
     }
   }
-  for (const [name, eid] of stored) {
+  for (const [name, eid] of deletedNames) {
+    if (!edlNames.has(name) && !liveNames.has(name)) {
+      plan.gone.push({ eid, name });
+    }
+  }
+  for (const [name, eid] of liveNames) {
     if (!edlNames.has(name)) {
       plan.gone.push({ eid, name });
     }
   }
 
   // Entities are made in EDL order, so a Build numbers them in that order.
-  // Unnamed ones are made only by a Build, and get no id otherwise
+  // Unnamed ones are made only by a Build, and missing entities get no id
   const missingNames = new Set(plan.missing.map(({ name }) => name));
   const toCreate = new Set(plan.created);
   const created = new Map<number, number>();
@@ -228,11 +241,8 @@ const applyEDL = <T extends Components>(
       created.set(i, world.create().id);
     }
   }
-  let unmade = -1;
   const ids = compiled.entities.map(({ name }, i) =>
-    name && existing.has(name)
-      ? existing.get(name)!
-      : (created.get(i) ?? unmade--)
+    name && existing.has(name) ? existing.get(name)! : created.get(i)
   );
   const resolved = resolveEDL(compiled, ids);
   if (resolved.errors.length > 0) {
@@ -244,15 +254,14 @@ const applyEDL = <T extends Components>(
   for (const [i, def] of compiled.entities.entries()) {
     const { name } = def;
     const desired = components[i]!;
-    const eid = ids[i]!;
+    const eid = ids[i];
 
     if (created.has(i)) {
-      const entity = world.get(eid)! as GenericEntity<T>;
+      const entity = world.get(eid!)! as GenericEntity<T>;
       addComponents(entity as Parameters<typeof addComponents>[0], desired);
-      record.setEntityLineage(eid, def.extends);
-      record.setEntityScript(eid, scriptPath(def.own, path));
+      record.setEntityLineage(eid!, def.extends);
       if (name) {
-        record.setDefinitionName(name, eid);
+        record.setDefinitionName(name, eid!);
       }
       continue;
     }
@@ -260,13 +269,13 @@ const applyEDL = <T extends Components>(
       continue;
     }
 
-    const current = readComponents(world, eid);
-    const lastSet = record.getEDLValues(eid);
+    const current = readComponents(world, eid!);
+    const lastSet = record.getEDLValues(eid!);
 
     const change: EntityMigration = {
       added: [],
       changed: [],
-      eid,
+      eid: eid!,
       name,
       removed: []
     };
@@ -277,13 +286,13 @@ const applyEDL = <T extends Components>(
         change.added.push(component);
       } else {
         const stored = normalise(world, component, now);
-        if (normalise(world, component, data) === stored) {
+        if (sameValue(normalise(world, component, data), stored)) {
           continue;
         }
         // A component is set only where the world still holds what the EDL
         // last set; without a saved value, static ones are set and Play
         // state is kept
-        const saved = lastSet.get(component);
+        const saved = lastSet[component];
         const untouched =
           saved === undefined
             ? !isPlayState(world, component)
@@ -301,9 +310,9 @@ const applyEDL = <T extends Components>(
       }
     }
     if (kept.length > 0) {
-      plan.kept.push({ components: kept, eid, name });
+      plan.kept.push({ components: kept, eid: eid!, name });
     }
-    const lineage = record.getEntityLineage(eid);
+    const lineage = record.getEntityLineage(eid!);
     if (!sameList(lineage, def.extends)) {
       change.lineage = { from: lineage, to: [...def.extends] };
     }
@@ -317,7 +326,7 @@ const applyEDL = <T extends Components>(
     plan.updated.push(change);
 
     const entity = world.query({
-      entity: { id: eid, world } as GenericEntity<T>,
+      entity: { id: eid!, world } as GenericEntity<T>,
       maybe: [...world.defs.keys()] as (keyof T)[]
     })! as GenericEntity<T>;
     // Adding a component the entity has replaces it whole
@@ -331,7 +340,7 @@ const applyEDL = <T extends Components>(
       removeComponent(entity, component as keyof T);
     }
     if (change.lineage) {
-      record.setEntityLineage(eid, def.extends);
+      record.setEntityLineage(eid!, def.extends);
     }
   }
 
@@ -343,24 +352,39 @@ const applyEDL = <T extends Components>(
   }
 
   for (const { eid, from, to } of plan.renamed) {
-    record.deleteDefinitionName(from);
-    record.setDefinitionName(to, eid);
-  }
-
-  // Atoms' Lineage and Script owners are rewritten from the EDL
-  record.clearAtoms();
-  for (const [name, atom] of edlAtoms) {
-    record.setAtom(name, atom.extends, scriptPath(atom.own, path));
-  }
-  for (const [i, def] of compiled.entities.entries()) {
-    if (def.name && existing.has(def.name)) {
-      record.setEntityScript(ids[i]!, scriptPath(def.own, path));
+    if (renamedDeleted.has(to)) {
+      record.renameDeletedDefinitionName(from, to, eid);
+    } else {
+      record.deleteDefinitionName(from);
+      record.setDefinitionName(to, eid);
     }
   }
 
+  // Atoms' Lineage and Script owners are rewritten from the EDL in declaration order
+  record.replaceAtoms(
+    [...edlAtoms].map(([name, atom]) => ({
+      bases: atom.extends,
+      name,
+      src: scriptPath(atom.own, path)
+    }))
+  );
+  // Entity Script owners follow EDL declaration order, keeping surviving unmentioned owners after
+  const scriptEntries: { eid: number; src?: string }[] = [];
+  for (const [i, def] of compiled.entities.entries()) {
+    const eid = ids[i];
+    if (eid !== undefined) {
+      scriptEntries.push({ eid, src: scriptPath(def.own, path) });
+    }
+  }
+  record.syncEntityScripts(scriptEntries);
+
   if (prune) {
     for (const { eid, name } of plan.gone) {
-      prune(eid);
+      // Recheck live ownership before each callback (e.g. deleted in play or
+      // cascade-deleted by an earlier prune callback)
+      if (record.liveEntityNamed(name) === eid) {
+        prune(eid);
+      }
       record.deleteDefinitionName(name);
     }
     plan.pruned = plan.gone.length > 0;

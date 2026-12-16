@@ -6,7 +6,7 @@
   "scripts": [
     {
       "atom": "loud",
-      "source": "on arm\n  ask clock to now\n  put it into t\n  tell timer to schedule \"late\", t + 900 ms, \"chime\", [\"late\"]\n  tell timer to schedule \"early\", t + 800 ms, \"chime\", [\"early\"]\nend arm\n\non chime which\n  show the target, which\nend chime\n\non linger\n  wait 1 s\n  show the target, \"Slow.\"\nend linger\n\non beat\n  show the target, \"Beat.\"\nend beat\n"
+      "source": "on arm\n  ask clock for now\n  put it into t\n  tell timer to schedule \"late\", t + 900 ms, \"chime\", [\"late\"]\n  tell timer to schedule \"early\", t + 800 ms, \"chime\", [\"early\"]\nend arm\n\non arm_cancel\n  ask clock for now\n  put it into t\n  tell timer to schedule \"early\", t + 100 ms, \"cancel_late\", []\n  tell timer to schedule \"late\", t + 200 ms, \"chime\", [\"late\"]\nend arm_cancel\n\non cancel_late\n  show the target, \"early\"\n  tell timer to cancel \"late\"\n  ask clock for now\n  put it into t\n  tell timer to schedule \"new_due\", t, \"chime\", [\"new_due\"]\nend cancel_late\n\non chime which\n  show the target, which\nend chime\n\non linger\n  wait 1 s\n  show the target, \"Slow.\"\nend linger\n\non beat\n  show the target, \"Beat.\"\nend beat\n"
     }
   ],
   "systems": [
@@ -78,6 +78,23 @@
             }
           ],
           "next_deadline": 2500
+        }
+      ]
+    },
+    {
+      "name": "a timer cancelled earlier in advance is skipped and a newly scheduled due timer waits for the next advance",
+      "steps": [
+        {
+          "step": { "deliver": [{ "to": "bell", "message": "arm_cancel" }] },
+          "expect": { "output": [], "next_deadline": 100 }
+        },
+        {
+          "advance": 300,
+          "expect": [{ "output": [["bell", "early"]] }]
+        },
+        {
+          "advance": 300,
+          "expect": [{ "output": [["bell", "new_due"]] }]
         }
       ]
     }

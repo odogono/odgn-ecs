@@ -13,11 +13,18 @@ import {
   component,
   createEntity,
   define,
+  defineCollection,
   deleteEntity,
   dueSystems,
   entities,
   exists,
   get,
+  hostCollections,
+  hostCount,
+  hostDelete,
+  hostGet,
+  hostPut,
+  hostScan,
   nextDue,
   put,
   putMany,
@@ -32,6 +39,9 @@ import {
   takeChanges,
   type ColumnInput,
   type Condition,
+  type HostKey,
+  type HostKeyType,
+  type HostScanOptions,
   type Order,
   type QueryOptions,
   type Store,
@@ -218,6 +228,47 @@ const runOp = (store: Store, ids: Ids, op: unknown[]) => {
     case 'rollback_to':
       rollbackTo(store, a);
       break;
+    case 'host_define':
+      defineCollection(store, a, b as HostKeyType);
+      break;
+    case 'host_collections':
+      expect(Object.fromEntries(hostCollections(store))).toEqual(
+        a as unknown as Record<string, HostKeyType>
+      );
+      break;
+    case 'host_put':
+      hostPut(store, a, b as unknown as HostKey, resolve(c, ids));
+      break;
+    case 'host_delete':
+      hostDelete(store, a, b as unknown as HostKey);
+      break;
+    case 'host_get': {
+      const value = hostGet(store, a, b as unknown as HostKey);
+      if (op.length >= 4) {
+        if (c === 'missing') {
+          expect(value).toBeUndefined();
+        } else {
+          expect(value).toEqual(
+            resolve((c as { value: unknown }).value, ids) as never
+          );
+        }
+      }
+      break;
+    }
+    case 'host_scan': {
+      const rows = hostScan(store, a, b as unknown as HostScanOptions);
+      if (op.length >= 4) {
+        expect(rows).toEqual(resolve(c, ids) as never);
+      }
+      break;
+    }
+    case 'host_count': {
+      const count = hostCount(store, a);
+      if (op.length >= 3) {
+        expect(count).toBe(b as unknown as number);
+      }
+      break;
+    }
     default:
       throw new Error(`Unknown op ${kind}`);
   }
@@ -234,7 +285,7 @@ type SystemSpec = Omit<Spec, 'cases'> & {
 };
 
 /** The suites whose cases are store ops, checked against a change set */
-const OP_SUITES = ['changes', 'references', 'definitions', 'values'];
+const OP_SUITES = ['changes', 'references', 'definitions', 'values', 'host'];
 
 for (const backend of backends) {
   describe(backend.name, () => {

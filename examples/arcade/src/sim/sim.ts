@@ -1,5 +1,5 @@
+import { registerSqliteBackend, type DatabaseType } from '@odgn/ecs-sqlite';
 import { removeComponent } from '@odgn/ecs/component';
-import type { DatabaseType } from '@odgn/ecs/db';
 import { runEvents, scheduleEvent } from '@odgn/ecs/events';
 import { createFrameLoop, type FrameSystem } from '@odgn/ecs/loop';
 import { createWorld } from '@odgn/ecs/world';
@@ -204,6 +204,10 @@ export const createSim = async (options: SimOptions = {}) => {
     radius: number
   ) => distanceTo(transform, position, arena) < collider.radius + radius;
   const spawn = castle ? LAUNCH : { x: WIDTH / 2, y: HEIGHT / 2 };
+
+  if (dbType || path) {
+    registerSqliteBackend();
+  }
 
   const world = await createWorld(arcadeComponents, {
     ...(dbType ? { dbType } : {}),

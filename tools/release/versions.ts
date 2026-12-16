@@ -18,8 +18,10 @@ const ROOT = resolve(import.meta.dir, '../..');
 /** Every library released together, as a manifest path */
 export const MANIFESTS = [
   'impl/ts/ecs/package.json',
+  'impl/ts/ecs-sqlite/package.json',
   'impl/ts/ecs-talk/package.json',
   'impl/elixir/odgn_ecs/mix.exs',
+  'impl/elixir/odgn_ecs_sqlite/mix.exs',
   'impl/elixir/odgn_ecs_talk/mix.exs'
 ] as const;
 

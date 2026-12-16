@@ -16,34 +16,43 @@ defmodule OdgnEcsTalk.Timers do
   Run was delivered to.
   """
   def capability(%OdgnEcsTalk{world: world} = talk) do
-    Capability.from_functions("timer", %{
-      "schedule" =>
-        {[args: ["text", "any", "text", "any"], cost: 1, mode: :fire_and_forget],
-         fn [name, at, message, args], call ->
-           with {:ok, owner} <- owner(talk, call),
-                {:ok, at_us} <- instant_us(at) do
-             :ok =
-               schedule(world, %{
-                 owner: owner,
-                 script: OdgnEcsTalk.script_name(talk, call.script),
-                 name: name,
-                 at: at_us,
-                 message: message,
-                 args: args || []
-               })
+    Capability.from_functions(
+      "timer",
+      %{
+        "schedule" =>
+          {[
+             args: ["text", "any", "text", "any"],
+             cost: 1,
+             mode: :fire_and_forget,
+             segment_bound: true
+           ],
+           fn [name, at, message, args], call ->
+             with {:ok, owner} <- owner(talk, call),
+                  {:ok, at_us} <- instant_us(at) do
+               :ok =
+                 schedule(world, %{
+                   owner: owner,
+                   script: OdgnEcsTalk.script_name(talk, call.script),
+                   name: name,
+                   at: at_us,
+                   message: message,
+                   args: args || []
+                 })
 
-             :noreply
-           end
-         end},
-      "cancel" =>
-        {[args: ["text"], cost: 1, mode: :fire_and_forget],
-         fn [name], call ->
-           with {:ok, owner} <- owner(talk, call) do
-             :ok = Timers.cancel(world, owner, OdgnEcsTalk.script_name(talk, call.script), name)
-             {:ok, nil}
-           end
-         end}
-    })
+               :noreply
+             end
+           end},
+        "cancel" =>
+          {[args: ["text"], cost: 1, mode: :fire_and_forget, segment_bound: true],
+           fn [name], call ->
+             with {:ok, owner} <- owner(talk, call) do
+               :ok = Timers.cancel(world, owner, OdgnEcsTalk.script_name(talk, call.script), name)
+               :noreply
+             end
+           end}
+      },
+      coordinator: fn _ -> talk.segment_coordinator end
+    )
   end
 
   # A timer a Run sets belongs to the entity its Delivery went to

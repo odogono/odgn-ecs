@@ -159,19 +159,66 @@ const seedHost = (file: string) => {
   }
 };
 
+const FORMAT_2_TABLES = [
+  'ecs_world_meta',
+  'ecs_host_collections',
+  'ecs_host_items_string',
+  'ecs_host_items_int',
+  'ecs_engine_receipts'
+] as const;
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+const readWorldId = (file: string): string | undefined => {
+  const row = dumpWorld(file).tables.ecs_world_meta?.rows.find(
+    r => r[0] === 'world_id'
+  );
+  return row ? String(row[1]) : undefined;
+};
+
+const maskWorldId = (dump: Dump): Dump => {
+  const meta = dump.tables.ecs_world_meta;
+  if (!meta) {
+    return dump;
+  }
+  return {
+    ...dump,
+    tables: {
+      ...dump.tables,
+      ecs_world_meta: {
+        ...meta,
+        rows: meta.rows.map(r =>
+          r[0] === 'world_id' ? ['world_id', '<uuid>'] : r
+        )
+      }
+    }
+  };
+};
+
 /**
  * A dump as `compare` sees it. TypeScript adds an `ecs_meta` table that
  * Elixir doesn't use, so an empty one is left out (spec/discrepancies.md).
+ * When comparing against a pre-extraction format 1 baseline (`format2: false`),
+ * the tables added in format 2 are omitted. When comparing format 2 Worlds
+ * across runtimes (`format2: true`), all format 2 tables are included with
+ * the random `world_id` value masked (and verified separately).
  */
-const comparable = (dump: Dump, { host = true } = {}) => {
-  const tables = { ...dump.tables };
+const comparable = (dump: Dump, { format2 = true, host = true } = {}) => {
+  const masked = format2 ? maskWorldId(dump) : dump;
+  const tables = { ...masked.tables };
   if (tables.ecs_meta?.rows.length === 0) {
     delete tables.ecs_meta;
   }
   if (!host) {
     delete tables[HOST];
   }
-  return { objects: dump.objects.filter(o => o.tbl in tables), tables };
+  if (!format2) {
+    for (const name of FORMAT_2_TABLES) {
+      delete tables[name];
+    }
+  }
+  return { objects: masked.objects.filter(o => o.tbl in tables), tables };
 };
 
 /**
@@ -216,12 +263,19 @@ const write = async (rt: Runtime) => {
   const report = await run(rt, 'write', file);
   check(
     `${rt} write matches the pre-extraction ${rt}-played.db`,
-    comparable(dumpWorld(file), { host: false }),
-    comparable(withTether(baselineDump(`${rt}-played`), false))
+    comparable(dumpWorld(file), { format2: false, host: false }),
+    comparable(withTether(baselineDump(`${rt}-played`), false), {
+      format2: false
+    })
   );
   const { migration: _, ...log } = baselineLog(rt);
   check(`${rt} write reports what the pre-extraction run did`, report, log);
-  check(`${rt} marks the new World format 1`, marker(file), 1);
+  check(`${rt} marks the new World format 2`, marker(file), 2);
+  check(
+    `${rt} assigns a valid UUID World ID`,
+    UUID_RE.test(readWorldId(file) ?? ''),
+    true
+  );
   written[rt] = file;
 };
 
@@ -247,13 +301,14 @@ const roundTrip = async (
   console.log(label);
   const file = fresh(label.replace(/[^a-z0-9]+/gi, '-'));
   copyFileSync(source.file, file);
-  // a pre-extraction World is unmarked format 1; opening it marks it
+  // a pre-extraction World is unmarked format 1; opening it upgrades to format 2
   const unmarked = source.file.startsWith(BASELINE);
   check(
-    `the World starts ${unmarked ? 'unmarked' : 'marked format 1'}`,
+    `the World starts ${unmarked ? 'unmarked' : 'marked format 2'}`,
     marker(file),
-    unmarked ? 0 : 1
+    unmarked ? 0 : 2
   );
+  const initialWorldId = unmarked ? undefined : readWorldId(file);
   // a World the pre-extraction TypeScript wrote keeps its optional Reference
   const { legacy } = source;
   const options: Options = { optionalReferences: legacy };
@@ -268,8 +323,10 @@ const roundTrip = async (
   );
   check(
     `${second} migrates it as the pre-extraction ${first}-migrated.db was`,
-    comparable(dumpWorld(file), { host: false }),
-    comparable(withTether(baselineDump(`${first}-migrated`), legacy))
+    comparable(dumpWorld(file), { format2: false, host: false }),
+    comparable(withTether(baselineDump(`${first}-migrated`), legacy), {
+      format2: false
+    })
   );
   check(
     `${second}'s Migration plan is the pre-extraction ${second}'s`,
@@ -277,11 +334,29 @@ const roundTrip = async (
     baselineLog(second).migration
   );
 
-  check(`${second} leaves it marked format 1`, marker(file), 1);
+  check(`${second} leaves it marked format 2`, marker(file), 2);
+  const migratedWorldId = readWorldId(file);
+  check(
+    `${second} has a valid UUID World ID`,
+    UUID_RE.test(migratedWorldId ?? ''),
+    true
+  );
+  if (initialWorldId !== undefined) {
+    check(
+      `${second} preserves the World ID across Migration`,
+      migratedWorldId,
+      initialWorldId
+    );
+  }
 
   const played = await run(second, 'play', file, options);
   const read = await run(first, 'read', file, options);
-  check(`${first} reads it back still marked format 1`, marker(file), 1);
+  check(`${first} reads it back still marked format 2`, marker(file), 2);
+  check(
+    `${first} reads back the same World ID`,
+    readWorldId(file),
+    migratedWorldId
+  );
   const world = contents(dumpWorld(file));
   if (!expected) {
     expected = {
@@ -351,6 +426,170 @@ try {
       first,
       second,
       { file: join(BASELINE, `${first}-played.db`), legacy: isTs(first) }
+    );
+  }
+
+  // lossless transfer: SQLite -> memory (advance + Fork + custom table failure) -> SQLite
+  // across Bun, Elixir, and Chromium browser Worker
+  for (const [first, second] of pairs) {
+    console.log(`transfer via memory: ${first} → ${second}`);
+    const file = fresh(`transfer-${first}-${second}`);
+    copyFileSync(written[first]!, file);
+    await run(second, 'migrate', file);
+    await run(second, 'play', file);
+    const beforeId = readWorldId(file);
+    const beforeDump = comparable(dumpWorld(file), { host: false });
+    const report = (await run(first, 'transfer', file)) as {
+      advanced_ok: boolean;
+      deduplicated_in_memory: boolean;
+      fork: {
+        entities_match: boolean;
+        new_world_id: boolean;
+        outbox_count: number;
+        receipts_count: number;
+        waiting_count: number;
+      };
+      mapped_outbox: unknown[];
+      mem_roundtrip_value: unknown;
+      outbox_intact: boolean;
+      same_world_id: boolean;
+      unmapped_error: string;
+      world_id: string;
+      world_time: number;
+    };
+    check(
+      `${first} refuses unmapped custom table with lossy_transfer`,
+      report.unmapped_error,
+      'lossy_transfer'
+    );
+    check(
+      `${first} keeps source custom table intact after failure`,
+      report.outbox_intact,
+      true
+    );
+    check(
+      `${first} restores to memory, advances, and exports with same World ID`,
+      {
+        advanced_ok: report.advanced_ok,
+        deduplicated_in_memory: report.deduplicated_in_memory,
+        mem_roundtrip_value: report.mem_roundtrip_value,
+        same_world_id: report.same_world_id,
+        world_id: report.world_id,
+        world_time: report.world_time
+      },
+      {
+        advanced_ok: true,
+        deduplicated_in_memory: true,
+        mem_roundtrip_value: true,
+        same_world_id: true,
+        world_id: beforeId,
+        world_time: 8000
+      }
+    );
+    check(
+      `${first} forks from memory with new ID, cleared outbox/receipts/waiting, preserved entities`,
+      report.fork,
+      {
+        entities_match: true,
+        new_world_id: true,
+        outbox_count: 0,
+        receipts_count: 0,
+        waiting_count: 0
+      }
+    );
+    check(
+      `${first} mapped host_outbox rows into mapped_outbox Host collection`,
+      report.mapped_outbox.length > 0,
+      true
+    );
+    // Compare the canonical SQLite dump of all preserved tables (entities,
+    // components, EDL history, systems, timers) before and after memory round-trip,
+    // and verify the other language reopens and reads the full World losslessly.
+    const afterDump = comparable(dumpWorld(file), { host: false });
+    const liveEids = new Set(
+      (beforeDump.tables.entities?.rows ?? []).map(r => Number(r[0]))
+    );
+    const preservedTableNames = Object.keys(beforeDump.tables).filter(
+      name =>
+        name !== 'ecs_engine_meta' &&
+        name !== 'ecs_engine_receipts' &&
+        name !== 'ecs_host_collections' &&
+        name !== 'ecs_host_items_string' &&
+        name !== 'ecs_host_items_int'
+    );
+    const normalizePreserved = (tables: Dump['tables']) =>
+      Object.fromEntries(
+        preservedTableNames.map(name => {
+          const tbl = tables[name];
+          if (!tbl) {
+            return [name, tbl];
+          }
+          if (name === 'edl_lineage') {
+            return [
+              name,
+              {
+                ...tbl,
+                rows: tbl.rows.filter(
+                  r =>
+                    r[0] !== 'entity' ||
+                    (liveEids.has(Number(r[1])) && r[2] !== '[]')
+                )
+              }
+            ];
+          }
+          if (name === 'edl_value') {
+            return [
+              name,
+              {
+                ...tbl,
+                rows: tbl.rows.filter(r => liveEids.has(Number(r[0])))
+              }
+            ];
+          }
+          return [name, tbl];
+        })
+      );
+    check(
+      `${first} preserves all ECS, EDL, System and timer tables through memory round-trip`,
+      normalizePreserved(afterDump.tables),
+      normalizePreserved(beforeDump.tables)
+    );
+    const reopenedBySecond = (await run(second, 'read', file)) as {
+      entities: Record<string, unknown>;
+      host: {
+        collections: Record<string, string>;
+        notes: [string, unknown][];
+      };
+      names: Record<string, number>;
+      receipts: {
+        deduplicated: boolean;
+        list: { key: string; world_time: number }[];
+      };
+      timers: unknown[];
+    };
+    check(
+      `${second} reopens ${first}'s memory round-trip with matching World ID, format 2, Host collections and receipts`,
+      {
+        deduplicated: reopenedBySecond.receipts.deduplicated,
+        entity_count: Object.keys(reopenedBySecond.entities).length,
+        format: marker(file),
+        has_mapped_outbox:
+          reopenedBySecond.host.collections.mapped_outbox === 'int',
+        has_mem_roundtrip: reopenedBySecond.host.notes.some(
+          ([k, v]) => k === 'mem_roundtrip' && v === true
+        ),
+        receipt_keys: reopenedBySecond.receipts.list.map(r => r.key),
+        world_id: readWorldId(file)
+      },
+      {
+        deduplicated: true,
+        entity_count: liveEids.size,
+        format: 2,
+        has_mapped_outbox: true,
+        has_mem_roundtrip: true,
+        receipt_keys: ['interchange-step-1', 'transfer-mem-step'],
+        world_id: beforeId
+      }
     );
   }
 } finally {

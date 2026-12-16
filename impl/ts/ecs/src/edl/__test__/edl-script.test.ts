@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
 
-import { DatabaseType } from '../../db';
 import { createWorld } from '../../world';
 import { serializeEDL } from '../serialize';
 
@@ -32,10 +31,7 @@ entity vault_door: door {
 `;
 
 const load = async (path?: string) => {
-  const world = await createWorld(DEFS, {
-    path: ':memory:',
-    type: DatabaseType.BUN
-  });
+  const world = await createWorld(DEFS);
   world.executeEDL(EDL, { path });
   return world;
 };
@@ -73,10 +69,7 @@ describe('EDL script component', () => {
     const edl = serializeEDL({ entities });
     expect(edl).toContain('script { src: "scripts/vault.talk" }');
 
-    const copy = await createWorld(DEFS, {
-      path: ':memory:',
-      type: DatabaseType.BUN
-    });
+    const copy = await createWorld(DEFS);
     copy.executeEDL(edl);
     expect(
       copy

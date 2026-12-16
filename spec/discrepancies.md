@@ -11,30 +11,35 @@ Found by running both implementations side by side for [#5](https://github.com/o
 ### EDL
 
 **E1. A name defined twice.**
+
 - **Reproduction:** `entity a {} entity a {}`, including where an included file defines the name too, or `atom a {} entity a {}`.
 - **Elixir:** fails with `duplicate_name`.
 - **TypeScript:** builds both. The later entity takes the name, and the earlier one keeps none. An atom defined twice keeps its last definition.
 - **Intended:** Elixir's behaviour. [Hero World ADR 0025](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0025-edl-files-include-base-edl-by-named-root.md) says a label the base already uses must fail.
 
 **E2. A base atom that doesn't exist.**
+
 - **Reproduction:** `entity e : nowhere {}`, or `atom a : nowhere {}`.
 - **Elixir:** fails with `unknown_atom`.
 - **TypeScript:** ignores the base.
 - **Intended:** Elixir's behaviour, under Build's strict errors ([Hero World ADR 0007](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0007-a-build-is-a-migration-from-an-empty-world.md)). `impl/ts/ecs/src/edl/COMPONENT-DEFS.md` still describes TypeScript's behaviour.
 
 **E3. A property the component doesn't have.**
+
 - **Reproduction:** `entity a { described { name: "A" zz: 1 } }`.
 - **Elixir:** fails with `store` (`has no property 'zz'`).
 - **TypeScript:** drops `zz`. Its World layer removes unknown keys before the store sees them.
 - **Intended:** refuse, as both stores do when called directly.
 
 **E4. A float written to an `int` property.**
+
 - **Reproduction:** `entity a { stats { hp: 2.0 } }`.
 - **Elixir:** fails with `store`.
 - **TypeScript:** stores `2`. Its parser reads `2.0` as the number 2.
 - **Intended:** undecided. EDL could keep a literal's float-ness, or accept a whole-number float wherever an integer goes.
 
 **E5. A property left out of a component defined in EDL.**
+
 - **Reproduction:** `def o {` / `  x: string` / `  y: int` / `}` with `entity a { o { y: 1 } }`.
 - **Elixir:** stores `x` as null. With `x: string not null`, it fails with `store`.
 - **TypeScript:** stores `x` as `""`, and a missing `int` as `0`, even for `not null`.
@@ -42,6 +47,7 @@ Found by running both implementations side by side for [#5](https://github.com/o
 - **Also:** TypeScript's World layer fills a missing required property this way for any component (S7). The saved `edl_value` differs as a result.
 
 **E6. Lenient Reference paths.**
+
 - **Through a null value:**
   - **Reproduction:** `entity b { shape { x: null } }` with `entity a { shape { x: $b.shape.x.y } }`.
   - **TypeScript:** gives `null`.
@@ -53,16 +59,19 @@ Found by running both implementations side by side for [#5](https://github.com/o
 - **Intended:** Elixir's behaviour.
 
 **E7. Integers beyond 64 bits in EDL.**
+
 - **Reproduction:** `entity a { shape { x: 12345678901234567890 } }`.
 - **TypeScript:** rounds the number silently, to `12345678901234567000`.
 - **Elixir:** raises an `ArgumentError` from SQLite instead of returning an EDL error. The savepoint is rolled back first.
 - **Intended:** fail with `store`.
 
 **E8. How errors are reported.**
+
 - **Several errors:** TypeScript reports every resolution error in one `EDLExecutionError`. Elixir stops at the first. Cases compare the first error's kind.
 - **Position:** an Elixir syntax error is placed at the start of the definition that failed, never at the column. TypeScript gives the line and column.
 
 **E9. Text TypeScript changes before parsing a Build.**
+
 - **What happens:** before Build and Migration parse, TypeScript removes blank lines and comments, line by line.
 - **Blank lines:** a blank line inside a multi-line string is lost, so `"a⏎⏎b"` becomes `"a⏎b"`.
 - **`#` in a string:** a `#` inside a single-quoted string starts a comment, so `'a#b'` fails to parse.
@@ -70,6 +79,7 @@ Found by running both implementations side by side for [#5](https://github.com/o
 - **Intended:** Elixir's behaviour. Strings are kept as written.
 
 **E10. The Migration plan's shape.**
+
 - **Order:**
   - Elixir sorts each entity's component lists by name. TypeScript keeps EDL order.
   - Elixir sorts `gone` by id. TypeScript lists deleted names first.
@@ -77,6 +87,7 @@ Found by running both implementations side by side for [#5](https://github.com/o
 - **Effect:** the plans hold the same entries, so cases compare them sorted.
 
 **E11. When a World counts as built.**
+
 - **Elixir:** when it has an EDL hash.
 - **TypeScript:** when it has a hash or any Definition name.
 - **Effect:** with Builds now all or nothing, the two differ only for a World given names some other way.
@@ -84,17 +95,20 @@ Found by running both implementations side by side for [#5](https://github.com/o
 ### Storage and values
 
 **S1. `ecs_meta`.**
-- **TypeScript:** its World creates this table, for the Frame loop's time.
+
+- **TypeScript:** its World creates this table on SQLite backends, for the Frame loop's time.
 - **Elixir:** doesn't.
 - **Effect:** allowed. Other implementations leave it alone, and the interchange checks ignore it while it is empty.
 
 **S2. SQL text.**
+
 - **The trigger:** the `edl_definition_deleted` trigger quotes `"c_edl_definition"` in Elixir and not in TypeScript.
 - **The timers table:** the whitespace in `ecs_engine_timers` differs.
 - **Order:** objects are created in a different order.
 - **Effect:** allowed. The objects are the same.
 
 **S3. How a whole-number float is written as JSON.**
+
 - **Elixir:** writes `2.0`.
 - **TypeScript:** writes `2`.
 - **Where it shows:** in `json` and `array` properties, in `edl_value`, and in a definition's `default`.
@@ -102,6 +116,7 @@ Found by running both implementations side by side for [#5](https://github.com/o
 - **Intended:** compare as numbers, as `edl_value` now does. Writing one form is a format question for [ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md).
 
 **S4. Key order in `edl_value`.**
+
 - **TypeScript:** sorts keys with `localeCompare`, so `a` comes before `B`.
 - **Elixir:** sorts bytewise.
 - **Effect:** the texts differ only for mixed-case or underscore keys. Values are compared as JSON, so neither counts as a change.
@@ -109,22 +124,26 @@ Found by running both implementations side by side for [#5](https://github.com/o
 **S5. Time defaults.** `current_timestamp` and `current_time` resolve to milliseconds in TypeScript and microseconds in Elixir. `current_date` is the same in both.
 
 **S6. Integer range in TypeScript.**
+
 - **Reads:** TypeScript reads integers as JavaScript numbers, which lose precision beyond ±2<sup>53</sup> − 1.
 - **Writes:** its `int` check accepts any whole-number double. One beyond 64 bits, such as `1e20`, is stored as a `REAL` in an `int` column.
 - **Elixir:** accepts only integers, and reads them exactly.
 - **Intended:** shared data stays within ±2<sup>53</sup> − 1, and TypeScript refuses an `int` outside it.
 
 **S7. Filling a required property.**
+
 - **TypeScript's World API:** fills a required property that has no default and no value with `""`, `0`, `false`, `[]` or the current time. The store itself, and Elixir, refuse.
 - **Effect:** the same call can succeed in TypeScript and fail in Elixir.
 
 **S8. Fractional World time.**
+
 - **TypeScript:** stores `String(ms)`.
 - **Elixir:** reads `world_time` with `String.to_integer`.
 - **Effect:** a TypeScript Host that set a fractional World time would write a file Elixir can't read.
 - **Intended:** World time is an integer, as the engines keep it.
 
 **S9. Connection settings.**
+
 - **Elixir:** opens with `journal_mode = WAL`, `synchronous = FULL` and an exclusive lock.
 - **TypeScript:** opens Bun files in WAL mode, unless read-only, and opens sqlite-wasm files with a rollback journal.
 - **Effect:** allowed. These belong to the connection and the file, and every implementation opens the others' files.
@@ -134,12 +153,14 @@ Found by running both implementations side by side for [#5](https://github.com/o
 Both are tolerances of format 1 ([storage](storage.md#format-1s-tolerances)): they leave a file in format 1.
 
 **U1. `talk_timer` entities.**
-- **Elixir:** its engine moves these into `ecs_engine_timers`.
+
+- **Elixir:** its SQLite backend (`OdgnEcs.SQLite.engine_ensure/1`) moves these into `ecs_engine_timers`.
 - **TypeScript:** doesn't, as no World its engine ran ever had them.
 - **To open such a World in TypeScript:** open it in Elixir first.
 
 **U2. The `edl_definition_name` table.**
-- **Elixir:** its EDL moves this table into the `edl_definition` component.
+
+- **Elixir:** its SQLite backend (`OdgnEcs.SQLite.edl_ensure/1`) moves this table into the `edl_definition` component and `edl_deleted_name`.
 - **TypeScript:** neither reads nor moves it.
 - **To open such a World in TypeScript:** open it in Elixir first.
 

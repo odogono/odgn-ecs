@@ -1,4 +1,3 @@
-import type { Database } from '../db';
 import {
   component,
   define,
@@ -6,8 +5,10 @@ import {
   query,
   remove,
   select,
+  type Data,
   type Store
 } from '../store';
+import type { ScriptOwner } from '../store/backend';
 import type { Components } from '../types';
 import type { World } from '../world';
 
@@ -16,79 +17,23 @@ export const DEFINITION = component('edl_definition', [
   { name: 'name', optional: false, type: 'string', unique: true }
 ]);
 
-/** An atom or entity that owns a Script, with the Script's source path */
-export type ScriptOwner =
-  | { kind: 'atom'; name: string; src: string }
-  | { eid: number; kind: 'entity'; src: string };
+export type { ScriptOwner };
 
 /**
  * What a Build or Migration recorded about a world's EDL: Lineage, Script
  * owners, Definition names, the EDL values of components and the EDL's
- * hash. Only the EDL module writes it; World passes on the reads that
- * ecs-talk and mua use.
+ * hash. Delegates directly to the Store backend so reads always reflect the
+ * active transaction and rollbacks never leave stale caches behind.
  */
 export class EDLRecord {
-  private readonly atomLineage = new Map<string, string[]>();
-  private readonly entityLineage = new Map<number, string[]>();
-  private readonly atomScripts = new Map<string, string>();
-  private readonly entityScripts = new Map<number, string>();
+  constructor(private readonly store: Store) {}
 
-  private readonly db: Database;
-
-  constructor(private readonly store: Store) {
-    const { db } = store;
-    this.db = db;
-    db.exec(
-      `CREATE TABLE IF NOT EXISTS edl_lineage (kind TEXT NOT NULL, name TEXT NOT NULL, bases TEXT NOT NULL, PRIMARY KEY (kind, name))`
-    );
-    db.exec(
-      `CREATE TABLE IF NOT EXISTS edl_script_owner (kind TEXT NOT NULL, name TEXT NOT NULL, src TEXT NOT NULL, PRIMARY KEY (kind, name))`
-    );
-    db.exec(
-      `CREATE TABLE IF NOT EXISTS edl_deleted_name (name TEXT PRIMARY KEY, eid INTEGER NOT NULL)`
-    );
-    // A Definition name is a component, so an entity stays nothing but its
-    // id. It is kept out of the World's own components, which are the EDL's.
-    define(store, DEFINITION);
-    // When an entity with one is deleted, its name moves to
-    // `edl_deleted_name`, so a Migration knows play deleted it
-    db.exec(
-      `CREATE TRIGGER IF NOT EXISTS edl_definition_deleted BEFORE DELETE ON entities BEGIN ` +
-        `INSERT OR REPLACE INTO edl_deleted_name (name, eid) ` +
-        `SELECT name, eid FROM c_edl_definition WHERE eid = OLD.eid; END;`
-    );
-    db.exec(
-      `CREATE TABLE IF NOT EXISTS edl_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`
-    );
-    db.exec(
-      `CREATE TABLE IF NOT EXISTS edl_value (eid INTEGER NOT NULL, component TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (eid, component))`
-    );
-
-    const lineage = db.query('SELECT kind, name, bases FROM edl_lineage') as {
-      bases: string;
-      kind: string;
-      name: string;
-    }[];
-    for (const { bases, kind, name } of lineage) {
-      const parsed = JSON.parse(bases) as string[];
-      if (kind === 'atom') {
-        this.atomLineage.set(name, parsed);
-      } else {
-        this.entityLineage.set(Number(name), parsed);
-      }
+  /** Ensures the `edl_definition` component and EDL backend storage exist */
+  ensure() {
+    if (!this.store.components.has(DEFINITION.name)) {
+      define(this.store, DEFINITION);
     }
-    const owners = db.query('SELECT kind, name, src FROM edl_script_owner') as {
-      kind: string;
-      name: string;
-      src: string;
-    }[];
-    for (const { kind, name, src } of owners) {
-      if (kind === 'atom') {
-        this.atomScripts.set(name, src);
-      } else {
-        this.entityScripts.set(Number(name), src);
-      }
-    }
+    this.store.backend.edl.ensure();
   }
 
   /** Whether a Build or Migration has recorded anything */
@@ -102,97 +47,53 @@ export class EDLRecord {
 
   /** The ordered base atoms an atom extends, or undefined if no such atom */
   getAtomLineage(name: string): string[] | undefined {
-    const lineage = this.atomLineage.get(name);
+    const lineage = this.store.backend.edl.atomLineage(name);
     return lineage ? [...lineage] : undefined;
   }
 
   atomNames(): string[] {
-    return [...this.atomLineage.keys()];
+    return this.store.backend.edl.atomNames();
   }
 
-  /** Forget every atom's Lineage and Script */
-  clearAtoms() {
-    this.atomLineage.clear();
-    this.atomScripts.clear();
-    this.db.exec("DELETE FROM edl_lineage WHERE kind = 'atom'");
-    this.db.exec("DELETE FROM edl_script_owner WHERE kind = 'atom'");
-  }
-
-  /** Record an atom's bases, and the Script it owns, if any */
-  setAtom(name: string, bases: readonly string[], src: string | undefined) {
-    this.atomLineage.set(name, [...bases]);
-    this.db.exec(
-      'INSERT OR REPLACE INTO edl_lineage (kind, name, bases) VALUES (?1, ?2, ?3)',
-      ['atom', name, JSON.stringify(bases)]
-    );
-    if (src) {
-      this.atomScripts.set(name, src);
-      this.db.exec(
-        'INSERT OR REPLACE INTO edl_script_owner (kind, name, src) VALUES (?1, ?2, ?3)',
-        ['atom', name, src]
-      );
-    }
+  /** Replaces every atom's Lineage and Script ownership in declaration order */
+  replaceAtoms(
+    atoms: readonly { bases: readonly string[]; name: string; src?: string }[]
+  ) {
+    this.ensure();
+    this.store.backend.edl.replaceAtoms(atoms);
   }
 
   // Entities
 
-  /** The ordered base atoms an entity was built from (empty if none) */
+  /** The ordered base atoms a live entity was built from (empty if none or deleted) */
   getEntityLineage(eid: number): string[] {
-    return [...(this.entityLineage.get(eid) ?? [])];
+    return this.store.backend.edl.entityLineage(eid);
   }
 
   setEntityLineage(eid: number, bases: readonly string[]) {
-    this.entityLineage.set(eid, [...bases]);
-    this.db.exec(
-      'INSERT OR REPLACE INTO edl_lineage (kind, name, bases) VALUES (?1, ?2, ?3)',
-      ['entity', String(eid), JSON.stringify(bases)]
-    );
+    this.ensure();
+    this.store.backend.edl.setEntityLineage(eid, bases);
   }
 
-  /** Record the Script an entity owns, or that it owns none */
-  setEntityScript(eid: number, src: string | undefined) {
-    this.entityScripts.delete(eid);
-    this.db.exec(
-      "DELETE FROM edl_script_owner WHERE kind = 'entity' AND name = ?1",
-      [String(eid)]
-    );
-    if (src) {
-      this.entityScripts.set(eid, src);
-      this.db.exec(
-        'INSERT OR REPLACE INTO edl_script_owner (kind, name, src) VALUES (?1, ?2, ?3)',
-        ['entity', String(eid), src]
-      );
-    }
+  /** Updates entity Script ownership in declaration order, preserving surviving unmentioned owners */
+  syncEntityScripts(entries: readonly { eid: number; src?: string }[]) {
+    this.ensure();
+    this.store.backend.edl.syncEntityScripts(entries);
   }
 
-  /** Atoms and entities that own a Script, with the Script's source path */
+  /** Live atoms and entities that own a Script, in declaration order */
   getScriptOwners(): ScriptOwner[] {
-    return [
-      ...[...this.atomScripts].map(([name, src]) => ({
-        kind: 'atom' as const,
-        name,
-        src
-      })),
-      ...[...this.entityScripts].map(([eid, src]) => ({
-        eid,
-        kind: 'entity' as const,
-        src
-      }))
-    ];
+    return this.store.backend.edl.scriptOwners();
   }
 
   // Definition names
 
-  /**
-   * Each Definition name the EDL gave, with the id of its entity: the
-   * entities that have one, and those play has deleted, under the id they had
-   */
-  getDefinitionNames(): Map<string, number> {
-    const deleted = this.db.query('SELECT name, eid FROM edl_deleted_name') as {
-      eid: number;
-      name: string;
-    }[];
-    const names = new Map(deleted.map(({ eid, name }) => [name, eid]));
+  /** Live entities that currently hold a Definition name */
+  getLiveDefinitionNames(): Map<string, number> {
+    if (!this.store.components.has(DEFINITION.name)) {
+      return new Map();
+    }
+    const names = new Map<string, number>();
     for (const [eid, { edl_definition }] of select(
       this.store,
       [DEFINITION.name],
@@ -203,8 +104,36 @@ export class EDLRecord {
     return names;
   }
 
-  /** Gives an entity a Definition name, taking it from any other first */
+  /** Definition names of entities deleted during play, with their historical IDs */
+  getDeletedDefinitionNames(): Map<string, number> {
+    return this.store.backend.edl.deletedNames();
+  }
+
+  /** The live entity currently holding `name`, or undefined */
+  liveEntityNamed(name: string): number | undefined {
+    if (!this.store.components.has(DEFINITION.name)) {
+      return undefined;
+    }
+    return query(this.store, {
+      where: [[DEFINITION.name, 'name', name]]
+    })[0];
+  }
+
+  /**
+   * Each Definition name the EDL gave, with the id of its entity: the
+   * entities that have one, and those play has deleted, under the id they had
+   */
+  getDefinitionNames(): Map<string, number> {
+    const names = new Map(this.getDeletedDefinitionNames());
+    for (const [name, eid] of this.getLiveDefinitionNames()) {
+      names.set(name, eid);
+    }
+    return names;
+  }
+
+  /** Gives a live entity a Definition name, taking it from any other first */
   setDefinitionName(name: string, eid: number) {
+    this.ensure();
     for (const other of query(this.store, {
       where: [[DEFINITION.name, 'name', name]]
     })) {
@@ -212,76 +141,55 @@ export class EDLRecord {
         remove(this.store, other, DEFINITION.name);
       }
     }
-    this.db.exec('DELETE FROM edl_deleted_name WHERE name = ?1', [name]);
+    this.store.backend.edl.deleteDeletedName(name);
     put(this.store, eid, DEFINITION.name, { name });
+  }
+
+  /** Moves a deleted entity's historical Definition name to `to` */
+  renameDeletedDefinitionName(from: string, to: string, eid: number) {
+    this.ensure();
+    this.store.backend.edl.deleteDeletedName(from);
+    this.store.backend.edl.putDeletedName(to, eid);
   }
 
   /** Forget a Definition name, once its entity is out of play */
   deleteDefinitionName(name: string) {
-    for (const eid of query(this.store, {
-      where: [[DEFINITION.name, 'name', name]]
-    })) {
-      remove(this.store, eid, DEFINITION.name);
+    if (this.store.components.has(DEFINITION.name)) {
+      for (const eid of query(this.store, {
+        where: [[DEFINITION.name, 'name', name]]
+      })) {
+        remove(this.store, eid, DEFINITION.name);
+      }
     }
-    this.db.exec('DELETE FROM edl_deleted_name WHERE name = ?1', [name]);
+    this.store.backend.edl.deleteDeletedName(name);
   }
 
   // EDL values
 
-  /** Each component's value, normalised, as the EDL last set it */
-  getEDLValues(eid: number): Map<string, string> {
-    const rows = this.db.query(
-      'SELECT component, value FROM edl_value WHERE eid = ?1',
-      [eid]
-    ) as { component: string; value: string }[];
-    return new Map(rows.map(({ component, value }) => [component, value]));
+  /** Each component's value, normalised, as the EDL last set it on a live entity */
+  getEDLValues(eid: number): Record<string, Data> {
+    return this.store.backend.edl.values(eid);
   }
 
   /** Replace the values the EDL last set on an entity */
-  setEDLValues(eid: number, values: ReadonlyMap<string, string>) {
-    this.db.exec('DELETE FROM edl_value WHERE eid = ?1', [eid]);
-    for (const [component, value] of values) {
-      this.db.exec(
-        'INSERT INTO edl_value (eid, component, value) VALUES (?1, ?2, ?3)',
-        [eid, component, value]
-      );
-    }
+  setEDLValues(eid: number, values: Readonly<Record<string, Data>>) {
+    this.ensure();
+    this.store.backend.edl.setValues(eid, values);
   }
 
   // Hash
 
   /** The hash of the EDL the world was last built or migrated from */
   getEDLHash(): string | undefined {
-    const rows = this.db.query(
-      "SELECT value FROM edl_meta WHERE key = 'hash'"
-    ) as { value: string }[];
-    return rows[0]?.value;
+    return this.store.backend.edl.hash();
   }
 
   setEDLHash(hash: string) {
-    this.db.exec(
-      "INSERT OR REPLACE INTO edl_meta (key, value) VALUES ('hash', ?1)",
-      [hash]
-    );
+    this.ensure();
+    this.store.backend.edl.setHash(hash);
   }
 }
 
-const records = new WeakMap<object, EDLRecord>();
-
-/**
- * Drops a world's cached record, so the next `edlRecord` reads it from the
- * database again, as after a Migration rolls back
- */
-export const forgetEDLRecord = <T extends Components>(world: World<T>) => {
-  records.delete(world);
-};
-
-/** A world's EDL record, read from its database the first time it is asked for */
-export const edlRecord = <T extends Components>(world: World<T>): EDLRecord => {
-  let record = records.get(world);
-  if (!record) {
-    record = new EDLRecord(world.store);
-    records.set(world, record);
-  }
-  return record;
-};
+/** A world's EDL record, reading and writing directly through its Store */
+export const edlRecord = <T extends Components>(world: World<T>): EDLRecord =>
+  new EDLRecord(world.store);

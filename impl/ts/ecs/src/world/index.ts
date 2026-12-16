@@ -6,18 +6,6 @@ import {
   toTableName
 } from '../component';
 import type { ComponentInput } from '../component/types';
-import {
-  DatabaseType,
-  createDatabase,
-  type CreateDatabaseOptions,
-  type Database,
-  type LoadFromJSONOptions,
-  type SaveToJSONOptions
-} from '../db';
-import {
-  loadFromJSON as sharedLoadFromJSON,
-  saveToJSON as sharedSaveToJSON
-} from '../db/json-functions';
 import { executeEDL, type ExecuteOptions } from '../edl';
 import { parseNodes } from '../edl/compile';
 import { parseDefsFromEDL } from '../edl/helpers';
@@ -36,12 +24,15 @@ import {
 } from '../error';
 import { createLog } from '../helpers/log';
 import {
+  closeStore,
   createEntity as createInStore,
   define as defineInStore,
   deleteEntity as deleteInStore,
   exists as existsInStore,
   get as getFromStore,
   inSavepoint as inStoreSavepoint,
+  memoryBackend,
+  onStoreTransaction,
   openStore,
   put as putInStore,
   putMany as putManyInStore,
@@ -49,10 +40,18 @@ import {
   remove as removeFromStore,
   rollbackTo,
   savepoint,
+  setFrameTime as setStoredFrameTime,
+  frameTime as storedFrameTime,
   tableName,
   type Store
 } from '../store';
+import type { StoreBackend } from '../store/backend';
 import { cdefToComponent } from '../store/cdef';
+import { StoreError } from '../store/error';
+import {
+  openRegisteredSqliteBackend,
+  type SqliteOpenOptions
+} from '../store/registry';
 import type {
   CDef,
   ComponentDef,
@@ -60,18 +59,18 @@ import type {
   EntityCache,
   EntityWithComponents,
   GenericEntity,
-  InferComponentsFromCDefs
+  InferComponentsFromCDefs,
+  PreparedStatement
 } from '../types';
-import { ChangeConflictError, ChangeScope, PendingRecord } from './changes';
+import { ChangeConflictError, ChangeScope, TxFrame } from './changes';
+import {
+  loadFromJSON as sharedLoadFromJSON,
+  saveToJSON as sharedSaveToJSON,
+  type LoadFromJSONOptions,
+  type SaveToJSONOptions
+} from './json';
 
 export { ChangeConflictError, ChangeScope } from './changes';
-
-const replaceEntries = <K, V>(map: Map<K, V>, entries: Map<K, V>) => {
-  map.clear();
-  for (const [k, v] of entries) {
-    map.set(k, v);
-  }
-};
 
 const log = createLog('world');
 
@@ -148,12 +147,34 @@ const proxyEntity = <T extends Components>(
     }
   });
 
-type CreateWorldOptions = Partial<CreateDatabaseOptions> & {
+export type CreateWorldOptions = SqliteOpenOptions & {
   allowRedefineDefinitions?: boolean;
-  dbType?: DatabaseType;
+  /**
+   * Storage backend to use: `'memory'` (default when no path or SQLite option
+   * is given), `'sqlite'`, or an already-opened `StoreBackend`. Requesting an
+   * unavailable backend fails rather than falling back to memory.
+   */
+  backend?: StoreBackend | 'memory' | 'sqlite' | (string & {});
   /** How an EDL given to createWorld reads its includes and scripts */
   edl?: ExecuteOptions;
+  /** Optional Host-supplied UUID for a new World (must match if reopening) */
+  worldId?: string;
 };
+
+const hasSqliteOptions = (options: CreateWorldOptions): boolean =>
+  options.path !== undefined ||
+  options.type !== undefined ||
+  options.dbType !== undefined ||
+  options.opfs !== undefined ||
+  options.readonly !== undefined ||
+  options.walMode !== undefined ||
+  options.clearExisting !== undefined ||
+  options.enableTracing !== undefined ||
+  options.cacheSize !== undefined ||
+  options.pageSize !== undefined;
+
+const wantsSqlite = (options: CreateWorldOptions): boolean =>
+  options.backend === 'sqlite' || hasSqliteOptions(options);
 
 const registerComponentDef = <TComponents extends Components>(
   world: World<TComponents>,
@@ -172,11 +193,20 @@ const registerComponentDef = <TComponents extends Components>(
   );
   const table = tableName(component);
 
+  const statementEntries = Object.entries(cdef.statements ?? {});
+  const sqliteDb = (
+    world.store.backend as { db?: { prepare(sql: string): PreparedStatement } }
+  ).db;
+  if (statementEntries.length > 0 && !sqliteDb) {
+    throw new TypeError(
+      `Component '${cdef.id}' defines custom SQL statements, which require the SQLite backend.`
+    );
+  }
   const statements = Object.fromEntries(
-    Object.entries(cdef.statements ?? {}).map(([key, sql]) => [
+    statementEntries.map(([key, sql]) => [
       key,
       // a definition's own SQL names its table `tbl_<id>`
-      world.db.prepare(sql.replaceAll(toTableName(cdef.id), table))
+      sqliteDb!.prepare(sql.replaceAll(toTableName(cdef.id), table))
     ])
   );
 
@@ -211,14 +241,26 @@ export const defineComponentDefs = <TComponents extends Components>(
 export type { ScriptOwner } from '../edl/record';
 
 export class World<TComponents extends Components> {
-  db!: Database;
+  private _openedBackend: StoreBackend | undefined;
   options: CreateWorldOptions;
+
+  /** @internal Consumes the backend opened by `open()` during `createWorld` */
+  takeOpenedBackend(): StoreBackend | undefined {
+    const backend = this._openedBackend;
+    this._openedBackend = undefined;
+    return backend;
+  }
 
   componentTypes: (keyof TComponents)[];
   dirtyEntities: Map<number, Set<keyof TComponents>>;
   entitiesToDelete: Set<number>;
   entityCache: EntityCache<TComponents>;
   defs: Map<string, ComponentDef>;
+  /** The World's stable UUID */
+  get worldId(): string {
+    return this.store.backend.worldId();
+  }
+
   /** The shared World layout this World is stored in */
   store!: Store;
   /**
@@ -230,8 +272,10 @@ export class World<TComponents extends Components> {
   activeChanges: ChangeScope<TComponents> | undefined;
   /** The open Change Scope holding each entity it has touched */
   changeHolders: Map<number, ChangeScope<TComponents>>;
-  /** What each `inSavepoint` running now has recorded, innermost last */
-  private recordings: PendingRecord<TComponents>[] = [];
+  /** Unified transaction/savepoint rollback stack driven by Store tx hooks */
+  private txStack: TxFrame<TComponents>[] = [];
+  /** True while `flush()` is running its internal `ecs_flush` savepoint */
+  private flushing = false;
 
   constructor(options: CreateWorldOptions) {
     this.options = options;
@@ -260,10 +304,93 @@ export class World<TComponents extends Components> {
   /** Sets World time, and keeps it with the World */
   setTime(time: number) {
     this.time = time;
-    this.db.exec(
-      "INSERT OR REPLACE INTO ecs_meta (key, value) VALUES ('time', ?1)",
-      [JSON.stringify(time)]
-    );
+    setStoredFrameTime(this.store, time);
+  }
+
+  /** @internal Subscribes this World's rollback stack to Store transactions */
+  attachStore() {
+    onStoreTransaction(this.store, {
+      onBegin: () => {
+        this.txStack.push(new TxFrame(this, 'tx'));
+      },
+      onCommit: () => {
+        // Discard frames down to the matching 'tx' frame
+        for (let i = this.txStack.length - 1; i >= 0; i--) {
+          if (this.txStack[i]!.kind === 'tx') {
+            this.txStack.length = i;
+            return;
+          }
+        }
+        this.txStack.length = 0;
+      },
+      onRelease: name => {
+        if (this.flushing && name === 'ecs_flush') {
+          return;
+        }
+        for (let i = this.txStack.length - 1; i >= 0; i--) {
+          if (
+            this.txStack[i]!.kind === 'savepoint' &&
+            this.txStack[i]!.name === name
+          ) {
+            // Merge this frame and any unreleased inner frames into the enclosing frame
+            const enclosing = i > 0 ? this.txStack[i - 1] : undefined;
+            if (enclosing) {
+              for (let j = i; j < this.txStack.length; j++) {
+                enclosing.mergeFrom(this.txStack[j]!);
+              }
+            }
+            this.txStack.length = i;
+            return;
+          }
+        }
+      },
+      onRollback: () => {
+        for (let i = this.txStack.length - 1; i >= 0; i--) {
+          if (this.txStack[i]!.kind === 'tx') {
+            const target = this.txStack[i]!;
+            for (let j = i + 1; j < this.txStack.length; j++) {
+              target.mergeFrom(this.txStack[j]!);
+            }
+            this.txStack.length = i;
+            target.restore(this);
+            return;
+          }
+        }
+        if (this.txStack.length > 0) {
+          const target = this.txStack[0]!;
+          for (let j = 1; j < this.txStack.length; j++) {
+            target.mergeFrom(this.txStack[j]!);
+          }
+          this.txStack.length = 0;
+          target.restore(this);
+        }
+      },
+      onRollbackTo: name => {
+        if (this.flushing && name === 'ecs_flush') {
+          return;
+        }
+        for (let i = this.txStack.length - 1; i >= 0; i--) {
+          if (
+            this.txStack[i]!.kind === 'savepoint' &&
+            this.txStack[i]!.name === name
+          ) {
+            const target = this.txStack[i]!;
+            for (let j = i + 1; j < this.txStack.length; j++) {
+              target.mergeFrom(this.txStack[j]!);
+            }
+            this.txStack.length = i;
+            target.restore(this);
+            return;
+          }
+        }
+      },
+      onSavepoint: name => {
+        if (this.flushing && name === 'ecs_flush') {
+          return;
+        }
+        this.txStack.push(new TxFrame(this, 'savepoint', name));
+      }
+    });
   }
 
   /**
@@ -272,14 +399,33 @@ export class World<TComponents extends Components> {
    * another open scope holds the entity.
    */
   noteChange(eid: number, created = false) {
-    const holder = this.changeHolders.get(eid);
-    const scope = this.activeChanges;
-    if (holder && holder !== scope) {
-      throw new ChangeConflictError(eid);
+    if (this.changeHolders.size > 0) {
+      const holder = this.changeHolders.get(eid);
+      if (holder && holder !== this.activeChanges) {
+        throw new ChangeConflictError(eid);
+      }
     }
-    scope?.noteChange(eid, created);
-    for (const recording of this.recordings) {
-      recording.noteChange(eid, created);
+    this.activeChanges?.noteChange(eid, created);
+    if (created && this.txStack.length > 0) {
+      this.txStack.at(-1)!.noteCreated(eid);
+    }
+  }
+
+  /** @internal Records a ChangeScope registration made inside an open transaction */
+  noteScopeEntry(scope: ChangeScope<TComponents>, eid: number) {
+    if (this.txStack.length > 0) {
+      this.txStack.at(-1)!.noteScopeEntry(scope, eid);
+    }
+  }
+
+  /** @internal Preserves a removed component's data object ref for proxy-preserving rollback */
+  noteRemovedComponent(
+    eid: number,
+    componentName: string,
+    data: Record<string, unknown>
+  ) {
+    if (this.txStack.length > 0) {
+      this.txStack.at(-1)!.noteRemovedComponent(eid, componentName, data);
     }
   }
 
@@ -288,40 +434,25 @@ export class World<TComponents extends Components> {
    * `keep` is false, the savepoint is rolled back, and the World's memory
    * follows its file back:
    *
-   * - the component definitions are as they were;
+   * - the component definitions and World time are as they were;
    * - each entity `fn` changed has its pending state and cache entries back,
    *   the same data objects, so proxies held from before still work;
    * - writes pending from before, such as an open Change Scope's, stay
    *   pending.
    */
   inSavepoint<T>(name: string, fn: () => T, { keep = true } = {}): T {
-    const before = {
-      componentTypes: [...this.componentTypes],
-      defs: new Map(this.defs)
-    };
-    const recording = new PendingRecord(this);
-    const rollBack = () => {
-      rollbackTo(this.store, name);
-      replaceEntries(this.defs, before.defs);
-      this.componentTypes.splice(0, Infinity, ...before.componentTypes);
-      recording.restore();
-    };
-
     savepoint(this.store, name);
-    this.recordings.push(recording);
     let result: T;
     try {
       result = fn();
     } catch (error) {
-      this.recordings.pop();
-      rollBack();
+      rollbackTo(this.store, name);
       throw error;
     }
-    this.recordings.pop();
     if (keep) {
       release(this.store, name);
     } else {
-      rollBack();
+      rollbackTo(this.store, name);
     }
     return result;
   }
@@ -348,31 +479,58 @@ export class World<TComponents extends Components> {
 
   async open() {
     // If already open, do nothing (idempotent)
-    if (this.db) {
+    if (this._openedBackend || this.store) {
       return;
     }
 
-    this.db = await createDatabase({
-      ...this.options,
-      path: this.options.path || ':memory:',
-      // `dbType` is the older spelling of `type`
-      type: this.options.dbType ?? this.options.type ?? DatabaseType.BUN
-    });
+    const { backend } = this.options;
+    if (backend !== undefined && typeof backend !== 'string') {
+      if (hasSqliteOptions(this.options)) {
+        throw new Error(
+          'Cannot combine an explicit StoreBackend instance with SQLite options or a file path.'
+        );
+      }
+      return;
+    }
 
-    // todo check whether the db contains existing data
-    // if it does, then load the existing definitions
+    if (
+      typeof backend === 'string' &&
+      backend !== 'memory' &&
+      backend !== 'sqlite'
+    ) {
+      throw new StoreError(
+        'unavailable_backend',
+        `Storage backend '${backend}' is not available. Falling back to memory is not allowed.`
+      );
+    }
 
-    // if the db is empty, then initialise it
+    if (backend === 'memory') {
+      if (hasSqliteOptions(this.options)) {
+        throw new Error(
+          "Cannot combine backend 'memory' with SQLite options or a file path."
+        );
+      }
+      return;
+    }
+
+    if (!wantsSqlite(this.options)) {
+      return;
+    }
+
+    this._openedBackend = await openRegisteredSqliteBackend(this.options);
   }
 
   async close() {
-    if (this.db) {
-      this.db.close();
+    if (this.store) {
+      closeStore(this.store);
+    } else if (this._openedBackend) {
+      this._openedBackend.close();
+      this._openedBackend = undefined;
     }
   }
 
   isOpen() {
-    return !!this.db;
+    return !!this.store || !!this._openedBackend;
   }
 
   create(initialComponents?: {
@@ -467,6 +625,11 @@ export class World<TComponents extends Components> {
       throw createEntityNotFoundError(targetEid);
     }
 
+    this.noteChange(targetEid);
+    if (this.txStack.length > 0) {
+      this.txStack.at(-1)!.noteDeleted(this, targetEid);
+    }
+
     inStoreSavepoint(this.store, 'ecs_copy', () => {
       for (const def of this.defs.values()) {
         copyComponent(this, def, sourceEid, targetEid);
@@ -508,6 +671,9 @@ export class World<TComponents extends Components> {
   delete(entity: { id: number }) {
     const { id } = entity;
     this.noteChange(id);
+    if (this.txStack.length > 0) {
+      this.txStack.at(-1)!.noteDeleted(this, id);
+    }
 
     // Mark entity for deletion instead of immediate deletion
     this.entitiesToDelete.add(id);
@@ -578,60 +744,73 @@ export class World<TComponents extends Components> {
       [...this.entitiesToDelete].filter(eid => !changeHolders.has(eid))
     );
 
-    inStoreSavepoint(this.store, 'ecs_flush', () => {
-      // Handle entity deletions first
-      for (const eid of entitiesToDelete) {
-        deleteInStore(this.store, eid);
-        entityCache.delete(eid);
-        dirtyEntities.delete(eid);
-        this.dirtyEntities.delete(eid);
-      }
+    const removedCache: [Record<string, unknown>, string][] = [];
+    const written: { exists?: boolean }[] = [];
 
-      // Writes are grouped by component, so each component's are a few
-      // multi-row statements rather than one per entity
-      const writes = new Map<string, [number, Record<string, unknown>][]>();
-      const written: { exists?: boolean }[] = [];
-      for (const [eid, components] of dirtyEntities) {
-        const cache = entityCache.get(eid);
-        if (!cache) {
-          continue;
+    this.flushing = true;
+    try {
+      inStoreSavepoint(this.store, 'ecs_flush', () => {
+        // Handle entity deletions first
+        for (const eid of entitiesToDelete) {
+          deleteInStore(this.store, eid);
+          dirtyEntities.delete(eid);
         }
-        for (const c of components) {
-          const name = c as string;
-          const entry = cache[name];
-          if (!defs.has(name)) {
-            throw createComponentNotFoundError(name, eid);
-          }
-          if (!entry) {
+
+        // Writes are grouped by component, so each component's are a few
+        // multi-row statements rather than one per entity
+        const writes = new Map<string, [number, Record<string, unknown>][]>();
+        for (const [eid, components] of dirtyEntities) {
+          const cache = entityCache.get(eid);
+          if (!cache) {
             continue;
           }
-          if (entry.exists === false && entry.data === null) {
-            removeFromStore(this.store, eid, name);
-            delete cache[name];
-            continue;
+          for (const c of components) {
+            const name = c as string;
+            const entry = cache[name];
+            if (!defs.has(name)) {
+              throw createComponentNotFoundError(name, eid);
+            }
+            if (!entry) {
+              continue;
+            }
+            if (entry.exists === false && entry.data === null) {
+              removeFromStore(this.store, eid, name);
+              removedCache.push([cache as Record<string, unknown>, name]);
+              continue;
+            }
+            const rows = writes.get(name) ?? [];
+            rows.push([
+              eid,
+              toStored(defs.get(name)!, entry.data as Record<string, unknown>)
+            ]);
+            writes.set(name, rows);
+            written.push(entry);
           }
-          const rows = writes.get(name) ?? [];
-          rows.push([
-            eid,
-            toStored(defs.get(name)!, entry.data as Record<string, unknown>)
-          ]);
-          writes.set(name, rows);
-          written.push(entry);
         }
-      }
-      for (const [name, rows] of writes) {
-        putManyInStore(this.store, name, rows);
-      }
-      for (const entry of written) {
-        entry.exists = true;
-      }
-    });
+        for (const [name, rows] of writes) {
+          putManyInStore(this.store, name, rows);
+        }
+      });
+    } finally {
+      this.flushing = false;
+    }
 
-    // Clear the tracking of what was flushed
+    // Apply in-memory cache/tracking updates only after the Store flush succeeds
+    if (this.txStack.length > 0) {
+      this.txStack.at(-1)!.noteFlushed(dirtyEntities, entitiesToDelete);
+    }
+    for (const [cache, name] of removedCache) {
+      delete cache[name];
+    }
+    for (const entry of written) {
+      entry.exists = true;
+    }
     for (const eid of dirtyEntities.keys()) {
       this.dirtyEntities.delete(eid);
     }
     for (const eid of entitiesToDelete) {
+      entityCache.delete(eid);
+      this.dirtyEntities.delete(eid);
       this.entitiesToDelete.delete(eid);
     }
 
@@ -644,13 +823,6 @@ export class World<TComponents extends Components> {
 
   saveToJSON(options: SaveToJSONOptions = {}) {
     return sharedSaveToJSON(this, options);
-  }
-
-  async saveToPath(path: string) {
-    if (await Bun.file(path).exists()) {
-      await Bun.file(path).delete();
-    }
-    await this.db.saveToPath(path);
   }
 }
 
@@ -699,11 +871,16 @@ const initialiseWorldDb = async <TComponents extends Components>(
   componentDefs: readonly CDef[],
   options?: CreateWorldOptions
 ) => {
-  if (!world.db) {
-    throw new Error('Database not open');
-  }
+  const explicitBackend =
+    options?.backend && typeof options.backend !== 'string'
+      ? options.backend
+      : undefined;
+  const storeOpts =
+    options?.worldId === undefined ? {} : { worldId: options.worldId };
+  const source =
+    explicitBackend ?? world.takeOpenedBackend() ?? memoryBackend(storeOpts);
   try {
-    world.store = openStore(world.db);
+    world.store = openStore(source, storeOpts);
   } catch (error) {
     // such as a file from a newer storage format, which is left unchanged
     await world.close();
@@ -711,17 +888,8 @@ const initialiseWorldDb = async <TComponents extends Components>(
   }
   const allowRedefineDefinitions = options?.allowRedefineDefinitions ?? true;
 
-  // TypeScript-only for now: World time, which Events are scheduled on
-  world.db.exec(
-    'CREATE TABLE IF NOT EXISTS ecs_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)'
-  );
-  const time = world.db.query(
-    "SELECT value FROM ecs_meta WHERE key = 'time'"
-  )[0] as { value: string } | undefined;
-  world.time = time ? (JSON.parse(time.value) as number) : 0;
-
-  // The EDL record's tables, and its Lineage and Script owners
-  edlRecord(world);
+  world.time = storedFrameTime(world.store);
+  world.attachStore();
 
   // Check for duplicate component definitions
   const seenIds = new Set<string>();
@@ -742,31 +910,4 @@ const initialiseWorldDb = async <TComponents extends Components>(
   world.componentTypes = componentDefs.map(
     def => def.id
   ) as (keyof TComponents)[];
-};
-
-export const saveWorld = async <T extends Components>(
-  world: World<T>,
-  path: string
-) => {
-  await world.saveToPath(path);
-};
-
-/**
- * Loads an existing world database from a file path with component compatibility validation
- */
-export const loadWorld = async <TDefs extends readonly CDef[]>(
-  componentDefs: TDefs,
-  path: string,
-  options?: Omit<CreateWorldOptions, 'path'>
-): Promise<World<InferComponentsFromCDefs<TDefs>>> => {
-  // Check if the database file exists
-  if (!(await Bun.file(path).exists())) {
-    throw new Error(`Database file not found: ${path}`);
-  }
-
-  // Create world with the existing database file
-  const world = new World({ ...options, path } as CreateWorldOptions);
-  await world.open();
-  await initialiseWorldDb(world, componentDefs);
-  return world as World<InferComponentsFromCDefs<TDefs>>;
 };

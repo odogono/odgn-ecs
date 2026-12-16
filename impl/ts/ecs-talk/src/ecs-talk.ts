@@ -22,7 +22,7 @@ import {
   type PropDef,
   type PumpResult,
   type Report,
-  type SegmentLifecycle,
+  type SegmentCoordinator,
   type Value
 } from '@northtalk/ts';
 import { defineComponent, s } from '@odgn/ecs/component';
@@ -30,6 +30,7 @@ import type { EngineOutcome, EnginePending } from '@odgn/ecs/engine';
 import {
   StoreError,
   deleteEntity,
+  entityGeneration,
   exists,
   get,
   put,
@@ -196,6 +197,8 @@ export const createEcsTalk = <TComponents extends Components>(
   const onShow = options.onShow ?? (() => {});
 
   const handles = new Map<Eid, HostObject<EntityNative>>();
+  /** Creation generation of each entity this Script Group has bound a Handle to */
+  const handleGenerations = new Map<Eid, number>();
   const atomObjects = new Map<string, HostObject<AtomNative>>();
   const atomSources = new Map<
     string,
@@ -213,15 +216,24 @@ export const createEcsTalk = <TComponents extends Components>(
 
   // -- Handles --------------------------------------------------------------
 
-  /** A callback's Handle: only one already made, of an entity that exists */
+  const isCurrent = (eid: Eid) => {
+    const gen = handleGenerations.get(eid);
+    return (
+      gen !== undefined &&
+      exists(store, eid) &&
+      entityGeneration(store, eid) === gen
+    );
+  };
+
+  /** A callback's Handle: only one already made, of the same entity (not a replacement) */
   const existingHandle = (eid: Eid) => {
     const obj = handles.get(eid);
-    return obj && exists(store, eid) ? obj : undefined;
+    return obj && isCurrent(eid) ? obj : undefined;
   };
 
   const live = (thing: HostObject<EntityNative>) => {
     const { eid } = thing.native;
-    if (!exists(store, eid)) {
+    if (!isCurrent(eid)) {
       throw new ScriptError('object gone', `Entity ${eid} is gone`);
     }
     return eid;
@@ -258,15 +270,19 @@ export const createEcsTalk = <TComponents extends Components>(
     props[name] = {
       get: o => {
         const { eid } = o.native;
-        const data = exists(store, eid) ? get(store, eid, name) : undefined;
+        const data = isCurrent(eid) ? get(store, eid, name) : undefined;
         return data ? componentValue(component, data, existingHandle) : nothing;
       },
       getCost: COST
     };
   }
 
+  /** Current Element IDs inside `eid` that belong to this Script Group (omits replaced containers/members) */
+  const currentElementIds = (eid: Eid): Eid[] =>
+    isCurrent(eid) ? elementIds(eid).filter(isCurrent) : [];
+
   const elementAt = (eid: Eid, index: number): Value => {
-    const ids = elementIds(eid);
+    const ids = currentElementIds(eid);
     const member = index > 0 ? ids[index - 1] : ids.at(index);
     return (member !== undefined && existingHandle(member)?.value) || nothing;
   };
@@ -275,10 +291,10 @@ export const createEcsTalk = <TComponents extends Components>(
     elements: {
       at: (o, index) => elementAt(o.native.eid, index),
       atCost: ELEMENT_COST,
-      count: o => num(elementIds(o.native.eid).length),
+      count: o => num(currentElementIds(o.native.eid).length),
       countCost: ELEMENT_COST,
       find: (o, name) => {
-        const member = elementIds(o.native.eid).find(
+        const member = currentElementIds(o.native.eid).find(
           id => elementName(id) === name
         );
         return (
@@ -313,7 +329,7 @@ export const createEcsTalk = <TComponents extends Components>(
       }
     };
 
-  const segments: SegmentLifecycle<void> = {
+  const segmentCoordinator: SegmentCoordinator = {
     begin: segment(savepoint),
     commit: segment(release),
     rollback: segment(rollbackTo)
@@ -355,7 +371,7 @@ export const createEcsTalk = <TComponents extends Components>(
           if (!store.components.has(name)) {
             throw new ScriptError('invalid value', `Unknown component ${name}`);
           }
-          const found = elementIds(place.native.eid)
+          const found = currentElementIds(place.native.eid)
             .filter(eid => get(store, eid, name) !== undefined)
             .map(eid => existingHandle(eid)?.value)
             .filter(v => v !== undefined);
@@ -417,10 +433,11 @@ export const createEcsTalk = <TComponents extends Components>(
         command: true,
         cost: COST,
         fire: (_call, actor, line) => onShow(actor.native.eid, line),
-        mode: 'fire-and-forget'
+        mode: 'fire-and-forget',
+        segmentBound: true
       }
     },
-    segments
+    { coordinator: () => segmentCoordinator }
   );
 
   /** `clock`'s `now` reads the Pump's Clock */
@@ -501,6 +518,13 @@ export const createEcsTalk = <TComponents extends Components>(
 
   /** The Handle of an entity, made the first time it is asked for */
   const handle = (eid: Eid): HostObject<EntityNative> => {
+    const currentGen = entityGeneration(store, eid);
+    const knownGen = handleGenerations.get(eid);
+    if (knownGen !== undefined && knownGen !== currentGen) {
+      throw new Error(
+        `Entity ${eid} was replaced; rebuild the Script Group from committed state before dispatching to it.`
+      );
+    }
     const existing = handles.get(eid);
     if (existing) {
       return existing;
@@ -512,6 +536,7 @@ export const createEcsTalk = <TComponents extends Components>(
       { parent: parentOfEntity(eid) }
     );
     handles.set(eid, obj);
+    handleGenerations.set(eid, currentGen);
     return obj;
   };
 
@@ -696,7 +721,8 @@ export const createEcsTalk = <TComponents extends Components>(
 
   /** Pumps the Group once, with the Clock at `now` (epoch microseconds) */
   const pump = (now: bigint): PumpResult => {
-    const result = group.pump(now);
+    // Exclusive manual pumping with Fuel Slices disabled; per-Run limits stay active
+    const result = group.pump(now, { fuelSlice: 0 });
     forgetEnded(result.reports);
     return result;
   };
@@ -842,6 +868,7 @@ export const createEcsTalk = <TComponents extends Components>(
     request,
     requestService,
     scriptName,
+    segmentCoordinator,
     timerArgs,
     worldCapability
   };
