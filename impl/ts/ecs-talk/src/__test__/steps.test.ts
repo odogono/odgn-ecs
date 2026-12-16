@@ -202,6 +202,7 @@ const portable = (inner: StoreBackend): StoreBackend => ({
   },
   inTransaction: () => inner.inTransaction(),
   name: 'portable',
+  presentState: () => inner.presentState(),
   recordSystemRun: (name, at) => inner.recordSystemRun(name, at),
   release: name => inner.release(name),
   remove: (c, eid) => inner.remove(c, eid),

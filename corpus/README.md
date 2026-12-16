@@ -214,7 +214,8 @@ Cases for [World transfer, Restore and Fork](../spec/store.md#moving-a-world-bet
 - **`writer_generation`** (for `"restore"`): positive integer Writer generation passed to Restore.
 - **`clear_host_collections`** (optional, for `"fork"`): Host collection names cleared during Fork.
 - **`open_transaction`** (optional): opens a transaction on the source before snapshotting.
+- **`destination`** (optional) uses the same fields as `setup` to populate the destination before loading. Every field is optional.
 - **`non_empty_destination`** (optional): creates an entity in the destination before loading.
-- **`setup`**: `components`, `entities` (with `{"$ref": label}`), optional `delete`, `world_time`, `system_runs`, `timers`, `waiting`, `host_collections`, and `receipts`.
-- **`expect_error`** (optional): expected Store error code (such as `authority_required`, `uncommitted_transaction`, or `lossy_transfer`).
-- **`expect`** (when no error): `same_world_id`, `entities`, `next_eid_after`, `world_time`, `system_runs`, `timers`, `abandoned_waiting` (read through the engine's restart `takeWaiting` path), `host_collections`, `receipts`, and `changes_empty`.
+- **`setup`**: `components`, `entities` (with `{"$ref": label}`), optional `delete`, `world_time`, `system_runs`, `timers`, `waiting`, `host_collections`, and `receipts`. An optional `edl_hash` records EDL history. A positive `retired_timers` allocates that many timer IDs on a temporary Entity and deletes it before the rest of setup.
+- **`expect_error`** (optional): the runner compares the destination snapshot before and after refusal and checks the expected Store error code (such as `authority_required`, `uncommitted_transaction`, or `lossy_transfer`).
+- **`expect`** (when no error): `same_world_id`, `entities`, `next_eid_after`, `world_time`, `system_runs`, `timers`, `abandoned_waiting` (read through the engine's restart `takeWaiting` path), `host_collections`, `receipts`, and `changes_empty`. Optional `get` entries are `[entity label, component name, expected data]` with `$ref` labels resolved as in setup. The runner compares transferred timer IDs to the source and checks that the next timer ID exceeds both the transferred IDs and any retired destination IDs.

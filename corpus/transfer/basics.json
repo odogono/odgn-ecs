@@ -4,6 +4,7 @@
     {
       "name": "restore preserves world ID, sparse entity IDs, components, references, timers, host collections, receipts and waiting inputs while discarding changes",
       "mode": "restore",
+      "destination": { "retired_timers": 4 },
       "writer_generation": 2,
       "setup": {
         "components": [
@@ -28,6 +29,7 @@
           }
         ],
         "delete": ["temp"],
+        "retired_timers": 2,
         "world_time": 4200,
         "system_runs": { "decay": 3000 },
         "timers": [
@@ -52,6 +54,7 @@
       "expect": {
         "same_world_id": true,
         "entities": ["hall", "lamp"],
+        "get": [["lamp", "location", {"in": {"$ref": "hall"}}], ["hall", "room", {"title": "Hall"}]],
         "next_eid_after": "lamp",
         "world_time": 4200,
         "system_runs": { "decay": 3000 },
@@ -103,6 +106,7 @@
           }
         ],
         "delete": ["temp"],
+        "retired_timers": 2,
         "world_time": 4200,
         "system_runs": { "decay": 3000 },
         "timers": [
@@ -127,6 +131,7 @@
       "expect": {
         "same_world_id": false,
         "entities": ["hall", "lamp"],
+        "get": [["lamp", "location", {"in": {"$ref": "hall"}}], ["hall", "room", {"title": "Hall"}]],
         "next_eid_after": "lamp",
         "world_time": 4200,
         "system_runs": { "decay": 3000 },

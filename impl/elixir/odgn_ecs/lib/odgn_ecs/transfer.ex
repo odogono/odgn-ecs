@@ -43,49 +43,7 @@ defmodule OdgnEcs.Transfer do
     with {:ok, host, ignored} <-
            apply_custom_tables(b, s, host, Keyword.get(opts, :custom_tables, %{})) do
       entities = b.entities(s)
-      components = b.definitions(s) |> Enum.sort_by(& &1.name)
-
-      data =
-        Map.new(components, fn comp ->
-          rows =
-            OdgnEcs.select(world, [comp.name], with: [comp.name])
-            |> Enum.map(fn {eid, comps} -> {eid, Map.fetch!(comps, comp.name)} end)
-
-          {comp.name, rows}
-        end)
-
-      script_owners = b.edl_script_owners(s)
-
-      atom_scripts =
-        for %{kind: :atom, name: name, src: src} <- script_owners, into: %{}, do: {name, src}
-
-      entity_scripts =
-        for %{kind: :entity, eid: eid, src: src} <- script_owners, do: {eid, src}
-
-      atoms =
-        for name <- b.edl_atom_names(s) do
-          %{
-            name: name,
-            bases: b.edl_atom_lineage(s, name) || [],
-            src: Map.get(atom_scripts, name)
-          }
-        end
-
-      entity_lineage =
-        for eid <- entities,
-            bases = b.edl_entity_lineage(s, eid),
-            bases != [],
-            do: {eid, bases}
-
-      values =
-        for eid <- entities,
-            vals = b.edl_values(s, eid),
-            map_size(vals) > 0,
-            do: {eid, vals}
-
-      deleted_names =
-        b.edl_deleted_names(s)
-        |> Enum.sort_by(fn {name, _eid} -> name end)
+      {components, data} = capture_components(world)
 
       systems =
         b.system_runs(s)
@@ -97,23 +55,11 @@ defmodule OdgnEcs.Transfer do
         entities: entities,
         components: components,
         data: data,
-        edl: %{
-          hash: b.edl_hash(s),
-          atoms: atoms,
-          entity_lineage: entity_lineage,
-          entity_scripts: entity_scripts,
-          deleted_names: deleted_names,
-          values: values
-        },
+        edl: capture_edl(b, s, entities),
         systems: systems,
         host: host,
         ignored_custom_tables: ignored,
-        engine: %{
-          world_time: b.engine_world_time(s),
-          timers: b.engine_list_timers(s, []),
-          waiting: b.engine_list_waiting(s),
-          receipts: b.engine_list_receipts(s)
-        }
+        engine: capture_engine(b, s)
       }
 
       {:ok, snap}
@@ -236,7 +182,7 @@ defmodule OdgnEcs.Transfer do
       with {:ok, world} <- resolve_destination(destination),
            :ok <- assert_empty_destination(world),
            {:ok, target_id} <- Format.normalise_world_id(snapshot.world_id),
-           {:ok, loaded} <- load_snapshot(snapshot, world, target_id, snapshot.host, :restore) do
+           {:ok, loaded} <- load_snapshot(snapshot, world, target_id) do
         {:ok, loaded,
          %{
            ignored_custom_tables: snapshot.ignored_custom_tables || [],
@@ -264,7 +210,9 @@ defmodule OdgnEcs.Transfer do
          :ok <- assert_empty_destination(world),
          host =
            apply_host_transform(snapshot.host, Keyword.get(opts, :transform_host_collections)),
-         {:ok, loaded} <- load_snapshot(snapshot, world, target_id, host, :fork) do
+         engine = %{snapshot.engine | receipts: [], waiting: []},
+         {:ok, loaded} <-
+           load_snapshot(%{snapshot | host: host, engine: engine}, world, target_id) do
       {:ok, loaded}
     end
   end
@@ -277,26 +225,28 @@ defmodule OdgnEcs.Transfer do
     if id == source_id, do: generate_distinct_id(source_id), else: id
   end
 
-  defp assert_empty_destination(%OdgnEcs{backend: b, state: s}) do
-    cond do
-      b.in_transaction?(s) ->
-        {:error,
-         Error.new(
-           :uncommitted_transaction,
-           "Cannot transfer into a destination with an open transaction."
-         )}
+  defp assert_empty_destination(world) do
+    with :ok <- assert_idle(world), do: assert_no_state(world)
+  end
 
-      b.entities(s) != [] or b.definitions(s) != [] or map_size(b.host_collections(s)) > 0 or
-        map_size(b.system_runs(s)) > 0 or b.engine_list_timers(s, []) != [] or
-        b.engine_list_receipts(s) != [] or b.engine_list_waiting(s) != [] ->
-        {:error,
-         Error.new(
-           :lossy_transfer,
-           "Destination World must be empty before Restore or Fork."
-         )}
+  defp assert_idle(%OdgnEcs{backend: b, state: s}) do
+    if b.in_transaction?(s) do
+      {:error,
+       Error.new(
+         :uncommitted_transaction,
+         "Cannot transfer into a destination with an open transaction."
+       )}
+    else
+      :ok
+    end
+  end
 
-      true ->
-        :ok
+  defp assert_no_state(%OdgnEcs{backend: b, state: s}) do
+    if Enum.any?(b.present_state(s), fn {_category, present} -> present end) do
+      {:error,
+       Error.new(:lossy_transfer, "Destination World must be empty before Restore or Fork.")}
+    else
+      :ok
     end
   end
 
@@ -347,13 +297,11 @@ defmodule OdgnEcs.Transfer do
   defp validate_utf8(_value, label),
     do: {:error, Error.new(:invalid_value, "#{label} must be a valid UTF-8 string.")}
 
-  defp validate_engine(engine, mode) do
+  defp validate_engine(engine) do
     with :ok <- validate_world_time(engine.world_time),
          :ok <- validate_timers(engine.timers),
-         :ok <-
-           if(mode == :restore, do: validate_receipts(engine.receipts), else: :ok),
-         :ok <-
-           if(mode == :restore, do: validate_waiting(engine.waiting), else: :ok) do
+         :ok <- validate_receipts(engine.receipts),
+         :ok <- validate_waiting(engine.waiting) do
       :ok
     end
   end
@@ -427,20 +375,21 @@ defmodule OdgnEcs.Transfer do
   defp load_snapshot(
          %Snapshot{} = snapshot,
          %OdgnEcs{backend: b, state: s} = world,
-         target_id,
-         host,
-         mode
+         target_id
        ) do
-    with :ok <- validate_engine(snapshot.engine, mode),
+    with :ok <- validate_engine(snapshot.engine),
+         :ok <- assert_idle(world),
          :ok <- OdgnEcs.begin(world) do
       try do
-        with :ok <- b.set_world_id(s, target_id),
+        # A Fork transformation may have changed the destination since the first check.
+        with :ok <- assert_no_state(world),
+             :ok <- b.set_world_id(s, target_id),
              :ok <- restore_entities(b, s, snapshot.entities),
              {:ok, world} <- restore_components(world, snapshot.components, snapshot.data),
              :ok <- restore_edl(b, s, snapshot.edl),
              :ok <- restore_systems(b, s, snapshot.systems),
-             :ok <- restore_host(world, host),
-             :ok <- restore_engine(b, s, snapshot.engine, mode),
+             :ok <- restore_host(world, snapshot.host),
+             :ok <- restore_engine(b, s, snapshot.engine),
              :ok <- OdgnEcs.commit(world) do
           _ = OdgnEcs.take_changes(world)
           {:ok, world}
@@ -474,6 +423,21 @@ defmodule OdgnEcs.Transfer do
     :ok
   end
 
+  defp capture_components(%OdgnEcs{backend: b, state: s} = world) do
+    components = b.definitions(s) |> Enum.sort_by(& &1.name)
+
+    data =
+      Map.new(components, fn comp ->
+        rows =
+          OdgnEcs.select(world, [comp.name], with: [comp.name])
+          |> Enum.map(fn {eid, comps} -> {eid, Map.fetch!(comps, comp.name)} end)
+
+        {comp.name, rows}
+      end)
+
+    {components, data}
+  end
+
   defp restore_components(world, components, data) do
     with {:ok, world} <-
            Enum.reduce_while(components, {:ok, world}, fn comp, {:ok, w} ->
@@ -495,6 +459,50 @@ defmodule OdgnEcs.Transfer do
         end
       end)
     end
+  end
+
+  defp capture_edl(b, s, entities) do
+    script_owners = b.edl_script_owners(s)
+
+    atom_scripts =
+      for %{kind: :atom, name: name, src: src} <- script_owners, into: %{}, do: {name, src}
+
+    entity_scripts =
+      for %{kind: :entity, eid: eid, src: src} <- script_owners, do: {eid, src}
+
+    atoms =
+      for name <- b.edl_atom_names(s) do
+        %{
+          name: name,
+          bases: b.edl_atom_lineage(s, name) || [],
+          src: Map.get(atom_scripts, name)
+        }
+      end
+
+    entity_lineage =
+      for eid <- entities,
+          bases = b.edl_entity_lineage(s, eid),
+          bases != [],
+          do: {eid, bases}
+
+    values =
+      for eid <- entities,
+          vals = b.edl_values(s, eid),
+          map_size(vals) > 0,
+          do: {eid, vals}
+
+    deleted_names =
+      b.edl_deleted_names(s)
+      |> Enum.sort_by(fn {name, _eid} -> name end)
+
+    %{
+      hash: b.edl_hash(s),
+      atoms: atoms,
+      entity_lineage: entity_lineage,
+      entity_scripts: entity_scripts,
+      deleted_names: deleted_names,
+      values: values
+    }
   end
 
   defp restore_edl(b, s, edl) do
@@ -551,10 +559,19 @@ defmodule OdgnEcs.Transfer do
     end)
   end
 
-  defp restore_engine(b, s, engine, mode) do
+  defp capture_engine(b, s) do
+    %{
+      world_time: b.engine_world_time(s),
+      timers: b.engine_list_timers(s, []),
+      waiting: b.engine_list_waiting(s),
+      receipts: b.engine_list_receipts(s)
+    }
+  end
+
+  defp restore_engine(b, s, engine) do
     has_engine =
       engine.world_time != 0 or engine.timers != [] or
-        (mode == :restore and (engine.receipts != [] or engine.waiting != []))
+        engine.receipts != [] or engine.waiting != []
 
     if has_engine do
       :ok = b.engine_ensure(s)
@@ -562,13 +579,11 @@ defmodule OdgnEcs.Transfer do
 
       Enum.each(engine.timers, fn t -> :ok = b.engine_restore_timer(s, t) end)
 
-      if mode == :restore do
-        Enum.each(engine.receipts, fn r -> :ok = b.engine_put_receipt(s, r) end)
+      Enum.each(engine.receipts, fn r -> :ok = b.engine_put_receipt(s, r) end)
 
-        Enum.each(engine.waiting, fn %{actor: actor, input: input} ->
-          {:ok, _} = b.engine_insert_waiting(s, actor, input)
-        end)
-      end
+      Enum.each(engine.waiting, fn %{actor: actor, input: input} ->
+        {:ok, _} = b.engine_insert_waiting(s, actor, input)
+      end)
     end
 
     :ok

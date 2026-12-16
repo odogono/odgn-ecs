@@ -8,6 +8,11 @@ An entity-component store in TypeScript and Elixir, with EDL to describe a World
 The state a **Host** manages as a unit, including **Entities**, **Components**, **Component Definitions**, **Host data** and execution state such as **World time** and timers. A World has one **Writer** at a time.
 _Avoid_: store, database (for the concept), scene
 
+**Empty World**
+
+A **World** whose current committed state matches that of a newly created **World** apart from its **World ID**. A declared **Host collection** or a custom **Host** table counts as state even when it holds no records.
+_Avoid_: unused World, World without Entities
+
 **World ID**
 
 The stable identity of one **World**, shared by all its **Replicas** and preserved through a **Restore**.

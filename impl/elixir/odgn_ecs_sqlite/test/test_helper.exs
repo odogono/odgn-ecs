@@ -43,6 +43,8 @@ defmodule OdgnEcs.PortableBackend do
   @impl true
   def in_transaction?(%{sqlite: s}), do: SQLite.in_transaction?(s)
   @impl true
+  def present_state(%{sqlite: s}), do: SQLite.present_state(s)
+  @impl true
   def definitions(%{sqlite: s}), do: SQLite.definitions(s)
   @impl true
   def definition(%{sqlite: s}, name), do: SQLite.definition(s, name)

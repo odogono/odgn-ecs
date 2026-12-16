@@ -37,6 +37,7 @@ import {
   type Eid,
   type HostKey,
   type HostKeyType,
+  type Store,
   type StoreError
 } from '@odgn/ecs/store';
 
@@ -53,10 +54,12 @@ import { suite } from './support/corpus';
 type TransferSpec = { cases: TransferCase[] };
 type TransferCase = {
   clear_host_collections?: string[];
+  destination?: Partial<TransferCase['setup']>;
   expect?: {
     abandoned_waiting: { actor: string | null; input: string }[];
     changes_empty: boolean;
     entities: string[];
+    get?: [string, string, Data][];
     host_collections: Record<
       string,
       { items: [HostKey, unknown][]; key_type: HostKeyType }
@@ -93,6 +96,7 @@ type TransferCase = {
       play_state?: boolean;
     }[];
     delete?: string[];
+    edl_hash?: string;
     entities: { components?: Record<string, Data>; id: string }[];
     host_collections?: Record<
       string,
@@ -104,6 +108,7 @@ type TransferCase = {
       result?: unknown;
       world_time: number;
     }[];
+    retired_timers?: number;
     system_runs?: Record<string, number>;
     timers?: {
       args: string;
@@ -132,75 +137,100 @@ const resolveRefs = (val: unknown, ids: Map<string, Eid>): unknown => {
   return val;
 };
 
-const runCase = async (backend: CorpusBackend, c: TransferCase) => {
-  const source = await backend.open();
+const timer = {
+  args: '[]',
+  at: 10,
+  message: 'fire',
+  name: 'timer',
+  script: 'test'
+};
+const populate = (source: Store, setup: Partial<TransferCase['setup']>) => {
   const ids = new Map<string, Eid>();
-  try {
-    for (const comp of c.setup.components) {
-      define(
-        source,
-        component(comp.name, comp.columns, comp.play_state, comp.buildable)
+  let lastTimer = 0;
+  if (setup.retired_timers) {
+    source.backend.engine.ensure();
+    const owner = createEntity(source);
+    for (let i = 0; i < setup.retired_timers; i++) {
+      lastTimer = scheduleTimer(source, { ...timer, owner });
+    }
+    deleteEntity(source, owner);
+  }
+  if (setup.edl_hash !== undefined) {
+    source.backend.edl.ensure();
+    source.backend.edl.setHash(setup.edl_hash);
+  }
+  for (const comp of setup.components ?? []) {
+    define(
+      source,
+      component(comp.name, comp.columns, comp.play_state, comp.buildable)
+    );
+  }
+  for (const e of setup.entities ?? []) {
+    const eid = createEntity(source);
+    ids.set(e.id, eid);
+    for (const [name, data] of Object.entries(e.components ?? {})) {
+      put(source, eid, name, resolveRefs(data, ids) as Data);
+    }
+  }
+  for (const del of setup.delete ?? []) {
+    deleteEntity(source, ids.get(del)!);
+  }
+  for (const [name, at] of Object.entries(setup.system_runs ?? {})) {
+    source.backend.recordSystemRun(name, at);
+  }
+  for (const [name, col] of Object.entries(setup.host_collections ?? {})) {
+    defineCollection(source, name, col.key_type);
+    for (const [k, v] of col.items) {
+      hostPut(source, name, k, v);
+    }
+  }
+  if (
+    setup.world_time !== undefined ||
+    (setup.timers?.length ?? 0) > 0 ||
+    (setup.waiting?.length ?? 0) > 0 ||
+    (setup.receipts?.length ?? 0) > 0
+  ) {
+    source.backend.engine.ensure();
+    if (setup.world_time !== undefined) {
+      source.backend.engine.setWorldTime(setup.world_time);
+    }
+    for (const t of setup.timers ?? []) {
+      scheduleTimer(source, {
+        args: t.args,
+        at: t.at,
+        message: t.message,
+        name: t.name,
+        owner: ids.get(t.owner)!,
+        script: t.script
+      });
+    }
+    for (const w of setup.waiting ?? []) {
+      source.backend.engine.insertWaiting(
+        w.actor === null ? null : ids.get(w.actor)!,
+        w.input
       );
     }
-    for (const e of c.setup.entities) {
-      const eid = createEntity(source);
-      ids.set(e.id, eid);
-      for (const [name, data] of Object.entries(e.components ?? {})) {
-        put(source, eid, name, resolveRefs(data, ids) as Data);
-      }
+    for (const r of setup.receipts ?? []) {
+      source.backend.engine.putReceipt({
+        hasResult: r.has_result,
+        key: r.key,
+        ...(r.has_result ? { result: r.result } : {}),
+        worldTime: r.world_time
+      });
     }
-    for (const del of c.setup.delete ?? []) {
-      deleteEntity(source, ids.get(del)!);
-    }
-    for (const [name, at] of Object.entries(c.setup.system_runs ?? {})) {
-      source.backend.recordSystemRun(name, at);
-    }
-    for (const [name, col] of Object.entries(c.setup.host_collections ?? {})) {
-      defineCollection(source, name, col.key_type);
-      for (const [k, v] of col.items) {
-        hostPut(source, name, k, v);
-      }
-    }
-    if (
-      c.setup.world_time !== undefined ||
-      (c.setup.timers?.length ?? 0) > 0 ||
-      (c.setup.waiting?.length ?? 0) > 0 ||
-      (c.setup.receipts?.length ?? 0) > 0
-    ) {
-      source.backend.engine.ensure();
-      if (c.setup.world_time !== undefined) {
-        source.backend.engine.setWorldTime(c.setup.world_time);
-      }
-      for (const t of c.setup.timers ?? []) {
-        scheduleTimer(source, {
-          args: t.args,
-          at: t.at,
-          message: t.message,
-          name: t.name,
-          owner: ids.get(t.owner)!,
-          script: t.script
-        });
-      }
-      for (const w of c.setup.waiting ?? []) {
-        source.backend.engine.insertWaiting(
-          w.actor === null ? null : ids.get(w.actor)!,
-          w.input
-        );
-      }
-      for (const r of c.setup.receipts ?? []) {
-        source.backend.engine.putReceipt({
-          hasResult: r.has_result,
-          key: r.key,
-          ...(r.has_result ? { result: r.result } : {}),
-          worldTime: r.world_time
-        });
-      }
-    }
+  }
+  return { ids, lastTimer };
+};
+const runCase = async (backend: CorpusBackend, c: TransferCase) => {
+  const source = await backend.open();
+  try {
+    const { ids } = populate(source, c.setup);
     if (c.open_transaction) {
       begin(source);
     }
 
     const dest = await backend.open();
+    const { lastTimer } = populate(dest, c.destination ?? {});
     if (c.non_empty_destination) {
       createEntity(dest);
     }
@@ -230,6 +260,7 @@ const runCase = async (backend: CorpusBackend, c: TransferCase) => {
       };
 
       if (c.expect_error) {
+        const before = snapshotWorld(dest);
         let code: string | undefined;
         try {
           execute();
@@ -237,6 +268,7 @@ const runCase = async (backend: CorpusBackend, c: TransferCase) => {
           code = (error as StoreError).code;
         }
         expect(code).toBe(c.expect_error);
+        expect(snapshotWorld(dest)).toEqual(before);
         return;
       }
 
@@ -250,6 +282,15 @@ const runCase = async (backend: CorpusBackend, c: TransferCase) => {
         expect(worldId(target)).not.toBe(worldId(source));
       }
       expect(entities(target)).toEqual(exp.entities.map(l => ids.get(l)!));
+      for (const [label, name, data] of exp.get ?? []) {
+        expect(get(target, ids.get(label)!, name)).toEqual(
+          resolveRefs(data, ids) as Data
+        );
+      }
+      const timerIds = source.backend.engine.listTimers().map(t => t.id);
+      expect(target.backend.engine.listTimers().map(t => t.id)).toEqual(
+        timerIds
+      );
       expect(storedWorldTime(target)).toBe(exp.world_time);
       expect(Object.fromEntries(target.backend.systemRuns())).toEqual(
         exp.system_runs
@@ -292,6 +333,14 @@ const runCase = async (backend: CorpusBackend, c: TransferCase) => {
         expect(takeChanges(target)).toEqual([]);
       }
       expect(createEntity(target)).toBe(ids.get(exp.next_eid_after)! + 1);
+      if (timerIds.length) {
+        expect(
+          scheduleTimer(target, {
+            ...timer,
+            owner: ids.get(exp.next_eid_after)!
+          })
+        ).toBeGreaterThan(Math.max(lastTimer, ...timerIds));
+      }
     } finally {
       closeStore(dest);
     }
@@ -305,6 +354,54 @@ const runCase = async (backend: CorpusBackend, c: TransferCase) => {
 
 for (const backend of backends) {
   describe(`${backend.name} > transfer corpus`, () => {
+    test('Fork rechecks the destination without undoing or repeating a Host write', async () => {
+      const source = await backend.open();
+      const dest = await backend.open();
+      try {
+        const id = worldId(dest);
+        let calls = 0;
+        const fork = () =>
+          forkWorld(snapshotWorld(source), dest, {
+            transformHostCollections: host => {
+              calls++;
+              createEntity(dest);
+              return host;
+            }
+          });
+        expect(fork).toThrow(
+          expect.objectContaining({ code: 'lossy_transfer' })
+        );
+        expect(worldId(dest)).toBe(id);
+        expect(entities(dest)).toEqual([1]);
+        expect(fork).toThrow(
+          expect.objectContaining({ code: 'lossy_transfer' })
+        );
+        expect(calls).toBe(1);
+      } finally {
+        closeStore(source);
+        closeStore(dest);
+      }
+    });
+    test('accepts zero Frame time and refuses non-zero Frame time', async () => {
+      const source = await backend.open();
+      const dest = await backend.open();
+      try {
+        const snap = snapshotWorld(source);
+        const id = worldId(dest);
+        dest.backend.setFrameTime(1);
+        expect(() => restoreWorld(snap, dest, { writerGeneration: 1 })).toThrow(
+          expect.objectContaining({ code: 'lossy_transfer' })
+        );
+        expect(worldId(dest)).toBe(id);
+        expect(dest.backend.frameTime()).toBe(1);
+        dest.backend.setFrameTime(0);
+        restoreWorld(snap, dest, { writerGeneration: 1 });
+        expect(worldId(dest)).toBe(snap.worldId);
+      } finally {
+        closeStore(source);
+        closeStore(dest);
+      }
+    });
     for (const [file, spec] of suite<TransferSpec>('transfer')) {
       describe(file, () => {
         for (const c of spec.cases) {
@@ -316,6 +413,31 @@ for (const backend of backends) {
 }
 
 describe('SQLite ↔ memory transfer and custom SQL table mappings', () => {
+  for (const sql of [
+    'CREATE TABLE empty_host (id INTEGER PRIMARY KEY)',
+    "INSERT INTO ecs_world_meta VALUES ('unknown', '0')",
+    "CREATE TABLE ecs_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO ecs_meta VALUES ('unknown','0')"
+  ]) {
+    test(`refuses a destination with ${sql}`, async () => {
+      const dest = openSqliteStore(
+        await createDatabase({ type: DatabaseType.BUN })
+      );
+      try {
+        const snap = snapshotWorld(dest);
+        const id = worldId(dest);
+        for (const statement of sql.split(';')) {
+          sqliteDb(dest).exec(statement);
+        }
+        expect(() => forkWorld(snap, dest)).toThrow(
+          expect.objectContaining({ code: 'lossy_transfer' })
+        );
+        expect(worldId(dest)).toBe(id);
+      } finally {
+        closeStore(dest);
+      }
+    });
+  }
+
   test('round-trips SQLite → memory (advance) → SQLite disk file losslessly', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'odgn-ecs-transfer-'));
     const srcPath = join(dir, 'src.db');

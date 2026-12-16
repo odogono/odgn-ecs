@@ -14,6 +14,7 @@ export type {
   NewStoredTimer,
   PruneReceiptsOptions,
   ScriptOwner,
+  StatePresence,
   StoreBackend,
   StoreCondition,
   StoreEdlBackend,

@@ -48,6 +48,8 @@ defmodule OdgnEcs.PortableBackend do
   @impl true
   def in_transaction?(%{inner: s}), do: Memory.in_transaction?(s)
   @impl true
+  def present_state(%{inner: s}), do: Memory.present_state(s)
+  @impl true
   def definitions(%{inner: s}), do: Memory.definitions(s)
   @impl true
   def definition(%{inner: s}, name), do: Memory.definition(s, name)
