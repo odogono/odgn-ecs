@@ -1,8 +1,9 @@
 // Runs corpus/format (corpus/README.md) against World files on disk, as
-// impl/elixir/odgn_ecs/test/format_test.exs does.
+// impl/elixir/odgn_ecs_sqlite/test/format_test.exs does.
 
 import { copyFileSync, readFileSync } from 'node:fs';
 
+import { suite } from '#ecs-test-support/corpus';
 import { Database as BunDatabase } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
@@ -23,7 +24,6 @@ import {
   registerSqliteBackend,
   storageFormat
 } from '../index';
-import { suite } from './support/corpus';
 import { deleteTempFile, makeTempFile } from './support/temp-file';
 
 beforeEach(() => {

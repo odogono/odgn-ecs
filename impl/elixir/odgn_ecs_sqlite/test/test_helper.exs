@@ -1,23 +1,3 @@
-defmodule OdgnEcs.Corpus do
-  @moduledoc false
-  @dir Path.expand("../../../../corpus", __DIR__)
-
-  def suite!(name) do
-    files = Path.wildcard(Path.join([@dir, name, "*.json"]))
-    if files == [], do: raise("corpus/#{name} has no cases")
-
-    for file <- files do
-      spec = file |> File.read!() |> JSON.decode!()
-      label = "#{name}/#{Path.basename(file)}"
-
-      if not is_list(spec["cases"]) or spec["cases"] == [],
-        do: raise("corpus/#{label} has no cases")
-
-      {file, label, spec}
-    end
-  end
-end
-
 defmodule OdgnEcs.PortableBackend do
   @moduledoc false
   # Wraps `OdgnEcs.SQLite` behind only the portable `OdgnEcs.Store` contract.
@@ -189,4 +169,5 @@ defmodule OdgnEcs.CorpusBackends do
   def open("portable"), do: OdgnEcs.open(":memory:", backend: OdgnEcs.PortableBackend)
 end
 
+Code.require_file("../../odgn_ecs/test/support/corpus.exs", __DIR__)
 ExUnit.start()

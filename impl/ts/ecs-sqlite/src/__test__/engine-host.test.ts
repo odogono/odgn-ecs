@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { portableBackend } from '#ecs-test-support/backends';
 import { beforeEach, describe, expect, test } from 'bun:test';
 
 import {
@@ -38,7 +39,6 @@ import {
   registerSqliteBackend,
   sqliteBackend
 } from '../index';
-import { portableBackend } from './support/backends';
 
 beforeEach(() => {
   registerSqliteBackend();

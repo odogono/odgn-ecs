@@ -1,27 +1,3 @@
-defmodule OdgnEcs.Corpus do
-  @moduledoc false
-  # The shared cases in corpus/ (corpus/README.md). A missing or empty suite,
-  # or a file without cases, fails compilation rather than testing nothing.
-
-  @dir Path.expand("../../../../corpus", __DIR__)
-
-  @doc "The suite's files as `{path, \"suite/file.json\", spec}`."
-  def suite!(name) do
-    files = Path.wildcard(Path.join([@dir, name, "*.json"]))
-    if files == [], do: raise("corpus/#{name} has no cases")
-
-    for file <- files do
-      spec = file |> File.read!() |> JSON.decode!()
-      label = "#{name}/#{Path.basename(file)}"
-
-      if not is_list(spec["cases"]) or spec["cases"] == [],
-        do: raise("corpus/#{label} has no cases")
-
-      {file, label, spec}
-    end
-  end
-end
-
 defmodule OdgnEcs.PortableBackend do
   @moduledoc false
   # Wraps `OdgnEcs.Memory` behind only the portable `OdgnEcs.Store` contract,
@@ -200,4 +176,5 @@ defmodule OdgnEcs.CorpusBackends do
   def open("portable"), do: OdgnEcs.open(backend: OdgnEcs.PortableBackend)
 end
 
+Code.require_file("support/corpus.exs", __DIR__)
 ExUnit.start()
