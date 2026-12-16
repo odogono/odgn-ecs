@@ -208,6 +208,12 @@ test('linked practice starts at the fortress and leaves classic play unchanged',
   await page.keyboard.press('r');
   await page.locator('#links').waitFor();
   expect(await page.textContent('#stage-label')).toBe('PRACTICE');
+  await page.locator('body[data-mode="over"]').waitFor({ timeout: 60_000 });
+  expect(await page.textContent('#summary')).toContain('Practice');
+  await page.keyboard.press('r');
+  await page.locator('#links').waitFor();
+  expect(await page.textContent('#stage-label')).toBe('PRACTICE');
+  expect(await page.textContent('#wave')).toBe('02');
   await page.keyboard.press('Escape');
   await page.keyboard.press('Space');
   await page.locator('#hud').waitFor();
@@ -215,4 +221,4 @@ test('linked practice starts at the fortress and leaves classic play unchanged',
   expect(await page.locator('#links').isVisible()).toBe(false);
   expect(errors).toEqual([]);
   await page.close();
-}, 45_000);
+}, 100_000);

@@ -5,9 +5,7 @@ import { createFrameLoop, type FrameSystem } from '@odgn/ecs/loop';
 import { createWorld } from '@odgn/ecs/world';
 
 import {
-  CLASSIC,
   HEIGHT,
-  SECTOR,
   WIDTH,
   distanceTo,
   forEachWrappedPosition,
@@ -19,11 +17,8 @@ import {
   CORE_SHIELD_MS,
   FLIGHT_MS,
   INTRO_MS,
-  LAUNCH,
-  LAUNCH_SPEED,
   createCastleFire,
   getCastles,
-  launchPoint,
   rebound,
   regeneration,
   slowBolt,
@@ -31,9 +26,9 @@ import {
   type Contact,
   type RingState
 } from './castle';
-import { arcadeComponents, type CastleRole } from './components';
+import { arcadeComponents, type CastleRole, type Player } from './components';
 import { createHunters, hunters } from './hunters';
-import { powerLinks, severLinks, spawnDefences, type Feed } from './links';
+import { powerLinks, severLinks, type Feed } from './links';
 import { createMines } from './mines';
 import {
   POWER_MS,
@@ -46,12 +41,12 @@ import {
   type PowerUp
 } from './rewards';
 import { createRng } from './rng';
+import { createScenario, spawnAsteroid } from './scenario';
 import { createSentryFire, patrol, sentries } from './sentries';
 
 export const FRAME_MS = 1000 / 60;
 export { HEIGHT, WIDTH } from './arena';
 
-const ASTEROID_RADIUS = [0, 12, 24, 48];
 const ASTEROID_SCORE = [0, 100, 50, 20];
 const BULLET_RADIUS = 2;
 const BULLET_SPEED = 600;
@@ -185,16 +180,11 @@ export const createSim = async (options: SimOptions = {}) => {
     onCue,
     onImpact,
     path,
-    scenario = 'castle',
     seed = 1,
     steadyAsteroids = 0,
     wrapCollisions = true
   } = options;
   const rng = createRng(seed);
-  const castle = scenario !== 'asteroids';
-  const sector = scenario === 'sector';
-  const arena = sector ? SECTOR : CLASSIC;
-
   const overlaps = (
     {
       collider,
@@ -203,7 +193,6 @@ export const createSim = async (options: SimOptions = {}) => {
     position: Position,
     radius: number
   ) => distanceTo(transform, position, arena) < collider.radius + radius;
-  const spawn = castle ? LAUNCH : { x: WIDTH / 2, y: HEIGHT / 2 };
 
   if (dbType || path) {
     registerSqliteBackend();
@@ -215,27 +204,8 @@ export const createSim = async (options: SimOptions = {}) => {
   });
   type W = typeof world;
 
-  const spawnAsteroid = (size: number, x?: number, y?: number) => {
-    const angle = rng() * Math.PI * 2;
-    const speed = 30 + rng() * 60 * (4 - size);
-    world.create({
-      asteroid: { size },
-      collider: { radius: ASTEROID_RADIUS[size]! },
-      transform: {
-        rotation: rng() * Math.PI * 2,
-        // Large asteroids arrive at the sides, clear of the ship.
-        x:
-          x ??
-          (rng() < 0.5 ? rng() * WIDTH * 0.2 : WIDTH * (0.8 + rng() * 0.2)),
-        y: y ?? rng() * HEIGHT
-      },
-      velocity: {
-        spin: (rng() - 0.5) * 2,
-        x: Math.cos(angle) * speed,
-        y: Math.sin(angle) * speed
-      }
-    });
-  };
+  const rules = createScenario(world, rng, options);
+  const { arena, castle, sector } = rules;
 
   const ship = world.create({
     collider: { radius: SHIP_RADIUS },
@@ -245,9 +215,9 @@ export const createSim = async (options: SimOptions = {}) => {
       invulnerable: false,
       lives: 3,
       score: 0,
-      wave: sector && options.linkedPractice ? 1 : 0
+      wave: rules.initialWave
     },
-    transform: { rotation: -Math.PI / 2, ...spawn },
+    transform: { rotation: -Math.PI / 2, ...rules.spawn },
     velocity: { spin: 0, x: 0, y: 0 }
   });
 
@@ -265,11 +235,8 @@ export const createSim = async (options: SimOptions = {}) => {
       if (!e || e.ship.lives <= 0 || e.ship.destroyedAt) {
         return;
       }
-      if (castle) {
-        const core = w.query({ with: ['castle'] });
-        if (!core || w.time < core.castle.launchAt) {
-          return;
-        }
+      if (!rules.canControl()) {
+        return;
       }
       const dt = dtMs / 1000;
       const { input, ship: s, transform: t, velocity: v } = e;
@@ -278,19 +245,7 @@ export const createSim = async (options: SimOptions = {}) => {
         v.x += Math.cos(t.rotation) * THRUST * dt;
         v.y += Math.sin(t.rotation) * THRUST * dt;
       }
-      // Bound sector travel speed without adding drag while coasting.
-      if (sector && input.thrust) {
-        const speed = Math.hypot(v.x, v.y);
-        if (speed > 480) {
-          v.x *= 480 / speed;
-          v.y *= 480 / speed;
-        }
-      }
-      // Preserve the recorded asteroid benchmark's original drag.
-      if (!castle) {
-        v.x *= 0.995;
-        v.y *= 0.995;
-      }
+      rules.adjustVelocity(v, input.thrust);
       s.cooldown = Math.max(0, s.cooldown - dtMs);
       if (input.fire && s.cooldown === 0) {
         const power =
@@ -354,24 +309,8 @@ export const createSim = async (options: SimOptions = {}) => {
     }
   };
 
-  type Player = NonNullable<ReturnType<typeof getShip>>;
-
-  const resetShip = (s: Player) => {
-    s.transform.x = spawn.x;
-    s.transform.y = spawn.y;
-    s.velocity.x = 0;
-    s.velocity.y = 0;
-    if (castle) {
-      s.transform.rotation = 0;
-    }
-  };
-
   const respawn = (s: Player) => {
-    resetShip(s);
-    if (sector) {
-      s.transform.x = s.ship.respawnX;
-      s.transform.y = s.ship.respawnY;
-    }
+    rules.respawn(s);
     s.ship.invulnerable = true;
     scheduleEvent(world, 'ship:vulnerable', {}, world.time + INVULNERABLE_MS);
   };
@@ -391,18 +330,7 @@ export const createSim = async (options: SimOptions = {}) => {
     // Keep moving the invisible ship so its debris inherits its momentum.
     s.ship.destroyedAt = world.time;
     if (s.ship.lives > 0) {
-      if (sector) {
-        const nearest = world
-          .queryAll({ with: ['castle', 'transform'] })
-          .sort(
-            (a, b) =>
-              distanceTo(s.transform, a.transform, arena) -
-              distanceTo(s.transform, b.transform, arena)
-          )[0]!;
-        const home = launchPoint(nearest.transform);
-        s.ship.respawnX = home.x;
-        s.ship.respawnY = home.y;
-      }
+      rules.planRespawn?.(s);
       scheduleEvent(world, 'ship:respawn', {}, world.time + RESPAWN_MS);
     }
     onImpact?.({
@@ -635,6 +563,10 @@ export const createSim = async (options: SimOptions = {}) => {
           target.destroy();
           if (!last) {
             targets.splice(targets.indexOf(target), 1);
+            if (s.ship.destroyedAt && s.ship.lives > 0) {
+              // Redirect the camera and the pending rebuild together.
+              rules.planRespawn?.(s, { x, y });
+            }
             // Keep the ship moving and resolve the rest of this Frame’s contacts.
             guards = guards.filter(
               g => 'hunter' in g || g.patrol.castle !== target.id
@@ -816,7 +748,7 @@ export const createSim = async (options: SimOptions = {}) => {
               ? Math.max(0, Math.min(2, steadyAsteroids - live))
               : 2;
         for (let i = 0; i < pieces; i++) {
-          spawnAsteroid(size - 1, x, y);
+          spawnAsteroid(w, rng, size - 1, x, y);
         }
         live += pieces;
         return ASTEROID_SCORE[size]!;
@@ -855,7 +787,7 @@ export const createSim = async (options: SimOptions = {}) => {
       const count = w.queryAll({ with: ['asteroid'] }).length;
       if (steadyAsteroids > 0) {
         for (let i = count; i < steadyAsteroids; i++) {
-          spawnAsteroid(3);
+          spawnAsteroid(w, rng, 3);
         }
         return;
       }
@@ -898,20 +830,7 @@ export const createSim = async (options: SimOptions = {}) => {
             }
           } else {
             s.ship.wave += 1;
-            if (castle) {
-              spawnDefences(w, rng, s.ship.wave, sector);
-              s.ship.destroyedAt = 0;
-              resetShip(s);
-              // Coast through the entrance and arrive at LAUNCH at full speed.
-              s.transform.rotation = -Math.PI / 2;
-              s.transform.y += (LAUNCH_SPEED * (INTRO_MS + dtMs)) / 1000;
-              s.velocity.y = -LAUNCH_SPEED;
-              s.ship.cooldown = 0;
-            } else {
-              for (let i = 0; i < 3 + s.ship.wave; i++) {
-                spawnAsteroid(3);
-              }
-            }
+            rules.startWave(s, dtMs);
           }
         },
         // The Frame commits once, at its end

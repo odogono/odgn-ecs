@@ -1,6 +1,9 @@
 import { defineComponent, s } from '@odgn/ecs/component';
 import { eventComponent } from '@odgn/ecs/events';
-import type { InferComponentsFromCDefs } from '@odgn/ecs/types';
+import type {
+  EntityWithComponents,
+  InferComponentsFromCDefs
+} from '@odgn/ecs/types';
 import type { World } from '@odgn/ecs/world';
 
 import { POWERS } from './rewards';
@@ -207,6 +210,9 @@ export const arcadeComponents = [
   regenerationComponent
 ] as const;
 
-export type ArcadeWorld = World<
-  InferComponentsFromCDefs<typeof arcadeComponents>
+type Components = InferComponentsFromCDefs<typeof arcadeComponents>;
+export type ArcadeWorld = World<Components>;
+export type Player = EntityWithComponents<
+  Components,
+  'ship' | 'input' | 'transform' | 'velocity'
 >;

@@ -3,4 +3,4 @@ type: feat
 scope: examples
 ---
 
-Give the arcade game glowing vector shields, a spinning wireframe castle and sparks on impact. Press G to change the glow and T to toggle the tunnel.
+Play Afterglow in the arcade example. Break through rotating shields in classic mode or hunt linked fortresses and dodge fighter squadrons in Sector Patrol. Run `bun run bench:stores` to compare the same battles on the memory and SQLite stores.

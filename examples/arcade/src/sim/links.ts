@@ -40,8 +40,7 @@ export const spawnDefences = (
   }
   for (const [i, { kind, origin }] of satellites.entries()) {
     const source = spawnCastle(world, rng, wave + i + 1, origin, 'satellite');
-    primary.health.max++;
-    primary.health.current++;
+    primary.addArmour();
     world.create({
       powerLink: { kind, source: source.id, target: primary.id }
     });
@@ -67,15 +66,7 @@ export const severLinks = (
     }
     if (source === id) {
       const fortress = castles.find(c => c.id === target)!;
-      // A cut strips one remaining layer, but only a direct hit kills the core.
-      fortress.health.max--;
-      fortress.health.current = Math.max(1, fortress.health.current - 1);
-      fortress.castle.shieldUntil = 0;
-      if (kind === 'repair') {
-        fortress.disableRepairs();
-      } else {
-        fortress.mineSpawner.limit = 0;
-      }
+      fortress.cutSupply(kind);
     }
     world.delete(link);
   }

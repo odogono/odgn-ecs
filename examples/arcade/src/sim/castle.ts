@@ -9,7 +9,7 @@ import {
   type Arena,
   type Position
 } from './arena';
-import type { ArcadeWorld, CastleRole } from './components';
+import type { ArcadeWorld, CastleRole, Supply } from './components';
 import type { Rng } from './rng';
 import type { SimOptions } from './sim';
 import { wavePlan } from './waves';
@@ -111,7 +111,10 @@ export const spawnCastle = (
     }
   });
   return {
-    health: core.health,
+    addArmour() {
+      core.health.max++;
+      core.health.current++;
+    },
     id: core.id,
     launchAt,
     sentries: satellite ? 0 : plan.sentries,
@@ -467,6 +470,18 @@ export const getCastles = (world: ArcadeWorld) =>
           }
         }
       };
+      const cutSupply = (kind: Supply) => {
+        // A cut strips one layer, but only a direct hit kills the core.
+        core.health.max--;
+        core.health.current = Math.max(1, core.health.current - 1);
+        core.castle.shieldUntil = 0;
+        if (kind === 'repair') {
+          disableRepairs();
+        } else {
+          core.mineSpawner.limit = 0;
+        }
+      };
+
       const destroy = () => {
         // Remove children first, including any that moved or took damage this Frame.
         for (const ring of rings) {
@@ -492,9 +507,9 @@ export const getCastles = (world: ArcadeWorld) =>
       };
       return {
         castle: core.castle,
+        cutSupply,
         damagePlate,
         destroy,
-        disableRepairs,
         health: core.health,
         hit,
         id: core.id,

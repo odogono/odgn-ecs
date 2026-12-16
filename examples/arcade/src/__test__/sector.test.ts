@@ -99,6 +99,35 @@ test('the outpost wakes on approach, spawns its own mine and provides a local re
   await world.close();
 });
 
+test('a shot that destroys the respawn castle redirects the rebuild to a survivor', async () => {
+  const sim = await sector();
+  const { world } = sim;
+  const player = pilot(sim);
+  Object.assign(player.transform, OUTPOST);
+  // A shot is still travelling through the gap when the ship hits the core.
+  world.create({
+    bullet: { ttl: 1000 },
+    collider: { radius: 2 },
+    transform: { rotation: 0, x: OUTPOST.x - 92, y: OUTPOST.y },
+    velocity: { spin: 0, x: 100, y: 0 }
+  });
+  world.flush();
+  sim.frame();
+  const lostAt = world.time;
+  expect(sim.snapshot().respawn).toEqual({ x: OUTPOST.x - 350, y: OUTPOST.y });
+  for (let i = 0; i < 20; i++) {
+    sim.frame();
+  }
+  expect(sim.snapshot().wreck).toBeDefined();
+  expect(sim.snapshot().respawn).toEqual(LAUNCH);
+  while (world.time < lostAt + RESPAWN_MS) {
+    sim.frame();
+  }
+  expect(pilot(sim).transform).toMatchObject(LAUNCH);
+  expect(sim.snapshot().invulnerable).toBe(true);
+  await world.close();
+});
+
 test('either core can fall first without cancelling the other castle’s repairs or stopping flight', async () => {
   for (const first of [0, 1]) {
     const sim = await sector();

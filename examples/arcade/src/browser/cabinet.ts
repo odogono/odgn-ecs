@@ -56,7 +56,10 @@ export const createCabinet = (
   };
 
   const show = (next: Mode, playSector = sector, linkedPractice = false) => {
-    practice = next === 'play' && linkedPractice;
+    // Game over offers a restart of the run that just ended.
+    if (next !== 'over') {
+      practice = next === 'play' && linkedPractice;
+    }
     const useSector = next !== 'demo' && next !== 'title' && playSector;
     if (sector !== useSector) {
       sector = useSector;
