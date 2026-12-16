@@ -14,9 +14,17 @@ Destroy all castles in any order. Odd-numbered sectors have two independent cast
 
 In open space the camera looks slightly ahead of your drift. As you approach a castle, the view shifts towards its core to show more of the rings. Between two satellites, turning towards one brings more of it into view.
 
-The radar stays centred on the ship. The white arrow shows your heading and the cyan line shows your drift. Double rings mark castles, orange dots mark sentries and green dots mark mines. The matching chevrons at the edges of the view point towards off-screen castles along the shortest wrapped route. Distances compress near the radar rim.
+The radar stays centred on the ship. The white arrow shows your heading and the cyan line shows your drift. Double rings mark castles, orange dots mark sentries, green dots mark mines and pink arrows show the hunters’ headings. The matching chevrons at the edges of the view point towards off-screen castles along the shortest wrapped route. Distances compress near the radar rim.
 
 Thrust accelerates the ship up to 480 units per second. Turn against the drift and thrust to brake. After losing a life, you rebuild to the left of the nearest surviving castle. Taking down a core clears its defences and lets you keep flying until the last core falls.
+
+### Hunter squadrons
+
+Three pink fighters patrol in a V between the two castles. In linked sectors they patrol one power link, starting with repairs in sector two and alternating on later fortress sectors. Follow the green stream in **L** practice to find the first squadron.
+
+A two-tone alarm marks an interception. The wings split to flank you while the hunters take turns lining up a shot. A dotted pink line shows the firing lane for half a second. Dodge across it or shoot the hunter before it fires. Each fighter takes one hit and earns 75 base points towards your chain. Ramming destroys a hunter without scoring and costs a life unless protected.
+
+Outrun the squadron or get close to a castle and the survivors regroup. You can clear a sector without destroying the hunters. They leave when the last core falls.
 
 ### Linked castles
 
@@ -60,7 +68,7 @@ A plate recovers one hit point after each repair interval without damage. A brok
 
 ### Multipliers and power-ups
 
-Break a plate or destroy a mine or sentry to start a chain. Each further break or kill within 2.5 seconds raises the multiplier by one, up to ×5, and refills the gold timer. The multiplier applies immediately. Breaking a plate, shooting a mine and destroying the first core in quick succession earns 10 + 50 + 1,000 points. Destroying the core cashes in the current multiplier and ends the chain. Losing a life also breaks the chain.
+Break a plate or destroy a mine, sentry or hunter to start a chain. Each further break or kill within 2.5 seconds raises the multiplier by one, up to ×5, and refills the gold timer. The multiplier applies immediately. Breaking a plate, shooting a mine and destroying the first core in quick succession earns 10 + 50 + 1,000 points. Destroying the core cashes in the current multiplier and ends the chain. Losing a life also breaks the chain.
 
 The first plate broken at each castle releases a glowing diamond. Another drops every four breaks after that. The diamonds drift outwards, wrap at the edges and disappear after seven seconds. Fly through one to collect it. The first drop rotates with the wave, starting with Twin shot on Citadel.
 
@@ -108,12 +116,14 @@ The World holds the game state. At each wave start, [`src/sim/waves.ts`](src/sim
 | `castle`       | `role`, `variant`, `points`, `platesBroken`, `charging`, `shieldUntil`, `fireAt`, `fireInterval`, `launchAt` | base reward, drop progress, charge state, bolt timing and end of the intro |
 | `powerLink`    | `source`, `target`, `kind`                                                                                   | References to the satellite and fortress, plus the defence it powers       |
 | `patrol`       | `castle`, `angle`, `radius`, `spin`, `startsAt`                                                              | orbit around the castle and time to start moving                           |
+| `squadron`     | `engaged`, `nextAttack`, `startsAt`                                                                          | group alert state, next permitted firing pass and start time               |
+| `hunter`       | `squadron`, `wing`, `breakUntil`                                                                             | Reference to the squadron, formation slot and end of the breakaway turn    |
 | `targeting`    | `fireAt`, `interval`, `locked`                                                                               | next shot time, minimum interval and aim lock                              |
 | `mineSpawner`  | `interval`, `limit`, `nextAt`, `side`                                                                        | launch interval, mine cap, next launch time and side                       |
 | `mine`         | `castle`, `level`, `leaveAt`, `homing`                                                                       | next ring, departure time (0 in transit) and pursuit state                 |
 | `ring`         | `castle`, `index`                                                                                            | Reference to the core and position in the ring layout                      |
 | `shieldPlate`  | `ring`, `index`                                                                                              | Reference to the ring and slot around its circumference                    |
-| `health`       | `current`, `max`                                                                                             | hit points of a plate, sentry or core                                      |
+| `health`       | `current`, `max`                                                                                             | hit points of a plate, sentry, hunter or core                              |
 | `regeneration` | `interval`, `nextAt`                                                                                         | repair interval (0 disables repairs) and deadline in World time            |
 | `asteroid`     | `size` (3 large, 2 medium, 1 small)                                                                          | marks an asteroid and its size                                             |
 | `bullet`       | `source`, `hostile`, `ttl` (ms of World time left)                                                           | distinguishes enemy bolts from ship shots and limits their lifetime        |
@@ -129,6 +139,8 @@ The World holds the game state. At each wave start, [`src/sim/waves.ts`](src/sim
 | Ship         | `transform`, `velocity`, `collider`, `ship`, `input`, optionally `combo` and `powerUp` | one                                                                |
 | Castle       | `transform`, `collider`, `castle`, `health`, `mineSpawner`                             | one in classic play, two or three per sector                       |
 | Power link   | `powerLink`                                                                            | one per connected satellite                                        |
+| Squadron     | `squadron`, `transform`                                                                | one shared patrol route in each sector                             |
+| Hunter       | `hunter`, `targeting`, `transform`, `velocity`, `collider`, `health`                   | three per squadron                                                 |
 | Sentry       | `patrol`, `targeting`, `transform`, `collider`, `health`                               | zero to two per castle                                             |
 | Mine         | `transform`, `velocity`, `collider`, `mine`                                            | one per satellite, up to four for Hive or three otherwise          |
 | Ring         | `transform`, `velocity`, `ring`                                                        | two per satellite, three per other castle                          |
@@ -171,20 +183,21 @@ if (outer) {
 
 1. **events** runs due Events. `wave:start` creates each castle with fresh shields and starts the ship coasting on the left. The renderer uses `castle.launchAt` to time the entrance. The same deadline delays controls, collisions and enemy attacks. On a hit, `ship.destroyedAt` records World time. The ship keeps moving to carry its debris, with controls and ship collisions disabled. The `ship:respawn` Event returns the same entity to the chosen launch point and schedules `ship:vulnerable` two seconds later. The last life has no respawn Event.
 2. **control** turns and thrusts the ship and creates bullets from the current input.
-3. **movement** spins the rings using `velocity.spin` and wraps the ship, pickups, mines and bullets around the playfield.
+3. **movement** spins the rings using `velocity.spin` and wraps the ship, hunters, pickups, mines and bullets around the playfield.
 4. **bullets** counts down each bullet's lifetime and deletes expired bullets.
 5. **patrol** moves sentries along their orbits before collision checks. A sentry holds position while locked onto a firing direction.
-6. **siege** expires temporary components and collects pickups before resolving damage. It transfers the power to the ship and deletes the pickup entity. It reflects the ship’s velocity relative to the rotating plate at contact. It preserves the ship’s heading and motion along the surface. The first player hit on a plate schedules a `shield:repair` Event. Further hits move that plate's repair deadline back. When a core falls, the System removes its plates, rings, mines, sentries, bolts and pending repairs. The final core clears all shots and schedules the next wave. Player shots can also destroy mines and sentries. The System checks hostile bullets against the shields, then resolves bolt, mine and sentry contacts with the ship.
+6. **siege** expires temporary components and collects pickups before resolving damage. It transfers the power to the ship and deletes the pickup entity. It reflects the ship’s velocity relative to the rotating plate at contact. It preserves the ship’s heading and motion along the surface. The first player hit on a plate schedules a `shield:repair` Event. Further hits move that plate's repair deadline back. When a core falls, the System removes its plates, rings, mines, sentries, bolts and pending repairs. The final core clears all shots and schedules the next wave. Player shots can also destroy mines, sentries and hunters. The System checks hostile bullets against the shields, then resolves bolt, mine, sentry and hunter contacts with the ship.
 7. **regeneration** runs due repair Events. It checks the deadline and waits for the ship to clear a gap before restoring a plate. It reuses the Event until the plate reaches full health.
 8. **castleFire** checks that the bolt fits through every intervening ring after repairs. The castle locks its direction in `transform.rotation` when the charge starts. It creates a bullet entity with `hostile` set to true only if the opening stays clear until launch.
 9. **sentryFire** aims along the shortest wrapped path to the player when the shot clears the shield perimeter. The sentry holds its aim in `transform.rotation` until it fires a hostile bullet. Destroying it on the firing Frame cancels its shot. The System clears sentries when the core falls or the game ends.
 10. **mines** launches mines on alternating sides of the line to the ship. During the climb, each mine matches the spin of the plate at its angle until its departure time or the plate breaks. Once a mine clears the outer ring, it steers towards the ship along the shortest wrapped route. The System clears mines when the core falls or the game ends.
+11. **hunters** runs only in Sector Patrol and linked practice. The squadron’s `transform` stores the patrol centre and angle. Each hunter steers towards its moving slot or leads the ship along the shortest wrapped route. The squadron spaces out firing runs using `nextAttack`. Each fighter has its own `targeting` component and holds its course during a lock. The hunters reference the squadron independently, so losing the lead fighter leaves both wings active. The System deletes the group when the last hunter dies or the sector ends.
 
 Only the asteroid benchmark applies drag to the ship. The benchmark selects `scenario: 'asteroids'` and runs the grid-based **collision** and **waves** Systems in place of the castle Systems from **patrol** through **mines**. It uses `godMode` and `steadyAsteroids` to hold the load steady and `wrapCollisions: false` to preserve the original collision grid and recorded results.
 
 ## In the browser
 
-In the browser the World runs in a Web Worker on in-memory sqlite-wasm. Each frame, the page sends the keyboard state, which the game writes into `input` before the next Frame. After each batch of Frames, the Worker posts a snapshot of the ship, pickups, mines, sentries, bullets and shield rings, and the page draws it with Three.js, blending between the last two snapshots. `scripts/bundle.ts` builds the page, the Worker and the sqlite-wasm files into one folder, which must be served cross-origin isolated (COOP and COEP).
+In the browser the World runs in a Web Worker on in-memory sqlite-wasm. Each frame, the page sends the keyboard state, which the game writes into `input` before the next Frame. After each batch of Frames, the Worker posts a snapshot of the ship, pickups, mines, sentries, hunters, bullets and shield rings, and the page draws it with Three.js, blending between the last two snapshots. `scripts/bundle.ts` builds the page, the Worker and the sqlite-wasm files into one folder, which must be served cross-origin isolated (COOP and COEP).
 
 An orthographic camera looks straight down on the 3D scene. Classic play fits the entire arena into the 1600 × 900 view. With `scenario: 'sector'`, the renderer projects each object relative to the camera using the shortest wrapped displacement. The camera can shift up to 150 units from the ship towards nearby cores. The grid and three layers of stars scroll at different speeds. The wireframe keep tilts while the shield outlines stay aligned with their collision arcs. The ship banks into turns and eases back to level as you release the controls. Banking rolls the hull around its nose-to-tail axis, leaving aim, velocity and collisions unchanged. The Afterglow renderer batches vector strokes as instanced quads and adds glow from a blurred copy of the scene.
 

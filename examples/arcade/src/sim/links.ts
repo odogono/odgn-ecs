@@ -1,5 +1,6 @@
 import { CASTLE, OUTPOST, spawnCastle, type getCastles } from './castle';
 import type { ArcadeWorld, Supply } from './components';
+import { spawnSquadron } from './hunters';
 import type { Rng } from './rng';
 import { spawnSentries } from './sentries';
 
@@ -27,6 +28,11 @@ export const spawnDefences = (
   if (!sector) {
     return;
   }
+  // Alternate the guarded link on successive fortress sectors.
+  const destination = linked
+    ? satellites[(wave / 2 - 1) % satellites.length]!.origin
+    : OUTPOST;
+  spawnSquadron(world, primary.launchAt, destination);
   if (!linked) {
     const outpost = spawnCastle(world, rng, wave + 1, OUTPOST);
     spawnSentries(world, outpost.sentries, outpost.launchAt, outpost);

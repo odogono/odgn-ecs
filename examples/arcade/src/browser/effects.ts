@@ -31,6 +31,8 @@ export const durations = {
   gameOver: 1.2,
   hit: 0.19,
   homing: 0.32,
+  hunter: 0.43,
+  intercept: 0.58,
   intro: INTRO_MS / 1000,
   lock: LOCK_MS / 1000,
   mine: 0.35,
@@ -138,6 +140,17 @@ export const renderEffect = (effect: Effect) => {
       tone(0, duration, 392, 48, 0.32, 0.42);
       tone(0.012, 0.25, 415, 73, 0.18);
       noise(0, 0.14, 0.22, 0.45);
+      break;
+    case 'intercept':
+      for (const delay of [0, 0.21]) {
+        tone(delay, 0.32, 295, 910, 0.17, 0.3);
+        tone(delay, 0.29, 300, 810, 0.14);
+      }
+      break;
+    case 'hunter':
+      noise(0, 0.34, 0.46, 0.75);
+      tone(0, duration, 560, 58, 0.28, 0.25);
+      tone(0.03, 0.26, 1570, 180, 0.17);
       break;
     case 'lock':
       [660, 880, 1320].forEach((hz, i) =>

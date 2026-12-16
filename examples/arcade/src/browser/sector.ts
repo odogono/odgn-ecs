@@ -254,11 +254,27 @@ export const createRadar = (canvas: HTMLCanvasElement) => {
       if (
         kind !== KIND.mine &&
         kind !== KIND.homingMine &&
-        kind !== KIND.sentry
+        kind !== KIND.sentry &&
+        kind !== KIND.hunter
       ) {
         continue;
       }
       const { x, y } = plot({ x: entities[i + 2]!, y: entities[i + 3]! });
+      if (kind === KIND.hunter) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(entities[i + 4]!);
+        ctx.fillStyle = entities[i + 7] ? '#fff1fa' : '#ff459a';
+        ctx.beginPath();
+        ctx.moveTo(5, 0);
+        ctx.lineTo(-3.5, 3);
+        ctx.lineTo(-2, 0);
+        ctx.lineTo(-3.5, -3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        continue;
+      }
       ctx.fillStyle = kind === KIND.sentry ? '#ff9749' : '#daff5c';
       ctx.fillRect(x - 2, y - 2, 4, 4);
     }

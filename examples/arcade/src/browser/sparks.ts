@@ -30,6 +30,7 @@ export const createSparks = () => {
       armour: 48,
       break: 50,
       hit: 22,
+      hunter: 48,
       mine: 58,
       rebound: 18,
       sentry: 52,

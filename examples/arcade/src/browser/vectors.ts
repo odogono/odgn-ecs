@@ -426,3 +426,59 @@ export const drawPickup = (
     }
   });
 };
+
+// Swept pink wings and twin violet exhausts. A charging hunter holds a
+// straight course, with the locked shot marked out ahead of its nose.
+export const drawHunter = (
+  vectors: Vectors,
+  x: number,
+  y: number,
+  rotation: number,
+  seconds: number,
+  charge: number,
+  scale: number
+) => {
+  const dx = Math.cos(rotation) * scale,
+    dy = Math.sin(rotation) * scale;
+  const cx = x - WIDTH / 2,
+    cy = y - HEIGHT / 2;
+  const stroke = (
+    a: number,
+    b: number,
+    u: number,
+    v: number,
+    color: number,
+    width = 2.5,
+    brightness = 1
+  ) =>
+    vectors.line(
+      cx + a * dx - b * dy,
+      cy + a * dy + b * dx,
+      cx + u * dx - v * dy,
+      cy + u * dy + v * dx,
+      color,
+      width,
+      brightness
+    );
+  for (const side of [-1, 1]) {
+    const jet = 27 + Math.sin(seconds * 38 + side) * 4;
+    stroke(-8, side * 5, -jet, side * 6, 0x92_34_ff, 4, 0.72);
+    stroke(-8, side * 5, -18, side * 5, 0xff_78_ff, 2);
+    stroke(19, 0, 1, side * 7, 0xff_93_c7);
+    stroke(1, side * 7, -15, side * 18, 0xff_19_68, 3);
+    stroke(-15, side * 18, -8, side * 4, 0xff_19_68);
+    stroke(-8, side * 4, 3, 0, 0xda_24_ff);
+    stroke(-13, side * 16, -5, side * 13, 0xff_89_aa, 2);
+    stroke(4, 0, -1, side * 4, 0xff_a4_fb, 2);
+    if (charge) {
+      const tip = 24 + 20 * (1 - charge);
+      stroke(tip - 8, side * 7, tip, 0, 0xff_43_68);
+    }
+  }
+  stroke(3, 0, 13, 0, charge ? 0xff_fa_d8 : 0xff_31_75, 3 + charge * 5);
+  if (charge) {
+    for (let r = 34 + charge * 18; r < 365; r += 18) {
+      stroke(r, 0, r + 7, 0, 0xff_24_54, 2, 0.35 + charge * 0.65);
+    }
+  }
+};

@@ -22,6 +22,7 @@ import {
   LAUNCH,
   coreRadius
 } from '../sim/castle';
+import { HUNTER_LOCK_MS } from '../sim/hunters';
 import { CHAIN_MS, POWERS, POWER_MS, type Power } from '../sim/rewards';
 import { LOCK_MS } from '../sim/sentries';
 import { BREAKUP_MS, FRAME_MS, type InputState } from '../sim/sim';
@@ -45,6 +46,7 @@ import {
   drawBolt,
   drawBullet,
   drawCharge,
+  drawHunter,
   drawMine,
   drawPickup,
   drawProtection,
@@ -477,6 +479,19 @@ const draw = () => {
         bank,
         current.powerUp?.kind === 'shield' && blastAge === null
       );
+    } else if (kind === KIND.hunter) {
+      const fireAt = entities[i + 7]!;
+      if (untilLaunch < FLIGHT_MS) {
+        drawHunter(
+          actors,
+          x,
+          y,
+          rotation,
+          seconds,
+          fireAt ? Math.max(0, 1 - (fireAt - now) / HUNTER_LOCK_MS) : 0,
+          Math.min(1, (FLIGHT_MS - untilLaunch) / 400)
+        );
+      }
     } else if (kind === KIND.sentry) {
       const fireAt = entities[i + 7]!;
       drawSentry(

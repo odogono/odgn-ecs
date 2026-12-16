@@ -56,6 +56,20 @@ export const patrolComponent = defineComponent({
   }
 });
 
+export const squadronComponent = defineComponent({
+  id: 'squadron' as const,
+  schema: { engaged: s.boolean(), nextAttack: s.float(), startsAt: s.float() }
+});
+
+export const hunterComponent = defineComponent({
+  id: 'hunter' as const,
+  schema: {
+    breakUntil: s.float().default(0),
+    squadron: s.entityId().required(),
+    wing: s.int()
+  }
+});
+
 export const targetingComponent = defineComponent({
   id: 'targeting' as const,
   schema: { fireAt: s.float(), interval: s.float(), locked: s.boolean() }
@@ -181,6 +195,8 @@ export const arcadeComponents = [
   comboComponent,
   powerUpComponent,
   patrolComponent,
+  squadronComponent,
+  hunterComponent,
   targetingComponent,
   mineSpawnerComponent,
   mineComponent,

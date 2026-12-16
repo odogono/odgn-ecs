@@ -311,12 +311,13 @@ export const launchBolt = (
   { rotation, x, y }: Position & { rotation: number },
   source: number,
   offset: number,
-  speed = BOLT_CRUISE_SPEED
+  speed = BOLT_CRUISE_SPEED,
+  ttl = 4800
 ) => {
   const ux = Math.cos(rotation);
   const uy = Math.sin(rotation);
   world.create({
-    bullet: { hostile: true, source, ttl: 4800 },
+    bullet: { hostile: true, source, ttl },
     collider: { radius: BOLT_RADIUS },
     transform: { rotation, x: x + ux * offset, y: y + uy * offset },
     velocity: { spin: 0, x: ux * speed, y: uy * speed }

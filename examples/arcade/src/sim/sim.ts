@@ -32,6 +32,7 @@ import {
   type RingState
 } from './castle';
 import { arcadeComponents, type CastleRole } from './components';
+import { createHunters, hunters } from './hunters';
 import { powerLinks, severLinks, spawnDefences, type Feed } from './links';
 import { createMines } from './mines';
 import {
@@ -74,13 +75,29 @@ export type ArcadeImpact = {
   y: number;
 } & (
   | { deflection: number; kind: 'hit' | 'break'; normal: number }
-  | { kind: 'armour' | 'rebound' | 'ship' | 'mine' | 'sentry' | 'sentryHit' }
+  | {
+      kind:
+        | 'armour'
+        | 'hunter'
+        | 'rebound'
+        | 'ship'
+        | 'mine'
+        | 'sentry'
+        | 'sentryHit';
+    }
 );
 
 /** Transient actions that can start and finish between Worker snapshots. */
 export type ArcadeCue = {
   kind:
-    'shot' | 'charge' | 'bolt' | 'mineLaunch' | 'homing' | 'pickup' | 'lock';
+    | 'shot'
+    | 'charge'
+    | 'bolt'
+    | 'mineLaunch'
+    | 'homing'
+    | 'pickup'
+    | 'lock'
+    | 'intercept';
   time: number;
   x: number;
 };
@@ -107,7 +124,14 @@ export type SimOptions = {
 };
 
 export type EntityKind =
-  Power | 'asteroid' | 'bolt' | 'bullet' | 'mine' | 'sentry' | 'ship';
+  | Power
+  | 'asteroid'
+  | 'bolt'
+  | 'bullet'
+  | 'hunter'
+  | 'mine'
+  | 'sentry'
+  | 'ship';
 
 export type SnapshotEntry = {
   fireAt?: number;
@@ -479,7 +503,7 @@ export const createSim = async (options: SimOptions = {}) => {
         });
       };
       const bolts: typeof shots = [];
-      let guards = sentries(w);
+      let guards = [...sentries(w), ...(sector ? hunters(w) : [])];
       let activeMines = w.queryAll({
         with: ['mine', 'transform', 'collider']
       });
@@ -499,13 +523,18 @@ export const createSim = async (options: SimOptions = {}) => {
           if (guard) {
             const destroyed = --guard.health.current === 0;
             onImpact?.({
-              kind: destroyed ? 'sentry' : 'sentryHit',
+              kind:
+                'hunter' in guard
+                  ? 'hunter'
+                  : destroyed
+                    ? 'sentry'
+                    : 'sentryHit',
               time: w.time,
               x: guard.transform.x,
               y: guard.transform.y
             });
             if (destroyed) {
-              award(50);
+              award('hunter' in guard ? 75 : 50);
               w.delete(guard);
             }
             w.delete(b);
@@ -603,7 +632,9 @@ export const createSim = async (options: SimOptions = {}) => {
           if (!last) {
             targets.splice(targets.indexOf(target), 1);
             // Keep the ship moving and resolve the rest of this Frame’s contacts.
-            guards = guards.filter(g => g.patrol.castle !== target.id);
+            guards = guards.filter(
+              g => 'hunter' in g || g.patrol.castle !== target.id
+            );
             activeMines = activeMines.filter(m => m.mine.castle !== target.id);
             continue;
           }
@@ -645,9 +676,9 @@ export const createSim = async (options: SimOptions = {}) => {
           | (typeof guards)[number]
       ) => {
         if (!s.ship.destroyedAt && overlaps(enemy, s.transform, SHIP_RADIUS)) {
-          if ('patrol' in enemy) {
+          if ('patrol' in enemy || 'hunter' in enemy) {
             onImpact?.({
-              kind: 'sentry',
+              kind: 'hunter' in enemy ? 'hunter' : 'sentry',
               time: w.time,
               x: enemy.transform.x,
               y: enemy.transform.y
@@ -661,10 +692,8 @@ export const createSim = async (options: SimOptions = {}) => {
       };
       for (const b of bolts) {
         // A moving or repaired plate can close the gap after launch.
-        const target =
-          targets.find(c => c.id === b.bullet.source) ??
-          (!b.bullet.source ? nearest(b.transform) : undefined);
-        if (!target) {
+        const target = targets.find(c => c.id === b.bullet.source);
+        if (b.bullet.source && !target) {
           w.delete(b);
           continue;
         }
@@ -674,7 +703,14 @@ export const createSim = async (options: SimOptions = {}) => {
           w.delete(b);
           continue;
         }
-        slowBolt(b.transform, b.velocity, target.transform, target.castle.role);
+        if (target) {
+          slowBolt(
+            b.transform,
+            b.velocity,
+            target.transform,
+            target.castle.role
+          );
+        }
         checkContact(b);
       }
       for (const mine of activeMines) {
@@ -892,7 +928,8 @@ export const createSim = async (options: SimOptions = {}) => {
       bullets,
       ...(castle
         ? [patrol, siege, regeneration, castleFire, sentryFire, mines]
-        : [collision, waves])
+        : [collision, waves]),
+      ...(sector ? [createHunters(onCue)] : [])
     ],
     { frameMs: FRAME_MS }
   );
@@ -950,6 +987,17 @@ export const createSim = async (options: SimOptions = {}) => {
         with: ['mine', 'collider', 'transform']
       })) {
         push('mine', e, { homing: e.mine.homing });
+      }
+      if (sector) {
+        for (const fighter of hunters(world)) {
+          push(
+            'hunter',
+            fighter,
+            fighter.targeting.locked
+              ? { fireAt: fighter.targeting.fireAt }
+              : undefined
+          );
+        }
       }
       for (const guard of sentries(world)) {
         if (world.time >= guard.patrol.startsAt - FLIGHT_MS) {

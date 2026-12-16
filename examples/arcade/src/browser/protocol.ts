@@ -8,6 +8,7 @@ export const KIND = {
   bolt: 3,
   bullet: 1,
   homingMine: 5,
+  hunter: 10,
   mine: 4,
   rapid: 7,
   sentry: 9,
