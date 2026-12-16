@@ -134,6 +134,66 @@
         ],
         ["get", "b", "tag", { "label": "Blue" }]
       ]
+    },
+    {
+      "name": "a default that clashes on an already unique property rolls back the fill",
+      "ops": [
+        [
+          "fails",
+          "incompatible_change",
+          [
+            "define",
+            {
+              "name": "tag",
+              "columns": [
+                {
+                  "name": "label",
+                  "type": "string",
+                  "unique": true,
+                  "optional": false,
+                  "default": "Blue"
+                }
+              ]
+            }
+          ]
+        ],
+        ["get", "b", "tag", { "label": null }],
+        ["put", "b", "tag", { "label": null }]
+      ]
+    },
+    {
+      "name": "making labels unique and case sensitive preserves case variants and fills another property",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "item",
+            "columns": [
+              { "name": "label", "type": "string", "case_insensitive": true },
+              { "name": "count", "type": "int" }
+            ]
+          }
+        ],
+        ["put", "a", "item", { "label": "Blue", "count": 2 }],
+        ["put", "b", "item", { "label": "blue", "count": null }],
+        [
+          "define",
+          {
+            "name": "item",
+            "columns": [
+              { "name": "label", "type": "string", "unique": true },
+              {
+                "name": "count",
+                "type": "int",
+                "optional": false,
+                "default": 1
+              }
+            ]
+          }
+        ],
+        ["get", "a", "item", { "label": "Blue", "count": 2 }],
+        ["get", "b", "item", { "label": "blue", "count": 1 }]
+      ]
     }
   ]
 }

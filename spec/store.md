@@ -61,7 +61,7 @@ Defining a component under a name it already has redefines it. If the new defini
 - adding a property that is optional or has a default, and isn't `unique`. Existing components read it as its default, or null;
 - dropping a property;
 - making a property optional;
-- making a property required when it has a default. Its nulls become the default before the Store checks the new `unique` or `case_insensitive` rule;
+- making a property required when it has a default. Its nulls become the default before the Store checks uniqueness under the resulting definition, even when the uniqueness rule stays the same;
 - changing `unique` or `case_insensitive`, provided the resulting values satisfy the new rule;
 - changing `default`. Existing values stay as they are, and later writes take the new default;
 - changing `index` or `on_delete`.

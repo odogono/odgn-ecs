@@ -519,8 +519,8 @@ export const sqliteBackend = (
   };
 
   /**
-   * Makes the table again from its definition, keeping its rows, unless they
-   * break a unique column or hold a Reference to a missing entity
+   * Replaces nulls in the columns listed in `fills` with their defaults,
+   * then checks uniqueness and References before copying the rows.
    */
   const rebuild = (c: Component, fills: Column[] = []) => {
     const table = ident(tableName(c));
@@ -615,7 +615,9 @@ export const sqliteBackend = (
 
   const changeTable = (c: Component, steps: readonly Change[]) => {
     const table = ident(tableName(c));
-    const needsRebuild = steps.some(s => s.kind === 'rebuild');
+    const needsRebuild = steps.some(
+      s => s.kind === 'rebuild' || (s.kind === 'fill' && s.col.unique)
+    );
     const fills: Column[] = [];
     for (const step of steps) {
       switch (step.kind) {

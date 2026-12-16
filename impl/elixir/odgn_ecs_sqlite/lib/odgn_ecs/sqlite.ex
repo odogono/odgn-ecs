@@ -357,7 +357,8 @@ defmodule OdgnEcs.SQLite do
   defp change_table(%{conn: conn} = state, %Component{name: name} = c, changes) do
     table = SQL.ident(table(c))
 
-    rebuild? = :rebuild in changes
+    fills = for {:fill, col} <- changes, do: col
+    rebuild? = :rebuild in changes or Enum.any?(fills, & &1.unique)
 
     for change <- changes do
       case change do
@@ -393,12 +394,7 @@ defmodule OdgnEcs.SQLite do
       Component.to_json(c)
     ])
 
-    if rebuild? do
-      fills = for {:fill, col} <- changes, do: col
-      rebuild(state, c, fills)
-    else
-      :ok
-    end
+    if rebuild?, do: rebuild(state, c, fills), else: :ok
   catch
     {:incompatible, reason} -> {:error, Error.new(:incompatible_change, reason)}
   end
@@ -450,8 +446,8 @@ defmodule OdgnEcs.SQLite do
     {"(SELECT eid, #{Enum.join(fields, ", ")} FROM #{SQL.ident(table)})", args}
   end
 
-  # Makes the table again from its definition, keeping its rows, unless they
-  # break a unique column or hold a Reference to a missing entity
+  # Replaces nulls in the columns listed in fills with their defaults,
+  # then checks uniqueness and References before copying the rows.
   defp rebuild(%{conn: conn}, c, fills \\ []) do
     table = table(c)
     {source, args} = rebuild_source(table, c, fills)
