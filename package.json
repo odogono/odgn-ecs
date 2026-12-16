@@ -23,6 +23,7 @@
     "changelog": "bun tools/commits/changelog.ts",
     "check:interchange": "bun run --cwd tools/interchange check",
     "bench": "bun bench/arcade.ts",
+    "bench:stores": "bun examples/arcade/scripts/bench-stores.ts",
     "release:check": "bun tools/release/versions.ts",
     "release:rehearse": "bun tools/release/rehearse.ts"
   },

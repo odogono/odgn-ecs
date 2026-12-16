@@ -1,26 +1,53 @@
-import type { InputState } from '../sim/sim';
+import type { ArcadeCue, ArcadeImpact, InputState, Snapshot } from '../sim/sim';
 
-/** Floats per entity in a Frame message: kind, id, x, y, rotation, radius */
-export const STRIDE = 6;
+/** Floats per entity in a Frame message: kind, id, x, y, rotation, radius, hp, fireAt */
+export const STRIDE = 8;
 
-export const KIND = { asteroid: 0, bullet: 1, ship: 2 } as const;
+export const KIND = {
+  asteroid: 0,
+  bolt: 3,
+  bullet: 1,
+  homingMine: 5,
+  hunter: 10,
+  mine: 4,
+  rapid: 7,
+  sentry: 9,
+  shield: 8,
+  ship: 2,
+  twin: 6
+} as const;
 
 /** What the page posts to the Worker */
 export type ToWorker =
-  { input: InputState; type: 'input' } | { seed: number; type: 'restart' };
+  | { input: InputState; type: 'input' }
+  | { demo: boolean; practice: boolean; sector: boolean; type: 'start' };
 
 /** What the Worker posts after each batch of Frames */
 export type FromWorker =
   | {
+      castles: NonNullable<Snapshot['castles']>;
+      combo: Snapshot['combo'];
+      corePoints: Snapshot['corePoints'];
+      cues: ArcadeCue[];
       /** STRIDE floats per entity */
       entities: Float32Array;
+      explosionAt: number | null;
       /** Median ms of the last 60 Frames, measured in the Worker */
       frameMs: number;
+      impacts: ArcadeImpact[];
+      invulnerable: boolean;
+      launchAt: number | null;
       lives: number;
+      powerUp: Snapshot['powerUp'];
+      respawn: Snapshot['respawn'];
       score: number;
+
+      thrust: boolean;
       /** World time of this Frame, ms */
       time: number;
       type: 'frame';
+      velocity: Snapshot['velocity'];
       wave: number;
+      wreck: Snapshot['wreck'];
     }
   | { message: string; type: 'error' };

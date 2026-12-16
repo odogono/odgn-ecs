@@ -4,7 +4,15 @@
  * World does (ADR 0023), so Frames never block rendering. It runs Frames at
  * a fixed 60 a second of real time and posts a snapshot after each batch.
  */
-import { FRAME_MS, createSim, type InputState, type Sim } from '../sim/sim';
+import {
+  FRAME_MS,
+  createSim,
+  type ArcadeCue,
+  type ArcadeImpact,
+  type InputState,
+  type Sim
+} from '../sim/sim';
+import { DEMO_SEED, demoInput } from './demo';
 import { KIND, STRIDE, type FromWorker, type ToWorker } from './protocol';
 
 /** Never run more than this many Frames to catch up, so a stall can't spiral */
@@ -15,16 +23,28 @@ const send = (message: FromWorker, transfer: Transferable[] = []) =>
   scope.postMessage(message, transfer);
 
 let sim: Sim | undefined;
+let demo = false;
+let sector = false;
+let frame = 0;
 let input: InputState = { fire: false, thrust: false, turn: 0 };
 let last = performance.now();
 let owed = 0;
 const recent: number[] = [];
+const cues: ArcadeCue[] = [];
+const impacts: ArcadeImpact[] = [];
 
-const start = async (seed: number) => {
+const start = async (linkedPractice: boolean) => {
   const old = sim;
   sim = undefined;
   await old?.world.close();
-  sim = await createSim({ dbType: 'wasm', seed });
+  sim = await createSim({
+    dbType: 'wasm',
+    linkedPractice,
+    onCue: cue => cues.push(cue),
+    onImpact: impact => impacts.push(impact),
+    scenario: sector ? 'sector' : 'castle',
+    seed: demo ? DEMO_SEED : Date.now() % 100_000
+  });
   last = performance.now();
   owed = 0;
 };
@@ -34,20 +54,43 @@ const post = (current: Sim) => {
   const entities = new Float32Array(snap.entities.length * STRIDE);
   snap.entities.forEach((e, i) => {
     entities.set(
-      [KIND[e.kind], e.id, e.x, e.y, e.rotation, e.radius],
+      [
+        e.homing ? KIND.homingMine : KIND[e.kind],
+        e.id,
+        e.x,
+        e.y,
+        e.rotation,
+        e.radius,
+        e.hp ?? 0,
+        e.fireAt ?? 0
+      ],
       i * STRIDE
     );
   });
   const sorted = [...recent].sort((a, b) => a - b);
   send(
     {
+      castles: snap.castles ?? [],
+      combo: snap.combo,
+      corePoints: snap.corePoints,
+      cues: cues.splice(0),
       entities,
+      explosionAt: snap.explosionAt ?? null,
       frameMs: sorted[Math.floor(sorted.length / 2)] ?? 0,
+      impacts: impacts.splice(0),
+      invulnerable: !!snap.invulnerable,
+      launchAt: snap.launchAt ?? null,
       lives: snap.lives,
+      powerUp: snap.powerUp,
+      respawn: snap.respawn,
       score: snap.score,
+
+      thrust: input.thrust,
       time: snap.time,
       type: 'frame',
-      wave: snap.wave
+      velocity: snap.velocity,
+      wave: snap.wave,
+      wreck: snap.wreck
     },
     [entities.buffer]
   );
@@ -67,6 +110,9 @@ const pump = () => {
   try {
     while (owed >= FRAME_MS) {
       owed -= FRAME_MS;
+      if (demo) {
+        input = demoInput(frame++);
+      }
       recent.push(current.frame(input).total);
       if (recent.length > 60) {
         recent.shift();
@@ -86,7 +132,9 @@ scope.addEventListener('message', (event: MessageEvent<ToWorker>) => {
   if (message.type === 'input') {
     ({ input } = message);
   } else {
-    void start(message.seed).catch(report);
+    demo = message.demo;
+    sector = message.sector;
+    void start(message.practice).catch(report);
   }
 });
 
@@ -96,9 +144,3 @@ const report = (error: unknown) =>
     message: error instanceof Error ? error.message : String(error),
     type: 'error'
   });
-
-try {
-  await start(Date.now() % 100_000);
-} catch (error) {
-  report(error);
-}

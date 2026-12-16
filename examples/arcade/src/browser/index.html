@@ -3,14 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Arcade</title>
+    <title>Arcade · Afterglow</title>
     <style>
       html,
       body {
         margin: 0;
         height: 100%;
         overflow: hidden;
-        background: #05070f;
+        background: #010008;
         color: #cfe8ff;
         font:
           14px/1.4 ui-monospace,
@@ -18,40 +18,267 @@
           Menlo,
           monospace;
       }
+      body {
+        display: grid;
+        grid-template-rows: minmax(0, 1fr) auto;
+      }
+      #arena {
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+      }
+      #field {
+        position: relative;
+        line-height: 0;
+      }
       #game {
         display: block;
-        width: 100%;
-        height: 100%;
       }
-      #hud {
-        position: fixed;
-        top: 12px;
-        left: 16px;
-        white-space: pre;
+      header {
+        position: absolute;
+        inset: 4.5% 2.7% auto;
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        pointer-events: none;
+        color: #abc6ff;
+        font:
+          300 min(1.65vw, 2.8vh)/1 system-ui,
+          sans-serif;
+        letter-spacing: 0.16em;
+        text-shadow:
+          0 0 0.23em #687aff,
+          0 0 0.7em #1232bd;
       }
-      #help {
-        position: fixed;
-        bottom: 12px;
-        left: 16px;
-        opacity: 0.6;
+      header span {
+        color: #e5ffff;
+        font-variant-numeric: tabular-nums;
+        text-shadow:
+          0 0 0.24em #3ff4ff,
+          0 0 0.6em #009dff;
+      }
+      .meter {
+        position: absolute;
+        top: 130%;
+        color: #ffcc53;
+        font-size: 0.68em;
+        font-weight: 600;
+        letter-spacing: 0.14em;
+        text-shadow: 0 0 0.65em currentColor;
+        text-transform: uppercase;
+        font-variant-numeric: tabular-nums;
+      }
+      .meter::after {
+        content: '';
+        display: block;
+        width: 11em;
+        height: 0.13em;
+        margin-top: 0.55em;
+        background: currentColor;
+        box-shadow: 0 0 0.42em currentColor;
+        transform: scaleX(var(--fraction, 0));
+        transform-origin: left;
+      }
+      #combo {
+        left: 0;
+      }
+      #power {
+        right: 0;
+        text-align: right;
+      }
+      #power::after {
+        transform-origin: right;
+      }
+      #stage {
+        position: relative;
+        text-align: center;
+      }
+      #castle-name,
+      #trait {
+        position: absolute;
+        left: 50%;
+        transform: translateX(-50%);
+        color: var(--accent);
+        text-transform: uppercase;
+        white-space: nowrap;
+        pointer-events: none;
+        text-shadow: 0 0 0.6em currentColor;
+      }
+      #castle-name {
+        top: 150%;
+        font-size: 0.62em;
+        font-weight: 500;
+        letter-spacing: 0.34em;
+        padding-left: 0.34em;
+      }
+      #trait {
+        bottom: 10%;
+        font:
+          400 min(1.1vw, 1.9vh)/1 system-ui,
+          sans-serif;
+        letter-spacing: 0.22em;
+        display: flex;
+        align-items: center;
+        gap: 1.2em;
+      }
+      #trait::before,
+      #trait::after {
+        content: '';
+        width: 4em;
+        height: 1px;
+        background: linear-gradient(to right, transparent, currentColor);
+      }
+      #trait::after {
+        transform: rotate(180deg);
+      }
+      #lives {
+        justify-self: end;
+        height: 1.5em;
+        filter: drop-shadow(0 0 0.2em #28dcff);
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 24'%3E%3Cpath fill='none' stroke='%23baffff' stroke-width='1.6' d='M34 2L25 22L34 17L43 22ZM34 2V17M25 22L34 12L43 22'/%3E%3C/svg%3E")
+          right center/3em 1.5em repeat-x;
+      }
+      footer {
+        display: flex;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 4px;
+        padding: 8px 16px;
+        color: #8b9ac6;
+        font-size: clamp(10px, 1.1vw, 13px);
+      }
+      #sound {
+        background: none;
+        border: none;
+        padding: 0;
+        font: inherit;
+        cursor: pointer;
+        color: #9fefff;
+      }
+      #sound:hover,
+      #sound:focus-visible {
+        text-shadow: 0 0 6px #3ff4ff;
+      }
+      #stats {
+        white-space: nowrap;
       }
       #banner {
-        position: fixed;
+        position: absolute;
         inset: 0;
         display: grid;
         place-items: center;
-        font-size: 22px;
+        font-size: clamp(14px, 2vw, 28px);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
         pointer-events: none;
+        text-shadow:
+          0 0 4px #180530,
+          0 0 10px #ff168c;
       }
     </style>
+    <link rel="stylesheet" href="./cabinet.css" />
   </head>
-  <body>
-    <canvas id="game"></canvas>
-    <div id="hud"></div>
-    <div id="banner"></div>
-    <div id="help">
-      ←/→ or A/D turn · ↑ or W thrust · space fire · R restart
+  <body data-mode="title">
+    <div id="arena">
+      <div id="field">
+        <canvas id="game"></canvas>
+        <canvas
+          id="radar"
+          width="384"
+          height="384"
+          aria-label="Sector radar"
+          hidden
+        ></canvas>
+        <header id="hud">
+          <div>SCORE <span id="score"></span></div>
+          <div id="stage">
+            <span id="stage-label">WAVE</span> <span id="wave"></span>
+            <div id="castle-name"></div>
+            <div id="links" hidden>
+              <span id="repair-link">Repairs</span><b id="core-health"></b
+              ><span id="mine-link">Mines</span>
+            </div>
+          </div>
+          <div id="lives" role="img"></div>
+          <div id="combo" class="meter"></div>
+          <div id="power" class="meter"></div>
+        </header>
+        <div id="trait"></div>
+        <div id="cabinet">
+          <div id="top-score">High score <strong id="best"></strong></div>
+          <h1><img src="./afterglow.svg" alt="Afterglow" /></h1>
+          <div id="demo-label">Demo</div>
+          <div id="result">
+            <h2>Game over</h2>
+            <div id="summary"></div>
+          </div>
+          <form id="entry">
+            <label for="initials">New high score · Enter initials</label>
+            <input
+              id="initials"
+              maxlength="3"
+              placeholder="YOU"
+              autocomplete="off"
+              spellcheck="false"
+              autocapitalize="characters"
+            />
+            <button>Save score ↵</button>
+          </form>
+          <section id="board">
+            <h2>High scores</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th>Rank</th>
+                  <th>Pilot</th>
+                  <th id="round">Wave</th>
+                  <th>Score</th>
+                </tr>
+              </thead>
+              <tbody id="records"></tbody>
+            </table>
+          </section>
+          <button id="start" aria-keyshortcuts="Space Enter">
+            Press space to start
+          </button>
+          <nav>
+            <button id="sector" aria-keyshortcuts="S">
+              <kbd>S</kbd> Sector patrol
+            </button>
+            <button id="practice" aria-keyshortcuts="L">
+              <kbd>L</kbd> Linked practice
+            </button>
+            <button id="show-scores" aria-keyshortcuts="H">
+              <kbd>H</kbd> High scores
+            </button>
+            <button id="watch" aria-keyshortcuts="D">
+              <kbd>D</kbd> Watch demo
+            </button>
+            <button id="switch-table" aria-keyshortcuts="H">
+              <kbd>H</kbd> <span id="other-scores">Sector scores</span>
+            </button>
+            <button id="back" aria-keyshortcuts="Escape">
+              <kbd>Esc</kbd> Title screen
+            </button>
+          </nav>
+        </div>
+        <div id="banner"></div>
+      </div>
     </div>
+    <footer>
+      <span
+        >←/→ or A/D turn · ↑ or W thrust · space fire · G glow · T tunnel
+        <span id="run-keys">· R restart · Esc title</span> ·
+        <button type="button" id="sound" aria-keyshortcuts="M">
+          M enable sound
+        </button></span
+      >
+      <span id="credit">ODGN ECS / ARCADE</span>
+      <span id="stats"
+        ><span id="shields"></span> shields ·
+        <span id="timing"></span> ms/frame</span
+      >
+    </footer>
     <script type="module" src="./main.js"></script>
   </body>
 </html>

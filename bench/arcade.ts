@@ -48,7 +48,13 @@ export const fingerprint = async ({
 }): Promise<Fingerprint> => {
   const runs = [];
   for (const k of ks) {
-    const sim = await createSim({ godMode: true, seed, steadyAsteroids: k });
+    const sim = await createSim({
+      godMode: true,
+      scenario: 'asteroids',
+      seed,
+      steadyAsteroids: k,
+      wrapCollisions: false
+    });
     const checkpoints: string[] = [];
     let last = sim.snapshot();
     for (let i = 0; i < frames; i++) {

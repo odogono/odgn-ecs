@@ -37,40 +37,188 @@ afterAll(async () => {
   server?.stop(true);
 });
 
-const hudNumber = (hud: string, label: string) =>
-  Number(new RegExp(String.raw`${label} (\d+)`).exec(hud)?.[1] ?? Number.NaN);
-
-test('the World runs in its Worker and the ship shoots asteroids', async () => {
+test('the ship breaches the shields and destroys the castle in the Worker', async () => {
   const page = await browser.newPage({
     viewport: { height: 720, width: 1280 }
   });
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (message.type() === 'error') {
+      errors.push(message.text());
+    }
+  });
 
   await page.goto(server.url.href);
+  expect(
+    await page.getByRole('heading', { name: 'Afterglow' }).isVisible()
+  ).toBe(true);
+  await page.keyboard.press('d');
+  await page.locator('#demo-label').waitFor();
   await page.waitForFunction(
-    () => /\d+ asteroids/.test(document.querySelector('#hud')!.textContent!),
-    undefined,
-    { timeout: 30_000 }
+    () => Number(document.querySelector('#score')!.textContent) > 0
   );
-
+  await page.waitForFunction(
+    () =>
+      document.querySelector('#power')!.textContent!.includes('Twin shot') &&
+      document.querySelector('#combo')!.textContent!.startsWith('×')
+  );
+  await page.keyboard.press('Space');
+  await page.locator('body[data-mode="play"]').waitFor();
+  await page.waitForFunction(() => {
+    const plates = Number(document.querySelector('#shields')!.textContent);
+    return plates > 0 && plates < 42;
+  });
+  await page.waitForFunction(
+    () => document.querySelector('#shields')!.textContent === '42'
+  );
+  expect(await page.textContent('#castle-name')).toBe('Citadel');
+  const sound = page.locator('#sound');
+  expect(await sound.textContent()).toBe('M mute');
+  await sound.click();
+  expect(await sound.textContent()).toBe('M unmute');
+  await page.keyboard.press('m');
+  expect(await sound.textContent()).toBe('M mute');
+  expect(await page.textContent('#score')).toBe('00000');
+  expect(await page.textContent('#combo')).toBe('');
+  expect(await page.locator('#power').isVisible()).toBe(false);
+  expect(await page.getAttribute('#lives', 'aria-label')).toBe('3 lives');
+  // The fly-in heads up the left side. Let the first mine hit so the
+  // ship respawns at rest facing the castle for the sustained-fire test.
+  await page.waitForFunction(
+    () =>
+      document.querySelector('#lives')!.getAttribute('aria-label') === '2 lives'
+  );
   await page.keyboard.down('Space');
-  await page.keyboard.down('ArrowLeft');
   await page.waitForFunction(
-    () => /score [1-9]/.test(document.querySelector('#hud')!.textContent!),
-    undefined,
-    { timeout: 30_000 }
+    () => Number(document.querySelector('#score')!.textContent) > 0
   );
-  await page.keyboard.up('ArrowLeft');
+  expect(Number(await page.textContent('#shields'))).toBeLessThan(42);
+  await page.waitForFunction(
+    () =>
+      document.querySelector('#shields')!.textContent === '0' &&
+      !document.querySelector('#banner')!.textContent
+  );
   await page.keyboard.up('Space');
-
-  const hud = (await page.textContent('#hud'))!;
-  expect(hudNumber(hud, 'score')).toBeGreaterThan(0);
-  expect(hudNumber(hud, 'wave')).toBeGreaterThanOrEqual(1);
+  await page.getByText('Castle destroyed').waitFor();
+  await page.waitForFunction(
+    () => document.querySelector('#wave')!.textContent === '02'
+  );
+  expect(await page.textContent('#castle-name')).toBe('Vortex');
+  expect(Number(await page.textContent('#score'))).toBeGreaterThanOrEqual(530);
+  expect(Number(await page.textContent('#shields'))).toBeLessThan(42);
+  await page.waitForFunction(
+    () => document.querySelector('#shields')!.textContent === '42'
+  );
   expect(await page.textContent('#banner')).toBe('');
   expect(errors).toEqual([]);
 
   if (process.env.ARCADE_SCREENSHOT) {
     await page.screenshot({ path: process.env.ARCADE_SCREENSHOT });
   }
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('h');
+  expect(
+    await page.locator('#records tr:first-child td:last-child').textContent()
+  ).toBe('-----');
+  await page.close();
 }, 90_000);
+
+test('a completed run saves initials and score across reloads', async () => {
+  const page = await browser.newPage();
+  await page.goto(server.url.href);
+  await page.locator('#start').click();
+  await page.locator('[aria-label="2 lives"]').waitFor();
+  // Score on the first respawn, then let the remaining mines catch the ship.
+  await page.keyboard.down('Space');
+  await page.waitForFunction(
+    () => Number(document.querySelector('#score')!.textContent) > 0
+  );
+  await page.keyboard.up('Space');
+  await page.locator('#initials').waitFor({ timeout: 60_000 });
+  const score = await page.textContent('#score');
+  // These letters are also controls. They should go to the form.
+  await page.keyboard.type('mrd');
+  await page.keyboard.press('Enter');
+  await page.locator('#records .latest').waitFor();
+  await page.reload();
+  expect(await page.textContent('#best')).toBe(score);
+  await page.keyboard.press('h');
+  expect(
+    await page.locator('#records tr:first-child td').allTextContents()
+  ).toEqual(['01', 'MRD', '01', score!]);
+  await page.close();
+}, 90_000);
+
+test('Sector patrol keeps flying after the first core falls and restarts in the same mode', async () => {
+  const page = await browser.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(server.url.href);
+  await page.getByRole('button', { name: /Sector patrol/ }).click();
+  await page.locator('#radar').waitFor();
+  await page.waitForFunction(
+    () => document.querySelector('#shields')!.textContent === '84'
+  );
+  expect(await page.textContent('#stage-label')).toBe('SECTOR');
+  expect(await page.textContent('#castle-name')).toBe('2 castles');
+  await page.locator('[aria-label="2 lives"]').waitFor({ timeout: 45_000 });
+  await page.keyboard.down('Space');
+  await page.waitForFunction(() =>
+    document.querySelector('#castle-name')!.textContent!.includes('1 left')
+  );
+  await page.keyboard.up('Space');
+  expect(await page.textContent('#wave')).toBe('01');
+  expect(await page.textContent('#shields')).toBe('42');
+  expect(await page.textContent('#castle-name')).toContain('Vortex');
+  await page.keyboard.press('r');
+  await page.waitForFunction(
+    () => document.querySelector('#shields')!.textContent === '84'
+  );
+  await page.keyboard.press('Escape');
+  expect(await page.locator('#radar').isVisible()).toBe(false);
+  await page.keyboard.press('h');
+  await page.keyboard.press('h');
+  expect(await page.textContent('#board h2')).toBe('Sector scores');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('s');
+  await page.locator('#radar').waitFor();
+  expect(await page.textContent('#castle-name')).toBe('2 castles');
+  expect(errors).toEqual([]);
+  await page.close();
+}, 100_000);
+
+test('linked practice starts at the fortress and leaves classic play unchanged', async () => {
+  const page = await browser.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(server.url.href);
+  await page.keyboard.press('l');
+  await page.locator('#links').waitFor();
+  expect(await page.textContent('#stage-label')).toBe('PRACTICE');
+  expect(await page.textContent('#wave')).toBe('02');
+  expect(await page.textContent('#castle-name')).toBe('Fortress · 2 links');
+  expect(await page.textContent('#core-health')).toBe('Core ◆◆◆');
+  expect(
+    await page.locator('#links span:not(.offline)').allTextContents()
+  ).toEqual(['Repairs', 'Mines']);
+  await page.waitForFunction(
+    () => document.querySelector('#shields')!.textContent === '90'
+  );
+  await page.keyboard.press('r');
+  await page.locator('#links').waitFor();
+  expect(await page.textContent('#stage-label')).toBe('PRACTICE');
+  await page.locator('body[data-mode="over"]').waitFor({ timeout: 60_000 });
+  expect(await page.textContent('#summary')).toContain('Practice');
+  await page.keyboard.press('r');
+  await page.locator('#links').waitFor();
+  expect(await page.textContent('#stage-label')).toBe('PRACTICE');
+  expect(await page.textContent('#wave')).toBe('02');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Space');
+  await page.locator('#hud').waitFor();
+  expect(await page.textContent('#stage-label')).toBe('WAVE');
+  expect(await page.locator('#links').isVisible()).toBe(false);
+  expect(errors).toEqual([]);
+  await page.close();
+}, 100_000);
