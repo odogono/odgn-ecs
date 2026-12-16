@@ -178,25 +178,34 @@ defmodule OdgnEcs.Transfer do
 
         existing_items = Map.get(host.items, col, [])
 
-        items =
-          Enum.reduce(rows, existing_items, fn row, acc ->
-            k = key_fn.(row)
-            v = val_fn.(row)
-            upsert_item(acc, k, v)
-          end)
+        with {:ok, items} <-
+               Enum.reduce_while(rows, {:ok, existing_items}, fn row, {:ok, acc} ->
+                 k = key_fn.(row)
+                 v = val_fn.(row)
 
-        {:ok,
-         %{
-           collections: Map.put(host.collections, col, kt),
-           items: Map.put(host.items, col, items)
-         }}
+                 case insert_unique_item(acc, col, k, v) do
+                   {:ok, next} -> {:cont, {:ok, next}}
+                   {:error, _} = err -> {:halt, err}
+                 end
+               end) do
+          {:ok,
+           %{
+             collections: Map.put(host.collections, col, kt),
+             items: Map.put(host.items, col, items)
+           }}
+        end
     end
   end
 
-  defp upsert_item(items, key, value) do
-    case Enum.find_index(items, fn {k, _} -> k == key end) do
-      nil -> items ++ [{key, value}]
-      idx -> List.replace_at(items, idx, {key, value})
+  defp insert_unique_item(items, collection, key, value) do
+    if Enum.any?(items, fn {k, _} -> k == key end) do
+      {:error,
+       Error.new(
+         :lossy_transfer,
+         "Custom SQL table mapping overwrites existing key '#{key}' in Host collection '#{collection}'."
+       )}
+    else
+      {:ok, items ++ [{key, value}]}
     end
   end
 
@@ -227,7 +236,7 @@ defmodule OdgnEcs.Transfer do
       with {:ok, world} <- resolve_destination(destination),
            :ok <- assert_empty_destination(world),
            {:ok, target_id} <- Format.normalise_world_id(snapshot.world_id),
-           {:ok, loaded} <- load_snapshot(snapshot, world, target_id, snapshot.host, true) do
+           {:ok, loaded} <- load_snapshot(snapshot, world, target_id, snapshot.host, :restore) do
         {:ok, loaded,
          %{
            ignored_custom_tables: snapshot.ignored_custom_tables || [],
@@ -255,7 +264,7 @@ defmodule OdgnEcs.Transfer do
          :ok <- assert_empty_destination(world),
          host =
            apply_host_transform(snapshot.host, Keyword.get(opts, :transform_host_collections)),
-         {:ok, loaded} <- load_snapshot(snapshot, world, target_id, host, false) do
+         {:ok, loaded} <- load_snapshot(snapshot, world, target_id, host, :fork) do
       {:ok, loaded}
     end
   end
@@ -338,13 +347,13 @@ defmodule OdgnEcs.Transfer do
   defp validate_utf8(_value, label),
     do: {:error, Error.new(:invalid_value, "#{label} must be a valid UTF-8 string.")}
 
-  defp validate_engine(engine, include_recovery) do
+  defp validate_engine(engine, mode) do
     with :ok <- validate_world_time(engine.world_time),
          :ok <- validate_timers(engine.timers),
          :ok <-
-           if(include_recovery, do: validate_receipts(engine.receipts), else: :ok),
+           if(mode == :restore, do: validate_receipts(engine.receipts), else: :ok),
          :ok <-
-           if(include_recovery, do: validate_waiting(engine.waiting), else: :ok) do
+           if(mode == :restore, do: validate_waiting(engine.waiting), else: :ok) do
       :ok
     end
   end
@@ -420,9 +429,9 @@ defmodule OdgnEcs.Transfer do
          %OdgnEcs{backend: b, state: s} = world,
          target_id,
          host,
-         include_recovery
+         mode
        ) do
-    with :ok <- validate_engine(snapshot.engine, include_recovery),
+    with :ok <- validate_engine(snapshot.engine, mode),
          :ok <- OdgnEcs.begin(world) do
       try do
         with :ok <- b.set_world_id(s, target_id),
@@ -431,7 +440,7 @@ defmodule OdgnEcs.Transfer do
              :ok <- restore_edl(b, s, snapshot.edl),
              :ok <- restore_systems(b, s, snapshot.systems),
              :ok <- restore_host(world, host),
-             :ok <- restore_engine(b, s, snapshot.engine, include_recovery),
+             :ok <- restore_engine(b, s, snapshot.engine, mode),
              :ok <- OdgnEcs.commit(world) do
           _ = OdgnEcs.take_changes(world)
           {:ok, world}
@@ -542,10 +551,10 @@ defmodule OdgnEcs.Transfer do
     end)
   end
 
-  defp restore_engine(b, s, engine, include_recovery) do
+  defp restore_engine(b, s, engine, mode) do
     has_engine =
       engine.world_time != 0 or engine.timers != [] or
-        (include_recovery and (engine.receipts != [] or engine.waiting != []))
+        (mode == :restore and (engine.receipts != [] or engine.waiting != []))
 
     if has_engine do
       :ok = b.engine_ensure(s)
@@ -553,7 +562,7 @@ defmodule OdgnEcs.Transfer do
 
       Enum.each(engine.timers, fn t -> :ok = b.engine_restore_timer(s, t) end)
 
-      if include_recovery do
+      if mode == :restore do
         Enum.each(engine.receipts, fn r -> :ok = b.engine_put_receipt(s, r) end)
 
         Enum.each(engine.waiting, fn %{actor: actor, input: input} ->

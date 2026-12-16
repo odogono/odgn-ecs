@@ -34,7 +34,8 @@ defmodule OdgnEcs.Memory do
               engine_waiting: [],
               engine_receipts: %{},
               host_collections: %{},
-              host_items: %{}
+              host_items: %{},
+              world_id: nil
   end
 
   # -- Opening and closing ----------------------------------------------------
@@ -51,11 +52,10 @@ defmodule OdgnEcs.Memory do
       table = :ets.new(:odgn_ecs_memory, [:set, :public])
 
       :ets.insert(table, [
-        {:state, %Data{}},
+        {:state, %Data{world_id: world_id}},
         {:stack, []},
         {:next_timer_id, 0},
-        {:next_waiting_id, 0},
-        {:world_id, world_id}
+        {:next_waiting_id, 0}
       ])
 
       {:ok, %__MODULE__{table: table, world_id: world_id}}
@@ -64,20 +64,15 @@ defmodule OdgnEcs.Memory do
 
   @impl true
   def world_id(%__MODULE__{table: table, world_id: fallback}) do
-    _ = get_state!(table)
-
-    case :ets.lookup(table, :world_id) do
-      [{:world_id, id}] -> id
-      _ -> fallback
-    end
+    get_state!(table).world_id || fallback
   end
 
   @impl true
   def set_world_id(%__MODULE__{table: table}, next_id) do
-    _ = get_state!(table)
+    state = get_state!(table)
 
     with {:ok, normalized} <- Format.normalise_world_id(next_id) do
-      :ets.insert(table, {:world_id, normalized})
+      put_state!(table, %{state | world_id: normalized})
       :ok
     end
   end

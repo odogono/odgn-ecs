@@ -205,3 +205,16 @@ Cases for [the storage format](../spec/storage.md#the-format). Each case writes 
   - `tables`: every table's name, sorted;
   - `rows` (optional): each named table's rows, as lists, ordered by their first column;
   - `journal_mode` (optional): the file's journal mode, which shows a refused file's header wasn't written.
+
+## Transfer cases (`transfer/*.json`)
+
+Cases for [World transfer, Restore and Fork](../spec/store.md#moving-a-world-between-backends). Each case builds a source World from `setup`, snapshots it, and loads it into a destination World:
+
+- **`mode`**: `"restore"` or `"fork"`.
+- **`writer_generation`** (for `"restore"`): positive integer Writer generation passed to Restore.
+- **`clear_host_collections`** (optional, for `"fork"`): Host collection names cleared during Fork.
+- **`open_transaction`** (optional): opens a transaction on the source before snapshotting.
+- **`non_empty_destination`** (optional): creates an entity in the destination before loading.
+- **`setup`**: `components`, `entities` (with `{"$ref": label}`), optional `delete`, `world_time`, `system_runs`, `timers`, `waiting`, `host_collections`, and `receipts`.
+- **`expect_error`** (optional): expected Store error code (such as `authority_required`, `uncommitted_transaction`, or `lossy_transfer`).
+- **`expect`** (when no error): `same_world_id`, `entities`, `next_eid_after`, `world_time`, `system_runs`, `timers`, `abandoned_waiting` (read through the engine's restart `takeWaiting` path), `host_collections`, `receipts`, and `changes_empty`.

@@ -302,4 +302,31 @@ defmodule OdgnEcs.TransferTest do
 
     OdgnEcs.close(source)
   end
+
+  test "failed restore rolls back destination World ID and leaves destination empty" do
+    {:ok, source} = OdgnEcs.open()
+
+    {:ok, source} =
+      OdgnEcs.define(source, %Component{
+        name: "tag",
+        columns: [%Column{name: "label", type: :string}]
+      })
+
+    {:ok, eid} = OdgnEcs.create(source)
+    :ok = OdgnEcs.put(source, eid, "tag", %{"label" => "ok"})
+    {:ok, snap} = OdgnEcs.snapshot(source)
+    bad_snap = %{snap | data: %{"tag" => [{eid, %{"label" => 123}}]}}
+
+    {:ok, dest} = OdgnEcs.open()
+    dest_id_before = OdgnEcs.world_id(dest)
+
+    assert {:error, %Error{kind: :invalid_value}} =
+             OdgnEcs.restore(bad_snap, dest, writer_generation: 2)
+
+    assert OdgnEcs.world_id(dest) == dest_id_before
+    assert OdgnEcs.entities(dest) == []
+
+    OdgnEcs.close(source)
+    OdgnEcs.close(dest)
+  end
 end

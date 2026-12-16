@@ -449,4 +449,82 @@ describe('SQLite ↔ memory transfer and custom SQL table mappings', () => {
     closeStore(mem);
     closeStore(forked);
   });
+
+  test('failed Restore rolls back SQLite destination World ID', async () => {
+    const src = openSqliteStore(
+      await createDatabase({ type: DatabaseType.BUN })
+    );
+    define(src, component('tag', [{ name: 'label', type: 'string' }]));
+    const eid = createEntity(src);
+    put(src, eid, 'tag', { label: 'ok' });
+    const snap = snapshotWorld(src);
+    snap.data.tag = [[eid, { label: 123 as unknown as string }]];
+
+    const dest = openSqliteStore(
+      await createDatabase({ type: DatabaseType.BUN })
+    );
+    const destIdBefore = worldId(dest);
+    let code: string | undefined;
+    try {
+      restoreWorld(snap, dest, { writerGeneration: 2 });
+    } catch (error) {
+      code = (error as StoreError).code;
+    }
+    expect(code).toBe('invalid_value');
+    expect(worldId(dest)).toBe(destIdBefore);
+    expect(entities(dest)).toEqual([]);
+
+    closeStore(src);
+    closeStore(dest);
+  });
+
+  test('rejects custom-table mapping key clashes with lossy_transfer', async () => {
+    const src = openSqliteStore(
+      await createDatabase({ type: DatabaseType.BUN })
+    );
+    defineCollection(src, 'outbox', 'int');
+    hostPut(src, 'outbox', 1, 'existing');
+    sqliteDb(src).exec(
+      'CREATE TABLE host_outbox (seq INTEGER PRIMARY KEY, text TEXT NOT NULL)'
+    );
+    sqliteDb(src).exec(
+      "INSERT INTO host_outbox (seq, text) VALUES (1, 'first'), (2, 'second')"
+    );
+
+    // Clash with existing Host collection key
+    let clashExisting: string | undefined;
+    try {
+      snapshotWorld(src, {
+        customTables: {
+          host_outbox: {
+            collection: 'outbox',
+            key: row => Number(row.seq),
+            keyType: 'int'
+          }
+        }
+      });
+    } catch (error) {
+      clashExisting = (error as StoreError).code;
+    }
+    expect(clashExisting).toBe('lossy_transfer');
+
+    // Duplicate key generated within the custom table itself
+    let clashDup: string | undefined;
+    try {
+      snapshotWorld(src, {
+        customTables: {
+          host_outbox: {
+            collection: 'mapped',
+            key: () => 42,
+            keyType: 'int'
+          }
+        }
+      });
+    } catch (error) {
+      clashDup = (error as StoreError).code;
+    }
+    expect(clashDup).toBe('lossy_transfer');
+
+    closeStore(src);
+  });
 });

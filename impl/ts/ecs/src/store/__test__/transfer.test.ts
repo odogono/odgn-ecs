@@ -453,4 +453,29 @@ describe('World transfer details (memory)', () => {
     expect(code).toBe('invalid_value');
     closeStore(source);
   });
+
+  test('failed Restore rolls back destination World ID and leaves destination empty', async () => {
+    const source = await backends[0]!.open();
+    define(source, component('tag', [{ name: 'label', type: 'string' }]));
+    const eid = createEntity(source);
+    put(source, eid, 'tag', { label: 'ok' });
+    const snap = snapshotWorld(source);
+    // Corrupt a component row so loadSnapshot fails mid-transaction after setWorldId
+    snap.data.tag = [[eid, { label: 123 as unknown as string }]];
+
+    const dest = await backends[0]!.open();
+    const destIdBefore = worldId(dest);
+    let code: string | undefined;
+    try {
+      restoreWorld(snap, dest, { writerGeneration: 2 });
+    } catch (error) {
+      code = (error as StoreError).code;
+    }
+    expect(code).toBe('invalid_value');
+    expect(worldId(dest)).toBe(destIdBefore);
+    expect(entities(dest)).toEqual([]);
+
+    closeStore(source);
+    closeStore(dest);
+  });
 });

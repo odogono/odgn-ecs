@@ -475,15 +475,28 @@ export const sqliteBackend = (
       : new StoreError('unknown_entity', `No entity ${eid}.`);
   };
 
-  /** Runs a transaction statement, reporting a failure as SQLite's own */
   let inExplicitTx = false;
   const openSavepoints: string[] = [];
 
+  /** Runs a transaction statement, reporting a failure as SQLite's own */
   const txn = (sql: string) => {
     try {
       db.exec(sql);
     } catch (error) {
       throw new StoreError('sqlite', (error as Error).message);
+    }
+  };
+
+  const refreshWorldId = () => {
+    if (!tableExists('ecs_world_meta')) {
+      return;
+    }
+    const row = all<{ value: string }>(
+      db,
+      "SELECT value FROM ecs_world_meta WHERE key = 'world_id'"
+    )[0];
+    if (row) {
+      currentWorldId = row.value;
     }
   };
 
@@ -1311,6 +1324,7 @@ export const sqliteBackend = (
       edlReady = false;
       engineReady = false;
       metaReady = false;
+      refreshWorldId();
     },
     rollbackTo: name => {
       txn(`ROLLBACK TO ${ident(name)}`);
@@ -1322,6 +1336,7 @@ export const sqliteBackend = (
       edlReady = false;
       engineReady = false;
       metaReady = false;
+      refreshWorldId();
     },
     savepoint: name => {
       txn(`SAVEPOINT ${ident(name)}`);

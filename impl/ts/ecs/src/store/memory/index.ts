@@ -82,6 +82,7 @@ type MemoryState = {
   host: HostState;
   systemRuns: Map<string, number>;
   tables: Map<string, Map<Eid, Data>>;
+  worldId: string;
 };
 
 type TxFrame = {
@@ -173,11 +174,12 @@ const cloneState = (s: MemoryState): MemoryState => {
       items: hostItems
     },
     systemRuns: new Map(s.systemRuns),
-    tables
+    tables,
+    worldId: s.worldId
   };
 };
 
-const emptyState = (): MemoryState => ({
+const emptyState = (worldId: string): MemoryState => ({
   changeNotes: new Map(),
   definitions: new Map(),
   edl: {
@@ -202,7 +204,8 @@ const emptyState = (): MemoryState => ({
     items: new Map()
   },
   systemRuns: new Map(),
-  tables: new Map()
+  tables: new Map(),
+  worldId
 });
 
 const canonicalJson = (value: unknown): string => {
@@ -360,11 +363,11 @@ export type MemoryBackendOptions = {
 export const memoryBackend = (
   options: MemoryBackendOptions = {}
 ): StoreBackend => {
-  let id =
+  const initialId =
     options.worldId === undefined
       ? generateWorldId()
       : normaliseWorldId(options.worldId);
-  let state = emptyState();
+  let state = emptyState(initialId);
   const stack: TxFrame[] = [];
   let nextTimerId = 1;
   let nextWaitingId = 1;
@@ -774,7 +777,7 @@ export const memoryBackend = (
     close: () => {
       closed = true;
       stack.length = 0;
-      state = emptyState();
+      state = emptyState('');
     },
     commit: () => {
       ensureOpen();
@@ -1171,7 +1174,7 @@ export const memoryBackend = (
     },
     setWorldId: nextId => {
       ensureOpen();
-      id = normaliseWorldId(nextId);
+      state.worldId = normaliseWorldId(nextId);
     },
     systemRuns: () => {
       ensureOpen();
@@ -1193,7 +1196,7 @@ export const memoryBackend = (
     },
     worldId: () => {
       ensureOpen();
-      return id;
+      return state.worldId;
     },
     write: (component, rows) => {
       ensureOpen();

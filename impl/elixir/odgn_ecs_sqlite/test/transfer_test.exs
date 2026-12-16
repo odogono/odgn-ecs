@@ -370,4 +370,59 @@ defmodule OdgnEcsSqlite.TransferTest do
 
     OdgnEcs.close(src)
   end
+
+  test "failed restore rolls back SQLite destination World ID" do
+    {:ok, src} = OdgnEcs.open(":memory:")
+
+    {:ok, src} =
+      OdgnEcs.define(src, %Component{
+        name: "tag",
+        columns: [%Column{name: "label", type: :string}]
+      })
+
+    {:ok, eid} = OdgnEcs.create(src)
+    :ok = OdgnEcs.put(src, eid, "tag", %{"label" => "ok"})
+    {:ok, snap} = OdgnEcs.snapshot(src)
+    bad_snap = %{snap | data: %{"tag" => [{eid, %{"label" => 123}}]}}
+
+    {:ok, dest} = OdgnEcs.open(":memory:")
+    dest_id_before = OdgnEcs.world_id(dest)
+
+    assert {:error, %Error{kind: :invalid_value}} =
+             OdgnEcs.restore(bad_snap, dest, writer_generation: 2)
+
+    assert OdgnEcs.world_id(dest) == dest_id_before
+    assert OdgnEcs.entities(dest) == []
+
+    OdgnEcs.close(src)
+    OdgnEcs.close(dest)
+  end
+
+  test "rejects custom-table mapping key clashes with :lossy_transfer" do
+    {:ok, src} = OdgnEcs.open(":memory:")
+    :ok = OdgnEcs.define_collection(src, "outbox", :int)
+    :ok = OdgnEcs.host_put(src, "outbox", 1, "existing")
+    conn = OdgnEcsSqlite.conn!(src)
+
+    :ok = SQL.exec(conn, "CREATE TABLE host_outbox (seq INTEGER PRIMARY KEY, text TEXT NOT NULL)")
+    :ok = SQL.exec(conn, "INSERT INTO host_outbox (seq, text) VALUES (1, 'first'), (2, 'second')")
+
+    # Clash with existing Host collection key
+    assert {:error, %Error{kind: :lossy_transfer}} =
+             OdgnEcs.snapshot(src,
+               custom_tables: %{
+                 "host_outbox" => %{collection: "outbox", key_type: :int, key: & &1["seq"]}
+               }
+             )
+
+    # Duplicate key generated within the custom table itself
+    assert {:error, %Error{kind: :lossy_transfer}} =
+             OdgnEcs.snapshot(src,
+               custom_tables: %{
+                 "host_outbox" => %{collection: "mapped", key_type: :int, key: fn _ -> 42 end}
+               }
+             )
+
+    OdgnEcs.close(src)
+  end
 end

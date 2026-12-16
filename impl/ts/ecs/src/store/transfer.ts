@@ -279,13 +279,13 @@ const captureSnapshot = (
           );
         }
         const entries = host.items[collection]!;
-        const idx = entries.findIndex(([k]) => k === key);
-        const cloned = deepClone(value);
-        if (idx === -1) {
-          entries.push([key, cloned]);
-        } else {
-          entries[idx] = [key, cloned];
+        if (entries.some(([k]) => k === key)) {
+          throw new StoreError(
+            'lossy_transfer',
+            `Custom SQL table mapping overwrites existing key '${String(key)}' in Host collection '${collection}'.`
+          );
         }
+        entries.push([key, deepClone(value)]);
       }
     };
 
@@ -410,7 +410,7 @@ const checkUtf8 = (value: unknown, label: string): string => {
 
 const validateEngineSnapshot = (
   engine: SnapshotEngine,
-  includeEngineRecovery: boolean
+  mode: 'fork' | 'restore'
 ) => {
   if (
     typeof engine.worldTime !== 'number' ||
@@ -450,7 +450,7 @@ const validateEngineSnapshot = (
     checkNonEmptyUtf8(timer.message, 'Snapshot timer message');
     checkUtf8(timer.args, 'Snapshot timer args');
   }
-  if (includeEngineRecovery) {
+  if (mode === 'restore') {
     for (const receipt of engine.receipts) {
       checkNonEmptyUtf8(receipt.key, 'Step idempotency key');
       if (
@@ -487,9 +487,9 @@ const loadSnapshot = (
   store: Store,
   targetWorldId: string,
   host: SnapshotHost,
-  includeEngineRecovery: boolean
+  mode: 'fork' | 'restore'
 ) => {
-  validateEngineSnapshot(snapshot.engine, includeEngineRecovery);
+  validateEngineSnapshot(snapshot.engine, mode);
   const b = store.backend;
   begin(store);
   try {
@@ -565,7 +565,7 @@ const loadSnapshot = (
     const hasEngine =
       engine.worldTime !== 0 ||
       engine.timers.length > 0 ||
-      (includeEngineRecovery &&
+      (mode === 'restore' &&
         (engine.receipts.length > 0 || engine.waiting.length > 0));
     if (hasEngine) {
       b.engine.ensure();
@@ -575,7 +575,7 @@ const loadSnapshot = (
       for (const timer of engine.timers) {
         b.engine.restoreTimer(timer);
       }
-      if (includeEngineRecovery) {
+      if (mode === 'restore') {
         for (const receipt of engine.receipts) {
           b.engine.putReceipt(deepClone(receipt));
         }
@@ -626,7 +626,7 @@ export const restoreWorld = (
   assertEmptyDestination(store);
 
   const worldId = normaliseWorldId(snapshot.worldId);
-  loadSnapshot(snapshot, store, worldId, cloneHost(snapshot.host), true);
+  loadSnapshot(snapshot, store, worldId, cloneHost(snapshot.host), 'restore');
 
   return {
     ignoredCustomTables: [...(snapshot.ignoredCustomTables ?? [])],
@@ -660,6 +660,6 @@ export const forkWorld = (
     snapshot.host,
     options.transformHostCollections
   );
-  loadSnapshot(snapshot, store, targetId, host, false);
+  loadSnapshot(snapshot, store, targetId, host, 'fork');
   return store;
 };
