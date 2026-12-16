@@ -156,11 +156,6 @@ export const changes = (existing: Component, next: Component): Change[] => {
         `Component '${name}' column '${col.name}' can't change type from ${old.type} to ${col.type}.`,
         'incompatible_change'
       );
-    } else if (
-      old.unique !== col.unique ||
-      old.caseInsensitive !== col.caseInsensitive
-    ) {
-      out.push({ kind: 'rebuild' });
     } else if (old.optional && !col.optional && col.default === null) {
       fail(
         `Component '${name}' column '${col.name}' can't become required with no default.`,
@@ -168,6 +163,12 @@ export const changes = (existing: Component, next: Component): Change[] => {
       );
     } else if (old.optional && !col.optional) {
       out.push({ col, kind: 'fill' });
+    }
+    if (
+      old &&
+      (old.unique !== col.unique || old.caseInsensitive !== col.caseInsensitive)
+    ) {
+      out.push({ kind: 'rebuild' });
     }
   }
   for (const c of existing.columns) {
