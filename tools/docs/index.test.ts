@@ -15,8 +15,18 @@ const dirs = (path: string) =>
     .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
     .map(entry => entry.name);
 
-test('the root AGENTS.md names every package and Mix project', () => {
-  const layout = read('AGENTS.md');
+/** The text of `## heading` in `markdown`, up to the next `## ` heading */
+const section = (markdown: string, heading: string) => {
+  const start = markdown.indexOf(`\n## ${heading}\n`);
+  if (start < 0) {
+    throw new Error(`no "## ${heading}" section`);
+  }
+  const end = markdown.indexOf('\n## ', start + 1);
+  return markdown.slice(start, end < 0 ? undefined : end);
+};
+
+test("the root AGENTS.md's Layout names every package and Mix project", () => {
+  const layout = section(read('AGENTS.md'), 'Layout');
   const missing = ['impl/ts', 'impl/elixir'].flatMap(parent =>
     dirs(parent)
       .filter(name => !layout.includes(`\`${name}\``))

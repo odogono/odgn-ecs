@@ -6,7 +6,7 @@
 | [`odgn_ecs_sqlite`](odgn_ecs_sqlite) | Optional SQLite backend and World file format | `odgn_ecs`, `exqlite` | Hex |
 | [`odgn_ecs_talk`](odgn_ecs_talk) | NorthTalk Host Adapter | `odgn_ecs`, NorthTalk | Git |
 
-Each project builds and test with Mix alone. Run `mix deps.get` and `mix test` in either directory.
+Each project builds and tests with Mix alone. Run `mix deps.get` and `mix test` in any of their directories.
 
 ## Using this checkout
 

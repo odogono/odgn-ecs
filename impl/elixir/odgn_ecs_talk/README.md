@@ -13,7 +13,7 @@ mix test
 {:ok, pending} = OdgnEcsTalk.request(talk, eid, "look", [], now)
 ```
 
-The caller drives it: it Pumps with `pump/2` inside its own transaction, as Mua's World process does ([ADR 0015](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0015-the-world-process-drives-northtalk-and-commits-once-per-step.md)). The World must define `OdgnEcsTalk.components/0` before its Build.
+The caller drives it: it Pumps with `pump/2` inside its own transaction, as Mua's World process does ([Hero World ADR 0015](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0015-the-world-process-drives-northtalk-and-commits-once-per-step.md)). The World must define `OdgnEcsTalk.components/0` before its Build.
 
 ## What Scripts get
 
