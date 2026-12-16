@@ -955,6 +955,17 @@ defmodule OdgnEcs do
   def record_system_run(%__MODULE__{backend: backend, state: state}, name, at),
     do: backend.record_system_run(state, name, at)
 
+  # -- Transfer, Restore and Fork ---------------------------------------------
+
+  @doc "Captures a consistent committed boundary snapshot of `world` (ADR 0004)."
+  defdelegate snapshot(world, opts \\ []), to: OdgnEcs.Transfer
+
+  @doc "Restores a World from `snapshot` into an empty destination, preserving World ID."
+  defdelegate restore(snapshot, destination \\ nil, opts), to: OdgnEcs.Transfer
+
+  @doc "Creates an isolated Fork of a World from `snapshot` with a new World ID."
+  defdelegate fork(snapshot, destination \\ nil, opts \\ []), to: OdgnEcs.Transfer
+
   # -- Helpers ----------------------------------------------------------------
 
   defp fetch_component(world, name) do

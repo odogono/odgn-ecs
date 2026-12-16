@@ -65,6 +65,12 @@ defmodule OdgnEcs.Store do
   @doc "The World's stable UUID."
   @callback world_id(state()) :: String.t()
 
+  @doc "Updates the World's canonical UUID (used by Restore and Fork on an empty destination)."
+  @callback set_world_id(state(), String.t()) :: :ok | {:error, Error.t()}
+
+  @doc "True when a transaction or savepoint is currently open on this backend."
+  @callback in_transaction?(state()) :: boolean()
+
   @doc "The definitions the World holds."
   @callback definitions(state()) :: [Component.t()]
 
@@ -81,6 +87,9 @@ defmodule OdgnEcs.Store do
 
   @doc "Makes an entity, with an id one more than the largest."
   @callback create(state()) :: {:ok, eid()}
+
+  @doc "Ensures entity `eid` exists (preserving explicit IDs on Restore and Fork)."
+  @callback ensure_entity(state(), eid()) :: :ok
 
   @doc "Whether the entity exists."
   @callback exists?(state(), eid()) :: boolean()
@@ -256,6 +265,9 @@ defmodule OdgnEcs.Store do
   @doc "Removes a timer by id."
   @callback engine_remove_timer(state(), id :: integer()) :: :ok
 
+  @doc "Restores a timer preserving its exact `id` and advances the timer ID counter past it."
+  @callback engine_restore_timer(state(), stored_timer()) :: :ok
+
   @doc """
   Lists timers matching `filter`. Ordered by `(at, id)` when `:due_at` is set,
   and by `id` otherwise.
@@ -271,6 +283,9 @@ defmodule OdgnEcs.Store do
 
   @doc "Removes a Waiting input row by id."
   @callback engine_delete_waiting(state(), id :: integer()) :: :ok
+
+  @doc "Lists all Waiting inputs in insertion order without removing them."
+  @callback engine_list_waiting(state()) :: [stored_waiting()]
 
   @doc "Takes all Waiting inputs in insertion order and clears them."
   @callback engine_take_waiting(state()) :: [stored_waiting()]
@@ -326,4 +341,14 @@ defmodule OdgnEcs.Store do
 
   @doc "Number of entries in `collection`."
   @callback host_count(state(), collection :: String.t(), host_key_type()) :: non_neg_integer()
+
+  # -- Optional custom SQL table inspection (SQLite backends only) ------------
+
+  @doc "Lists custom SQL table names outside the standard format 2 schema."
+  @callback custom_tables(state()) :: [String.t()]
+
+  @doc "Reads all rows from a custom SQL table as maps keyed by column name."
+  @callback read_custom_table(state(), table :: String.t()) :: [map()]
+
+  @optional_callbacks [custom_tables: 1, read_custom_table: 2]
 end

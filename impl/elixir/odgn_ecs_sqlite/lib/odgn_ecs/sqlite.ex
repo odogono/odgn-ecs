@@ -123,8 +123,27 @@ defmodule OdgnEcs.SQLite do
     end
   end
 
+  @standard_tables MapSet.new([
+                     "entities",
+                     "ecs_components",
+                     "ecs_world_meta",
+                     "ecs_systems",
+                     "ecs_engine_meta",
+                     "ecs_engine_waiting",
+                     "ecs_engine_receipts",
+                     "ecs_engine_timers",
+                     "ecs_host_collections",
+                     "ecs_host_items_string",
+                     "ecs_host_items_int",
+                     "edl_lineage",
+                     "edl_script_owner",
+                     "edl_deleted_name",
+                     "edl_meta",
+                     "edl_value"
+                   ])
+
   defp init_flags(conn) do
-    flags = :atomics.new(3, [])
+    flags = :atomics.new(4, [])
 
     # Seed the monotonic timer ID floor before any timer deletion so reopening
     # a World never reuses a cancelled or removed timer's id
@@ -200,7 +219,60 @@ defmodule OdgnEcs.SQLite do
   def close(%__MODULE__{conn: conn}), do: Sqlite3.close(conn)
 
   @impl true
-  def world_id(%__MODULE__{world_id: id}), do: id
+  def world_id(%__MODULE__{conn: conn, world_id: fallback}) do
+    if table_exists?(conn, "ecs_world_meta") do
+      case SQL.one!(conn, "SELECT value FROM ecs_world_meta WHERE key = 'world_id'") do
+        [id] -> id
+        nil -> fallback
+      end
+    else
+      fallback
+    end
+  end
+
+  @impl true
+  def set_world_id(%__MODULE__{conn: conn}, next_id) do
+    with {:ok, normalized} <- Format.normalise_world_id(next_id) do
+      SQL.run!(
+        conn,
+        "INSERT INTO ecs_world_meta (key, value) VALUES ('world_id', ?1) " <>
+          "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [normalized]
+      )
+
+      :ok
+    end
+  end
+
+  @impl true
+  def in_transaction?(%__MODULE__{flags: nil}), do: false
+  def in_transaction?(%__MODULE__{flags: flags}), do: :atomics.get(flags, 4) > 0
+
+  @impl true
+  def custom_tables(%__MODULE__{conn: conn}) do
+    component_tables =
+      SQL.all!(conn, "SELECT name FROM ecs_components")
+      |> MapSet.new(fn [name] -> "c_" <> name end)
+
+    SQL.all!(conn, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+    |> Enum.map(fn [name] -> name end)
+    |> Enum.reject(fn name ->
+      String.starts_with?(name, "sqlite_") or
+        MapSet.member?(@standard_tables, name) or
+        MapSet.member?(component_tables, name) or
+        (name == "ecs_meta" and SQL.one!(conn, "SELECT 1 FROM ecs_meta LIMIT 1") == nil)
+    end)
+  end
+
+  @impl true
+  def read_custom_table(%__MODULE__{conn: conn}, table) do
+    cols =
+      SQL.all!(conn, "PRAGMA table_info(#{SQL.ident(table)})")
+      |> Enum.map(fn [_cid, name | _] -> name end)
+
+    SQL.all!(conn, "SELECT * FROM #{SQL.ident(table)}")
+    |> Enum.map(fn row -> Enum.zip(cols, row) |> Map.new() end)
+  end
 
   # -- Definitions ------------------------------------------------------------
 
@@ -415,6 +487,12 @@ defmodule OdgnEcs.SQLite do
     SQL.run!(conn, "INSERT INTO entities DEFAULT VALUES")
     [eid] = SQL.one!(conn, "SELECT last_insert_rowid()")
     {:ok, eid}
+  end
+
+  @impl true
+  def ensure_entity(%__MODULE__{conn: conn}, eid) do
+    SQL.run!(conn, "INSERT OR IGNORE INTO entities (eid) VALUES (?1)", [eid])
+    :ok
   end
 
   @impl true
@@ -682,33 +760,59 @@ defmodule OdgnEcs.SQLite do
   # -- Transactions -----------------------------------------------------------
 
   @impl true
-  def begin(%__MODULE__{conn: conn}), do: SQL.exec(conn, "BEGIN IMMEDIATE")
+  def begin(%__MODULE__{conn: conn, flags: flags}) do
+    with :ok <- SQL.exec(conn, "BEGIN IMMEDIATE") do
+      if flags, do: :atomics.add(flags, 4, 1)
+      :ok
+    end
+  end
 
   @impl true
-  def commit(%__MODULE__{conn: conn}), do: SQL.exec(conn, "COMMIT")
+  def commit(%__MODULE__{conn: conn, flags: flags}) do
+    with :ok <- SQL.exec(conn, "COMMIT") do
+      if flags, do: :atomics.put(flags, 4, 0)
+      :ok
+    end
+  end
 
   @impl true
   def rollback(%__MODULE__{conn: conn, flags: flags}) do
     with :ok <- SQL.exec(conn, "ROLLBACK") do
+      if flags, do: :atomics.put(flags, 4, 0)
       reset_ready(flags)
       :ok
     end
   end
 
   @impl true
-  def savepoint(%__MODULE__{conn: conn}, name),
-    do: SQL.exec(conn, "SAVEPOINT #{SQL.ident(name)}")
+  def savepoint(%__MODULE__{conn: conn, flags: flags}, name) do
+    with :ok <- SQL.exec(conn, "SAVEPOINT #{SQL.ident(name)}") do
+      if flags, do: :atomics.add(flags, 4, 1)
+      :ok
+    end
+  end
 
   @impl true
-  def release(%__MODULE__{conn: conn}, name), do: SQL.exec(conn, "RELEASE #{SQL.ident(name)}")
+  def release(%__MODULE__{conn: conn, flags: flags}, name) do
+    with :ok <- SQL.exec(conn, "RELEASE #{SQL.ident(name)}") do
+      if flags, do: dec_tx(flags)
+      :ok
+    end
+  end
 
   @impl true
   def rollback_to(%__MODULE__{conn: conn, flags: flags}, name) do
     with :ok <- SQL.exec(conn, "ROLLBACK TO #{SQL.ident(name)}"),
          :ok <- SQL.exec(conn, "RELEASE #{SQL.ident(name)}") do
+      if flags, do: dec_tx(flags)
       reset_ready(flags)
       :ok
     end
+  end
+
+  defp dec_tx(flags) do
+    cur = :atomics.get(flags, 4)
+    if cur > 0, do: :atomics.put(flags, 4, cur - 1)
   end
 
   defp reset_ready(nil), do: :ok
@@ -1090,6 +1194,35 @@ defmodule OdgnEcs.SQLite do
     end)
   end
 
+  @impl true
+  def engine_restore_timer(%__MODULE__{conn: conn, flags: flags} = state, t) do
+    engine_ensure(state)
+
+    in_savepoint_value(state, "ecs_restore_timer", fn ->
+      id = t["id"]
+
+      SQL.run!(
+        conn,
+        "DELETE FROM ecs_engine_timers WHERE id = ?1 OR (owner = ?2 AND script = ?3 AND name = ?4)",
+        [id, t["owner"], t["script"], t["name"]]
+      )
+
+      SQL.run!(
+        conn,
+        "INSERT INTO ecs_engine_timers (id, owner, script, name, at, message, args) " <>
+          "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        [id, t["owner"], t["script"], t["name"], t["at"], t["message"], t["args"]]
+      )
+
+      if flags do
+        floor = :atomics.get(flags, 3)
+        if id > floor, do: :atomics.put(flags, 3, id)
+      end
+
+      :ok
+    end)
+  end
+
   defp in_savepoint_value(state, name, fun) do
     :ok = savepoint(state, name)
 
@@ -1187,6 +1320,16 @@ defmodule OdgnEcs.SQLite do
       SQL.run!(conn, "DELETE FROM ecs_engine_waiting WHERE id = ?1", [id])
     else
       :ok
+    end
+  end
+
+  @impl true
+  def engine_list_waiting(%__MODULE__{conn: conn}) do
+    if table_exists?(conn, "ecs_engine_waiting") do
+      SQL.all!(conn, "SELECT actor, input FROM ecs_engine_waiting ORDER BY id")
+      |> Enum.map(fn [actor, input] -> %{actor: actor, input: input} end)
+    else
+      []
     end
   end
 

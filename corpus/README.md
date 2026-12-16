@@ -11,6 +11,7 @@ Language-neutral cases that every implementation runs. A case states its input a
 | [`values/`](values)           | writing and reading values, defaults and their errors                  | the same                                                 | the same                                         |
 | [`host/`](host)               | transactional Host collections                                         | the same                                                 | the same                                         |
 | [`systems/`](systems)         | System schedules and runs                                              | the same                                                 | the same                                         |
+| [`transfer/`](transfer)       | lossless World snapshot, Restore and Fork                              | `impl/ts/ecs/src/store/__test__/transfer.test.ts` (and `ecs-sqlite`) | `impl/elixir/odgn_ecs/test/transfer_test.exs` (and `odgn_ecs_sqlite`) |
 | [`steps/`](steps)             | the engine's Steps                                                     | `impl/ts/ecs-talk/src/__test__/steps.test.ts`            | `impl/elixir/odgn_ecs_talk/test/steps_test.exs`  |
 | [`steps/`](steps)             | Steps without an adapter, also run in the core                         | `impl/ts/ecs/src/engine/__test__/steps.test.ts`          | `impl/elixir/odgn_ecs/test/steps_test.exs`       |
 | [`edl/`](edl)                 | EDL's includes, inheritance, References, Build, Migration and rollback | `impl/ts/ecs/src/edl/__test__/corpus.test.ts`            | `impl/elixir/odgn_ecs/test/corpus_test.exs`      |
@@ -204,3 +205,16 @@ Cases for [the storage format](../spec/storage.md#the-format). Each case writes 
   - `tables`: every table's name, sorted;
   - `rows` (optional): each named table's rows, as lists, ordered by their first column;
   - `journal_mode` (optional): the file's journal mode, which shows a refused file's header wasn't written.
+
+## Transfer cases (`transfer/*.json`)
+
+Cases for [World transfer, Restore and Fork](../spec/store.md#moving-a-world-between-backends). Each case builds a source World from `setup`, snapshots it, and loads it into a destination World:
+
+- **`mode`**: `"restore"` or `"fork"`.
+- **`writer_generation`** (for `"restore"`): positive integer Writer generation passed to Restore.
+- **`clear_host_collections`** (optional, for `"fork"`): Host collection names cleared during Fork.
+- **`open_transaction`** (optional): opens a transaction on the source before snapshotting.
+- **`non_empty_destination`** (optional): creates an entity in the destination before loading.
+- **`setup`**: `components`, `entities` (with `{"$ref": label}`), optional `delete`, `world_time`, `system_runs`, `timers`, `waiting`, `host_collections`, and `receipts`.
+- **`expect_error`** (optional): expected Store error code (such as `authority_required`, `uncommitted_transaction`, or `lossy_transfer`).
+- **`expect`** (when no error): `same_world_id`, `entities`, `next_eid_after`, `world_time`, `system_runs`, `timers`, `abandoned_waiting` (read through the engine's restart `takeWaiting` path), `host_collections`, `receipts`, and `changes_empty`.

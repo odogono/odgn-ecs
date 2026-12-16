@@ -173,10 +173,12 @@ const portable = (inner: StoreBackend): StoreBackend => ({
     insertWaiting: (actor, input) => inner.engine.insertWaiting(actor, input),
     listReceipts: () => inner.engine.listReceipts(),
     listTimers: filter => inner.engine.listTimers(filter),
+    listWaiting: () => inner.engine.listWaiting(),
     nextTimerAt: () => inner.engine.nextTimerAt(),
     pruneReceipts: opts => inner.engine.pruneReceipts(opts),
     putReceipt: r => inner.engine.putReceipt(r),
     removeTimer: id => inner.engine.removeTimer(id),
+    restoreTimer: t => inner.engine.restoreTimer(t),
     scheduleTimer: t => inner.engine.scheduleTimer(t),
     setWorldTime: ms => inner.engine.setWorldTime(ms),
     takeWaiting: () => inner.engine.takeWaiting(),
@@ -198,6 +200,7 @@ const portable = (inner: StoreBackend): StoreBackend => ({
     scan: (collection, keyType, options) =>
       inner.host.scan(collection, keyType, options)
   },
+  inTransaction: () => inner.inTransaction(),
   name: 'portable',
   recordSystemRun: (name, at) => inner.recordSystemRun(name, at),
   release: name => inner.release(name),
@@ -207,6 +210,7 @@ const portable = (inner: StoreBackend): StoreBackend => ({
   savepoint: name => inner.savepoint(name),
   select: (q, selected) => inner.select(q, selected),
   setFrameTime: time => inner.setFrameTime(time),
+  setWorldId: id => inner.setWorldId(id),
   systemRuns: () => inner.systemRuns(),
   takeChanges: () => inner.takeChanges(),
   worldId: () => inner.worldId(),

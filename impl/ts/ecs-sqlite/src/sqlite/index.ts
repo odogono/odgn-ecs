@@ -60,6 +60,26 @@ CREATE TEMP TABLE IF NOT EXISTS ecs_changes (
   name TEXT NOT NULL, eid INTEGER NOT NULL, existed INTEGER NOT NULL,
   PRIMARY KEY (name, eid));`;
 
+const STANDARD_TABLES = new Set([
+  'ecs_components',
+  'ecs_engine_meta',
+  'ecs_engine_receipts',
+  'ecs_engine_timers',
+  'ecs_engine_waiting',
+  'ecs_host_collections',
+  'ecs_host_items_int',
+  'ecs_host_items_string',
+  'ecs_meta',
+  'ecs_systems',
+  'ecs_world_meta',
+  'edl_deleted_name',
+  'edl_lineage',
+  'edl_meta',
+  'edl_script_owner',
+  'edl_value',
+  'entities'
+]);
+
 const SYSTEMS_SCHEMA =
   'CREATE TABLE IF NOT EXISTS ecs_systems (name TEXT PRIMARY KEY, last_run INTEGER NOT NULL)';
 
@@ -455,12 +475,28 @@ export const sqliteBackend = (
       : new StoreError('unknown_entity', `No entity ${eid}.`);
   };
 
+  let inExplicitTx = false;
+  const openSavepoints: string[] = [];
+
   /** Runs a transaction statement, reporting a failure as SQLite's own */
   const txn = (sql: string) => {
     try {
       db.exec(sql);
     } catch (error) {
       throw new StoreError('sqlite', (error as Error).message);
+    }
+  };
+
+  const refreshWorldId = () => {
+    if (!tableExists('ecs_world_meta')) {
+      return;
+    }
+    const row = all<{ value: string }>(
+      db,
+      "SELECT value FROM ecs_world_meta WHERE key = 'world_id'"
+    )[0];
+    if (row) {
+      currentWorldId = row.value;
     }
   };
 
@@ -780,6 +816,18 @@ export const sqliteBackend = (
         args
       ).map(readTimer);
     },
+    listWaiting: (): StoredWaiting[] => {
+      if (!tableExists('ecs_engine_waiting')) {
+        return [];
+      }
+      return all<{ actor: Eid | null; input: string }>(
+        db,
+        'SELECT actor, input FROM ecs_engine_waiting ORDER BY id'
+      ).map(({ actor, input }) => ({
+        actor: actor === null ? null : Number(actor),
+        input
+      }));
+    },
     nextTimerAt: () => {
       if (!tableExists('ecs_engine_timers')) {
         return undefined;
@@ -829,6 +877,23 @@ export const sqliteBackend = (
         return;
       }
       db.exec('DELETE FROM ecs_engine_timers WHERE id = ?1', [id]);
+    },
+    restoreTimer: t => {
+      ensureEngine();
+      inSavepoint('ecs_restore_timer', () => {
+        db.exec(
+          'DELETE FROM ecs_engine_timers WHERE id = ?1 OR (owner = ?2 AND script = ?3 AND name = ?4)',
+          [t.id, t.owner, t.script, t.name]
+        );
+        db.exec(
+          'INSERT INTO ecs_engine_timers (id, owner, script, name, at, message, args) ' +
+            'VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)',
+          [t.id, t.owner, t.script, t.name, t.at, t.message, t.args]
+        );
+        if (t.id > nextTimerId) {
+          nextTimerId = t.id;
+        }
+      });
     },
     scheduleTimer: t => {
       ensureEngine();
@@ -1155,10 +1220,39 @@ export const sqliteBackend = (
   };
 
   return {
-    begin: () => txn('BEGIN IMMEDIATE'),
+    begin: () => {
+      txn('BEGIN IMMEDIATE');
+      inExplicitTx = true;
+    },
     close: () => db.close(),
-    commit: () => txn('COMMIT'),
+    commit: () => {
+      txn('COMMIT');
+      inExplicitTx = false;
+      openSavepoints.length = 0;
+    },
     createEntity: () => db.addEntity(),
+    customTables: {
+      list: () => {
+        const componentTables = new Set(
+          all<{ name: string }>(db, 'SELECT name FROM ecs_components').map(r =>
+            tableName(r.name)
+          )
+        );
+        return all<{ name: string }>(
+          db,
+          "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+        )
+          .map(r => r.name)
+          .filter(
+            name =>
+              !name.startsWith('sqlite_') &&
+              !STANDARD_TABLES.has(name) &&
+              !componentTables.has(name)
+          );
+      },
+      read: table =>
+        all<Record<string, unknown>>(db, `SELECT * FROM ${ident(table)}`)
+    },
     db,
     define,
     definition: name => {
@@ -1204,6 +1298,7 @@ export const sqliteBackend = (
       return row ? (JSON.parse(row.value) as number) : 0;
     },
     host,
+    inTransaction: () => inExplicitTx || openSavepoints.length > 0,
     name: 'sqlite',
     recordSystemRun: (name, at) => {
       db.exec(SYSTEMS_SCHEMA);
@@ -1213,23 +1308,40 @@ export const sqliteBackend = (
         [name, at]
       );
     },
-    release: name => txn(`RELEASE ${ident(name)}`),
+    release: name => {
+      txn(`RELEASE ${ident(name)}`);
+      const idx = openSavepoints.lastIndexOf(name);
+      if (idx !== -1) {
+        openSavepoints.length = idx;
+      }
+    },
     remove: (c, eid) =>
       db.exec(`DELETE FROM ${ident(tableName(c))} WHERE eid = ?1`, [eid]),
     rollback: () => {
       txn('ROLLBACK');
+      inExplicitTx = false;
+      openSavepoints.length = 0;
       edlReady = false;
       engineReady = false;
       metaReady = false;
+      refreshWorldId();
     },
     rollbackTo: name => {
       txn(`ROLLBACK TO ${ident(name)}`);
       txn(`RELEASE ${ident(name)}`);
+      const idx = openSavepoints.lastIndexOf(name);
+      if (idx !== -1) {
+        openSavepoints.length = idx;
+      }
       edlReady = false;
       engineReady = false;
       metaReady = false;
+      refreshWorldId();
     },
-    savepoint: name => txn(`SAVEPOINT ${ident(name)}`),
+    savepoint: name => {
+      txn(`SAVEPOINT ${ident(name)}`);
+      openSavepoints.push(name);
+    },
     select: (q, selected) => selectSql(q, selected, undefined),
     selectSql,
     setFrameTime: time => {
@@ -1238,6 +1350,15 @@ export const sqliteBackend = (
         "INSERT OR REPLACE INTO ecs_meta (key, value) VALUES ('time', ?1)",
         [JSON.stringify(time)]
       );
+    },
+    setWorldId: nextId => {
+      const normalized = normaliseWorldId(nextId);
+      db.exec(
+        "INSERT INTO ecs_world_meta (key, value) VALUES ('world_id', ?1) " +
+          'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+        [normalized]
+      );
+      currentWorldId = normalized;
     },
     systemRuns: () => {
       db.exec(SYSTEMS_SCHEMA);

@@ -82,6 +82,7 @@ type MemoryState = {
   host: HostState;
   systemRuns: Map<string, number>;
   tables: Map<string, Map<Eid, Data>>;
+  worldId: string;
 };
 
 type TxFrame = {
@@ -173,11 +174,12 @@ const cloneState = (s: MemoryState): MemoryState => {
       items: hostItems
     },
     systemRuns: new Map(s.systemRuns),
-    tables
+    tables,
+    worldId: s.worldId
   };
 };
 
-const emptyState = (): MemoryState => ({
+const emptyState = (worldId: string): MemoryState => ({
   changeNotes: new Map(),
   definitions: new Map(),
   edl: {
@@ -202,7 +204,8 @@ const emptyState = (): MemoryState => ({
     items: new Map()
   },
   systemRuns: new Map(),
-  tables: new Map()
+  tables: new Map(),
+  worldId
 });
 
 const canonicalJson = (value: unknown): string => {
@@ -360,11 +363,11 @@ export type MemoryBackendOptions = {
 export const memoryBackend = (
   options: MemoryBackendOptions = {}
 ): StoreBackend => {
-  const id =
+  const initialId =
     options.worldId === undefined
       ? generateWorldId()
       : normaliseWorldId(options.worldId);
-  let state = emptyState();
+  let state = emptyState(initialId);
   const stack: TxFrame[] = [];
   let nextTimerId = 1;
   let nextWaitingId = 1;
@@ -579,6 +582,13 @@ export const memoryBackend = (
       }
       return filtered.map(t => ({ ...t }));
     },
+    listWaiting: (): StoredWaiting[] => {
+      ensureOpen();
+      return state.engine.waiting.map(({ actor, input }) => ({
+        actor,
+        input
+      }));
+    },
     nextTimerAt: () => {
       ensureOpen();
       let min: number | undefined;
@@ -625,6 +635,28 @@ export const memoryBackend = (
     removeTimer: id => {
       ensureOpen();
       state.engine.timers = state.engine.timers.filter(t => t.id !== id);
+    },
+    restoreTimer: timer => {
+      ensureOpen();
+      if (!state.entities.has(timer.owner)) {
+        throw new StoreError(
+          'constraint',
+          `Timer owner entity ${timer.owner} does not exist.`
+        );
+      }
+      state.engine.timers = state.engine.timers.filter(
+        t =>
+          t.id !== timer.id &&
+          !(
+            t.owner === timer.owner &&
+            t.script === timer.script &&
+            t.name === timer.name
+          )
+      );
+      state.engine.timers.push({ ...timer });
+      if (timer.id >= nextTimerId) {
+        nextTimerId = timer.id + 1;
+      }
     },
     scheduleTimer: (timer: NewStoredTimer) => {
       ensureOpen();
@@ -745,7 +777,7 @@ export const memoryBackend = (
     close: () => {
       closed = true;
       stack.length = 0;
-      state = emptyState();
+      state = emptyState('');
     },
     commit: () => {
       ensureOpen();
@@ -989,6 +1021,10 @@ export const memoryBackend = (
       return state.frameTime;
     },
     host,
+    inTransaction: () => {
+      ensureOpen();
+      return stack.length > 0;
+    },
     name: 'memory',
     recordSystemRun: (name, at) => {
       ensureOpen();
@@ -1136,6 +1172,10 @@ export const memoryBackend = (
       ensureOpen();
       state.frameTime = time;
     },
+    setWorldId: nextId => {
+      ensureOpen();
+      state.worldId = normaliseWorldId(nextId);
+    },
     systemRuns: () => {
       ensureOpen();
       return new Map(state.systemRuns);
@@ -1156,7 +1196,7 @@ export const memoryBackend = (
     },
     worldId: () => {
       ensureOpen();
-      return id;
+      return state.worldId;
     },
     write: (component, rows) => {
       ensureOpen();

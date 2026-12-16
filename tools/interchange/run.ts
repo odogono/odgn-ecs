@@ -428,6 +428,170 @@ try {
       { file: join(BASELINE, `${first}-played.db`), legacy: isTs(first) }
     );
   }
+
+  // lossless transfer: SQLite -> memory (advance + Fork + custom table failure) -> SQLite
+  // across Bun, Elixir, and Chromium browser Worker
+  for (const [first, second] of pairs) {
+    console.log(`transfer via memory: ${first} → ${second}`);
+    const file = fresh(`transfer-${first}-${second}`);
+    copyFileSync(written[first]!, file);
+    await run(second, 'migrate', file);
+    await run(second, 'play', file);
+    const beforeId = readWorldId(file);
+    const beforeDump = comparable(dumpWorld(file), { host: false });
+    const report = (await run(first, 'transfer', file)) as {
+      advanced_ok: boolean;
+      deduplicated_in_memory: boolean;
+      fork: {
+        entities_match: boolean;
+        new_world_id: boolean;
+        outbox_count: number;
+        receipts_count: number;
+        waiting_count: number;
+      };
+      mapped_outbox: unknown[];
+      mem_roundtrip_value: unknown;
+      outbox_intact: boolean;
+      same_world_id: boolean;
+      unmapped_error: string;
+      world_id: string;
+      world_time: number;
+    };
+    check(
+      `${first} refuses unmapped custom table with lossy_transfer`,
+      report.unmapped_error,
+      'lossy_transfer'
+    );
+    check(
+      `${first} keeps source custom table intact after failure`,
+      report.outbox_intact,
+      true
+    );
+    check(
+      `${first} restores to memory, advances, and exports with same World ID`,
+      {
+        advanced_ok: report.advanced_ok,
+        deduplicated_in_memory: report.deduplicated_in_memory,
+        mem_roundtrip_value: report.mem_roundtrip_value,
+        same_world_id: report.same_world_id,
+        world_id: report.world_id,
+        world_time: report.world_time
+      },
+      {
+        advanced_ok: true,
+        deduplicated_in_memory: true,
+        mem_roundtrip_value: true,
+        same_world_id: true,
+        world_id: beforeId,
+        world_time: 8000
+      }
+    );
+    check(
+      `${first} forks from memory with new ID, cleared outbox/receipts/waiting, preserved entities`,
+      report.fork,
+      {
+        entities_match: true,
+        new_world_id: true,
+        outbox_count: 0,
+        receipts_count: 0,
+        waiting_count: 0
+      }
+    );
+    check(
+      `${first} mapped host_outbox rows into mapped_outbox Host collection`,
+      report.mapped_outbox.length > 0,
+      true
+    );
+    // Compare the canonical SQLite dump of all preserved tables (entities,
+    // components, EDL history, systems, timers) before and after memory round-trip,
+    // and verify the other language reopens and reads the full World losslessly.
+    const afterDump = comparable(dumpWorld(file), { host: false });
+    const liveEids = new Set(
+      (beforeDump.tables.entities?.rows ?? []).map(r => Number(r[0]))
+    );
+    const preservedTableNames = Object.keys(beforeDump.tables).filter(
+      name =>
+        name !== 'ecs_engine_meta' &&
+        name !== 'ecs_engine_receipts' &&
+        name !== 'ecs_host_collections' &&
+        name !== 'ecs_host_items_string' &&
+        name !== 'ecs_host_items_int'
+    );
+    const normalizePreserved = (tables: Dump['tables']) =>
+      Object.fromEntries(
+        preservedTableNames.map(name => {
+          const tbl = tables[name];
+          if (!tbl) {
+            return [name, tbl];
+          }
+          if (name === 'edl_lineage') {
+            return [
+              name,
+              {
+                ...tbl,
+                rows: tbl.rows.filter(
+                  r =>
+                    r[0] !== 'entity' ||
+                    (liveEids.has(Number(r[1])) && r[2] !== '[]')
+                )
+              }
+            ];
+          }
+          if (name === 'edl_value') {
+            return [
+              name,
+              {
+                ...tbl,
+                rows: tbl.rows.filter(r => liveEids.has(Number(r[0])))
+              }
+            ];
+          }
+          return [name, tbl];
+        })
+      );
+    check(
+      `${first} preserves all ECS, EDL, System and timer tables through memory round-trip`,
+      normalizePreserved(afterDump.tables),
+      normalizePreserved(beforeDump.tables)
+    );
+    const reopenedBySecond = (await run(second, 'read', file)) as {
+      entities: Record<string, unknown>;
+      host: {
+        collections: Record<string, string>;
+        notes: [string, unknown][];
+      };
+      names: Record<string, number>;
+      receipts: {
+        deduplicated: boolean;
+        list: { key: string; world_time: number }[];
+      };
+      timers: unknown[];
+    };
+    check(
+      `${second} reopens ${first}'s memory round-trip with matching World ID, format 2, Host collections and receipts`,
+      {
+        deduplicated: reopenedBySecond.receipts.deduplicated,
+        entity_count: Object.keys(reopenedBySecond.entities).length,
+        format: marker(file),
+        has_mapped_outbox:
+          reopenedBySecond.host.collections.mapped_outbox === 'int',
+        has_mem_roundtrip: reopenedBySecond.host.notes.some(
+          ([k, v]) => k === 'mem_roundtrip' && v === true
+        ),
+        receipt_keys: reopenedBySecond.receipts.list.map(r => r.key),
+        world_id: readWorldId(file)
+      },
+      {
+        deduplicated: true,
+        entity_count: liveEids.size,
+        format: 2,
+        has_mapped_outbox: true,
+        has_mem_roundtrip: true,
+        receipt_keys: ['interchange-step-1', 'transfer-mem-step'],
+        world_id: beforeId
+      }
+    );
+  }
 } finally {
   await browser?.close();
 }
