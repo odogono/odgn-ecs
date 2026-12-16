@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "bench": "bun ../../bench/arcade.ts",
+    "bench:stores": "bun scripts/bench-stores.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint --cache .",

@@ -2,7 +2,55 @@
 
 Benchmark entry points and their recorded results.
 
-## Arcade
+## Afterglow store comparison
+
+Run these commands from the repository root with Bun installed. The browser run also needs Playwright's Chromium.
+
+```sh
+bun install --frozen-lockfile
+(cd examples/arcade && bunx playwright install chromium)
+bun run bench:stores
+```
+
+Use `bun run bench:stores --runtime bun` to run without a browser or `--runtime browser` for the game’s Worker environment alone. To save every trial, use `bun run bench:stores --pairs 4 --json > stores.json`. Run on an idle machine, with the same Bun version and lockfile for repeat measurements.
+
+[The runner](../examples/arcade/scripts/bench-stores.ts) compares the private ECS memory store with a fresh SQLite database at `:memory:`. Both keep the data in RAM. The Chromium Worker uses SQLite WASM like the game, while Bun uses its native SQLite driver. Compare stores **within** a runtime. Each trial checks the actual backend name before collecting timings. The game’s default backend is unchanged.
+
+[The replays](../examples/arcade/src/store-bench.ts) use seed 1 and ordinary controls at a fixed 60 simulation frames per second. They run as fast as possible, with no display pacing.
+
+- **Classic** plays the title-screen demo through Citadel and into Vortex.
+- **Linked** starts in sector two, heads towards the repair link and fires through the hunter patrol. The fortress, both satellites, repairs, mines, collisions and respawns are active.
+
+Each trial creates a fresh World, warms up for 200 frames through the entrance, then measures 1,000 frames. Every 60 frames, including the last, it samples the full game snapshot. A SHA-256 digest of those checkpoints must agree across all trials of each workload within a runtime. A mismatch stops the benchmark. The default runs four pairs per workload, reversing which store goes first on each pair.
+
+**Reading the output**
+
+- The mean, p50, p95 and p99 time one simulation step plus one snapshot in milliseconds. Each column reports the median of the individual trial statistics. The last column counts all frames over the 16.67 ms budget across trials.
+- Step includes applying controls, running the Systems and committing. Flush measures the `world.flush()` portion of that step. Snapshot measures building the game state for the renderer. These component columns show independent medians, so they need not add up.
+- The benchmark excludes World creation, hashing, message packing and transfer, drawing and sound. It samples one snapshot per frame even when the live Worker would batch updates. The results describe simulation cost. Rendering performance and memory consumption are outside this measurement.
+
+### Afterglow results, 2026-12-16
+
+[Individual trials and replay digests](results/2026-12-16/afterglow-stores.json) from an Apple M1 Pro on macOS 26.7.3, using the game at `13ae389`. Chromium 156.0.8078.4 used SQLite WASM 3.54.1. Bun 1.4.5 used native SQLite 3.51.0. The command was `bun run bench:stores --json` with four pairs per workload and runtime.
+
+All 32 trials finished with matching checkpoints for the two stores within each runtime. Classic ended on wave two with 3,850 points and three lives. Linked ended with 545 points and one life. Digests can differ between JS engines. Compare timings only after confirming that the store replays match in the same engine.
+
+Times are milliseconds. **Over** counts frames over budget out of 4,000 per row.
+
+| Runtime  | Scenario | Store  |  Mean |   p50 |   p95 |   p99 |  Step | Flush | Snapshot | Over |
+| -------- | -------- | ------ | ----: | ----: | ----: | ----: | ----: | ----: | -------: | ---: |
+| Chromium | classic  | memory | 2.126 | 2.036 | 3.640 | 4.645 | 1.811 | 1.317 |    0.225 |    1 |
+| Chromium | classic  | sqlite | 2.603 | 2.656 | 3.503 | 3.837 | 1.860 | 0.238 |    0.796 |    1 |
+| Chromium | linked   | memory | 5.403 | 5.264 | 6.805 | 7.758 | 4.698 | 3.781 |    0.543 |    0 |
+| Chromium | linked   | sqlite | 4.594 | 4.563 | 5.238 | 5.740 | 2.983 | 0.447 |    1.563 |    0 |
+| Bun      | classic  | memory | 1.039 | 0.976 | 1.797 | 2.466 | 0.872 | 0.624 |    0.103 |    0 |
+| Bun      | classic  | sqlite | 1.249 | 1.246 | 1.844 | 2.798 | 0.937 | 0.173 |    0.302 |    0 |
+| Bun      | linked   | memory | 2.218 | 2.097 | 3.118 | 3.690 | 1.830 | 1.392 |    0.264 |    0 |
+| Bun      | linked   | sqlite | 2.040 | 1.946 | 2.573 | 3.916 | 1.365 | 0.337 |    0.556 |    0 |
+
+In Chromium, the memory store reduced the classic median by 23%, but increased the linked median by 15% relative to SQLite. The same direction held in all four pairs in each runtime. In linked play, memory saved about 1 ms building a browser snapshot, while its median flush took 3.33 ms longer. The flush is the first place to profile if optimising this workload. Neither store exceeded the simulation budget in any measured linked frame on this machine.
+
+## Asteroid benchmark
 
 ```sh
 bun run bench                                # from the root, or in examples/arcade
@@ -15,7 +63,7 @@ bun bench/arcade.ts --fingerprint            # the game check alone
 1. **The game.** It replays the benchmark's scenario: seed 42, god mode, the scripted input. It plays 360 Frames for K = 100, 500 and 1000 asteroids. It hashes the World's snapshot every 60 Frames, and compares the hashes, the entity counts, lives, score and wave with [the pre-extraction fingerprint](../spec/ecs-baseline/worlds/arcade.json). If anything differs, it stops: the timings of a different game can't be compared.
 2. **The timings.** It runs [`examples/arcade/src/bench.ts`](../examples/arcade/src/bench.ts):
    - 60 warm-up Frames, then 300 measured Frames at 60 a second, against an 8 ms Frame budget;
-   - three variants: `memory`, `memory-no-triggers` (without change tracking) and `file`;
+   - three variants: `memory` (the private ECS store), `memory-no-triggers` (in-memory SQLite without change tracking) and `file` (SQLite on disk);
    - K = 100, 250, 500, 1000, 2000 and 5000 asteroids.
 
    For each, it reports the median and p99 Frame time, the flush, and each System's median. These are the same parameters as [the pre-extraction run](../spec/ecs-baseline/README.md#arcade-benchmark).
@@ -23,6 +71,8 @@ bun bench/arcade.ts --fingerprint            # the game check alone
 Timings depend on the machine and on what else it is doing. Compare two runs only on one machine at rest, and alternate the runs you compare.
 
 ### Results: the extraction, 2026-12-14
+
+The historical `memory` label below meant SQLite in RAM before the private memory store was introduced.
 
 [`#6`](https://github.com/odogono/odgn-ecs/issues/6) compared Arcade here with Arcade in Hero World at the baseline revision, `e809b45`.
 
