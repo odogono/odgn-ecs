@@ -112,6 +112,23 @@ export const mineComponent = defineComponent({
   }
 });
 
+export const fractureComponent = defineComponent({
+  id: 'fracture' as const,
+  schema: {
+    angle: s.float(),
+    at: s.float(),
+    mask: s.int(),
+    ring: s.int(),
+    spin: s.float(),
+    x: s.float(),
+    y: s.float()
+  }
+});
+export const debrisComponent = defineComponent({
+  id: 'debris' as const,
+  schema: { expiresAt: s.float() }
+});
+
 /** Lives on a blast expiry or wave start Event. */
 export const explosionComponent = defineComponent({
   id: 'explosion' as const,
@@ -220,6 +237,8 @@ export const arcadeComponents = [
   mineSpawnerComponent,
   mineComponent,
   explosionComponent,
+  fractureComponent,
+  debrisComponent,
   ringComponent,
   shieldPlateComponent,
   healthComponent,

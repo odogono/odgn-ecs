@@ -14,6 +14,9 @@ import type { Rng } from './rng';
 import type { SimOptions } from './sim';
 import { wavePlan } from './waves';
 
+// Seconds until the explosion front reaches a given radius.
+export const impactTime = (radius: number) => -Math.log(1 - radius / 500) / 2.4;
+
 export const CORE_RADIUS = 72;
 export const CORE_SHIELD_MS = 1000;
 export const coreRadius = (role: CastleRole) =>

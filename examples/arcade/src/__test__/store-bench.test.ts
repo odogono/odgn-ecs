@@ -37,10 +37,23 @@ test('swarm comparison uses the requested capacity on both stores', async () => 
     'bun',
     1,
     async trial => ({ ...trial, fingerprint: 'same' }),
-    1000
+    { swarmSize: 1000 }
   );
   expect(trials.map(t => [t.workload, t.backend, t.swarmSize])).toEqual([
     ['swarm', 'memory', 1000],
     ['swarm', 'sqlite', 1000]
+  ]);
+});
+
+test('the debris comparison runs only the sector breakup replay', async () => {
+  const trials = await compare(
+    'wasm',
+    1,
+    async trial => ({ ...trial, fingerprint: 'same' }),
+    { debris: true }
+  );
+  expect(trials.map(t => [t.workload, t.backend])).toEqual([
+    ['debris', 'memory'],
+    ['debris', 'sqlite']
   ]);
 });

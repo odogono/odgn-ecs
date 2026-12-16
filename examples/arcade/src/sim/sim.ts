@@ -27,6 +27,14 @@ import {
   type RingState
 } from './castle';
 import { arcadeComponents, type CastleRole, type Player } from './components';
+import {
+  clearDebris,
+  debris,
+  fragments,
+  queueDebris,
+  shatter,
+  type Fragment
+} from './debris';
 import { createHunters, hunters } from './hunters';
 import { powerLinks, severLinks, type Feed } from './links';
 import { createMines } from './mines';
@@ -73,6 +81,7 @@ export type ArcadeImpact = {
   | { deflection: number; kind: 'hit' | 'break'; normal: number }
   | {
       kind:
+        | 'debris'
         | 'drone'
         | 'armour'
         | 'hunter'
@@ -128,6 +137,7 @@ export type EntityKind =
   | 'asteroid'
   | 'bolt'
   | 'bullet'
+  | 'debris'
   | 'drone'
   | 'hunter'
   | 'mine'
@@ -135,6 +145,7 @@ export type EntityKind =
   | 'ship';
 
 export type SnapshotEntry = {
+  expiresAt?: number;
   fireAt?: number;
   homing?: boolean;
   hp?: number;
@@ -441,6 +452,20 @@ export const createSim = async (options: SimOptions = {}) => {
         });
       };
       const bolts: typeof shots = [];
+      const shards = sector ? fragments(w) : [];
+      // Defer new entities until the last hit is known. A final kill or
+      // game over must also cancel debris created in this very Frame.
+      const broken: Fragment[] = [];
+      const breaks: { origin: Position; rings: RingState[] }[] = [];
+      const smash = (shard: Fragment) => {
+        onImpact?.({
+          kind: 'debris',
+          time: w.time,
+          x: shard.transform.x,
+          y: shard.transform.y
+        });
+        broken.push(shard);
+      };
       let flock = drones(w);
       let guards = [...sentries(w), ...(sector ? hunters(w) : [])];
       let activeMines = w.queryAll({
@@ -454,6 +479,15 @@ export const createSim = async (options: SimOptions = {}) => {
         const target = nearest(b.transform);
         const hit = shotHit(b, target);
         if (!hit) {
+          const shardIndex = shards.findIndex(d =>
+            overlaps(d, b.transform, b.collider.radius)
+          );
+          if (shardIndex !== -1) {
+            smash(shards.splice(shardIndex, 1)[0]!);
+            award(15);
+            w.delete(b);
+            continue;
+          }
           const drone = flock.find(d =>
             overlaps(d, b.transform, b.collider.radius)
           );
@@ -575,6 +609,12 @@ export const createSim = async (options: SimOptions = {}) => {
           if (target.castle.role !== 'standard') {
             severLinks(w, targets, target.id);
           }
+          if (!last) {
+            breaks.push({
+              origin: { x, y },
+              rings: snapshotRings(w, target.id)
+            });
+          }
           target.destroy();
           if (!last) {
             targets.splice(targets.indexOf(target), 1);
@@ -589,6 +629,9 @@ export const createSim = async (options: SimOptions = {}) => {
             flock = flock.filter(d => d.drone.castle !== target.id);
             activeMines = activeMines.filter(m => m.mine.castle !== target.id);
             continue;
+          }
+          if (sector) {
+            clearDebris(w);
           }
           // Keep the remaining boost time for the next playable Frame.
           if (s.powerUp) {
@@ -671,6 +714,14 @@ export const createSim = async (options: SimOptions = {}) => {
         }
         checkContact(b);
       }
+      for (const shard of shards) {
+        if (!s.ship.destroyedAt && overlaps(shard, s.transform, SHIP_RADIUS)) {
+          smash(shard);
+          if (!protectedShip) {
+            loseLife(s);
+          }
+        }
+      }
       for (const d of flock) {
         checkContact(d);
       }
@@ -683,10 +734,19 @@ export const createSim = async (options: SimOptions = {}) => {
         }
       }
       if (s.ship.lives > 0) {
+        for (const shard of broken) {
+          shatter(w, shard);
+        }
+        for (const { origin, rings } of breaks) {
+          queueDebris(w, rings, origin);
+        }
         for (const { kind, origin, position, spin } of drops) {
           spawnPickup(w, kind, position, spin, origin);
         }
       } else {
+        if (sector) {
+          clearDebris(w);
+        }
         for (const item of pickups(w)) {
           w.delete(item);
         }
@@ -878,6 +938,7 @@ export const createSim = async (options: SimOptions = {}) => {
         ? [
             patrol,
             siege,
+            ...(sector ? [debris] : []),
             regeneration,
             castleFire,
             sentryFire,
@@ -950,6 +1011,18 @@ export const createSim = async (options: SimOptions = {}) => {
         push('mine', e, { homing: e.mine.homing });
       }
       if (sector) {
+        for (const d of world.queryAll({
+          maybe: ['collider'],
+          with: ['debris', 'transform']
+        })) {
+          entities.push({
+            id: d.id,
+            kind: 'debris',
+            ...d.transform,
+            expiresAt: d.debris.expiresAt,
+            radius: d.collider?.radius ?? 0
+          });
+        }
         for (const fighter of hunters(world)) {
           push(
             'hunter',

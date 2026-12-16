@@ -1,12 +1,13 @@
 import type { ArcadeCue, ArcadeImpact, InputState, Snapshot } from '../sim/sim';
 
-/** Floats per entity in a Frame message: kind, id, x, y, rotation, radius, hp, fireAt */
+/** Floats per entity in a Frame message: kind, id, x, y, rotation, radius, hp, fireAt or debris expiry */
 export const STRIDE = 8;
 
 export const KIND = {
   asteroid: 0,
   bolt: 3,
   bullet: 1,
+  debris: 12,
   drone: 11,
   homingMine: 5,
   hunter: 10,

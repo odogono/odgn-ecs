@@ -46,6 +46,7 @@ import {
   drawBolt,
   drawBullet,
   drawCharge,
+  drawDebris,
   drawDrone,
   drawHunter,
   drawMine,
@@ -412,7 +413,8 @@ const draw = () => {
       age,
       state.variant,
       coreRadius(state.role),
-      Math.max(0, INTRO_MS - untilLaunch)
+      Math.max(0, INTRO_MS - untilLaunch),
+      remaining.length > 0
     );
     if (state.armour && state.armour.shieldUntil > now) {
       const pulse = Math.min(
@@ -479,6 +481,15 @@ const draw = () => {
         current.invulnerable,
         bank,
         current.powerUp?.kind === 'shield' && blastAge === null
+      );
+    } else if (kind === KIND.debris) {
+      drawDebris(
+        actors,
+        x,
+        y,
+        rotation,
+        entities[i + 5]!,
+        entities[i + 7]! - now
       );
     } else if (kind === KIND.drone) {
       drawDrone(actors, x, y, rotation, seconds, entities[i + 1]!);

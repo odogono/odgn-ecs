@@ -9,10 +9,11 @@ import {
   SHIELD_WIDTH,
   TAU,
   halfArc,
+  impactTime,
   type RingState
 } from '../sim/castle';
 import { MAX_PLATE_HP, castleForWave, type CastleName } from '../sim/waves';
-import { createExplosion, impactTime } from './explosion';
+import { createExplosion } from './explosion';
 import { createKeep, styles } from './keep';
 import { createVectors, hue } from './vectors';
 
@@ -156,7 +157,8 @@ export const createCastle = () => {
     blastAge: number | null,
     wave: number,
     radius: number,
-    introMs: number
+    introMs: number,
+    physicalDebris: boolean
   ) => {
     const { name } = castleForWave(wave);
     const { hues } = styles[name];
@@ -175,7 +177,8 @@ export const createCastle = () => {
     if (blastAge !== null) {
       if (!explosion.model.visible) {
         survivingRings = previous?.length ? previous : survivingRings;
-        explosion.start(survivingRings, hues, wave);
+        // In ongoing battles the simulation supplies the broken plates.
+        explosion.start(physicalDebris ? [] : survivingRings, hues, wave);
       }
       explosion.update(blastAge);
       keep.model.visible = blastAge < impactTime(radius);

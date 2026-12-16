@@ -23,6 +23,10 @@ Use `bun run bench:stores --runtime bun` to run without a browser or `--runtime 
 
 For a separate **Swarm** workload, run `bun run bench:stores --swarm 1000 --pairs 1`. Choose a capacity from 1 to 5000. The replay starts at Hive on wave three, uses the linked flight controls and prevents life loss so the run lasts the full trial. It uses the game's ordinary steering, collisions and nine-second replenishment timer. Kills and collisions reduce the live population between launches. Compare the reported mean live count (`meanDrones` in JSON) alongside the requested capacity (`swarmSize`). Counting drones happens outside the timed interval.
 
+Run `bun run bench:stores --debris --pairs 1` for a **Debris** comparison. The classic demo controls attack Citadel in sector one with life loss disabled. A second castle keeps play active while the first one breaks apart. The replay fails if no debris appears. It includes each timed frame’s live fragment count in the fingerprint alongside the usual snapshots.
+
+The report shows the peak live fragment count (`peakDebris`) and the slowest simulation plus snapshot frame during the 1.5-second explosion (`breakupMaxMs`). For multiple pairs the text report takes the median of those maxima per store. Use this to spot short stalls from creating and deleting entities. The timing excludes rendering and counting fragments.
+
 Each trial creates a fresh World, warms up for 200 frames through the entrance, then measures 1,000 frames. Every 60 frames, including the last, it samples the full game snapshot. A SHA-256 digest of those checkpoints must agree across all trials of each workload within a runtime. A mismatch stops the benchmark. The default runs four pairs per workload, reversing which store goes first on each pair.
 
 **Reading the output**

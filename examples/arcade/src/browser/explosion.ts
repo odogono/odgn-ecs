@@ -13,14 +13,13 @@ import {
   ShaderMaterial
 } from 'three';
 
-import { RINGS, TAU, type RingState } from '../sim/castle';
+import { RINGS, TAU, impactTime, type RingState } from '../sim/castle';
 import { createRng } from '../sim/rng';
 import { hue } from './vectors';
 
 // The front slows as it expands. Use the same curve for the light and the
 // instant each ring breaks. All times here are seconds after the core hit.
 const front = (age: number) => 500 * (1 - Math.exp(-2.4 * age));
-export const impactTime = (radius: number) => -Math.log(1 - radius / 500) / 2.4;
 
 const makeFlash = () => {
   const material = new ShaderMaterial({

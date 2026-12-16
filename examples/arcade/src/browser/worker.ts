@@ -63,7 +63,7 @@ const post = (current: Sim) => {
         e.rotation,
         e.radius,
         e.hp ?? 0,
-        e.fireAt ?? 0
+        e.expiresAt ?? e.fireAt ?? 0
       ],
       i * STRIDE
     );

@@ -6,8 +6,10 @@ import { FRAME_MS, createSim, type InputState } from './sim/sim';
 export const WARMUP = 200;
 export const FRAMES = 1000;
 export const SEED = DEMO_SEED;
-export const workloads = ['classic', 'linked'] as const;
-export type Workload = (typeof workloads)[number] | 'swarm';
+export type Workload = 'classic' | 'linked' | 'swarm' | 'debris';
+export type Selection = { debris?: boolean; swarmSize?: number };
+export const workloads = ({ debris, swarmSize }: Selection): Workload[] =>
+  debris ? ['debris'] : swarmSize ? ['swarm'] : ['classic', 'linked'];
 export type Backend = 'memory' | 'sqlite';
 
 // Burn towards the repair link, then coast, turning and firing through the
@@ -43,6 +45,7 @@ export const replay = async ({
   workload
 }: Trial) => {
   const linked = workload === 'linked';
+  const breakup = workload === 'debris';
   const sim = await createSim({
     ...(backend === 'sqlite' && { dbType: driver, path: ':memory:' }),
     ...(workload === 'swarm' && {
@@ -50,8 +53,9 @@ export const replay = async ({
       hivePractice: true,
       swarmSize
     }),
+    ...(breakup && { godMode: true }),
     linkedPractice: linked,
-    scenario: linked ? 'sector' : 'castle',
+    scenario: linked || breakup ? 'sector' : 'castle',
     seed: SEED
   });
   try {
@@ -67,7 +71,9 @@ export const replay = async ({
             }[]
           )[0]!.version
         : undefined;
-    const input = workload === 'classic' ? demoInput : linkedInput;
+    const input = workload === 'classic' || breakup ? demoInput : linkedInput;
+    let peakDebris = 0;
+    let breakupMaxMs = 0;
     let droneFrames = 0;
     const totals: number[] = [];
     const flush: number[] = [];
@@ -86,6 +92,21 @@ export const replay = async ({
         steps.push(advanced - start);
         snapshots.push(end - advanced);
         flush.push(timing.flush);
+        if (breakup) {
+          let count = 0;
+          for (const entity of snapshot.entities) {
+            if (entity.kind === 'debris') {
+              count++;
+            }
+          }
+          // A short burst can peak and fade between full snapshot samples.
+          checkpoints.push(String(count));
+          peakDebris = Math.max(peakDebris, count);
+          // Include the core hit and every frame of the shockwave.
+          if (snapshot.castles?.some(c => c.explosionAt !== undefined)) {
+            breakupMaxMs = Math.max(breakupMaxMs, end - start);
+          }
+        }
         if (workload === 'swarm') {
           for (const e of snapshot.entities) {
             if (e.kind === 'drone') {
@@ -100,6 +121,9 @@ export const replay = async ({
         checkpoints.push(JSON.stringify(snapshot));
       }
     }
+    if (breakup && !peakDebris) {
+      throw new Error('Debris replay did not destroy a castle');
+    }
     const digest = await crypto.subtle.digest(
       'SHA-256',
       new TextEncoder().encode(checkpoints.join('\n'))
@@ -111,6 +135,7 @@ export const replay = async ({
     totals.sort((a, b) => a - b);
     return {
       backend,
+      ...(breakup && { breakupMaxMs, peakDebris }),
       ...(workload === 'swarm' && {
         meanDrones: droneFrames / FRAMES,
         swarmSize
@@ -141,16 +166,21 @@ export const compare = async <T extends { fingerprint: string }>(
   driver: DatabaseType,
   pairs: number,
   run: (trial: Trial) => Promise<T>,
-  swarmSize?: number
+  selection: Selection = {}
 ) => {
   const results: T[] = [];
-  for (const workload of swarmSize ? (['swarm'] as const) : workloads) {
+  for (const workload of workloads(selection)) {
     let expected: string | undefined;
     for (let i = 0; i < pairs; i++) {
       const order: Backend[] =
         i % 2 ? ['sqlite', 'memory'] : ['memory', 'sqlite'];
       for (const backend of order) {
-        const result = await run({ backend, driver, swarmSize, workload });
+        const result = await run({
+          backend,
+          driver,
+          swarmSize: selection.swarmSize,
+          workload
+        });
         expected ??= result.fingerprint;
         if (result.fingerprint !== expected) {
           throw new Error(
