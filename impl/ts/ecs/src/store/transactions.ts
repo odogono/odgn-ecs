@@ -54,14 +54,9 @@ export class StoreTransactions {
     this.components = components;
   }
 
-  /** For state that must be saved before any writes, including pending writes. */
+  /** Register eager snapshots during Store setup, before any transaction. */
   register(capture: Capture) {
     this.eager.add(capture);
-    for (const tx of this.stack) {
-      if (!tx.checkpoints.has(capture)) {
-        tx.checkpoints.set(capture, capture());
-      }
-    }
   }
 
   current<T extends Checkpoint>(capture: () => T): T | undefined {
@@ -90,24 +85,26 @@ export class StoreTransactions {
     this.generations.set(eid, this.nextGeneration++);
   }
 
-  private open(name?: string, skip?: Capture) {
+  private snapshot(name?: string, skip?: Capture) {
     const tx = new Transaction(name);
     for (const capture of this.eager) {
       if (capture !== skip) {
         tx.checkpoints.set(capture, capture());
       }
     }
-    this.stack.push(tx);
+    return tx;
   }
 
   begin() {
+    const tx = this.snapshot();
     this.backend.begin();
-    this.open();
+    this.stack.push(tx);
   }
 
   savepoint(name: string, skip?: Capture) {
+    const tx = this.snapshot(name, skip);
     this.backend.savepoint(name);
-    this.open(name, skip);
+    this.stack.push(tx);
   }
 
   /** Without an explicit begin, the outermost savepoint starts the transaction. */
