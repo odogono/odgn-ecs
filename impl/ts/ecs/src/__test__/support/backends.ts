@@ -117,18 +117,23 @@ export type CorpusBackend = {
   worldOptions: () => Promise<{ backend: StoreBackend }>;
 };
 
-const memory: CorpusBackend = {
-  name: 'memory',
-  open: async () => openStore(),
-  worldOptions: async () => ({ backend: memoryBackend() })
+/** Run the same cases directly and through the portable Store contract. */
+export const corpusBackends = (
+  name: string,
+  create: () => StoreBackend | Promise<StoreBackend>
+): CorpusBackend[] => {
+  const entry = (
+    name: string,
+    open: () => StoreBackend | Promise<StoreBackend>
+  ): CorpusBackend => ({
+    name,
+    open: async () => openStore(await open()),
+    worldOptions: async () => ({ backend: await open() })
+  });
+  return [
+    entry(name, create),
+    entry('portable', async () => portableBackend(await create()))
+  ];
 };
 
-const portable: CorpusBackend = {
-  name: 'portable',
-  open: async () => openStore(portableBackend(memoryBackend())),
-  worldOptions: async () => ({
-    backend: portableBackend(memoryBackend())
-  })
-};
-
-export const backends: CorpusBackend[] = [memory, portable];
+export const backends = corpusBackends('memory', memoryBackend);
