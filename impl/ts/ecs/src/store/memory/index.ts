@@ -1050,7 +1050,9 @@ export const memoryBackend = (
     },
     takeChanges: () => {
       ensureOpen();
-      const notes = [...state.changeNotes.values()].sort((a, b) =>
+      const notes = Array.from(state.changeNotes.values(), note => ({
+        ...note
+      })).sort((a, b) =>
         a.eid !== b.eid
           ? a.eid - b.eid
           : a.name < b.name
@@ -1061,9 +1063,9 @@ export const memoryBackend = (
       );
       if (journal.active()) {
         journal.replace(state, 'changeNotes', new Map());
-        return notes.map(note => ({ ...note }));
+      } else {
+        state.changeNotes.clear();
       }
-      state.changeNotes.clear();
       return notes;
     },
     worldId: () => {
@@ -1082,8 +1084,8 @@ export const memoryBackend = (
           `Component '${component.name}' is not defined.`
         );
       }
-      // Writes replace whole rows, so retaining the first row for each eid
-      // is enough to undo the batch, even when an eid occurs several times.
+      // One restore per batch avoids an undo closure for every row in a flush.
+      // Only the first previous row matters, even when an eid occurs several times.
       const previous = new Map<Eid, Data | undefined>();
       const changed = new Set<Eid>();
       const restore = () => {

@@ -1,6 +1,8 @@
 import { StoreError } from '../error';
 
-type Frame = { mark: number; name?: string };
+type Frame =
+  | { kind: 'atomic' | 'transaction'; mark: number }
+  | { kind: 'savepoint'; mark: number; name: string };
 
 /**
  * A transaction or savepoint remembers only its position in the undo log.
@@ -31,7 +33,9 @@ export const createJournal = () => {
   };
 
   const savepointIndex = (name: string) => {
-    const index = frames.findLastIndex(frame => frame.name === name);
+    const index = frames.findLastIndex(
+      frame => frame.kind === 'savepoint' && frame.name === name
+    );
     if (index < 0) {
       throw new StoreError('memory', `No savepoint named '${name}'.`);
     }
@@ -39,17 +43,24 @@ export const createJournal = () => {
   };
 
   // Without an explicit begin, the outermost savepoint is the transaction.
-  const transactionIndex = () =>
-    Math.max(
+  const transactionIndex = () => {
+    if (frames.at(-1)?.kind === 'atomic') {
+      throw new StoreError(
+        'memory',
+        'Cannot end a transaction during an atomic operation.'
+      );
+    }
+    return Math.max(
       0,
-      frames.findLastIndex(frame => frame.name === undefined)
+      frames.findLastIndex(frame => frame.kind === 'transaction')
     );
+  };
 
   return {
     active: () => frames.length > 0,
     atomic: (operation: () => void) => {
       const index = frames.length;
-      frames.push({ mark: undo.length });
+      frames.push({ kind: 'atomic', mark: undo.length });
       try {
         operation();
       } catch (error) {
@@ -58,7 +69,7 @@ export const createJournal = () => {
       }
       finish(index, false);
     },
-    begin: () => frames.push({ mark: undo.length }),
+    begin: () => frames.push({ kind: 'transaction', mark: undo.length }),
     clear: () => finish(0, false),
     commit: () => finish(transactionIndex(), false),
     record,
@@ -70,7 +81,8 @@ export const createJournal = () => {
       finish(transactionIndex(), true);
     },
     rollbackTo: (name: string) => finish(savepointIndex(name), true),
-    savepoint: (name: string) => frames.push({ mark: undo.length, name }),
+    savepoint: (name: string) =>
+      frames.push({ kind: 'savepoint', mark: undo.length, name }),
 
     // Stored values are replaced, never mutated behind a retained reference.
     append: <T>(rows: T[], row: T) => {
@@ -110,13 +122,11 @@ export const createJournal = () => {
       target[key] = value;
     },
     set: <K, V>(map: Map<K, V>, key: K, value: V) => {
-      if (frames.length) {
-        if (map.has(key)) {
-          const previous = map.get(key)!;
-          undo.push(() => map.set(key, previous));
-        } else {
-          undo.push(() => map.delete(key));
-        }
+      if (map.has(key)) {
+        const previous = map.get(key)!;
+        record(() => map.set(key, previous));
+      } else {
+        record(() => map.delete(key));
       }
       map.set(key, value);
     }
