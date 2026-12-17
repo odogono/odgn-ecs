@@ -170,7 +170,8 @@ const runInput = async <R, V>(step: Step<V>, input: Input<R, V>) => {
  *   back, and inputs already waiting carry on.
  * - `advance` moves World time on and runs, each as its own Step: the due
  *   timers, earliest first; one Step for the adapter if its deadline has
- *   come; then the due Systems, in the order given.
+ *   come or it needs a Pump after commit or rollback; then the due Systems,
+ *   in the order given.
  * - `nextDeadline` says when `advance` next has work.
  * - The `onStep` hook gets each Step's result.
  *

@@ -16,7 +16,8 @@ const engine = createEngine(world.store, talk, { systems, onStep: publish });
 // one Step: a list of Deliveries, or a function of the Step's handle
 const result = await engine.step([{ to: eid, message: 'ring' }], { at: nowMs });
 
-// runs each due timer, NorthTalk's deadline and each due System as a Step of its own
+// Each due timer and System gets its own Step. Between them, NorthTalk gets
+// one Step if its deadline has arrived or it needs a Pump after commit or rollback.
 await engine.advance(nowMs);
 engine.nextDeadline();
 ```

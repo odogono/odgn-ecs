@@ -435,10 +435,20 @@ defmodule OdgnEcs do
   @spec create(t()) :: {:ok, eid()}
   def create(%__MODULE__{backend: backend, state: state, cache: cache}) do
     with {:ok, eid} <- backend.create(state) do
-      bump_generation(cache, eid)
-      notify_entities(cache, {:created, eid})
+      record_creation(cache, eid)
       {:ok, eid}
     end
+  end
+
+  @doc false
+  def restore_entity(%__MODULE__{backend: backend, state: state, cache: cache}, eid) do
+    :ok = backend.ensure_entity(state, eid)
+    record_creation(cache, eid)
+  end
+
+  defp record_creation(cache, eid) do
+    bump_generation(cache, eid)
+    notify_entities(cache, {:created, eid})
   end
 
   @doc false
@@ -796,9 +806,17 @@ defmodule OdgnEcs do
   end
 
   @doc false
-  def on_entity_change(%__MODULE__{cache: cache}, owner, listener) do
-    listeners = Enum.filter(entity_listeners(cache), fn {pid, _} -> Process.alive?(pid) end)
-    :ets.insert(cache, {:entity_listeners, [{owner, listener} | listeners]})
+  def on_entity_change(%__MODULE__{cache: cache}, owner, key, listener) do
+    listeners = Enum.filter(entity_listeners(cache), fn {pid, _, _} -> Process.alive?(pid) end)
+    :ets.insert(cache, {:entity_listeners, [{owner, key, listener} | listeners]})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc false
+  def remove_entity_listener(%__MODULE__{cache: cache}, key) do
+    :ets.insert(cache, {:entity_listeners, List.keydelete(entity_listeners(cache), key, 1)})
     :ok
   rescue
     ArgumentError -> :ok
@@ -811,7 +829,7 @@ defmodule OdgnEcs do
   end
 
   defp notify_entities(cache, event) do
-    Enum.each(entity_listeners(cache), fn {owner, listener} ->
+    Enum.each(entity_listeners(cache), fn {owner, _key, listener} ->
       if Process.alive?(owner), do: listener.(event, get_gen_stack(cache) == [])
     end)
 
@@ -943,6 +961,8 @@ defmodule OdgnEcs do
       if prev == 0,
         do: :ets.delete(cache, {:gen, eid}),
         else: :ets.insert(cache, {{:gen, eid}, prev})
+
+      notify_entities(cache, {:restored, eid, prev})
     end
 
     :ok

@@ -214,7 +214,7 @@ export const createEcsTalk = <TComponents extends Components>(
 
   const handles = new Map<Eid, HostObject<EntityNative>>();
   /** First creation seen by this Group, even before a Handle is requested */
-  const generations = new Map<Eid, number>();
+  const generations = new Map<Eid, number | 'retired'>();
   const atomObjects = new Map<string, HostObject<AtomNative>>();
   const atomSources = new Map<
     string,
@@ -269,7 +269,7 @@ export const createEcsTalk = <TComponents extends Components>(
 
   // -- Elements -------------------------------------------------------------
 
-  /** The entities whose Location is `eid`, in id order */
+  /** Entities whose Location is `eid`, in ID order, omitting gone Entities */
   const elementIds = (eid: Eid): Eid[] =>
     isCurrent(eid)
       ? storeElements(store, eid, {
@@ -572,6 +572,7 @@ export const createEcsTalk = <TComponents extends Components>(
       // Cancel first so retirement's owner Stop cannot discard pending replies.
       group.cancelTarget(obj);
       group.retireTarget(obj);
+      generations.set(eid, 'retired');
       handles.delete(eid);
       entityScripts.delete(eid);
       wake ||= deliveries.size > 0;
@@ -944,6 +945,13 @@ export const createEcsTalk = <TComponents extends Components>(
   store.transactions.observeEntities(group, {
     committed: finish,
     created: remember,
+    restored(eid, previous) {
+      // Only a Handle can outlive a creation undone by this rollback.
+      const first = generations.get(eid);
+      if (typeof first === 'number' && first > previous && !handles.has(eid)) {
+        generations.delete(eid);
+      }
+    },
     reconcile
   });
   for (const eid of query(store)) {

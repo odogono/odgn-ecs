@@ -534,6 +534,8 @@ end read_id`
       expect(rFail.error).toEqual(new Error('abort creation'));
     }
 
+    begin(store);
+    rollback(store);
     const nextId = createEntity(store);
     expect(nextId).toBe(rolledBackId);
     expect(() => talk.handle(nextId)).toThrow(/was replaced/);
@@ -543,6 +545,18 @@ end read_id`
 });
 
 describe('Receiver lifetimes', () => {
+  test('rollback frees a new ID if no Handle was taken', async () => {
+    const { store, talk } = await setup();
+    begin(store);
+    savepoint(store, 'inner');
+    const id = createEntity(store);
+    rollbackTo(store, 'inner');
+    expect(createEntity(store)).toBe(id);
+    rollback(store);
+    expect(createEntity(store)).toBe(id);
+    expect(talk.handle(id).native.eid).toBe(id);
+  });
+
   test('binds a direct Script and IDs without Handles to their first creation', async () => {
     const { chapel, store, talk } = await setup();
     const original = talk.handle(chapel);

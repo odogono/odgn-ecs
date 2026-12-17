@@ -13,6 +13,7 @@ type Capture = () => Checkpoint;
 type EntityObserver = {
   committed(): void;
   created(eid: Eid): void;
+  restored(eid: Eid, previous: number): void;
   reconcile(outer: boolean): void;
 };
 
@@ -80,7 +81,7 @@ export class StoreTransactions {
     }
   }
 
-  // Rebuilding a Script Group on the same Store must not keep the old one alive.
+  /** @internal Rebuilding a Script Group must not keep the old one alive. */
   observeEntities(owner: object, observer: EntityObserver) {
     this.owners.set(owner, observer);
     this.observers.add(new WeakRef(observer));
@@ -97,6 +98,7 @@ export class StoreTransactions {
     }
   }
 
+  /** @internal Reconcile Receivers after a backend delete, including cascades. */
   recordDeletion() {
     this.notify(observer => observer.reconcile(this.stack.length === 0));
   }
@@ -189,6 +191,7 @@ export class StoreTransactions {
         } else {
           this.generations.set(eid, previous);
         }
+        this.notify(observer => observer.restored(eid, previous));
       }
     }
 

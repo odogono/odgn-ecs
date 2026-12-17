@@ -51,6 +51,7 @@ defmodule OdgnEcsTalk do
   alias OdgnEcsTalk.{MessagePath, Values}
 
   defstruct [
+    :owns_owner,
     :owner,
     :group,
     :world,
@@ -104,6 +105,7 @@ defmodule OdgnEcsTalk do
 
     talk = %__MODULE__{
       owner: owner,
+      owns_owner: is_nil(opts[:owner]),
       world: world,
       table: :ets.new(:odgn_ecs_talk, [:set, :public]),
       location: Keyword.get(opts, :location, {"location", "in"}),
@@ -150,7 +152,7 @@ defmodule OdgnEcsTalk do
     talk = %{talk | grants: grants}
 
     :ok =
-      OdgnEcs.on_entity_change(world, owner, fn event, outer? ->
+      OdgnEcs.on_entity_change(world, owner, talk.table, fn event, outer? ->
         if :ets.info(talk.table, :owner) != :undefined, do: entity_change(talk, event, outer?)
       end)
 
@@ -160,6 +162,19 @@ defmodule OdgnEcsTalk do
     end
 
     {:ok, talk}
+  end
+
+  @doc """
+  Detaches the Group from its World before rebuilding. Call from the process
+  that started the adapter. A supplied NorthTalk owner stays alive.
+  """
+  @spec close(t()) :: :ok
+  def close(%__MODULE__{} = talk) do
+    :ok = OdgnEcs.remove_entity_listener(talk.world, talk.table)
+    :ok = NorthTalk.close_group(talk.group)
+    :ets.delete(talk.table)
+    if talk.owns_owner, do: NorthTalk.close(talk.owner)
+    :ok
   end
 
   # -- Handles ----------------------------------------------------------------
@@ -222,6 +237,15 @@ defmodule OdgnEcsTalk do
 
   defp entity_change(talk, {:created, eid}, _), do: remember(talk, eid)
 
+  # Only a Handle can outlive a creation undone by this rollback.
+  defp entity_change(talk, {:restored, eid, previous}, _) do
+    key = {:handle_gen, eid}
+    first = :ets.lookup_element(talk.table, key, 2, nil)
+
+    if is_integer(first) and first > previous and not :ets.member(talk.table, {:handle, eid}),
+      do: :ets.delete(talk.table, key)
+  end
+
   defp entity_change(talk, :commit, true), do: finish(talk)
   defp entity_change(_talk, :commit, false), do: :ok
 
@@ -249,6 +273,7 @@ defmodule OdgnEcsTalk do
       # Cancel first so retirement's owner Stop cannot discard pending replies.
       :ok = NorthTalk.cancel_target(talk.group, obj)
       :ok = NorthTalk.retire_target(talk.group, obj)
+      :ets.insert(talk.table, {{:handle_gen, eid}, :retired})
       for key <- [:held, :handle, :entity_script], do: :ets.delete(talk.table, {key, eid})
       wake(talk)
     end
@@ -264,6 +289,7 @@ defmodule OdgnEcsTalk do
   def needs_pump?(talk), do: :ets.member(talk.table, :wake)
 
   @doc "Deletion now retires Handles automatically at the outer transaction boundary."
+  @deprecated "The Store retires deleted Handles at commit"
   def drop_handle(%__MODULE__{}, _eid), do: :ok
 
   # -- Scripts ----------------------------------------------------------------
@@ -604,8 +630,9 @@ defmodule OdgnEcsTalk do
 
   defp normalise({:ok, %NorthTalk.Verdict{verdict: :vetoed}}), do: {:vetoed, nil}
 
-  defp normalise({:ok, %NorthTalk.Verdict{undecided: [%{outcome: "cancelled"} | _]}}),
-    do: cancelled()
+  defp normalise({:ok, %NorthTalk.Verdict{undecided: entries}} = result) do
+    if Enum.any?(entries, &(&1.outcome == "cancelled")), do: cancelled(), else: {:failed, result}
+  end
 
   defp normalise({:error, %NorthTalk.ScriptError{outcome: "cancelled"}}), do: cancelled()
   defp normalise({:error, %NorthTalk.ScriptError{outcome: "unhandled"}}), do: :passed
@@ -903,7 +930,7 @@ defmodule OdgnEcsTalk do
     )
   end
 
-  @doc "The entities whose Location is `eid`, in id order."
+  @doc "Entities whose Location is `eid`, in ID order, omitting gone Entities."
   def element_ids(%__MODULE__{world: world, location: location} = talk, eid) do
     if current_entity?(talk, eid),
       do: Enum.filter(elements(world, eid, location: location), &current_entity?(talk, &1)),

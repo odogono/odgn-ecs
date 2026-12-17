@@ -653,6 +653,8 @@ defmodule OdgnEcsEngineTest do
         end)
 
       rolled_back_id = Agent.get(ref, & &1)
+      :ok = OdgnEcs.begin(world)
+      :ok = OdgnEcs.rollback(world)
       {:ok, ^rolled_back_id} = OdgnEcs.create(world)
 
       assert_raise ArgumentError, ~r/was replaced/, fn ->
@@ -708,6 +710,47 @@ defmodule OdgnEcsEngineTest do
 
   describe "Receiver lifetimes" do
     @now ~U[2000-01-01 00:00:00Z]
+    test "rollback frees a new ID if no Handle was taken" do
+      %{talk: talk, world: world} = engine()
+      :ok = OdgnEcs.begin(world)
+      :ok = OdgnEcs.savepoint(world, "inner")
+      {:ok, id} = OdgnEcs.create(world)
+      :ok = OdgnEcs.rollback_to(world, "inner")
+      {:ok, ^id} = OdgnEcs.create(world)
+      :ok = OdgnEcs.rollback(world)
+      {:ok, ^id} = OdgnEcs.create(world)
+      assert OdgnEcsTalk.handle(talk, id).id == to_string(id)
+    end
+
+    test "closing detaches only that Group and preserves a supplied owner" do
+      {:ok, world} = OdgnEcs.open()
+      {:ok, owner} = NorthTalk.start_link(drive: :manual, fuel_slice: 0)
+      {:ok, first} = OdgnEcsTalk.start(world, owner: owner)
+      {:ok, second} = OdgnEcsTalk.start(world)
+      :ok = OdgnEcsTalk.close(first)
+      assert Process.alive?(owner)
+      assert :ets.info(first.table) == :undefined
+      assert [{_, _, _}] = :ets.lookup_element(world.cache, :entity_listeners, 2)
+      {:ok, id} = OdgnEcs.create(world)
+      assert OdgnEcsTalk.handle(second, id).id == to_string(id)
+      :ok = OdgnEcsTalk.close(second)
+      refute Process.alive?(second.owner)
+      assert [] == :ets.lookup_element(world.cache, :entity_listeners, 2)
+      :ok = NorthTalk.close(owner)
+    end
+
+    test "a live Group sees Entities restored into an empty World" do
+      {:ok, source} = OdgnEcs.open()
+      {:ok, id} = OdgnEcs.create(source)
+      {:ok, snapshot} = OdgnEcs.snapshot(source)
+      {:ok, dest} = OdgnEcs.open()
+      {:ok, talk} = OdgnEcsTalk.start(dest)
+      {:ok, _, _} = OdgnEcs.restore(snapshot, dest, writer_generation: 2)
+      assert OdgnEcsTalk.handle(talk, id).id == to_string(id)
+      :ok = OdgnEcsTalk.load_entity_script(talk, id, "on peek\n return 1\nend peek")
+      assert OdgnEcsTalk.scripted?(talk, id)
+    end
+
     test "a direct Script and IDs without Handles belong to the first creation" do
       %{talk: talk, world: world} = e = engine()
       id = bell(e)
@@ -743,7 +786,7 @@ defmodule OdgnEcsEngineTest do
       :ok = OdgnEcs.delete(world, id)
       {:ok, ^id} = OdgnEcs.create(world)
       :ok = OdgnEcs.release(world, "inner")
-      :ok = OdgnEcsTalk.drop_handle(talk, id)
+      :ok = apply(OdgnEcsTalk, :drop_handle, [talk, id])
       refute OdgnEcsTalk.scripted?(talk, id)
       assert_raise ArgumentError, ~r/object gone/, peek
       :ok = OdgnEcs.rollback(world)

@@ -49,7 +49,7 @@ defmodule OdgnEcsEngine do
   `advance/2` keeps World time, then runs, each as its own Step:
 
   1. the timers due, earliest first, and oldest first at the same time;
-  2. one Step for the adapter if its deadline has arrived;
+  2. one Step for the adapter if its deadline has arrived or it needs a Pump after commit or rollback;
   3. the Systems due, in the order the Host gave them.
 
   ## Options for `new/2` and `new/3`
