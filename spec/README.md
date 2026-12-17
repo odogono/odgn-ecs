@@ -33,4 +33,4 @@ They stay in Hero World as provenance.
 These aren't shared, and aren't held to parity. They are listed so that a difference here isn't taken for a discrepancy:
 
 - **TypeScript's World layer:** change-tracking entity proxies, Change Scopes, Events, the free-running Frame loop and `ecs_meta`'s time.
-- **Elixir:** `OdgnEcs.Mnesia` (the single-node Mnesia storage backend in `odgn_ecs`, [ADR 0007](../docs/adr/0007-mnesia-stages-in-memory-and-persists-dirty-records.md)), `OdgnEdl.load`, which builds a new World or resumes an unchanged one, and a Migration's `:finish` callback.
+- **Elixir:** `OdgnEcs.Mnesia` (the Mnesia storage backend in `odgn_ecs`, [ADR 0007](../docs/adr/0007-mnesia-stages-in-memory-and-persists-dirty-records.md)), `OdgnEcs.Router` (explicit Host-controlled placement and routing across processes and OTP nodes, with router error kinds `:unplaced_world`, `:already_placed` and `:writer_unreachable`), `OdgnEdl.load`, which builds a new World or resumes an unchanged one, and a Migration's `:finish` callback.

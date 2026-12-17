@@ -2,7 +2,7 @@
 
 | Project | Contents | Dependencies | Release |
 | --- | --- | --- | --- |
-| [`odgn_ecs`](odgn_ecs) | Store, EDL, engine, memory and single-node Mnesia backends | `nimble_parsec`, `telemetry` (`:mnesia` is optional and started by the Host) | Hex |
+| [`odgn_ecs`](odgn_ecs) | Store, EDL, engine, memory, Mnesia and multi-node routing (`OdgnEcs.Router`) | `nimble_parsec`, `telemetry` (`:mnesia` is optional and started by the Host) | Hex |
 | [`odgn_ecs_sqlite`](odgn_ecs_sqlite) | Optional SQLite backend and World file format | `odgn_ecs`, `exqlite` | Hex |
 | [`odgn_ecs_talk`](odgn_ecs_talk) | NorthTalk Host Adapter | `odgn_ecs`, NorthTalk | Git |
 

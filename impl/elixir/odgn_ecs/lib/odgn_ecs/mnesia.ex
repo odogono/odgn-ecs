@@ -94,8 +94,15 @@ defmodule OdgnEcs.Mnesia do
 
                    :ok
                  end) do
-              {:atomic, :ok} -> :ok
-              {:aborted, reason} -> {:error, mnesia_error("delete_world", reason)}
+              {:atomic, :ok} ->
+                if :mnesia.table_info(table, :storage_type) == :disc_copies do
+                  maybe_sync_log(:disc_copies)
+                else
+                  :ok
+                end
+
+              {:aborted, reason} ->
+                {:error, mnesia_error("delete_world", reason)}
             end
           end
         else
@@ -182,20 +189,26 @@ defmodule OdgnEcs.Mnesia do
          {:ok, lease} <- acquire_writer_lock(table, world_id, self()) do
       case load_or_create_world(table, world_id) do
         {:ok, data, generation, fresh_empty?, next_timer_id, next_waiting_id} ->
-          mem = Memory.open_with_data(data, next_timer_id, next_waiting_id)
+          with :ok <- maybe_sync_log(storage) do
+            mem = Memory.open_with_data(data, next_timer_id, next_waiting_id)
 
-          :ets.insert(mem.table, [
-            {{:mnesia, :committed_world_id}, world_id},
-            {{:mnesia, :lease}, lease},
-            {{:mnesia, :generation}, generation},
-            {{:mnesia, :fresh_empty}, fresh_empty?},
-            {{:mnesia, :dirty}, MapSet.new()},
-            {{:mnesia, :pending_generation}, nil},
-            {{:mnesia, :tx_stack}, []},
-            {{:mnesia, :closed}, false}
-          ])
+            :ets.insert(mem.table, [
+              {{:mnesia, :committed_world_id}, world_id},
+              {{:mnesia, :lease}, lease},
+              {{:mnesia, :generation}, generation},
+              {{:mnesia, :fresh_empty}, fresh_empty?},
+              {{:mnesia, :dirty}, MapSet.new()},
+              {{:mnesia, :pending_generation}, nil},
+              {{:mnesia, :tx_stack}, []},
+              {{:mnesia, :closed}, false}
+            ])
 
-          {:ok, %__MODULE__{mem: mem, table: table, storage: storage, owner: self()}}
+            {:ok, %__MODULE__{mem: mem, table: table, storage: storage, owner: self()}}
+          else
+            {:error, _} = err ->
+              release_writer_lock(table, world_id, lease)
+              err
+          end
 
         {:error, _} = err ->
           release_writer_lock(table, world_id, lease)
@@ -838,7 +851,7 @@ defmodule OdgnEcs.Mnesia do
     end
   end
 
-  defp flush_to_mnesia(%__MODULE__{mem: mem, table: table, owner: owner}, opts) do
+  defp flush_to_mnesia(%__MODULE__{mem: mem, table: table, storage: storage, owner: owner}, opts) do
     force_check? = Keyword.get(opts, :force_check, false)
     ets = mem.table
     current_data = Memory.snapshot_data(mem)
@@ -899,7 +912,7 @@ defmodule OdgnEcs.Mnesia do
             put_meta!(ets, :fresh_empty, false)
             put_meta!(ets, :dirty, MapSet.new())
             put_meta!(ets, :pending_generation, nil)
-            :ok
+            maybe_sync_log(storage)
 
           {:aborted, reason} ->
             if id_changed?, do: release_writer_lock(table, target_id, new_lease)
@@ -1370,6 +1383,15 @@ defmodule OdgnEcs.Mnesia do
 
   # -- Mnesia setup & locking helpers -----------------------------------------
 
+  defp maybe_sync_log(:disc_copies) do
+    case :mnesia.sync_log() do
+      :ok -> :ok
+      {:error, reason} -> {:error, mnesia_error("sync_log", reason)}
+    end
+  end
+
+  defp maybe_sync_log(:ram_copies), do: :ok
+
   defp require_mnesia_running do
     if not Code.ensure_loaded?(:mnesia) do
       {:error,
@@ -1440,8 +1462,8 @@ defmodule OdgnEcs.Mnesia do
 
   defp do_ensure_table(table, storage, timeout) do
     if table_exists?(table) do
-      with :ok <- wait_for_table(table, timeout) do
-        verify_existing_table(table, storage)
+      with :ok <- verify_existing_table(table, storage) do
+        wait_for_table(table, timeout)
       end
     else
       with :ok <- verify_schema_for_storage(storage) do
@@ -1456,8 +1478,8 @@ defmodule OdgnEcs.Mnesia do
             wait_for_table(table, timeout)
 
           {:aborted, {:already_exists, ^table}} ->
-            with :ok <- wait_for_table(table, timeout) do
-              verify_existing_table(table, storage)
+            with :ok <- verify_existing_table(table, storage) do
+              wait_for_table(table, timeout)
             end
 
           {:aborted, reason} ->
@@ -1491,6 +1513,21 @@ defmodule OdgnEcs.Mnesia do
     actual_attrs = :mnesia.table_info(table, :attributes)
 
     cond do
+      actual_storage == :unknown ->
+        holders =
+          (:mnesia.table_info(table, :disc_copies) ++
+             :mnesia.table_info(table, :ram_copies) ++
+             :mnesia.table_info(table, :disc_only_copies))
+          |> Enum.uniq()
+          |> Enum.sort()
+
+        {:error,
+         Error.new(
+           :mnesia,
+           "Mnesia table #{inspect(table)} has no local copy on #{inspect(node())} " <>
+             "(held on #{inspect(holders)})."
+         )}
+
       actual_storage != expected_storage ->
         {:error,
          Error.new(
