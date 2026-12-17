@@ -1,5 +1,6 @@
 import { defineComponent, s, type InferComponentType } from '../component';
 import type { Condition } from '../store';
+import { asciiLower } from '../store/query-eval';
 import type { Components, EntityWithComponents } from '../types';
 import type { World } from '../world';
 
@@ -32,9 +33,6 @@ type EventWorld = World<Components & { event: EventComponent }>;
 
 const isWildcard = (pattern: string) =>
   pattern.includes('*') || pattern.includes('?') || pattern === '%';
-
-const asciiLower = (s: string) =>
-  s.replaceAll(/[A-Z]/g, ch => ch.toLowerCase());
 
 /**
  * Matches an event type against a pattern:
