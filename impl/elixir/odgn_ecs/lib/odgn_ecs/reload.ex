@@ -1,0 +1,311 @@
+defmodule OdgnEcs.Reload do
+  @moduledoc """
+  Read-only Preflight for a running World. The Host serialises previews with
+  gameplay through the active Writer. No code runs in the live Script Group.
+  """
+  alias OdgnEdl.{Composition, Record, Ref, References}
+  alias OdgnEcs.Reload.{Reconcile, Validate}
+  import Reconcile, only: [issue: 3, issue: 4]
+
+  defstruct [:world, :composition, :build_composition, :adapter, :script_sources, :id]
+
+  @doc """
+  Associate the World with its verified :composition and optional :adapter,
+  :build_composition and :script_sources (loaded source by resolved path).
+  """
+  def new(world, opts) do
+    %__MODULE__{
+      world: world,
+      composition: Keyword.fetch!(opts, :composition),
+      build_composition: opts[:build_composition],
+      adapter: opts[:adapter],
+      script_sources: Keyword.get(opts, :script_sources, %{}),
+      id: make_ref()
+    }
+  end
+
+  @doc """
+  Preview %{edl: text_or_composition, options: read_options}. Returns
+  {:ready, plan} or {reason, diagnostics}. Script replacements require restart.
+  """
+  def preflight(%__MODULE__{world: world} = session, candidate) do
+    with {:ok, identities} <- OdgnEcs.Inspect.entities(world, limit: 9_007_199_254_740_991),
+         {:ok, composition} <-
+           prepare(Map.get(candidate, :edl, session.composition), candidate[:options] || []) do
+      live = Map.new(identities, &{&1.id, &1.lifetime})
+      preview(session, candidate, composition, live)
+    else
+      {:error, :busy} ->
+        {:busy, []}
+
+      {:error, %OdgnEdl.Error{} = e} ->
+        errors = if e.diagnostics == [], do: [e], else: e.diagnostics
+
+        refused(
+          Enum.map(errors, fn d ->
+            d |> Map.from_struct() |> Map.delete(:diagnostics) |> Map.put(:status, :invalid)
+          end)
+        )
+
+      {:error, reason} ->
+        {:restart_required,
+         [
+           issue(
+             :restart_required,
+             :unavailable,
+             "World inspection unavailable: #{inspect(reason)}"
+           )
+         ]}
+    end
+  end
+
+  defp prepare(%Composition{} = composition, _), do: {:ok, composition}
+  defp prepare(text, opts), do: OdgnEdl.compose(text, opts)
+
+  defp preview(%{world: world, composition: original} = session, candidate, composition, live) do
+    {defs, errors} = Validate.schemas(world, composition)
+    errors = evidence(session, candidate, composition, defs) ++ errors
+    names = Record.live_definition_names(world)
+    deleted = Record.deleted_definition_names(world)
+
+    {matches, gone, problems} =
+      match_names(original.entities, composition.entities, names, deleted)
+
+    ids = for {entity, _, id, :live} <- matches, into: %{}, do: {entity.name, id}
+    missing = for {entity, _, _, :missing} <- matches, into: MapSet.new(), do: entity.name
+
+    stored =
+      Map.new(OdgnEcs.select(world, Map.keys(OdgnEcs.definitions(world)) -- ["edl_definition"]))
+
+    context = %{
+      stored: stored,
+      defs: defs,
+      live: live,
+      ids: ids,
+      missing: missing,
+      previous: Map.new(original.entities, &{&1.name, &1})
+    }
+
+    {rows, errors} =
+      Enum.map_reduce(matches, problems ++ errors, fn match, acc ->
+        {row, problems} = project(world, match, context)
+        {row, problems ++ acc}
+      end)
+
+    projected =
+      for {row, {entity, _, _, _}} <- Enum.zip(rows, matches), row.components, do: {entity, row}
+
+    retained =
+      Map.drop(stored, Map.values(ids)) |> Map.values()
+
+    errors = Validate.constraints(defs, projected, retained, live) ++ errors
+
+    if errors == [] do
+      {:ready,
+       %{
+         session_id: session.id,
+         composition: composition,
+         entities: rows ++ gone,
+         affected_scripts: [],
+         script_sources: session.script_sources,
+         diagnostics: []
+       }}
+    else
+      refused(errors)
+    end
+  end
+
+  defp match_names(original, entities, names, deleted) do
+    named = Enum.filter(entities, & &1.name)
+    targets = MapSet.new(named, & &1.name)
+    all = Map.merge(deleted, names)
+
+    problems =
+      for entity <- original,
+          entity.name,
+          not Map.has_key?(all, entity.name),
+          do:
+            issue(
+              :restart_required,
+              :missing_baseline,
+              "Definition name history is unavailable.",
+              entity
+            )
+
+    {matches, {matched, errors}} =
+      Enum.map_reduce(named, {MapSet.new(), problems}, fn %{name: name, was: was} = entity,
+                                                          {used, errors} ->
+        from =
+          if was && Map.has_key?(all, was), do: was, else: name
+
+        clash =
+          MapSet.member?(used, from) or
+            (is_binary(was) and was != name and
+               (MapSet.member?(targets, was) or
+                  (Map.has_key?(all, was) and Map.has_key?(all, name))))
+
+        errors =
+          if clash,
+            do: [
+              issue(:invalid, :invalid_rename, "Definition name has competing owners.", entity)
+              | errors
+            ],
+            else: errors
+
+        action =
+          cond do
+            names[from] -> :live
+            deleted[from] -> :missing
+            true -> :created
+          end
+
+        {{entity, from, all[from], action}, {MapSet.put(used, from), errors}}
+      end)
+
+    gone =
+      for {name, id} <- Enum.sort(all),
+          not MapSet.member?(matched, name),
+          do: %{name: name, eid: id, action: :gone, components: nil}
+
+    {matches, gone, errors}
+  end
+
+  defp project(world, {entity, from, id, action}, ctx) do
+    renamed = from != entity.name
+    identity = %{name: entity.name, eid: id, from: if(renamed, do: from), components: nil}
+
+    if action == :missing do
+      {Map.put(identity, :action, :missing), []}
+    else
+      baseline = if id, do: Record.edl_value_maps(world, id), else: %{}
+      current = if id, do: Map.get(ctx.stored, id, %{}), else: %{}
+      prior = ctx.previous[from]
+
+      problems =
+        if prior && id && Enum.any?(Map.keys(prior.components), &(not Map.has_key?(baseline, &1))),
+          do: [
+            issue(
+              :restart_required,
+              :missing_baseline,
+              "Missing authored Component history.",
+              entity
+            )
+          ],
+          else: []
+
+      {authored, errors} = Validate.materialise(entity, prior, baseline, ctx)
+      {merged, conflicts} = Reconcile.merge(entity, baseline, current, authored)
+
+      action =
+        cond do
+          is_nil(id) -> :created
+          renamed -> :renamed
+          true -> :existing
+        end
+
+      row =
+        Map.merge(identity, merged)
+        |> Map.merge(%{action: action, lifetime: ctx.live[id], authored: authored})
+
+      # Invalid or unresolved values are not Component removals.
+      conflicts =
+        Enum.reject(conflicts, fn conflict ->
+          Enum.any?(errors, &List.starts_with?(&1.path, conflict.path))
+        end)
+
+      {row, problems ++ errors ++ conflicts}
+    end
+  end
+
+  defp evidence(%{world: world, composition: original} = session, candidate, composition, defs) do
+    build = session.build_composition || original
+
+    errors =
+      if Record.hash(world) != original.hash,
+        do: [
+          issue(
+            :restart_required,
+            :missing_baseline,
+            "Composition does not match the built World."
+          )
+        ],
+        else: []
+
+    anon =
+      Enum.find(composition.entities, &is_nil(&1.name)) ||
+        Enum.find(build.entities, &is_nil(&1.name))
+
+    errors =
+      if anonymous(build) != anonymous(composition),
+        do: [
+          issue(:restart_required, :anonymous_changed, "Anonymous Entity changed.", anon) | errors
+        ],
+        else: errors
+
+    paths = MapSet.new(Record.script_owners(world), & &1.src)
+    sources = session.script_sources
+
+    errors =
+      if Enum.any?(paths, &(not Map.has_key?(sources, &1))),
+        do: [
+          issue(:restart_required, :missing_script_source, "Loaded Script source is unavailable.")
+          | errors
+        ],
+        else: errors
+
+    active = session.adapter != nil or MapSet.size(paths) > 0 or map_size(sources) > 0
+
+    changed =
+      dispatch(original) != dispatch(composition) or
+        map_size(defs) != map_size(OdgnEcs.definitions(world))
+
+    new_script =
+      Enum.any?(dispatch(composition), fn {_, _, src} -> src && not MapSet.member?(paths, src) end)
+
+    if Map.merge(sources, candidate[:scripts] || %{}) != sources or (active and changed) or
+         new_script,
+       do: [
+         issue(
+           :restart_required,
+           :script_changed,
+           "Script compatibility requires runtime verification."
+         )
+         | errors
+       ],
+       else: errors
+  end
+
+  defp anonymous(composition) do
+    for e <- composition.entities, is_nil(e.name) do
+      {values, _} =
+        References.map_refs(e.components, nil, fn ref, _, _ -> {%Ref{name: ref.name}, nil} end)
+
+      {e.extends, values}
+    end
+  end
+
+  defp dispatch(composition) do
+    for e <- composition.atoms ++ composition.entities do
+      src =
+        case get_in(e.own, ["script", "src"]) do
+          path when is_binary(path) and path != "" ->
+            if composition.path, do: Path.expand(path, Path.dirname(composition.path)), else: path
+
+          _ ->
+            nil
+        end
+
+      {e.name, e.extends, src}
+    end
+  end
+
+  defp refused(errors) do
+    status =
+      Enum.find([:invalid, :restart_required, :conflict], fn status ->
+        Enum.any?(errors, &(&1.status == status))
+      end)
+
+    {status,
+     Enum.sort_by(errors, fn d -> {d.source, d.line, d.column, d.kind, d.name, d.path} end)}
+  end
+end

@@ -18,6 +18,7 @@
     "./events": "./src/events/index.ts",
     "./experimental/store": "./src/store/experimental.ts",
     "./inspect": "./src/inspect/index.ts",
+    "./reload": "./src/reload/index.ts",
     "./loop": "./src/loop/index.ts",
     "./store": "./src/store/index.ts",
     "./system": "./src/system/index.ts",

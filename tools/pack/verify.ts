@@ -431,12 +431,20 @@ check(
 // Pure-memory browser bundle (main thread + Web Worker), zero SQLite
 const aloneSite = join(alone, 'site');
 const browserScript = `
+import { composeEDL } from '@odgn/ecs/edl';
+import { createReloadSession, preflightReload } from '@odgn/ecs/reload';
 import { inspectEntities, inspectEntity, inspectReferences } from '@odgn/ecs/inspect';
 import { defineComponent, s } from '@odgn/ecs/component';
 import { createWorld } from '@odgn/ecs/world';
 const position = defineComponent({ id: 'position', schema: { x: s.int(), anchor: s.entityId() } });
 export const runMemory = async () => {
   const world = await createWorld([position]);
+  const composition = composeEDL('entity gate {}');
+  world.executeEDL(composition);
+  const session = createReloadSession(world, { composition });
+  const preview = preflightReload(session, { edl: 'entity gate {} entity switch {}' });
+  if (preview.status !== 'ready' || preview.plan.entities[1].action !== 'created' ||
+      world.getDefinitionNames().has('switch')) throw new Error('Preflight failed');
   const anchor = world.create();
   const { id } = world.create({ position: { x: 7, anchor: anchor.id } });
   const page = inspectEntities(world, { with: ['position'] });

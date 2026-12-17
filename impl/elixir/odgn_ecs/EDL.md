@@ -10,6 +10,23 @@ The `odgn_ecs` package includes the Entity Definition Language. `OdgnEdl` parses
   """)
 ```
 
+## Preflight
+
+Between executions, inspect an EDL edit without changing the World.
+
+```elixir
+{:ok, original} = OdgnEdl.compose("def p { x: int }\nentity gate { p { x: 10 } }")
+{:ok, world} = OdgnEcs.open()
+{:ok, world} = OdgnEdl.build(world, original)
+session = OdgnEcs.Reload.new(world, composition: original)
+{:ready, plan} = OdgnEcs.Reload.preflight(session, %{edl: "entity gate { p { x: 15 } }"})
+[gate] = plan.entities
+15 = gate.components["p"]["x"]
+10 = OdgnEcs.components(world, gate.eid)["p"]["x"]
+```
+
+Supply text with optional `:options` for includes, or a Composition. Use `:build_composition` for original anonymous declarations after Migration. For a World with Scripts, supply `:adapter` and verified `:script_sources` by resolved path when starting the session. [Preflight](../../../spec/edl.md#preflight) returns `{:ready, plan}` or `{reason, diagnostics}` with `:busy`, `:invalid`, `:restart_required` or `:conflict`. Script edits that need continuity checks require restart. The preview never spends Entity IDs or writes to the World.
+
 ## Composition and Overrides
 
 `OdgnEdl.compose/2` checks source without a World. It accepts the same paths and roots as `OdgnEdl.read/2`. Keep the result to apply exactly what you inspected, even when the included files change. `build/3`, `migrate/3`, `load/3` and `changed?/3` all accept it in place of source text.

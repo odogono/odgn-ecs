@@ -18,6 +18,7 @@ import {
   type MigrationPlan
 } from '../../edl';
 import { isReference } from '../../edl/grammar-types';
+import { createReloadSession, preflightReload } from '../../reload';
 import {
   components as componentsOf,
   ensureEntity,
@@ -43,12 +44,15 @@ type Expect = {
   /** The World's components, less `edl_definition` */
   components?: string[];
   definitions?: unknown[];
-
   diagnostics?: unknown[];
   error?: string;
+  identities?: unknown[];
+  issues?: unknown[];
+
   lineage?: Record<string, string[]>;
   names?: Record<string, number>;
   plan?: Json;
+  projected?: Json;
   provenance?: {
     component: string;
     entity: string;
@@ -58,6 +62,7 @@ type Expect = {
   }[];
   pruned_eids?: number[];
   scripts?: ({ atom: string; src: string } | { entity: number; src: string })[];
+  status?: string;
   world?: Record<string, Json>;
 };
 
@@ -70,6 +75,7 @@ type Step = {
   migrate?: string;
   parse?: string;
   play?: unknown[][];
+  preflight?: string;
   prune?: boolean;
 };
 
@@ -183,6 +189,8 @@ const expectedPlan = (p: Json) =>
 type Run = {
   dir: string;
   labels: Map<string, Eid>;
+  original?: ReturnType<typeof composeEDL>;
+  preview: boolean;
   spec: Spec;
   world: World<Components>;
 };
@@ -331,7 +339,39 @@ const runStep = (run: Run, step: Step) => {
   let error: string | undefined;
   const prunedEids: number[] = [];
   try {
-    if (step.compose !== undefined) {
+    if (step.preflight !== undefined) {
+      const session = createReloadSession(run.world, {
+        composition: run.original!
+      });
+      const result = preflightReload(session, {
+        edl: step.preflight,
+        ...edlOptions(run)
+      });
+      const want = step.expect!;
+      expect(String(result.status)).toBe(want.status!);
+      expect(
+        result.diagnostics.map(d => [d.kind, d.name ?? null, d.path ?? []])
+      ).toEqual(want.issues as never);
+      if (result.status === 'ready') {
+        const rows = result.plan.entities;
+        if (want.projected) {
+          expect(
+            neutral(
+              Object.fromEntries(
+                rows
+                  .filter(row => row.components)
+                  .map(row => [row.name, row.components])
+              )
+            )
+          ).toEqual(want.projected);
+        }
+        if (want.identities) {
+          expect(
+            rows.map(row => [row.name, row.action, row.eid ?? null])
+          ).toEqual(want.identities as never);
+        }
+      }
+    } else if (step.compose !== undefined) {
       const result = composeEDL(step.compose, edlOptions(run));
       for (const probe of step.expect?.provenance ?? []) {
         const entity = result.entities.find(e => e.name === probe.entity)!;
@@ -362,7 +402,12 @@ const runStep = (run: Run, step: Step) => {
         definition(n as unknown as Json)
       );
     } else if (step.build !== undefined) {
-      executeEDL(run.world, step.build, edlOptions(run));
+      if (run.preview) {
+        run.original = composeEDL(step.build, edlOptions(run));
+        executeEDL(run.world, run.original);
+      } else {
+        executeEDL(run.world, step.build, edlOptions(run));
+      }
     } else {
       plan = migrateEDL(run.world, step.migrate!, {
         ...edlOptions(run),
@@ -467,6 +512,7 @@ export const edlCases = (backend: CorpusBackend) => {
             const run: Run = {
               dir,
               labels: new Map(),
+              preview: c.steps.some(step => step.preflight !== undefined),
               spec,
               world: world as unknown as World<Components>
             };

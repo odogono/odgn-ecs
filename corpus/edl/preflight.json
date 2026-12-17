@@ -1,0 +1,734 @@
+{
+  "components": [
+    {
+      "name": "p",
+      "play_state": true,
+      "columns": [
+        {
+          "name": "x",
+          "type": "int",
+          "optional": false
+        },
+        {
+          "name": "y",
+          "type": "int",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "tag",
+      "columns": []
+    },
+    {
+      "name": "link",
+      "columns": [
+        {
+          "name": "to",
+          "type": "eid"
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "name": "independent properties merge without writing to the World",
+      "steps": [
+        {
+          "build": "entity gate { p { x: 10 y: 20 } }"
+        },
+        {
+          "play": [
+            [
+              "put",
+              "gate",
+              "p",
+              {
+                "x": 10,
+                "y": 30
+              }
+            ]
+          ]
+        },
+        {
+          "preflight": "entity gate { p { x: 10 y: 20 } } override gate { p { x: 15 } }",
+          "expect": {
+            "status": "ready",
+            "issues": [],
+            "projected": {
+              "gate": {
+                "p": {
+                  "x": 15,
+                  "y": 30
+                }
+              }
+            },
+            "world": {
+              "gate": {
+                "p": {
+                  "x": 10,
+                  "y": 30
+                }
+              }
+            }
+          }
+        },
+        {
+          "preflight": "entity gate { p { x: 10 y: 31 } }",
+          "expect": {
+            "status": "conflict",
+            "issues": [["property_conflict", "gate", ["p", "y"]]]
+          }
+        },
+        {
+          "preflight": "entity gate { p { x: 10 y: 30 } }",
+          "expect": {
+            "status": "ready",
+            "issues": [],
+            "projected": {
+              "gate": {
+                "p": {
+                  "x": 10,
+                  "y": 30
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "two conflicts at one inherited token are reported separately",
+      "steps": [
+        {
+          "build": "atom a { p { x: 1 y: 0 } } entity c:a {} entity b:a {}"
+        },
+        {
+          "play": [
+            [
+              "put",
+              "b",
+              "p",
+              {
+                "x": 2,
+                "y": 0
+              }
+            ],
+            [
+              "put",
+              "c",
+              "p",
+              {
+                "x": 2,
+                "y": 0
+              }
+            ]
+          ]
+        },
+        {
+          "preflight": "atom a { p { x: 3 y: 0 } } entity c:a {} entity b:a {}",
+          "expect": {
+            "status": "conflict",
+            "issues": [
+              ["property_conflict", "b", ["p", "x"]],
+              ["property_conflict", "c", ["p", "x"]]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "removals preserve absence and detect edits",
+      "steps": [
+        {
+          "build": "entity gate { p { x: 10 y: 20 } }"
+        },
+        {
+          "play": [["remove", "gate", "p"]]
+        },
+        {
+          "preflight": "entity gate { p { x: 10 y: 20 } }",
+          "expect": {
+            "status": "ready",
+            "issues": [],
+            "projected": {
+              "gate": {}
+            }
+          }
+        },
+        {
+          "preflight": "entity gate {}",
+          "expect": {
+            "status": "ready",
+            "issues": [],
+            "projected": {
+              "gate": {}
+            }
+          }
+        },
+        {
+          "preflight": "entity gate { p { x: 10 y: 20 } } override gate { p { x: 2 } }",
+          "expect": {
+            "status": "conflict",
+            "issues": [["component_conflict", "gate", ["p"]]]
+          }
+        }
+      ]
+    },
+    {
+      "name": "removing a changed Component conflicts",
+      "steps": [
+        {
+          "build": "entity gate { p { x: 10 y: 20 } }"
+        },
+        {
+          "play": [
+            [
+              "put",
+              "gate",
+              "p",
+              {
+                "x": 10,
+                "y": 30
+              }
+            ]
+          ]
+        },
+        {
+          "preflight": "entity gate {}",
+          "expect": {
+            "status": "conflict",
+            "issues": [["component_conflict", "gate", ["p"]]]
+          }
+        }
+      ]
+    },
+    {
+      "name": "empty tags, independently added Components and removal",
+      "steps": [
+        {
+          "build": "entity gate { tag {} }"
+        },
+        {
+          "play": [
+            [
+              "put",
+              "gate",
+              "p",
+              {
+                "x": 10,
+                "y": 30
+              }
+            ]
+          ]
+        },
+        {
+          "preflight": "entity gate { p { x: 10 y: 30 } }",
+          "expect": {
+            "status": "ready",
+            "issues": [],
+            "projected": {
+              "gate": {
+                "p": {
+                  "x": 10,
+                  "y": 30
+                }
+              }
+            }
+          }
+        },
+        {
+          "preflight": "entity gate { p { x: 10 y: 20 } }",
+          "expect": {
+            "status": "conflict",
+            "issues": [["component_conflict", "gate", ["p"]]]
+          }
+        }
+      ]
+    },
+    {
+      "name": "rename and forward Reference to a new Entity do not allocate IDs",
+      "steps": [
+        {
+          "build": "entity old {} entity ignored {}"
+        },
+        {
+          "preflight": "entity next was old { link { to: $other } } entity other { tag {} }",
+          "expect": {
+            "status": "ready",
+            "issues": [],
+            "projected": {
+              "next": {
+                "link": {
+                  "to": {
+                    "reference": "$other"
+                  }
+                }
+              },
+              "other": {
+                "tag": {}
+              }
+            },
+            "identities": [
+              ["next", "renamed", 1],
+              ["other", "created", null],
+              ["ignored", "gone", 2]
+            ],
+            "names": {
+              "old": 1,
+              "ignored": 2
+            }
+          }
+        },
+        {
+          "migrate": "entity old {} entity ignored {} entity new {}",
+          "expect": {
+            "names": {
+              "old": 1,
+              "ignored": 2,
+              "new": 3
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "deleted names stay missing after ID reuse",
+      "steps": [
+        {
+          "build": "entity old {}"
+        },
+        {
+          "play": [
+            ["delete", "old"],
+            ["import", "other", 1]
+          ]
+        },
+        {
+          "preflight": "entity new was old {}",
+          "expect": {
+            "status": "ready",
+            "issues": [],
+            "identities": [["new", "missing", 1]]
+          }
+        },
+        {
+          "preflight": "entity old {} entity x { link { to: $old } }",
+          "expect": {
+            "status": "conflict",
+            "issues": [["unknown_reference", "x", ["link", "to"]]]
+          }
+        }
+      ]
+    },
+    {
+      "name": "anonymous edits require restart",
+      "steps": [
+        {
+          "build": "entity { tag {} }"
+        },
+        {
+          "preflight": "entity { tag {} }",
+          "expect": {
+            "status": "ready",
+            "issues": []
+          }
+        },
+        {
+          "preflight": "entity {}",
+          "expect": {
+            "status": "restart_required",
+            "issues": [["anonymous_changed", null, []]]
+          }
+        }
+      ]
+    },
+    {
+      "name": "check every property before reporting a plan",
+      "steps": [
+        {
+          "build": "entity a {}"
+        },
+        {
+          "preflight": "entity a { p { typo: 1 x: null y: 'bad' } }",
+          "expect": {
+            "status": "invalid",
+            "issues": [
+              ["unknown_property", "a", ["p", "typo"]],
+              ["missing_value", "a", ["p", "x"]],
+              ["invalid_value", "a", ["p", "y"]]
+            ]
+          }
+        },
+        {
+          "preflight": "entity a { p { x: 9007199254740992 } }",
+          "expect": {
+            "status": "invalid",
+            "issues": [["invalid_value", "a", ["p", "x"]]]
+          }
+        },
+        {
+          "preflight": "entity a { p { x: 2.0 } }",
+          "expect": {
+            "status": "ready",
+            "issues": [],
+            "projected": {
+              "a": {
+                "p": {
+                  "x": 2,
+                  "y": 0
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "source errors use Composition diagnostics",
+      "steps": [
+        {
+          "build": "entity a {}"
+        },
+        {
+          "preflight": "entity a {} entity a {}",
+          "expect": {
+            "status": "invalid",
+            "issues": [["duplicate_name", "a", []]]
+          }
+        }
+      ]
+    },
+    {
+      "name": "schema additions are isolated and existing definitions protected",
+      "steps": [
+        {
+          "build": "entity a {}"
+        },
+        {
+          "preflight": "def t { n: int } entity a { t { n: 3 } }",
+          "expect": {
+            "status": "ready",
+            "issues": [],
+            "projected": {
+              "a": {
+                "t": {
+                  "n": 3
+                }
+              }
+            },
+            "components": ["link", "p", "tag"]
+          }
+        },
+        {
+          "preflight": "def p { x: string } entity a {}",
+          "expect": {
+            "status": "restart_required",
+            "issues": [["schema_changed", null, ["p"]]]
+          }
+        }
+      ]
+    },
+    {
+      "name": "validate uniqueness against the combined result including gone names",
+      "steps": [
+        {
+          "build": "def code { v: string is_unique }\nentity a { code { v:'a' } } entity b { code { v:'b' } }"
+        },
+        {
+          "preflight": "def code { v: string is_unique }\nentity a { code { v:'b' } } entity b { code { v:'a' } }",
+          "expect": {
+            "status": "ready",
+            "issues": []
+          }
+        },
+        {
+          "preflight": "def code { v: string is_unique }\nentity a { code { v:'b' } }",
+          "expect": {
+            "status": "conflict",
+            "issues": [["unique_conflict", "a", ["code", "v"]]]
+          }
+        },
+        {
+          "preflight": "def code { v: string is_unique }\nentity a { code { v:'c' } } entity b { code { v:'c' } }",
+          "expect": {
+            "status": "invalid",
+            "issues": [["unique_conflict", "b", ["code", "v"]]]
+          }
+        }
+      ]
+    },
+    {
+      "name": "independent issues retain invalid over restart and conflict",
+      "steps": [
+        {
+          "build": "entity gate { p { x: 10 y: 20 } }"
+        },
+        {
+          "play": [
+            [
+              "put",
+              "gate",
+              "p",
+              {
+                "x": 10,
+                "y": 30
+              }
+            ]
+          ]
+        },
+        {
+          "preflight": "entity {} entity gate { p { x: 1 y: 40 } } entity z { typo {} }",
+          "expect": {
+            "status": "invalid",
+            "issues": [
+              ["anonymous_changed", null, []],
+              ["property_conflict", "gate", ["p", "y"]],
+              ["unknown_component", "z", ["typo"]]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "an unchanged dynamic default keeps its original value",
+      "steps": [
+        {
+          "build": "def stamp { at: timestamp default current_timestamp }\nentity gate { stamp {} }"
+        },
+        {
+          "preflight": "def stamp { at: timestamp default current_timestamp }\nentity gate { stamp {} }",
+          "expect": {
+            "status": "ready",
+            "issues": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "invalid properties do not masquerade as removals",
+      "steps": [
+        {
+          "build": "entity a { p { x: 1 } }"
+        },
+        {
+          "play": [
+            [
+              "put",
+              "a",
+              "p",
+              {
+                "x": 2,
+                "y": 0
+              }
+            ]
+          ]
+        },
+        {
+          "preflight": "entity a { p { x: null } }",
+          "expect": {
+            "status": "invalid",
+            "issues": [["missing_value", "a", ["p", "x"]]]
+          }
+        }
+      ]
+    },
+    {
+      "name": "nested symbolic References remain distinct from text",
+      "steps": [
+        {
+          "build": "entity gate {}"
+        },
+        {
+          "preflight": "def bag { data: json }\nentity gate { bag { data: [ $new, '$new' ] } } entity new {}",
+          "expect": {
+            "status": "ready",
+            "issues": [],
+            "projected": {
+              "gate": {
+                "bag": {
+                  "data": [
+                    {
+                      "reference": "$new"
+                    },
+                    "$new"
+                  ]
+                }
+              },
+              "new": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a play-only Entity participates in uniqueness checks",
+      "steps": [
+        {
+          "build": "def code { v: string is_unique }\nentity a {}"
+        },
+        {
+          "play": [
+            ["create", "other"],
+            [
+              "put",
+              "other",
+              "code",
+              {
+                "v": "x"
+              }
+            ]
+          ]
+        },
+        {
+          "preflight": "entity a { code { v: 'x' } }",
+          "expect": {
+            "status": "conflict",
+            "issues": [["unique_conflict", "a", ["code", "v"]]]
+          }
+        }
+      ]
+    },
+    {
+      "name": "competing renames are invalid",
+      "steps": [
+        {
+          "build": "entity a {}"
+        },
+        {
+          "preflight": "entity b was a {} entity c was a {}",
+          "expect": {
+            "status": "invalid",
+            "issues": [["invalid_rename", "c", []]]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a missing numeric Reference cannot be previewed as a valid target",
+      "steps": [
+        {
+          "build": "entity a {}"
+        },
+        {
+          "preflight": "entity a { link { to: 99 } }",
+          "expect": {
+            "status": "conflict",
+            "issues": [["unknown_reference", "a", ["link", "to"]]]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a changed Script requires runtime compatibility checks",
+      "steps": [
+        {
+          "build": "entity a {}"
+        },
+        {
+          "preflight": "def script { src: string }\nentity a {script {src:'one.talk'}}",
+          "expect": {
+            "status": "restart_required",
+            "issues": [["script_changed", null, []]]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a rename cannot take an occupied Definition name",
+      "steps": [
+        {
+          "build": "entity a {} entity b {}"
+        },
+        {
+          "preflight": "entity b was a {}",
+          "expect": {
+            "status": "invalid",
+            "issues": [["invalid_rename", "b", []]]
+          }
+        }
+      ]
+    },
+    {
+      "name": "validate unused Component Definitions",
+      "steps": [
+        {
+          "build": "entity a {}"
+        },
+        {
+          "preflight": "def bad { n: int default 'no' }\nentity a {}",
+          "expect": {
+            "status": "invalid",
+            "issues": [["invalid_definition", null, ["bad"]]]
+          }
+        },
+        {
+          "preflight": "def bad { n: uuid }\nentity a {}",
+          "expect": {
+            "status": "invalid",
+            "issues": [["invalid_definition", null, ["bad"]]]
+          }
+        }
+      ]
+    },
+    {
+      "name": "unique JSON includes symbolic IDs and compares numbers structurally",
+      "steps": [
+        {
+          "build": "entity a {}"
+        },
+        {
+          "preflight": "def bag { data: json is_unique }\nentity a { bag { data: [ $new, 2 ] } } entity b { bag { data: [ 100, 2 ] } } entity new {}",
+          "expect": {
+            "status": "restart_required",
+            "issues": [["unverified_identity", null, ["bag", "data"]]]
+          }
+        },
+        {
+          "preflight": "def bag { data: json is_unique }\nentity a { bag { data: [ $new, 2 ] } } entity b { bag { data: [ 100, 3 ] } } entity new {}",
+          "expect": {
+            "status": "ready",
+            "issues": []
+          }
+        },
+        {
+          "preflight": "def bag { data: json is_unique }\nentity a { bag { data: [ 1, 2.0 ] } } entity b { bag { data: [ 1.0, 2 ] } } entity new {}",
+          "expect": {
+            "status": "invalid",
+            "issues": [["unique_conflict", "b", ["bag", "data"]]]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a required omission fails while an explicit optional null bypasses the default",
+      "steps": [
+        {
+          "build": "entity a {}"
+        },
+        {
+          "preflight": "entity a { p {} }",
+          "expect": {
+            "status": "invalid",
+            "issues": [["missing_value", "a", ["p", "x"]]]
+          }
+        },
+        {
+          "preflight": "entity a { p { x: 1 y: null } }",
+          "expect": {
+            "status": "ready",
+            "issues": [],
+            "projected": {
+              "a": {
+                "p": {
+                  "x": 1,
+                  "y": null
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

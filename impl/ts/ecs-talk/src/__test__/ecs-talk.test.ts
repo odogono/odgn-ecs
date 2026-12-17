@@ -15,7 +15,9 @@ import {
   text,
   type Value
 } from '@northtalk/ts';
+import { composeEDL } from '@odgn/ecs/edl';
 import { inspectEntities } from '@odgn/ecs/inspect';
+import { createReloadSession, preflightReload } from '@odgn/ecs/reload';
 import { exists, query } from '@odgn/ecs/store';
 
 import {
@@ -83,6 +85,45 @@ test('World inspection stays busy during a standalone Pump', async () => {
   await ask(talk, id('hero'), 'probe');
   expect(reads).toEqual(['busy']);
   expect(inspectEntities(world).status).toBe('ok');
+  await world.close();
+});
+
+test('Preflight is busy inside a Pump and leaves a suspended Request usable', async () => {
+  const source = "entity hero { script { src: 'hero.talk' } }";
+  const composition = composeEDL(source);
+  const { id, world } = await buildWorld(source);
+  const script =
+    'on linger\n  show the target, "ok"\n  wait 2 s\n  return "late"\nend linger';
+  const reads: string[] = [];
+  const { talk } = startTalk(world, {
+    onShow: () => {
+      reads.push(preflightReload(session, { edl: 'bad syntax' }).status);
+    }
+  });
+  const session = createReloadSession(world, {
+    adapter: talk,
+    composition,
+    scriptSources: { 'hero.talk': script }
+  });
+  const hero = id('hero');
+  talk.loadEntityScript(hero, script);
+  const missing = createReloadSession(world, { adapter: talk, composition });
+  expect(preflightReload(missing, {}).diagnostics[0]?.kind).toBe(
+    'missing_script_source'
+  );
+  const pending = talk.request(hero, 'linger', [], now());
+  expect(talk.pumpUntilIdle(now())).toBe(now(2000));
+  expect(reads).toEqual(['busy']);
+  expect(preflightReload(session, {}).status).toBe('ready');
+  expect(
+    preflightReload(session, { scripts: { 'hero.talk': 'changed' } }).status
+  ).toBe('restart_required');
+  expect(await outcome(pending)).toEqual({ kind: 'waiting' });
+  talk.pumpUntilIdle(now(2000));
+  expect(await outcome(pending)).toEqual({
+    kind: 'replied',
+    value: text('late')
+  });
   await world.close();
 });
 

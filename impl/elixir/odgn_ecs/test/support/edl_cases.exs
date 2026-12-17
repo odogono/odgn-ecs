@@ -24,7 +24,15 @@ defmodule OdgnEdl.CorpusTest do
   defp run_case(world, spec, c, dir) do
     write_files(dir, spec["files"])
     world = Enum.reduce(spec["components"], world, &elem(OdgnEcs.define(&2, component(&1)), 1))
-    run = %{dir: dir, spec: spec, world: world, labels: %{}}
+
+    run = %{
+      dir: dir,
+      spec: spec,
+      world: world,
+      labels: %{},
+      preview: Enum.any?(c["steps"], &Map.has_key?(&1, "preflight"))
+    }
+
     Enum.reduce(c["steps"], run, &step/2)
   end
 
@@ -71,6 +79,37 @@ defmodule OdgnEdl.CorpusTest do
 
     {run, plan, error} =
       case s do
+        %{"preflight" => source} ->
+          session = OdgnEcs.Reload.new(run.world, composition: run.original)
+
+          {status, result} =
+            OdgnEcs.Reload.preflight(session, %{edl: source, options: edl_opts(run)})
+
+          want = s["expect"]
+          assert Atom.to_string(status) == want["status"]
+          issues = if status == :ready, do: [], else: result
+
+          assert Enum.map(issues, fn d -> [to_string(d.kind), d.name, d.path || []] end) ==
+                   want["issues"]
+
+          if want["projected"] do
+            assert for(
+                     row <- result.entities,
+                     row.components,
+                     into: %{},
+                     do: {row.name, neutral(row.components)}
+                   ) == want["projected"]
+          end
+
+          if want["identities"],
+            do:
+              assert(
+                Enum.map(result.entities, fn r -> [r.name, to_string(r.action), r.eid] end) ==
+                  want["identities"]
+              )
+
+          {run, nil, nil}
+
         %{"compose" => source} ->
           case OdgnEdl.compose(source, edl_opts(run)) do
             {:ok, result} ->
@@ -115,8 +154,12 @@ defmodule OdgnEdl.CorpusTest do
           end
 
         %{"build" => source} ->
-          case OdgnEdl.build(run.world, source, edl_opts(run)) do
-            {:ok, world} -> {%{run | world: world}, nil, nil}
+          input = if run.preview, do: OdgnEdl.compose(source, edl_opts(run)), else: {:ok, source}
+
+          with {:ok, original} <- input,
+               {:ok, world} <- OdgnEdl.build(run.world, original, edl_opts(run)) do
+            {Map.put(%{run | world: world}, :original, original), nil, nil}
+          else
             {:error, e} -> {run, nil, kind(e)}
           end
 

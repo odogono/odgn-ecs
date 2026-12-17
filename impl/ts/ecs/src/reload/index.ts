@@ -1,0 +1,395 @@
+import { scriptPath, type ComponentData } from '../edl/compile';
+import {
+  freeze,
+  prepareEDL,
+  type ComposedEntity,
+  type EDLComposition
+} from '../edl/compose';
+import { EDLError, EDLIncludeError } from '../edl/errors';
+import type { ReadOptions } from '../edl/includes';
+import { edlRecord } from '../edl/record';
+import { inspectEntities } from '../inspect';
+import { select } from '../store';
+import { compareCodePoints } from '../store/query-eval';
+import type { Components } from '../types';
+import type { World } from '../world';
+import {
+  equal,
+  issue,
+  reconcile,
+  type Refusal,
+  type ReloadChange,
+  type ReloadDiagnostic
+} from './reconcile';
+import { constraints, materialise, schemas } from './validate';
+
+export type { ReloadDiagnostic, ReloadChange };
+export type ReloadOptions = {
+  adapter?: unknown;
+  /** Original Build evidence when a Migration skipped anonymous Entities. */
+  buildComposition?: EDLComposition;
+  composition: EDLComposition;
+  /** Verified loaded source by resolved Script path. */
+  scriptSources?: Readonly<Record<string, string>>;
+};
+export type ReloadSession<T extends Components> = Readonly<
+  ReloadOptions & { id: symbol; world: World<T> }
+>;
+export type ReloadCandidate = ReadOptions & {
+  edl?: string | EDLComposition;
+  scripts?: Readonly<Record<string, string>>;
+};
+type Identity = {
+  eid?: number;
+  from?: string;
+  lifetime?: string;
+  name: string;
+};
+type Projected = Identity & {
+  action: 'created' | 'renamed' | 'existing';
+  authored: ComponentData;
+  changes: ReloadChange[];
+  components: ComponentData;
+};
+export type ReloadEntity =
+  Projected | (Identity & { action: 'missing' | 'gone'; components?: never });
+export type ReloadPlan = {
+  readonly affectedScripts: readonly string[];
+  readonly composition: EDLComposition;
+  readonly entities: readonly ReloadEntity[];
+  readonly scriptSources: Readonly<Record<string, string>>;
+  readonly sessionId: symbol;
+};
+export type PreflightResult =
+  | { diagnostics: readonly []; plan: ReloadPlan; status: 'ready' }
+  | { diagnostics: readonly ReloadDiagnostic[]; status: Refusal | 'busy' };
+
+/** The Host supplies the composition in use, not a fresh read of its files. */
+export const createReloadSession = <T extends Components>(
+  world: World<T>,
+  options: ReloadOptions
+): ReloadSession<T> =>
+  Object.freeze({
+    ...options,
+    id: Symbol('reload'),
+    scriptSources: Object.freeze({ ...options.scriptSources }),
+    world
+  });
+
+const cmp = (a = '', b = '') => compareCodePoints(a, b);
+const refused = (errors: ReloadDiagnostic[]): PreflightResult => {
+  const status = errors.some(e => e.status === 'invalid')
+    ? 'invalid'
+    : errors.some(e => e.status === 'restart_required')
+      ? 'restart_required'
+      : 'conflict';
+
+  errors.sort(
+    (a, b) =>
+      cmp(a.source, b.source) ||
+      a.line - b.line ||
+      a.column - b.column ||
+      cmp(a.kind, b.kind) ||
+      cmp(a.name, b.name) ||
+      cmp(a.path?.join('.'), b.path?.join('.'))
+  );
+  return freeze({ diagnostics: errors, status });
+};
+
+const anonymous = (composition: EDLComposition) =>
+  composition.entities.filter(e => !e.name).map(e => [e.extends, e.components]);
+const dispatch = (composition: EDLComposition) =>
+  [...composition.atoms, ...composition.entities].map(e => [
+    e.name,
+    e.extends,
+    scriptPath(e)
+  ]);
+
+const checkScripts = (
+  original: EDLComposition,
+  composition: EDLComposition,
+  adapter: unknown,
+  owners: { src: string }[],
+  scriptSources: Readonly<Record<string, string>>,
+  sources: Readonly<Record<string, string>>,
+  newDefinitions: boolean,
+  errors: ReloadDiagnostic[]
+) => {
+  const paths = new Set(owners.map(o => o.src));
+
+  if ([...paths].some(path => !Object.hasOwn(scriptSources, path))) {
+    errors.push(
+      issue(
+        'restart_required',
+        'missing_script_source',
+        'Loaded Script source is unavailable.'
+      )
+    );
+  }
+  const active =
+    adapter != null || paths.size > 0 || Object.keys(scriptSources).length > 0;
+  if (
+    !equal(sources, scriptSources) ||
+    (active &&
+      (!equal(dispatch(original), dispatch(composition)) || newDefinitions)) ||
+    [...composition.atoms, ...composition.entities].some(
+      e => scriptPath(e) && !paths.has(scriptPath(e)!)
+    )
+  ) {
+    errors.push(
+      issue(
+        'restart_required',
+        'script_changed',
+        'Script compatibility requires runtime verification.'
+      )
+    );
+  }
+};
+
+const matchNames = (
+  record: ReturnType<typeof edlRecord>,
+  original: EDLComposition,
+  composition: EDLComposition,
+  errors: ReloadDiagnostic[]
+) => {
+  const names = record.getLiveDefinitionNames(),
+    deleted = record.getDeletedDefinitionNames();
+  const known = new Map([...deleted, ...names]);
+  for (const entity of original.entities) {
+    if (entity.name && !known.has(entity.name)) {
+      errors.push(
+        issue(
+          'restart_required',
+          'missing_baseline',
+          'Definition name history is unavailable.',
+          entity
+        )
+      );
+    }
+  }
+  const named = composition.entities.filter(
+    (e): e is ComposedEntity & { name: string } => !!e.name
+  );
+  const targets = new Set(named.map(e => e.name));
+  const matched = new Set<string>(),
+    ids = new Map<string, number>(),
+    missing = new Set<string>();
+  const matches = named.map(entity => {
+    const { name, was } = entity;
+    const from = was && known.has(was) ? was : name;
+    if (
+      (was &&
+        was !== name &&
+        (targets.has(was) || (known.has(was) && known.has(name)))) ||
+      matched.has(from)
+    ) {
+      errors.push(
+        issue(
+          'invalid',
+          'invalid_rename',
+          'Definition name has competing owners.',
+          entity
+        )
+      );
+    }
+    matched.add(from);
+    const eid = names.get(from);
+    if (eid !== undefined) {
+      ids.set(name, eid);
+    } else if (deleted.has(from)) {
+      missing.add(name);
+    }
+    return { eid: known.get(from), entity, from };
+  });
+  const gone: ReloadEntity[] = [];
+  for (const name of [...known.keys()].sort(cmp)) {
+    if (!matched.has(name)) {
+      gone.push({ action: 'gone', eid: known.get(name), name });
+    }
+  }
+  return { gone, ids, matches, missing };
+};
+
+/** Inspect a candidate through the active Writer without flushing or allocating. */
+export const preflightReload = <T extends Components>(
+  session: ReloadSession<T>,
+  candidate: ReloadCandidate
+): PreflightResult => {
+  const { composition: original, scriptSources = {}, world } = session;
+  if (
+    world.store.transactions.busy ||
+    world.activeChanges ||
+    world.openChangeScopes ||
+    world.dirtyEntities.size ||
+    world.entitiesToDelete.size
+  ) {
+    return { diagnostics: [], status: 'busy' };
+  }
+  let composition: EDLComposition;
+  try {
+    composition = prepareEDL(candidate.edl ?? original, candidate);
+  } catch (error) {
+    if (!(error instanceof EDLError)) {
+      throw error;
+    }
+    return refused(
+      error.diagnostics.length
+        ? error.diagnostics.map(d => ({ ...d, status: 'invalid' }))
+        : [
+            issue(
+              'invalid',
+              error instanceof EDLIncludeError ? 'include' : 'syntax',
+              error.message
+            )
+          ]
+    );
+  }
+  const page = inspectEntities(world, { limit: Number.MAX_SAFE_INTEGER });
+  if (page.status === 'busy') {
+    return { diagnostics: [], status: 'busy' };
+  }
+  const record = edlRecord(world);
+  const errors: ReloadDiagnostic[] = [];
+  if (record.getEDLHash() !== original.hash) {
+    errors.push(
+      issue(
+        'restart_required',
+        'missing_baseline',
+        'Composition does not match the built World.'
+      )
+    );
+  }
+  if (
+    !equal(
+      anonymous(session.buildComposition ?? original),
+      anonymous(composition)
+    )
+  ) {
+    errors.push(
+      issue(
+        'restart_required',
+        'anonymous_changed',
+        'Anonymous Entity changed.',
+        composition.entities.find(e => !e.name) ??
+          original.entities.find(e => !e.name)
+      )
+    );
+  }
+  const defs = schemas(world.store, composition, errors);
+  const sources = { ...scriptSources, ...candidate.scripts };
+  checkScripts(
+    original,
+    composition,
+    session.adapter,
+    record.getScriptOwners(),
+    scriptSources,
+    sources,
+    defs.size !== world.store.components.size,
+    errors
+  );
+  const lifetimes = new Map(page.value.map(e => [e.id, e.lifetime]));
+  const live = new Set(lifetimes.keys());
+  const previous = new Map(original.entities.map(e => [e.name, e]));
+  const { gone, ids, matches, missing } = matchNames(
+    record,
+    original,
+    composition,
+    errors
+  );
+  const entities: ReloadEntity[] = [];
+  const projections: (Projected & { entity: ComposedEntity })[] = [];
+  const stored = new Map(
+    select(
+      world.store,
+      [...world.store.components.keys()].filter(
+        name => name !== 'edl_definition'
+      )
+    )
+  );
+  for (const { eid, entity, from } of matches) {
+    const { name } = entity;
+    const identity = { from: from === name ? undefined : from, name };
+    if (missing.has(name)) {
+      entities.push({ ...identity, action: 'missing', eid });
+      continue;
+    }
+    const baseline: ComponentData =
+      eid === undefined ? {} : structuredClone(record.getEDLValues(eid));
+    // Memory EDL history can retain Date instances. Store rows and persisted
+    // history use their ISO strings. Only normalise the detached copy.
+    for (const data of Object.values(baseline)) {
+      for (const [key, value] of Object.entries(data)) {
+        if (Object.prototype.toString.call(value) === '[object Date]') {
+          data[key] = (value as Date).toISOString();
+        }
+      }
+    }
+    const current =
+      eid === undefined ? {} : structuredClone(stored.get(eid) ?? {});
+
+    if (eid !== undefined) {
+      stored.delete(eid);
+    }
+    const prior = previous.get(from);
+    if (
+      prior &&
+      eid !== undefined &&
+      Object.keys(prior.components).some(c => !Object.hasOwn(baseline, c))
+    ) {
+      errors.push(
+        issue(
+          'restart_required',
+          'missing_baseline',
+          'Missing authored Component history.',
+          entity
+        )
+      );
+    }
+    const start = errors.length;
+    const authored = materialise(
+      entity,
+      prior,
+      baseline,
+      defs,
+      ids,
+      missing,
+      live,
+      errors
+    );
+    const problems = errors.slice(start);
+    const result = reconcile(
+      entity,
+      baseline,
+      current,
+      authored,
+      errors,
+      problems
+    );
+    const row: Projected = {
+      ...identity,
+      action:
+        eid === undefined ? 'created' : from === name ? 'existing' : 'renamed',
+      authored,
+      eid,
+      lifetime: eid === undefined ? undefined : lifetimes.get(eid),
+      ...result
+    };
+    entities.push(row);
+    projections.push({ ...row, entity });
+  }
+  constraints(defs, projections, [...stored.values()], live, errors);
+  if (errors.length) {
+    return refused(errors);
+  }
+  return freeze({
+    diagnostics: [],
+    plan: {
+      affectedScripts: [],
+      composition,
+      entities: [...entities, ...gone],
+      scriptSources: sources,
+      sessionId: session.id
+    },
+    status: 'ready'
+  });
+};
