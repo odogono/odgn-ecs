@@ -60,7 +60,7 @@ All of these were checked against the code:
 - **Field writes on any result are saved.** Every queried component is change-tracked, so `e.stats.hp = 7` then `flush()` writes it.
 - **Assigning a component adds it; assigning `null` removes it.** `world.create` and query results are proxies that turn `e.tag = {…}` into `addComponent`. With `asProxy: false` a query returns plain objects, and such an assignment is lost.
 - **Adding a component the entity has replaces it whole.** `addComponent`, `addComponents` and assignment all do this: fields left out go back to their defaults and are not merged with the old value. `eid` is each component table's primary key, so an entity has at most one row per component.
-- **Queries see unflushed changes.** Entities are cached in `world.entityCache`, so a later query returns the pending value until the next flush.
+- **Queries see unflushed changes.** Selection (`with`, `without`, `maybe`, `where`), ordering (`orderBy`), `offset` and `limit` all evaluate against pending writes, additions and removals, so `query`, `queryAll` and `queryIterator` agree before and after `flush()`. When nothing is pending, queries go straight to the store.
 - **Queries leave out entities deleted but not yet flushed.** After `world.delete(e)`, `query`, `queryAll` and `queryIterator` skip `e`, with `limit` and `offset` counting only the rest, and `world.get` returns `null`. Discarding the Change Scope that deleted it brings it back.
 - The tracking lives in `component/helpers/make-tracked.ts`, and the dirty set is `world.dirtyEntities`.
 

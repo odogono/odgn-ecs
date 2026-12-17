@@ -434,7 +434,7 @@ for (const backend of backends) {
       await world.close();
     });
 
-    test('wildcard Event matching uses stored types, ASCII case folding, Unicode code-point ?, and case-sensitive literals', async () => {
+    test('wildcard Event matching uses pending types, ASCII case folding, Unicode code-point ?, and case-sensitive literals', async () => {
       const world = await createWorld(
         [eventComponent],
         await backend.worldOptions()
@@ -445,11 +445,12 @@ for (const backend of backends) {
       scheduleEvent(world, 'boss', { n: 4 }, 0);
       world.flush();
 
-      // Mutate event.type without flushing: wildcard queries must match stored 'old:type', not pending 'new:type'
+      // Mutate event.type without flushing: exact and wildcard queries both match pending 'new:type'
       ev.event.type = 'new:type';
-      expect(getEvents(world, 'old:type')).toHaveLength(1);
-      expect(getEvents(world, 'old:*')).toHaveLength(1);
-      expect(getEvents(world, 'new:*')).toEqual([]);
+      expect(getEvents(world, 'old:type')).toEqual([]);
+      expect(getEvents(world, 'old:*')).toEqual([]);
+      expect(getEvents(world, 'new:type')).toHaveLength(1);
+      expect(getEvents(world, 'new:*')).toHaveLength(1);
 
       // SQLite LIKE semantics: ASCII case folding + Unicode code-point '?'
       expect(getEvents(world, 'move:*').map(e => e.type)).toEqual(['Move:😀']);
