@@ -87,6 +87,11 @@ _Avoid_: object, instance
 The number that identifies one **Entity** in a **World** for the lifetime of that Entity. The number alone cannot establish that an Entity is the same one a **Host** saw before reopening the **Store**.
 _Avoid_: Handle, Definition name
 
+**Entity lifetime**
+
+The period from an **Entity**'s creation until its deletion commits or its creation rolls back. A replacement with the same **Entity ID** has a distinct lifetime.
+_Avoid_: Entity ID, Writer generation
+
 **Component Definition**:
 The named schema for one kind of component. Its name is its identity.
 _Avoid_: cdef, CDef, def (outside EDL syntax), component type
@@ -96,16 +101,31 @@ One entity's data for one Component Definition.
 _Avoid_: attribute, property bag
 
 **Reference**:
-A component property whose value is another entity, such as a Location. Deleting that entity restricts, nullifies or cascades, as the column says.
+A **Component** property such as **Location** that refers to an **Entity**, outgoing from the holder and incoming to the target. Its deletion rule can prevent the target's deletion, clear the Reference or delete the holder.
 _Avoid_: link, pointer, foreign key (for the concept)
+
+**Pending write**
+
+A change visible in the **World** that the **Host** has yet to apply to the **Store**, such as removing a **Component** or deleting an **Entity**.
+_Avoid_: Change set, uncommitted transaction
 
 **Change set**:
 The **Components** added, changed and removed since the last Change set was taken. It is temporary and belongs to the **Store**.
 _Avoid_: diff, patch, events
 
+**Recording**
+
+A temporary, bounded history of **System** executions and committed **Component** changes observed by a **Host**. It can include failed executions and remains independent of the **Store**'s **Change set**.
+_Avoid_: Change set, World file, replay
+
 **System**:
-Logic that runs at its own interval over every entity matching its query. The caller supplies the time, and when each System last ran is kept in the World.
+Logic that runs at its own interval over every **Entity** matching its query. The caller supplies the time for the **System schedule**.
 _Avoid_: processor, handler
+
+**System schedule**
+
+The timing information that determines when a **System** is due. Arming a System starts its first interval without running it.
+_Avoid_: execution history
 
 **Event**:
 An entity that the TypeScript Event helpers consume once, possibly at a scheduled World time. It is TypeScript-only.
@@ -202,6 +222,11 @@ _Avoid_: block, cancel
 **Run**:
 One Script's handling of one Delivery. It may wait past the Step it began in.
 _Avoid_: invocation, execution
+
+**Active Run**
+
+A **Run** that has started and has yet to finish, including time spent suspended. When an **Atom**'s **Script** handles a message, the **Receiver** identifies the **Entity** the message reached.
+_Avoid_: active Owner, loaded Script, Waiting input
 
 **Segment**:
 The part of a **Run** from its start or resumption until it next suspends or ends. Its changes to the **World** can roll back without undoing earlier work in the same **Step**.
