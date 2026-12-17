@@ -248,6 +248,17 @@ const captureSnapshot = (
   };
 };
 
+// Defines an enumerable own entry, so a name such as `__proto__` is stored as
+// data rather than reaching the prototype.
+const setOwn = <T>(record: Record<string, T>, name: string, value: T) => {
+  Object.defineProperty(record, name, {
+    configurable: true,
+    enumerable: true,
+    value,
+    writable: true
+  });
+};
+
 const captureHost = (b: StoreBackend, options: SnapshotWorldOptions) => {
   const hostCollectionsMap = b.host.collections();
   const host: SnapshotHost = {
@@ -266,8 +277,10 @@ const captureHost = (b: StoreBackend, options: SnapshotWorldOptions) => {
   // Validate and apply explicit mappings for any custom SQL tables
   if (b.customTables) {
     const customNames = b.customTables.list();
+    // Only entries the Host supplied count: inherited names such as
+    // `constructor` are not mappings.
     const mappings = options.customTables ?? {};
-    const unmapped = customNames.filter(name => !(name in mappings));
+    const unmapped = customNames.filter(name => !Object.hasOwn(mappings, name));
     if (unmapped.length > 0) {
       throw new StoreError(
         'lossy_transfer',
@@ -277,20 +290,22 @@ const captureHost = (b: StoreBackend, options: SnapshotWorldOptions) => {
 
     const ctx: CustomTableContext = {
       defineCollection: (name, keyType) => {
-        const existing = host.collections[name];
-        if (existing && existing !== keyType) {
+        if (
+          Object.hasOwn(host.collections, name) &&
+          host.collections[name] !== keyType
+        ) {
           throw new StoreError(
             'invalid_value',
-            `Host collection '${name}' already has key type '${existing}', cannot redeclare as '${keyType}'.`
+            `Host collection '${name}' already has key type '${host.collections[name]}', cannot redeclare as '${keyType}'.`
           );
         }
-        host.collections[name] = keyType;
-        if (!(name in host.items)) {
-          host.items[name] = [];
+        setOwn(host.collections, name, keyType);
+        if (!Object.hasOwn(host.items, name)) {
+          setOwn(host.items, name, []);
         }
       },
       put: (collection, key, value) => {
-        if (!(collection in host.collections)) {
+        if (!Object.hasOwn(host.collections, collection)) {
           throw new StoreError(
             'unknown_collection',
             `Host collection '${collection}' is not declared.`

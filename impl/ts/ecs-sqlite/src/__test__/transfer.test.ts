@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { transferCases } from '#ecs-test-support/transfer';
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 
 import { createEngine, listReceipts, storedWorldTime } from '@odgn/ecs/engine';
 import {
@@ -23,6 +23,8 @@ import {
   restoreWorld,
   snapshotWorld,
   worldId,
+  type CustomTableMapping,
+  type Store,
   type StoreError
 } from '@odgn/ecs/store';
 
@@ -276,4 +278,126 @@ describe('SQLite ↔ memory transfer and custom SQL table mappings', () => {
 
     closeStore(src);
   });
+});
+
+// `constructor` is inherited by every plain object, so only an own entry may
+// count as the Host's decision for it.
+const withConstructorTable = async (run: (src: Store) => void) => {
+  const src = openSqliteStore(await createDatabase({ type: DatabaseType.BUN }));
+  try {
+    sqliteDb(src).exec('CREATE TABLE "constructor" (seq INTEGER PRIMARY KEY)');
+    sqliteDb(src).exec('INSERT INTO "constructor" (seq) VALUES (1)');
+    run(src);
+  } finally {
+    closeStore(src);
+  }
+};
+const sourceRows = (src: Store) =>
+  sqliteDb(src).query('SELECT seq FROM "constructor"');
+// Typed as `string` so the computed key is an ordinary record entry.
+const constructorTable: string = 'constructor';
+const keptMapping: CustomTableMapping = {
+  collection: 'constructor',
+  key: row => Number(row.seq),
+  keyType: 'int',
+  value: () => 'kept'
+};
+
+describe('custom SQL tables named like language built-ins', () => {
+  test('refuses an unmapped table without options', () =>
+    withConstructorTable(src => {
+      expect(() => snapshotWorld(src)).toThrow(
+        expect.objectContaining({ code: 'lossy_transfer' })
+      );
+      expect(sourceRows(src)).toEqual([{ seq: 1 }]);
+    }));
+
+  test('refuses a mapping inherited through the prototype before calling any mapper', () =>
+    withConstructorTable(src => {
+      sqliteDb(src).exec('CREATE TABLE host_outbox (seq INTEGER PRIMARY KEY)');
+      sqliteDb(src).exec('INSERT INTO host_outbox (seq) VALUES (1)');
+      const inherited = mock(() => {});
+      const ordinary = mock(() => {});
+      const mappings = Object.create({ constructor: inherited }) as Record<
+        string,
+        CustomTableMapping
+      >;
+      mappings.host_outbox = ordinary;
+
+      expect(() => snapshotWorld(src, { customTables: mappings })).toThrow(
+        expect.objectContaining({ code: 'lossy_transfer' })
+      );
+      expect(inherited).not.toHaveBeenCalled();
+      expect(ordinary).not.toHaveBeenCalled();
+      expect(sourceRows(src)).toEqual([{ seq: 1 }]);
+    }));
+
+  test('transfers an explicit own mapping into a Host collection named constructor', () =>
+    withConstructorTable(src => {
+      const snap = snapshotWorld(src, {
+        customTables: { [constructorTable]: keptMapping }
+      });
+      expect(snap.ignoredCustomTables).toEqual([]);
+      const { store: mem } = restoreWorld(snap, memoryBackend(), {
+        writerGeneration: 2
+      });
+      try {
+        expect(hostScan(mem, 'constructor')).toEqual([[1, 'kept']]);
+      } finally {
+        closeStore(mem);
+      }
+    }));
+
+  test('accepts an own mapping on a null-prototype object', () =>
+    withConstructorTable(src => {
+      const mappings = Object.create(null) as Record<
+        string,
+        CustomTableMapping
+      >;
+      mappings[constructorTable] = keptMapping;
+      const { store: mem } = restoreWorld(
+        snapshotWorld(src, { customTables: mappings }),
+        memoryBackend(),
+        { writerGeneration: 2 }
+      );
+      try {
+        expect(hostScan(mem, 'constructor')).toEqual([[1, 'kept']]);
+      } finally {
+        closeStore(mem);
+      }
+    }));
+
+  test('records an explicit ignore and carries no mapped data', () =>
+    withConstructorTable(src => {
+      const snap = snapshotWorld(src, {
+        customTables: { [constructorTable]: 'ignore' }
+      });
+      expect(snap.ignoredCustomTables).toEqual(['constructor']);
+      expect(snap.host).toEqual({ collections: {}, items: {} });
+
+      const restored = restoreWorld(snap, memoryBackend(), {
+        writerGeneration: 2
+      });
+      expect(restored.ignoredCustomTables).toEqual(['constructor']);
+      expect(hostCollections(restored.store).size).toBe(0);
+      closeStore(restored.store);
+      const forked = forkWorld(snap, memoryBackend());
+      expect(hostCollections(forked).size).toBe(0);
+      closeStore(forked);
+    }));
+
+  test('a callback writing to an undeclared constructor collection gets unknown_collection', () =>
+    withConstructorTable(src => {
+      expect(() =>
+        snapshotWorld(src, {
+          customTables: {
+            [constructorTable]: (rows, ctx) => {
+              for (const row of rows) {
+                ctx.put('constructor', Number(row.seq), 'early');
+              }
+            }
+          }
+        })
+      ).toThrow(expect.objectContaining({ code: 'unknown_collection' }));
+    }));
 });

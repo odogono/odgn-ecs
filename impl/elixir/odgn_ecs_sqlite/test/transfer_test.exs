@@ -129,6 +129,57 @@ defmodule OdgnEcsSqlite.TransferTest do
     OdgnEcs.close(forked)
   end
 
+  describe "custom SQL tables named like language built-ins" do
+    # Paired with the TypeScript cases, where `constructor` is inherited by every plain object.
+    setup do
+      {:ok, src} = OdgnEcs.open(":memory:")
+      conn = OdgnEcsSqlite.conn!(src)
+      :ok = SQL.exec(conn, ~s[CREATE TABLE "constructor" (seq INTEGER PRIMARY KEY)])
+      :ok = SQL.exec(conn, ~s[INSERT INTO "constructor" (seq) VALUES (1)])
+      on_exit(fn -> OdgnEcs.close(src) end)
+      %{src: src, conn: conn}
+    end
+
+    test "refuses an unmapped table without options", %{src: src, conn: conn} do
+      assert {:error, %Error{kind: :lossy_transfer}} = OdgnEcs.snapshot(src)
+      assert SQL.all!(conn, ~s[SELECT seq FROM "constructor"]) == [[1]]
+    end
+
+    test "transfers an explicit mapping into a Host collection named constructor", %{src: src} do
+      {:ok, snap} =
+        OdgnEcs.snapshot(src,
+          custom_tables: %{
+            "constructor" => %{
+              collection: "constructor",
+              key_type: :int,
+              key: & &1["seq"],
+              value: fn _ -> "kept" end
+            }
+          }
+        )
+
+      assert snap.ignored_custom_tables == []
+      {:ok, mem, _} = OdgnEcs.restore(snap, nil, writer_generation: 2)
+      assert {:ok, [{1, "kept"}]} = OdgnEcs.host_scan(mem, "constructor")
+      OdgnEcs.close(mem)
+    end
+
+    test "records an explicit ignore and carries no mapped data", %{src: src} do
+      {:ok, snap} = OdgnEcs.snapshot(src, custom_tables: %{"constructor" => :ignore})
+      assert snap.ignored_custom_tables == ["constructor"]
+      assert snap.host == %{collections: %{}, items: %{}}
+
+      {:ok, restored, meta} = OdgnEcs.restore(snap, nil, writer_generation: 2)
+      assert meta.ignored_custom_tables == ["constructor"]
+      assert OdgnEcs.host_collections(restored) == %{}
+      OdgnEcs.close(restored)
+
+      {:ok, forked} = OdgnEcs.fork(snap)
+      assert OdgnEcs.host_collections(forked) == %{}
+      OdgnEcs.close(forked)
+    end
+  end
+
   test "only zero Frame time is eligible and custom tables count even when empty" do
     {:ok, dest} = OdgnEcs.open(":memory:")
     {:ok, snap} = OdgnEcs.snapshot(dest)
