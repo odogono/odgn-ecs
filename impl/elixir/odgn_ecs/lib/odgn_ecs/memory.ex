@@ -159,9 +159,9 @@ defmodule OdgnEcs.Memory do
   def snapshot_data(%__MODULE__{table: table}), do: get_state!(table)
 
   @doc false
-  def restore_data(%__MODULE__{table: table}, %Data{} = data, stack) do
+  def restore_data(%__MODULE__{table: table}, %Data{} = data) do
     put_state!(table, data)
-    put_stack!(table, stack)
+    put_stack!(table, [])
     :ok
   end
 

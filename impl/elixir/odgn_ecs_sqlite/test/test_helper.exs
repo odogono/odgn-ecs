@@ -169,9 +169,5 @@ defmodule OdgnEcs.CorpusBackends do
   def open("portable"), do: OdgnEcs.open(":memory:", backend: OdgnEcs.PortableBackend)
 end
 
-Code.require_file("../../odgn_ecs/test/support/mnesia_env.exs", __DIR__)
-OdgnEcs.MnesiaTestEnv.setup!("odgn_ecs_sqlite_mnesia")
-ExUnit.after_suite(fn _ -> OdgnEcs.MnesiaTestEnv.cleanup!() end)
-
 Code.require_file("../../odgn_ecs/test/support/corpus.exs", __DIR__)
 ExUnit.start()

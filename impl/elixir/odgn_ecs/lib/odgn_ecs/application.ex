@@ -6,7 +6,7 @@ defmodule OdgnEcs.Application do
   @impl true
   def start(_type, _args) do
     children = [
-      {Registry, keys: :unique, name: OdgnEcs.Mnesia.Writers}
+      OdgnEcs.Mnesia.WriterLock
     ]
 
     Supervisor.start_link(children, strategy: :one_for_one, name: OdgnEcs.Supervisor)

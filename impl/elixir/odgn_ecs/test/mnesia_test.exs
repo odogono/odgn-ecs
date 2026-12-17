@@ -725,6 +725,37 @@ defmodule OdgnEcs.MnesiaTest do
     :ok = Mnesia.delete_world(wid)
   end
 
+  test "closing and restoring from another process releases and hands off the Writer lock cleanly" do
+    {:ok, w1} = OdgnEcs.open(backend: Mnesia)
+    wid = OdgnEcs.world_id(w1)
+
+    # Close from a Task process (not the opener)
+    assert :ok = Task.await(Task.async(fn -> OdgnEcs.close(w1) end))
+
+    # Reopen and delete succeed immediately without waiting for the opener to exit
+    {:ok, w2} = OdgnEcs.open(backend: Mnesia, world_id: wid)
+    {:ok, w2} = OdgnEcs.define(w2, @wallet)
+    {:ok, hero} = OdgnEcs.create(w2)
+    :ok = OdgnEcs.put(w2, hero, "wallet", %{"gold" => 33})
+    {:ok, snap} = OdgnEcs.snapshot(w2)
+    :ok = OdgnEcs.close(w2)
+    :ok = Mnesia.delete_world(wid)
+
+    # Open Empty destination in caller, run Restore (lock handoff) from a Task
+    {:ok, dest} = OdgnEcs.open(backend: Mnesia)
+    temp_id = OdgnEcs.world_id(dest)
+
+    {:ok, restored, %{writer_generation: 3}} =
+      Task.await(Task.async(fn -> OdgnEcs.restore(snap, dest, writer_generation: 3) end))
+
+    assert OdgnEcs.world_id(restored) == wid
+    assert {:ok, false} = Mnesia.world_exists?(temp_id)
+    # Old temporary lock is released; new lock is held and released on close from yet another Task
+    assert {:error, %Error{kind: :mnesia}} = OdgnEcs.open(backend: Mnesia, world_id: wid)
+    assert :ok = Task.await(Task.async(fn -> OdgnEcs.close(restored) end))
+    assert :ok = Mnesia.delete_world(wid)
+  end
+
   defp wait_for_restart(_before, 0), do: :ok
 
   defp wait_for_restart(before, remaining) do

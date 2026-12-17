@@ -21,12 +21,12 @@ defmodule OdgnEcs.Mnesia do
 
   alias OdgnEcs.{Component, Error, Format, Memory}
   alias OdgnEcs.Memory.Data
+  alias OdgnEcs.Mnesia.WriterLock
 
   @default_table :odgn_ecs_mnesia
   @default_storage :disc_copies
   @default_timeout 5_000
   @format_version 1
-  @writers_registry OdgnEcs.Mnesia.Writers
 
   defstruct [:mem, :table, :storage, :owner]
 
@@ -78,7 +78,7 @@ defmodule OdgnEcs.Mnesia do
          {:ok, normalized_id} <- Format.normalise_world_id(world_id),
          {:ok, table} <- validate_table(Keyword.get(opts, :table, @default_table)),
          {:ok, timeout} <- validate_timeout(Keyword.get(opts, :timeout, @default_timeout)),
-         :ok <- acquire_writer_lock(table, normalized_id) do
+         {:ok, lease} <- acquire_writer_lock(table, normalized_id, self()) do
       try do
         if table_exists?(table) do
           with :ok <- wait_for_table(table, timeout) do
@@ -102,7 +102,7 @@ defmodule OdgnEcs.Mnesia do
           :ok
         end
       after
-        release_writer_lock(table, normalized_id)
+        release_writer_lock(table, normalized_id, lease)
       end
     end
   end
@@ -179,13 +179,14 @@ defmodule OdgnEcs.Mnesia do
          {:ok, storage} <- validate_storage(Keyword.get(opts, :storage, @default_storage)),
          {:ok, timeout} <- validate_timeout(Keyword.get(opts, :timeout, @default_timeout)),
          :ok <- do_ensure_table(table, storage, timeout),
-         :ok <- acquire_writer_lock(table, world_id) do
+         {:ok, lease} <- acquire_writer_lock(table, world_id, self()) do
       case load_or_create_world(table, world_id) do
         {:ok, data, generation, fresh_empty?, next_timer_id, next_waiting_id} ->
           mem = Memory.open_with_data(data, next_timer_id, next_waiting_id)
 
           :ets.insert(mem.table, [
             {{:mnesia, :committed_world_id}, world_id},
+            {{:mnesia, :lease}, lease},
             {{:mnesia, :generation}, generation},
             {{:mnesia, :fresh_empty}, fresh_empty?},
             {{:mnesia, :dirty}, MapSet.new()},
@@ -197,7 +198,7 @@ defmodule OdgnEcs.Mnesia do
           {:ok, %__MODULE__{mem: mem, table: table, storage: storage, owner: self()}}
 
         {:error, _} = err ->
-          release_writer_lock(table, world_id)
+          release_writer_lock(table, world_id, lease)
           err
       end
     end
@@ -205,21 +206,23 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def close(%__MODULE__{mem: mem, table: table}) do
-    committed_id =
+    lock_info =
       try do
         if get_meta!(mem.table, :closed) do
           nil
         else
           id = get_meta!(mem.table, :committed_world_id)
+          lease = get_meta!(mem.table, :lease)
           put_meta!(mem.table, :closed, true)
-          id
+          {id, lease}
         end
       rescue
         ArgumentError -> nil
       end
 
-    if committed_id do
-      release_writer_lock(table, committed_id)
+    case lock_info do
+      {committed_id, lease} -> release_writer_lock(table, committed_id, lease)
+      nil -> :ok
     end
 
     Memory.close(mem)
@@ -830,7 +833,7 @@ defmodule OdgnEcs.Mnesia do
           ok_result
 
         {:error, _} = err ->
-          Memory.restore_data(mem, before_data, [])
+          Memory.restore_data(mem, before_data)
           put_meta!(mem.table, :dirty, MapSet.new())
           put_meta!(mem.table, :pending_generation, nil)
           err
@@ -845,11 +848,12 @@ defmodule OdgnEcs.Mnesia do
     end
   end
 
-  defp flush_to_mnesia(%__MODULE__{mem: mem, table: table}, opts) do
+  defp flush_to_mnesia(%__MODULE__{mem: mem, table: table, owner: owner}, opts) do
     force_check? = Keyword.get(opts, :force_check, false)
     ets = mem.table
     current_data = Memory.snapshot_data(mem)
     committed_id = get_meta!(ets, :committed_world_id)
+    current_lease = get_meta!(ets, :lease)
     active_gen = get_meta!(ets, :generation)
     fresh_empty? = get_meta!(ets, :fresh_empty)
     dirty = get_meta!(ets, :dirty)
@@ -863,7 +867,8 @@ defmodule OdgnEcs.Mnesia do
       ops = build_mnesia_ops(current_data, dirty)
 
       with :ok <- require_not_in_mnesia_transaction(),
-           :ok <- maybe_acquire_new_lock(table, committed_id, target_id) do
+           {:ok, new_lease} <-
+             maybe_acquire_new_lock(table, committed_id, target_id, current_lease, owner) do
         tx_result =
           :mnesia.transaction(fn ->
             verify_writer_meta!(table, committed_id, active_gen)
@@ -896,9 +901,10 @@ defmodule OdgnEcs.Mnesia do
 
         case tx_result do
           {:atomic, {:ok, next_gen}} ->
-            if id_changed?, do: release_writer_lock(table, committed_id)
+            if id_changed?, do: release_writer_lock(table, committed_id, current_lease)
 
             put_meta!(ets, :committed_world_id, target_id)
+            put_meta!(ets, :lease, new_lease)
             put_meta!(ets, :generation, next_gen)
             put_meta!(ets, :fresh_empty, false)
             put_meta!(ets, :dirty, MapSet.new())
@@ -906,15 +912,18 @@ defmodule OdgnEcs.Mnesia do
             :ok
 
           {:aborted, reason} ->
-            if id_changed?, do: release_writer_lock(table, target_id)
+            if id_changed?, do: release_writer_lock(table, target_id, new_lease)
             {:error, abort_to_error(reason)}
         end
       end
     end
   end
 
-  defp maybe_acquire_new_lock(_table, same, same), do: :ok
-  defp maybe_acquire_new_lock(table, _old, target_id), do: acquire_writer_lock(table, target_id)
+  defp maybe_acquire_new_lock(_table, same, same, current_lease, _owner),
+    do: {:ok, current_lease}
+
+  defp maybe_acquire_new_lock(table, _old, target_id, _current_lease, owner),
+    do: acquire_writer_lock(table, target_id, owner)
 
   defp verify_writer_meta!(table, world_id, expected_gen) do
     case :mnesia.wread({table, {world_id, :meta}}) do
@@ -1525,14 +1534,12 @@ defmodule OdgnEcs.Mnesia do
     end
   end
 
-  defp acquire_writer_lock(table, world_id) do
-    case Registry.register(@writers_registry, {table, world_id}, %{
-           opened_at: System.monotonic_time()
-         }) do
-      {:ok, _} ->
-        :ok
+  defp acquire_writer_lock(table, world_id, owner_pid) do
+    case WriterLock.acquire(table, world_id, owner_pid) do
+      {:ok, lease} ->
+        {:ok, lease}
 
-      {:error, {:already_registered, pid}} ->
+      {:error, pid} ->
         {:error,
          Error.new(
            :mnesia,
@@ -1541,8 +1548,8 @@ defmodule OdgnEcs.Mnesia do
     end
   end
 
-  defp release_writer_lock(table, world_id) do
-    Registry.unregister(@writers_registry, {table, world_id})
+  defp release_writer_lock(table, world_id, lease) do
+    WriterLock.release(table, world_id, lease)
   end
 
   defp abort_to_error({:newer_format, format}) do

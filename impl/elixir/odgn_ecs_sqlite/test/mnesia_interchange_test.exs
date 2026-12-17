@@ -1,7 +1,16 @@
+Code.require_file("../../odgn_ecs/test/support/mnesia_env.exs", __DIR__)
+
 defmodule OdgnEcsSQLite.MnesiaInterchangeTest do
   use ExUnit.Case, async: false
+  @compile {:no_warn_undefined, :mnesia}
 
   alias OdgnEcs.{Column, Component, Mnesia, SQL, SQLite, System}
+
+  setup_all do
+    OdgnEcs.MnesiaTestEnv.setup!("odgn_ecs_sqlite_mnesia")
+    on_exit(fn -> OdgnEcs.MnesiaTestEnv.cleanup!() end)
+    :ok
+  end
 
   @pos %Component{
     name: "pos",
