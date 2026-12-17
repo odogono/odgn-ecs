@@ -239,7 +239,8 @@ const mapSelectedRow = <T extends Components>(
 const selectWithoutPendingDeletes = <T extends Components>(
   world: World<T>,
   names: readonly string[],
-  opts: StoreQueryOptions
+  opts: StoreQueryOptions,
+  selectRows: typeof select
 ) => {
   const pendingDeletes = world.entitiesToDelete;
   const { limit, offset = 0, ...rest } = opts;
@@ -247,7 +248,7 @@ const selectWithoutPendingDeletes = <T extends Components>(
     limit === undefined
       ? rest
       : { ...rest, limit: offset + limit + pendingDeletes.size };
-  const rows = select(world.store, names, storeOpts).filter(
+  const rows = selectRows(world.store, names, storeOpts).filter(
     ([eid]) => !pendingDeletes.has(eid)
   );
   return rows
@@ -260,12 +261,22 @@ const run = <T extends Components>(
   options: QueryOptions<T> | undefined
 ) => {
   const { names, opts } = buildQuery(world, options);
+  return selectWorldEntities(world, names, opts);
+};
+
+/** Apply the same pending writes and pagination to World and SQLite queries. */
+export const selectWorldEntities = <T extends Components>(
+  world: World<T>,
+  names: readonly string[],
+  opts: StoreQueryOptions,
+  selectRows = select
+) => {
   const pendingDeletes = world.entitiesToDelete;
   const dirtyEntities = world.dirtyEntities;
 
   // Clean fast path: no pending writes or deletions anywhere in the World.
   if (dirtyEntities.size === 0 && pendingDeletes.size === 0) {
-    return select(world.store, names, opts).map(row =>
+    return selectRows(world.store, names, opts).map(row =>
       mapRowToEntity(world, row)
     );
   }
@@ -273,7 +284,7 @@ const run = <T extends Components>(
   // Delete-only fast path: an entity deleted since the last flush is gone
   // from the World's view, though its rows stay until the flush.
   if (dirtyEntities.size === 0) {
-    return selectWithoutPendingDeletes(world, names, opts);
+    return selectWithoutPendingDeletes(world, names, opts, selectRows);
   }
 
   const q = normaliseQuery(world.store, opts);
@@ -309,11 +320,11 @@ const run = <T extends Components>(
   // No dirty entity touches any component relevant to this query.
   if (dirtyRelevant.size === 0) {
     if (pendingDeletes.size === 0) {
-      return select(world.store, names, opts).map(row =>
+      return selectRows(world.store, names, opts).map(row =>
         mapRowToEntity(world, row)
       );
     }
-    return selectWithoutPendingDeletes(world, names, opts);
+    return selectWithoutPendingDeletes(world, names, opts, selectRows);
   }
 
   const { limit, offset = 0, ...unpaged } = opts;
@@ -340,7 +351,11 @@ const run = <T extends Components>(
     stored: Record<string, Record<string, unknown>>;
   }> = [];
 
-  for (const [eid, stored] of select(world.store, storeSelectNames, baseOpts)) {
+  for (const [eid, stored] of selectRows(
+    world.store,
+    storeSelectNames,
+    baseOpts
+  )) {
     if (pendingDeletes.has(eid) || dirtyRelevant.has(eid)) {
       continue;
     }
@@ -351,7 +366,7 @@ const run = <T extends Components>(
   // their pending component state and evaluate membership, predicates, and order.
   const dirtyList = [...dirtyRelevant];
   const storedByEid = new Map<number, Record<string, Record<string, unknown>>>(
-    select(world.store, [...relevant], { eids: dirtyList })
+    selectRows(world.store, [...relevant], { eids: dirtyList })
   );
 
   for (const eid of dirtyList) {

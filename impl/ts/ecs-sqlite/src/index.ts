@@ -4,7 +4,7 @@
  */
 import {
   asProxiedEntity,
-  mapRowToEntity,
+  selectWorldEntities,
   type QueryOptions as WorldQueryOptions
 } from '@odgn/ecs/entity';
 import {
@@ -229,20 +229,12 @@ const runWorldSql = <T extends Components>(
     ...(options?.limit !== undefined ? { limit: options.limit } : {}),
     ...(options?.offset !== undefined ? { offset: options.offset } : {})
   };
-  const pending = world.entitiesToDelete;
   try {
-    if (pending.size === 0) {
-      return selectSql(world.store, names, opts).map(row =>
-        mapRowToEntity(world, row)
-      );
-    }
-    const { limit, offset = 0, ...rest } = opts;
-    const rows = selectSql(world.store, names, rest).filter(
-      ([eid]) => !pending.has(eid)
+    // Keep the raw predicate on both the clean query and the batch read
+    // of dirty entities. Only the World filters see pending values.
+    return selectWorldEntities(world, names, opts, (store, selected, query) =>
+      selectSql(store, selected, { ...query, sql: opts.sql })
     );
-    return rows
-      .slice(offset, limit === undefined ? undefined : offset + limit)
-      .map(row => mapRowToEntity(world, row));
   } catch (error) {
     if (raw !== undefined) {
       const msg = error instanceof Error ? error.message : String(error);

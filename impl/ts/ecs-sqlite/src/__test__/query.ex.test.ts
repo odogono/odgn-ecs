@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 
+import { removeComponent } from '@odgn/ecs/component';
 import { createWorld } from '@odgn/ecs/world';
 
 import {
@@ -55,6 +56,54 @@ entity {
 `;
 
 describe('Query Extended', () => {
+  test('a raw predicate can match a stored row without undoing its removal', async () => {
+    const world = await createWorld(edl, {
+      path: ':memory:',
+      type: DatabaseType.BUN
+    });
+    const first = queryEntitySql(world, { with: ['authenticated'] })!;
+    removeComponent(first, 'authenticated');
+
+    const read = () =>
+      queryEntitySql(world, {
+        entity: first,
+        maybe: ['authenticated'],
+        where: 'authenticated.eid IS NOT NULL'
+      });
+    expect(
+      queryEntitySql(world, {
+        entity: first,
+        maybe: ['authenticated'],
+        where: 'authenticated.eid IS NULL'
+      })
+    ).toBeNull();
+    const match = read();
+    expect(match?.id).toBe(first.id);
+    expect(match).not.toHaveProperty('authenticated');
+    world.flush();
+    expect(read()).toBeNull();
+    await world.close();
+  });
+
+  test('filters pending removals before paginating SQL queries', async () => {
+    const world = await createWorld(edl, {
+      path: ':memory:',
+      type: DatabaseType.BUN
+    });
+    const authenticated = queryEntitiesSql(world, {
+      with: ['authenticated']
+    });
+    const first = authenticated[0]!;
+    removeComponent(first, 'authenticated');
+    expect(
+      queryEntitySql(world, { offset: 1, with: ['authenticated'] })?.id
+    ).toBe(authenticated[2]!.id);
+    expect(queryEntitySql(world, { without: ['authenticated'] })?.id).toBe(
+      first.id
+    );
+    await world.close();
+  });
+
   test('should query', async () => {
     const world = await createWorld(edl, {
       path: ':memory:',

@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 
 import { backends } from '../../__test__/support/backends';
-import { defineComponent, s } from '../../component';
+import {
+  addComponent,
+  defineComponent,
+  removeComponent,
+  s
+} from '../../component';
 import { createEngine, storedWorldTime } from '../../engine';
 import {
   eventComponent,
@@ -335,6 +340,66 @@ for (const backend of backends) {
       await world.close();
     });
 
+    test('queries preserve a pending component removal through flush', async () => {
+      const world = await createWorld([pos], await backend.worldOptions());
+      const { id } = world.create({ pos: { x: 1, y: 2 } });
+      world.flush();
+      removeComponent(world.query({ with: ['pos'] })!, 'pos');
+
+      const check = () => {
+        expect(world.queryAll({ with: ['pos'] })).toHaveLength(0);
+        expect(world.query({ without: ['pos'] })?.id).toBe(id);
+        const entity = world.query({ maybe: ['pos'] });
+        expect(entity?.id).toBe(id);
+        expect(entity).not.toHaveProperty('pos');
+        expect(world.get(id)).not.toBeNull();
+      };
+      check();
+      expect(world.dirtyEntities.get(id)).toEqual(new Set(['pos']));
+      expect(world.entityCache.get(id)?.pos).toEqual({
+        data: null,
+        exists: false
+      });
+      world.flush();
+      check();
+      await world.close();
+    });
+
+    test('paginates World queries after excluding pending removals', async () => {
+      const world = await createWorld([pos], await backend.worldOptions());
+      const first = world.create({ pos: { x: 1, y: 0 } });
+      world.create({ pos: { x: 2, y: 0 } });
+      const third = world.create({ pos: { x: 3, y: 0 } });
+      world.create({ pos: { x: 4, y: 0 } });
+      world.flush();
+
+      removeComponent(first, 'pos');
+      const page = world.queryAll({ limit: 1, offset: 1, with: ['pos'] });
+      expect(page.map(entity => entity.id)).toEqual([third.id]);
+      await world.close();
+    });
+
+    test('discard restores a removed component and an explicit add replaces it', async () => {
+      const world = await createWorld([pos], await backend.worldOptions());
+      const entity = world.create({ pos: { x: 1, y: 2 } });
+      world.flush();
+      const read = () => world.query({ with: ['pos'] })?.pos;
+      const scope = world.openChanges();
+      scope.run(() => removeComponent(entity, 'pos'));
+      expect(read()).toBeUndefined();
+      scope.discard();
+      expect(read()).toEqual({ x: 1, y: 2 });
+
+      removeComponent(entity, 'pos');
+      expect(read()).toBeUndefined();
+      addComponent(entity, 'pos', { x: 3, y: 4 });
+      expect(read()).toEqual({ x: 3, y: 4 });
+      expect(world.entityCache.get(entity.id)?.pos?.exists).toBe(false);
+      world.flush();
+      expect(read()).toEqual({ x: 3, y: 4 });
+      await world.close();
+    });
+
     test('preserves held component proxy identity across remove + flush + rollback', async () => {
       const world = await createWorld([pos], await backend.worldOptions());
       const e = world.create({ pos: { x: 1, y: 2 } });
@@ -345,10 +410,13 @@ for (const backend of backends) {
         world.inSavepoint('remove_proxy', () => {
           p.x = 2;
           (e as unknown as { pos: unknown }).pos = null;
+          expect(world.query({ with: ['pos'] })).toBeNull();
           world.flush();
           throw new Error('rollback remove');
         })
       ).toThrow('rollback remove');
+
+      expect(world.query({ with: ['pos'] })?.pos).toEqual({ x: 1, y: 2 });
 
       expect(p.x).toBe(1);
       expect(p.y).toBe(2);
