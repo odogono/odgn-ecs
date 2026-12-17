@@ -640,7 +640,7 @@ describe('a failed Build or Migration leaves the World as it was', () => {
     expect(isEDLBuilt(world)).toBe(false);
 
     world.executeEDL('entity ok { described { name: "Ok" } }');
-    expect(entities(world)).toEqual([3]);
+    expect(entities(world)).toEqual([1]);
   });
 
   it('after a value the store refuses, a Build records nothing and can run again', async () => {

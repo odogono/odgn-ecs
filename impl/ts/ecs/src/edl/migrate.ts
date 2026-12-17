@@ -2,7 +2,8 @@ import { addComponents } from '../component';
 import { removeComponent } from '../component/remove';
 import type { Components, GenericEntity } from '../types';
 import { defineComponentDefs, type World } from '../world';
-import { compileNodes, hashEDL, resolveEDL, scriptPath } from './compile';
+import { hashEDL, scriptPath } from './compile';
+import { checkDiagnostics, prepareEDL, type EDLComposition } from './compose';
 import {
   edlValues,
   isPlayState,
@@ -10,10 +11,11 @@ import {
   readComponents,
   sameValue
 } from './edl-values';
-import { EDLError, EDLErrorCodes, EDLExecutionError } from './errors';
+import { EDLError, EDLErrorCodes } from './errors';
 import { cdefFromEDL } from './helpers';
 import { readEDL, type ReadOptions } from './includes';
 import { edlRecord } from './record';
+import { bindIds, liveReferences } from './references';
 
 export type MigrateOptions = ReadOptions & {
   /**
@@ -74,13 +76,15 @@ export type MigrationPlan = {
 
 /**
  * Whether the EDL, with the files it includes, differs from the one the
- * world was built or migrated from
+ * world was built or migrated from. Hash the input even when it cannot compose.
  */
 export const isEDLChanged = <T extends Components>(
   world: World<T>,
-  edl: string,
+  edl: string | EDLComposition,
   options: ReadOptions = {}
-) => edlRecord(world).getEDLHash() !== hashEDL(readEDL(edl, options).source);
+) =>
+  edlRecord(world).getEDLHash() !==
+  (typeof edl === 'string' ? hashEDL(readEDL(edl, options).source) : edl.hash);
 
 const sameList = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((v, i) => v === b[i]);
@@ -95,9 +99,9 @@ const sameList = (a: readonly string[], b: readonly string[]) =>
  */
 export const migrateEDL = <T extends Components>(
   world: World<T>,
-  edl: string,
+  edl: string | EDLComposition,
   options: MigrateOptions = {}
-): MigrationPlan => migrate(world, edl, options);
+): MigrationPlan => migrate(world, prepareEDL(edl, options), options);
 
 type Options = MigrateOptions & { build?: boolean };
 
@@ -107,12 +111,12 @@ type Options = MigrateOptions & { build?: boolean };
  *
  * It is all or nothing, as `OdgnEdl`'s is. It runs in one savepoint, so if
  * it fails, or is a dry run, the World is left exactly as it was: its file,
- * its definitions and its EDL record. Writes the World holds pending are
- * flushed first, so they are kept either way.
+ * its definitions and its EDL record. Source validation precedes the flush of pending writes.
+ * Once application begins, those writes survive a rollback.
  */
 export const migrate = <T extends Components>(
   world: World<T>,
-  edl: string,
+  composition: EDLComposition,
   options: Options = {}
 ): MigrationPlan => {
   world.flush();
@@ -121,30 +125,20 @@ export const migrate = <T extends Components>(
   const keep = !options.dryRun;
   return world.inSavepoint(
     'edl_migration',
-    () => applyEDL(world, edl, options),
+    () => applyEDL(world, composition, options),
     { keep }
   );
 };
 
 const applyEDL = <T extends Components>(
   world: World<T>,
-  edl: string,
+  composition: EDLComposition,
   options: Options
 ): MigrationPlan => {
-  const { build = false, path, prune } = options;
+  const { build = false, prune } = options;
   const record = edlRecord(world);
-  const { nodes, source } = readEDL(edl, options);
-
-  // The components its `def` blocks declare, before the entities that use them
-  const cdefs = nodes
-    .filter(node => node.type === 'component')
-    .map(node => cdefFromEDL(node as Parameters<typeof cdefFromEDL>[0]));
-  if (cdefs.length > 0) {
-    defineComponentDefs(world, cdefs);
-  }
-
-  const compiled = compileNodes(nodes);
-  const named = compiled.entities.filter(entity => entity.name);
+  const cdefs = composition.definitions.map(cdefFromEDL);
+  const named = composition.entities.filter(entity => entity.name);
   const liveNames = record.getLiveDefinitionNames();
   const deletedNames = record.getDeletedDefinitionNames();
 
@@ -160,7 +154,7 @@ const applyEDL = <T extends Components>(
   };
 
   // Atoms
-  const edlAtoms = compiled.atoms;
+  const edlAtoms = new Map(composition.atoms.map(a => [a.name, a]));
   for (const [name, atom] of edlAtoms) {
     const lineage = record.getAtomLineage(name);
     if (lineage === undefined) {
@@ -234,24 +228,33 @@ const applyEDL = <T extends Components>(
   // Entities are made in EDL order, so a Build numbers them in that order.
   // Unnamed ones are made only by a Build, and missing entities get no id
   const missingNames = new Set(plan.missing.map(({ name }) => name));
+  checkDiagnostics(liveReferences(composition.entities, missingNames, build));
+  if (cdefs.length) {
+    defineComponentDefs(world, cdefs);
+  }
   const toCreate = new Set(plan.created);
   const created = new Map<number, number>();
-  for (const [i, { name }] of compiled.entities.entries()) {
+  for (const [i, { name }] of composition.entities.entries()) {
     if (name ? toCreate.has(name) : build) {
       created.set(i, world.create().id);
     }
   }
-  const ids = compiled.entities.map(({ name }, i) =>
+  const ids = composition.entities.map(({ name }, i) =>
     name && existing.has(name) ? existing.get(name)! : created.get(i)
   );
-  const resolved = resolveEDL(compiled, ids);
-  if (resolved.errors.length > 0) {
-    throw new EDLExecutionError(resolved.errors);
+  const byName = new Map(existing);
+  for (const [i, eid] of created) {
+    const name = composition.entities[i]!.name;
+    if (name) {
+      byName.set(name, eid);
+    }
   }
-  const { components } = resolved;
+  const components = composition.entities.map((entity, i) =>
+    ids[i] === undefined ? {} : bindIds(entity.components, byName)
+  );
 
   // Work out, and unless this is a dry run make, each entity's changes
-  for (const [i, def] of compiled.entities.entries()) {
+  for (const [i, def] of composition.entities.entries()) {
     const { name } = def;
     const desired = components[i]!;
     const eid = ids[i];
@@ -345,7 +348,7 @@ const applyEDL = <T extends Components>(
   }
 
   // What the EDL now sets is what later migrations compare play against
-  for (const [i, { name }] of compiled.entities.entries()) {
+  for (const [i, { name }] of composition.entities.entries()) {
     if (name && !missingNames.has(name)) {
       record.setEDLValues(ids[i]!, edlValues(world, components[i]!));
     }
@@ -365,15 +368,15 @@ const applyEDL = <T extends Components>(
     [...edlAtoms].map(([name, atom]) => ({
       bases: atom.extends,
       name,
-      src: scriptPath(atom.own, path)
+      src: scriptPath(atom)
     }))
   );
   // Entity Script owners follow EDL declaration order, keeping surviving unmentioned owners after
   const scriptEntries: { eid: number; src?: string }[] = [];
-  for (const [i, def] of compiled.entities.entries()) {
+  for (const [i, def] of composition.entities.entries()) {
     const eid = ids[i];
     if (eid !== undefined) {
-      scriptEntries.push({ eid, src: scriptPath(def.own, path) });
+      scriptEntries.push({ eid, src: scriptPath(def) });
     }
   }
   record.syncEntityScripts(scriptEntries);
@@ -390,7 +393,7 @@ const applyEDL = <T extends Components>(
     plan.pruned = plan.gone.length > 0;
   }
 
-  record.setEDLHash(hashEDL(source));
+  record.setEDLHash(composition.hash);
   world.flush();
   return plan;
 };

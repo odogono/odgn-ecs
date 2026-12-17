@@ -153,6 +153,18 @@ _Avoid_: ancestry, extends chain
 The name the **EDL** gives an **Entity**, which a **Migration** remembers even after play deletes the Entity. An Entity created during play has no Definition name, even if it reuses a named Entity's id.
 _Avoid_: id, key, slug
 
+**Override**:
+An explicit change in **EDL** to a single **Entity** identified by its **Definition name**. The original declaration and the Override describe the same Entity.
+_Avoid_: redeclaration, Atom extension
+
+**Composition**:
+Combining **EDL** declarations and **Overrides** into one description of a **World** that a **Host** can inspect before a **Build** or **Migration**.
+_Avoid_: Build, Migration
+
+**Provenance**:
+The source history of a **Component** or property in a **Composition**, including empty blocks, earlier assignments and the **References** that contributed to the value.
+_Avoid_: Lineage, Change set
+
 **Play state**:
 Components that play changes, such as whether a door is open. A Migration changes them only where play has left them as the EDL last set them.
 _Avoid_: runtime data, dynamic components

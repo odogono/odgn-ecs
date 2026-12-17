@@ -4,22 +4,22 @@ Language-neutral cases that every implementation runs. A case states its input a
 
 This table is the one index of suites and runners; other docs point here rather than list them. `tools/docs/index.test.ts` fails when a directory here has no row or a runner path below doesn't exist.
 
-| Suite                         | What it checks                                                         | Core runners (memory, and Elixir Mnesia)                                                               | SQLite runners                                                                                                       |
-| ----------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| [`query/`](query)             | queries                                                                | `impl/ts/ecs/src/store/__test__/conformance.test.ts`, `impl/elixir/odgn_ecs/test/conformance_test.exs` | `impl/ts/ecs-sqlite/src/__test__/conformance.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/conformance_test.exs`       |
-| [`inspection/`](inspection)   | detached Entity and definition reads, pagination and busy results      | the same                                                                                               | the same                                                                                                             |
-| [`changes/`](changes)         | transactions, savepoints and change sets                               | the same                                                                                               | the same                                                                                                             |
-| [`references/`](references)   | Reference actions on delete                                            | the same                                                                                               | the same                                                                                                             |
-| [`definitions/`](definitions) | Component Definitions and redefinition                                 | the same                                                                                               | the same                                                                                                             |
-| [`values/`](values)           | writing and reading values, defaults and their errors                  | the same                                                                                               | the same                                                                                                             |
-| [`host/`](host)               | transactional Host collections                                         | the same                                                                                               | the same                                                                                                             |
-| [`systems/`](systems)         | System schedules and runs                                              | the same                                                                                               | the same                                                                                                             |
-| [`transfer/`](transfer)       | lossless World snapshot, Restore and Fork                              | `impl/ts/ecs/src/store/__test__/transfer.test.ts`, `impl/elixir/odgn_ecs/test/transfer_test.exs`       | `impl/ts/ecs-sqlite/src/__test__/transfer.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/transfer_test.exs`             |
-| [`edl/`](edl)                 | EDL's includes, inheritance, References, Build, Migration and rollback | `impl/ts/ecs/src/edl/__test__/corpus.test.ts`, `impl/elixir/odgn_ecs/test/corpus_test.exs`             | `impl/ts/ecs-sqlite/src/__test__/edl-corpus.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/corpus_test.exs`             |
-| [`format/`](format)           | a World file's storage format, on open                                 | none: memory has no file                                                                               | `impl/ts/ecs-sqlite/src/__test__/format.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/format_test.exs`                 |
-| [`steps/`](steps)             | Steps without an adapter (`scripts: null`), including receipts         | `impl/ts/ecs/src/engine/__test__/steps.test.ts`, `impl/elixir/odgn_ecs/test/steps_test.exs`            | none                                                                                                                 |
-| [`steps/`](steps)             | every Step, through the NorthTalk adapter                              | `impl/ts/ecs-talk/src/__test__/steps.test.ts`, `impl/elixir/odgn_ecs_talk/test/steps_test.exs`         | the same                                                                                                             |
-| [`interchange/`](interchange) | World files passed between languages                                   | none                                                                                                   | [`tools/interchange`](../tools/interchange), across both, by `bun run check:interchange` rather than `bun run check` |
+| Suite                         | What it checks                                                                    | Core runners (memory, and Elixir Mnesia)                                                               | SQLite runners                                                                                                       |
+| ----------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| [`query/`](query)             | queries                                                                           | `impl/ts/ecs/src/store/__test__/conformance.test.ts`, `impl/elixir/odgn_ecs/test/conformance_test.exs` | `impl/ts/ecs-sqlite/src/__test__/conformance.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/conformance_test.exs`       |
+| [`inspection/`](inspection)   | detached Entity and definition reads, pagination and busy results                 | the same                                                                                               | the same                                                                                                             |
+| [`changes/`](changes)         | transactions, savepoints and change sets                                          | the same                                                                                               | the same                                                                                                             |
+| [`references/`](references)   | Reference actions on delete                                                       | the same                                                                                               | the same                                                                                                             |
+| [`definitions/`](definitions) | Component Definitions and redefinition                                            | the same                                                                                               | the same                                                                                                             |
+| [`values/`](values)           | writing and reading values, defaults and their errors                             | the same                                                                                               | the same                                                                                                             |
+| [`host/`](host)               | transactional Host collections                                                    | the same                                                                                               | the same                                                                                                             |
+| [`systems/`](systems)         | System schedules and runs                                                         | the same                                                                                               | the same                                                                                                             |
+| [`transfer/`](transfer)       | lossless World snapshot, Restore and Fork                                         | `impl/ts/ecs/src/store/__test__/transfer.test.ts`, `impl/elixir/odgn_ecs/test/transfer_test.exs`       | `impl/ts/ecs-sqlite/src/__test__/transfer.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/transfer_test.exs`             |
+| [`edl/`](edl)                 | EDL Composition, includes, inheritance, References, Build, Migration and rollback | `impl/ts/ecs/src/edl/__test__/corpus.test.ts`, `impl/elixir/odgn_ecs/test/corpus_test.exs`             | `impl/ts/ecs-sqlite/src/__test__/edl-corpus.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/corpus_test.exs`             |
+| [`format/`](format)           | a World file's storage format, on open                                            | none: memory has no file                                                                               | `impl/ts/ecs-sqlite/src/__test__/format.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/format_test.exs`                 |
+| [`steps/`](steps)             | Steps without an adapter (`scripts: null`), including receipts                    | `impl/ts/ecs/src/engine/__test__/steps.test.ts`, `impl/elixir/odgn_ecs/test/steps_test.exs`            | none                                                                                                                 |
+| [`steps/`](steps)             | every Step, through the NorthTalk adapter                                         | `impl/ts/ecs-talk/src/__test__/steps.test.ts`, `impl/elixir/odgn_ecs_talk/test/steps_test.exs`         | the same                                                                                                             |
+| [`interchange/`](interchange) | World files passed between languages                                              | none                                                                                                   | [`tools/interchange`](../tools/interchange), across both, by `bun run check:interchange` rather than `bun run check` |
 
 The Store suites check [the Store rules](../spec/store.md). The table lists the files to run in each package. The Store, EDL and transfer cases have one runner per language. Change the shared runner once and keep tests specific to a backend in its package.
 
@@ -148,6 +148,7 @@ Each file defines `components`, as the query cases do, plus `play_state: true` f
 A step is one of these:
 
 - **`{"parse": edl}`**: reads the EDL as a Build would, with its includes, without building anything.
+- **`{"compose": edl}`** resolves the input without a World. See [composition.json](edl/composition.json).
 - **`{"build": edl}`**: builds the World from the EDL.
 - **`{"migrate": edl, "dry_run"?: true, "prune"?: true}`**: migrates it. With `prune`, entities gone from the EDL are pruned, by a callback that does nothing else. A dry run makes the Migration, then rolls it back.
 - **`{"play": ops}`**: edits made during play, between Builds and Migrations:
@@ -158,7 +159,7 @@ A step is one of these:
   - `["delete", label]`
 - **`files`** on any step rewrites those files first. This is how a case changes an included file.
 
-A `parse`, `build` or `migrate` step may have an `expect`. It checks only the keys it has:
+A `parse`, `compose`, `build` or `migrate` step may have an `expect`. It checks only the keys it has:
 
 - **`error`**: the step fails with an error of this kind. Without `error`, the step must succeed. The kinds are:
   - `syntax`
@@ -167,12 +168,17 @@ A `parse`, `build` or `migrate` step may have an `expect`. It checks only the ke
   - `missing_component`
   - `missing_property`
   - `circular`
+  - `empty_name`, `duplicate_name`, `duplicate_component`, `duplicate_property`
+  - `unknown_atom`, `missing_target`, `override_conflict`
   - `invalid_extend`
   - `already_built`
   - `invalid_rename`
   - `store`, for a value or definition the store refuses
 
-  Where TypeScript collects several errors, the first one's kind counts.
+  Where Composition collects several errors, the first one's kind counts.
+
+- **`diagnostics`** on a `compose` step checks the ordered list of `[kind, file, line, column, name, path, related]`. Absent names and paths are null. Related locations are `[file, line, column]` triples.
+- **`provenance`** on a `compose` step lists probes with `entity`, `component`, resolved `value` and `history`. Supply `property` to check a single property. Omit it to check the composed Component and the history of its original blocks, including empty ones. Each contribution is `[kind, name, originalValue, file, line, column]`. The last must be the winner. Symbolic References use the parse case encoding.
 
 - **`world`**: every entity in the World, as `{label: {component: data}}`. An entity is labelled by:
   - its Definition name;

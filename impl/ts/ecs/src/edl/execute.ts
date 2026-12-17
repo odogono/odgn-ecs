@@ -1,5 +1,6 @@
 import type { Components } from '../types';
 import type { World } from '../world';
+import { prepareEDL, type EDLComposition } from './compose';
 import { EDLError, EDLErrorCodes } from './errors';
 import type { ReadOptions } from './includes';
 import { migrate } from './migrate';
@@ -14,9 +15,10 @@ export type ExecuteOptions = ReadOptions;
  */
 export const executeEDL = <T extends Components>(
   world: World<T>,
-  edl: string,
+  edl: string | EDLComposition,
   options: ExecuteOptions = {}
 ): void => {
+  const composition = prepareEDL(edl, options);
   if (edlRecord(world).isBuilt()) {
     throw new EDLError(
       'This world has already been built from an EDL; use migrateEDL to bring it up to date',
@@ -24,7 +26,7 @@ export const executeEDL = <T extends Components>(
       EDLErrorCodes.EDL_ALREADY_BUILT
     );
   }
-  migrate(world, edl, { ...options, build: true });
+  migrate(world, composition, { ...options, build: true });
 };
 
 /** Whether a world has been built from an EDL, so it resumes rather than builds */

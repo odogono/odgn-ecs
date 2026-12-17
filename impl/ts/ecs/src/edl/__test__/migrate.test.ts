@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   EDLError,
   EDLExecutionError,
+  composeEDL,
   isEDLBuilt,
   isEDLChanged,
   migrateEDL
@@ -576,6 +577,41 @@ describe('a Migration keeps components edited live (#90)', () => {
 const entities = (world: Defs) => world.store.backend.entities();
 
 describe('a failed Build or Migration leaves the World as it was', () => {
+  it('rejects source errors before flushing or defining Components', async () => {
+    const world = await open();
+    world.executeEDL('entity hall { described { name: "Hall" } }');
+    const hall = named(world, 'hall');
+    hall.described!.name = 'Pending';
+    expect(() =>
+      migrateEDL(world, 'def mark { x: int }\noverride missing {}')
+    ).toThrow(EDLExecutionError);
+    expect(get(world.store, hall.id, 'described')?.name).toBe('Hall');
+    expect(world.defs.has('mark')).toBe(false);
+    world.flush();
+    expect(get(world.store, hall.id, 'described')?.name).toBe('Pending');
+  });
+
+  it('builds and migrates the inspected snapshot without rereading its sources', async () => {
+    const world = await open();
+    let content = 'entity hall { described { name: "Hall" } }';
+    const source =
+      'include "base.edl"\noverride hall { described { name: "Great Hall" } }';
+    const options = { path: '/game/main.edl', readFile: () => content };
+    const snapshot = composeEDL(source, options);
+    content = 'entity another {}';
+    world.executeEDL(snapshot);
+    expect(named(world, 'hall').described?.name).toBe('Great Hall');
+    expect(isEDLChanged(world, snapshot)).toBe(false);
+    expect(isEDLChanged(world, source, options)).toBe(true);
+    expect(migrateEDL(world, snapshot).updated).toEqual([]);
+    expect(Object.isFrozen(snapshot.entities[0]!.components.described)).toBe(
+      true
+    );
+    expect(
+      Object.isFrozen(snapshot.entities[0]!.provenance.described!.name!.history)
+    ).toBe(true);
+  });
+
   it('after an unknown Reference, a Build leaves no entity and can run again', async () => {
     const world = await open();
     expect(() =>
@@ -587,7 +623,7 @@ describe('a failed Build or Migration leaves the World as it was', () => {
     expect(isEDLBuilt(world)).toBe(false);
 
     world.executeEDL('entity ok { described { name: "Ok" } }');
-    expect(entities(world)).toEqual([3]);
+    expect(entities(world)).toEqual([1]);
   });
 
   it('after a value the store refuses, a Build records nothing and can run again', async () => {

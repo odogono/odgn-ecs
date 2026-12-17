@@ -1,49 +1,56 @@
 {
-  // Helpers available to actions; their types are in grammar-types.ts
-  const componentsFromEntries = (
-    entries: Array<[string, Record<string, unknown>]>
-  ): Record<string, Record<string, unknown>> => {
-    const out: Record<string, Record<string, unknown>> = {};
-    for (const [k, v] of entries) out[k] = v;
-    return out;
+  // Capture occurrences before collapsing them into the public parse maps.
+  const at = (pos) => options.locate?.(pos);
+  const node = (type, name, bases, blocks, was?) => {
+    const result = {
+      type, id: name?.value,
+      ...(bases && { extends: bases.map(b => b.value) }),
+      ...(was !== undefined && { was }),
+      components: Object.fromEntries((blocks ?? []).map(b =>
+        [b.name, Object.fromEntries(b.properties.map(p => [p.name, p.value]))]))
+    };
+    if (options.locate) {
+      result.meta = { location: name?.location ?? at(location().start),
+        bases: (bases ?? []).map(b => b.location), blocks: blocks ?? [] };
+    }
+    return result as EDLDefinition;
   };
 }
 
 Start
-  = _ defs:(Definition _)* {
-      return defs.map(d => d[0]);
-    }
+  = _ defs:(Definition _)* { return defs.map(d => d[0]); }
 
 Definition
-  = IncludeDef
-  / AtomDef
-  / EntityDef
-  / ComponentDef
+  = IncludeDef / AtomDef / EntityDef / OverrideDef / ComponentDef
+
+Name
+  = value:IdentifierOrString { return { value, location: at(location().start) }; }
 
 AtomDef
-  = 'atom' __ id:IdentifierOrString _ ':' _ exts:ExtendsList _ '{' _ comps:Components? _ '}' {
-      return { type: 'atom', id, extends: exts, components: comps ?? {} } as EDLDefinition;
-    }
-  / 'atom' __ id2:IdentifierOrString _ '{' _ comps2:Components? _ '}' {
-      return { type: 'atom', id: id2, components: comps2 ?? {} } as EDLDefinition;
+  = 'atom' __ id:Name _ bases:Bases? '{' _ comps:Components? _ '}' {
+      return node('atom', id, bases, comps);
     }
 
-// `include "path"`: another EDL file whose definitions are read in here (Hero World ADR 0025)
 IncludeDef
   = 'include' __ path:String {
-      return { type: 'include', path };
+      return { type: 'include', path, ...(options.locate && {location: at(location().start)}) } as { type: 'include'; path: string };
     }
 
 EntityDef
-  = 'entity' __ id:IdentifierOrString was:WasName? _ ':' _ exts:ExtendsList _ '{' _ comps:Components? _ '}' {
-      return { type: 'entity', id, was: was ?? undefined, extends: exts, components: comps ?? {} } as EDLDefinition;
+  = 'entity' __ id:Name was:WasName? _ bases:Bases? '{' _ comps:Components? _ '}' {
+      return node('entity', id, bases, comps, was ?? undefined);
     }
-  / 'entity' __ id2:IdentifierOrString was2:WasName? _ '{' _ comps2:Components? _ '}' {
-      return { type: 'entity', id: id2, was: was2 ?? undefined, components: comps2 ?? {} } as EDLDefinition;
+  / 'entity' _ '{' _ comps2:Components? _ '}' {
+      return node('entity', null, null, comps2);
     }
-  / 'entity' _ '{' _ comps3:Components? _ '}' {
-      return { type: 'entity', id: undefined, components: comps3 ?? {} } as EDLDefinition;
+
+OverrideDef
+  = 'override' __ id:Name _ '{' _ comps:Components? _ '}' {
+      return node('override', id, null, comps);
     }
+
+Bases
+  = ':' _ bases:ExtendsList _ { return bases; }
 
 // `entity garden_door was shed_door`: the name it had before a rename
 WasName
@@ -124,31 +131,19 @@ RestOfLine
   = s:$([^\n\r}]*) { return s; }
 
 ExtendsList
-  = head:IdentifierOrString tail:(_ IdentifierOrString)* {
-      return [head, ...tail.map(t => t[1])];
-    }
+  = head:Name tail:(_ Name)* { return [head, ...tail.map(t => t[1])]; }
 
 Components
-  = list:(Component _)* {
-      return componentsFromEntries(list.map(e => e[0]));
-    }
+  = list:(Component _)+ { return list.map(e => e[0]); }
 
 Component
-  = name:Identifier _ '{' _ props:Properties? _ '}' {
-      return [name, props ?? {}] as [string, Record<string, unknown>];
-    }
-
-Properties
-  = head:Property tail:(_ Property)* {
-      const obj: Record<string, unknown> = {};
-      const all = [head, ...tail.map(t => t[1])];
-      for (const [k, v] of all) obj[k] = v;
-      return obj;
+  = name:Identifier _ '{' _ props:(Property _)* '}' {
+      return { name, location: at(location().start), properties: props.map(p => p[0]) };
     }
 
 Property
-  = key:Identifier _ ':' _ value:Value {
-      return [key, value] as [string, unknown];
+  = name:Identifier _ ':' _ value:Value {
+      return { name, value, location: at(location().start) };
     }
 
 IdentifierOrString
@@ -195,7 +190,7 @@ Float = $('-'? [0-9]+ '.' [0-9]+)
 // A bare `$name` path; a quoted "$name" is a String, never a Reference
 Reference
   = '$' head:Identifier tail:('.' (Identifier / Int))* {
-      return new EDLReference('$' + head + tail.map(t => '.' + t[1]).join(''));
+      return new EDLReference('$' + head + tail.map(t => '.' + t[1]).join(''), at(location().start));
     }
 
 // Commas between elements are optional, as between component properties
@@ -209,7 +204,7 @@ Array
 // optional, as between component properties
 Object
   = '{' _ head:Pair tail:(_ ','? _ Pair)* _ (',' _)? '}' {
-      const out: Record<string, unknown> = {};
+      const out: Record<string, unknown> = Object.create(null);
       out[head[0]] = head[1];
       for (const t of tail) {
         const [k, v] = t[3];

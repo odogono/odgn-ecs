@@ -4,7 +4,7 @@ defmodule OdgnEdl.Parser do
 
   import NimbleParsec
 
-  alias OdgnEdl.{Atom, Column, ComponentDef, Entity, Include, Ref}
+  alias OdgnEdl.{Atom, Column, ComponentDef, Entity, Include, Override, Ref}
 
   # -- Whitespace and comments ------------------------------------------------
 
@@ -42,7 +42,10 @@ defmodule OdgnEdl.Parser do
   end
 
   string_lit = choice([quoted.(?"), quoted.(?')])
-  name = choice([string_lit, identifier])
+  # Wrap each occurrence before converting blocks to maps. Public parse/1
+  # keeps the original structs with no source metadata.
+  name = choice([string_lit, identifier]) |> pre_traverse(:located)
+  key = identifier |> pre_traverse(:located)
 
   # -- Values -----------------------------------------------------------------
 
@@ -68,6 +71,7 @@ defmodule OdgnEdl.Parser do
       |> choice([identifier, ascii_string([?0..?9], min: 1) |> map({String, :to_integer, []})])
     )
     |> reduce({__MODULE__, :to_ref, []})
+    |> pre_traverse(:locate_ref)
 
   # Commas between elements are optional, and a trailing one is allowed
   sep = ws |> optional(ignore(string(","))) |> concat(ws)
@@ -110,24 +114,23 @@ defmodule OdgnEdl.Parser do
 
   # -- Atoms and entities -----------------------------------------------------
 
-  property = identifier |> concat(ws) |> ignore(string(":")) |> concat(ws) |> parsec(:value)
+  property = key |> concat(ws) |> ignore(string(":")) |> concat(ws) |> parsec(:value)
 
   component =
-    identifier
+    key
     |> concat(ws)
     |> ignore(string("{"))
     |> concat(ws)
     |> repeat(wrap(property) |> concat(ws))
     |> ignore(string("}"))
-    |> reduce({__MODULE__, :to_component, []})
+    |> wrap()
 
   components =
     ignore(string("{"))
     |> concat(ws)
     |> repeat(component |> concat(ws))
     |> ignore(string("}"))
-    |> reduce({__MODULE__, :to_map, []})
-    |> unwrap_and_tag(:components)
+    |> tag(:blocks)
 
   extends =
     ws
@@ -157,12 +160,22 @@ defmodule OdgnEdl.Parser do
     |> concat(ws)
     |> concat(components)
     |> reduce({__MODULE__, :to_node, [Entity]})
+    |> pre_traverse(:locate_anonymous)
+
+  override_def =
+    ignore(string("override"))
+    |> concat(sp)
+    |> unwrap_and_tag(name, :name)
+    |> concat(ws)
+    |> concat(components)
+    |> reduce({__MODULE__, :to_node, [Override]})
 
   include_def =
     ignore(string("include"))
     |> concat(sp)
     |> unwrap_and_tag(string_lit, :path)
     |> reduce({__MODULE__, :to_node, [Include]})
+    |> pre_traverse(:locate_ref)
 
   # -- Component definitions --------------------------------------------------
 
@@ -201,7 +214,10 @@ defmodule OdgnEdl.Parser do
   defparsec(
     :edl,
     ws
-    |> repeat(choice([include_def, atom_def, entity_def, component_def]) |> concat(ws))
+    |> repeat(
+      choice([include_def, atom_def, entity_def, override_def, component_def])
+      |> concat(ws)
+    )
     |> eos()
   )
 
@@ -213,11 +229,47 @@ defmodule OdgnEdl.Parser do
   @doc false
   def to_map(pairs), do: Map.new(pairs, fn [k, v] -> {k, v} end)
 
-  @doc false
-  def to_component([name | props]), do: [name, to_map(props)]
+  defp location(%{source: text, file: file}, {line, start}, offset) do
+    column = binary_part(text, start, offset - start) |> String.to_charlist() |> length()
+    %{source: file, line: line, column: column + 1}
+  end
+
+  defp location(_, _, _), do: nil
+
+  defp located(rest, [value], ctx, line, offset),
+    do: {rest, [{value, location(ctx, line, offset)}], ctx}
+
+  defp locate_ref(rest, [ref], ctx, line, offset),
+    do: {rest, [%{ref | location: location(ctx, line, offset)}], ctx}
+
+  defp locate_anonymous(rest, [%Entity{name: nil} = e], ctx, line, offset)
+       when is_map_key(ctx, :source),
+       do: {rest, [%{e | meta: %{e.meta | location: location(ctx, line, offset)}}], ctx}
+
+  defp locate_anonymous(rest, [%Entity{name: nil} = e], ctx, _, _),
+    do: {rest, [%{e | meta: nil}], ctx}
+
+  defp locate_anonymous(rest, acc, ctx, _, _), do: {rest, acc, ctx}
 
   @doc false
-  def to_node(fields, kind), do: struct(kind, fields)
+  def to_node(fields, Include), do: struct(Include, fields)
+
+  def to_node(fields, kind) do
+    {name, location} = Keyword.get(fields, :name, {nil, nil})
+    {bases, positions} = Enum.unzip(Keyword.get(fields, :extends, []))
+    blocks = fields[:blocks]
+
+    components =
+      Map.new(blocks, fn [{c, _} | props] ->
+        {c, Map.new(props, fn [{p, _}, v] -> {p, v} end)}
+      end)
+
+    meta =
+      if location || is_nil(name), do: %{location: location, bases: positions, blocks: blocks}
+
+    {was, _} = Keyword.get(fields, :was, {nil, nil})
+    struct(kind, name: name, components: components, extends: bases, was: was, meta: meta)
+  end
 
   @doc false
   def to_json_column([name, type, default]), do: %Column{name: name, type: type, default: default}

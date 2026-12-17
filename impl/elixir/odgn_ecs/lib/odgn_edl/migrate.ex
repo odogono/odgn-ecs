@@ -8,19 +8,19 @@ defmodule OdgnEdl.Migrate do
   # It runs in one savepoint: an error, a failed `:finish`, or a dry run
   # rolls it back, so the World is left as it was.
 
-  alias OdgnEdl.{Atom, ComponentDef, Entity, Error, Plan, Record, Ref}
+  alias OdgnEdl.{ComponentDef, Entity, Error, Plan, Record, References}
   alias OdgnEcs.{Column, Component}
 
   @script "script"
   @savepoint "odgn_edl_migrate"
 
-  def run(%OdgnEcs{} = world, source, definitions, opts) do
+  def run(%OdgnEcs{} = world, composition, opts) do
     world = Record.ensure(world)
     :ok = OdgnEcs.savepoint(world, @savepoint)
 
     result =
       try do
-        {migrated, plan} = migrate(world, source, definitions, opts)
+        {migrated, plan} = migrate(world, composition, opts)
 
         case finish(opts[:finish], migrated, plan) do
           :ok -> {:ok, migrated, plan}
@@ -57,21 +57,12 @@ defmodule OdgnEdl.Migrate do
   @doc false
   def hash(source), do: :crypto.hash(:sha256, source) |> Base.encode16(case: :lower)
 
-  defp migrate(world, source, definitions, opts) do
+  defp migrate(world, composition, opts) do
     build? = Keyword.get(opts, :build, false)
-    path = Keyword.get(opts, :path)
-    defs = for %ComponentDef{} = d <- definitions, do: d
-    atoms = for %Atom{} = a <- definitions, do: a
-    entities = for %Entity{} = e <- definitions, do: e
-
-    check_names(atoms, entities)
-    world = Enum.reduce(defs, world, &define(&2, &1))
-
+    %{path: path, definitions: defs, atoms: atoms, entities: entities} = composition
     atom_map = Map.new(atoms, &{&1.name, &1})
     named = Enum.filter(entities, & &1.name)
     edl_names = MapSet.new(named, & &1.name)
-    check_extends(atoms ++ entities, atom_map, edl_names)
-    resolved_atoms = Enum.reduce(atoms, %{}, &resolve_atom(&1.name, atom_map, &2, []))
 
     plan = %Plan{atoms: plan_atoms(world, atoms, atom_map)}
 
@@ -146,6 +137,13 @@ defmodule OdgnEdl.Migrate do
     plan = %{plan | gone: gone}
     to_create = MapSet.new(plan.created)
 
+    case References.check_live(entities, plan.missing, build?) do
+      :ok -> :ok
+      {:error, error} -> throw({:edl_error, error})
+    end
+
+    world = Enum.reduce(defs, world, &define(&2, &1))
+
     # Make every new entity first, in EDL order, so references can point
     # forwards; a Build numbers them in that order
     ids =
@@ -162,30 +160,22 @@ defmodule OdgnEdl.Migrate do
         end
       end)
 
-    planned =
-      Enum.map(entities, fn e ->
-        e.extends
-        |> Enum.map(&resolved_atoms[&1])
-        |> Enum.reduce(%{}, &merge(&2, &1))
-        |> merge(e.components)
-      end)
-
     by_name =
-      entities
-      |> Enum.zip(Enum.zip(ids, planned))
-      |> Enum.filter(fn {e, _} -> e.name end)
-      |> Map.new(fn {e, {{_, eid}, p}} -> {e.name, {eid, p}} end)
+      for {%Entity{name: name}, {_, id}} <- Enum.zip(entities, ids),
+          name != nil,
+          into: %{},
+          do: {name, id}
 
     plan =
       entities
-      |> Enum.zip(Enum.zip(ids, planned))
-      |> Enum.reduce(plan, fn {entity, {{how, eid}, planned}}, plan ->
+      |> Enum.zip(ids)
+      |> Enum.reduce(plan, fn {entity, {how, eid}}, plan ->
         case how do
           :skip ->
             plan
 
           :created ->
-            desired = resolve(planned, by_name, MapSet.new())
+            desired = References.bind(entity.components, by_name)
             for {name, data} <- desired, do: ecs!(OdgnEcs.put(world, eid, name, data))
             Record.put_entity_lineage(world, eid, entity.extends)
             if entity.name, do: Record.put_definition_name(world, entity.name, eid)
@@ -193,7 +183,7 @@ defmodule OdgnEdl.Migrate do
             plan
 
           :existing ->
-            desired = resolve(planned, by_name, MapSet.new())
+            desired = References.bind(entity.components, by_name)
             plan = update(world, entity, eid, desired, plan)
             record_values(world, entity, eid, desired)
             plan
@@ -213,7 +203,7 @@ defmodule OdgnEdl.Migrate do
     Record.replace_atoms(
       world,
       Enum.map(atoms, fn atom ->
-        %{name: atom.name, bases: atom.extends, src: script_src(atom.components, path)}
+        %{name: atom.name, bases: atom.extends, src: script_src(atom.own, path)}
       end)
     )
 
@@ -222,7 +212,7 @@ defmodule OdgnEdl.Migrate do
     script_entries =
       for {entity, {how, eid}} <- Enum.zip(entities, ids),
           how in [:created, :existing],
-          do: {eid, script_src(entity.components, path)}
+          do: {eid, script_src(entity.own, path)}
 
     Record.sync_entity_scripts(world, script_entries)
 
@@ -245,7 +235,7 @@ defmodule OdgnEdl.Migrate do
           plan
       end
 
-    Record.put_hash(world, hash(source))
+    Record.put_hash(world, composition.hash)
     {world, plan}
   end
 
@@ -419,110 +409,6 @@ defmodule OdgnEdl.Migrate do
   end
 
   defp default(value), do: value
-
-  # -- Inheritance ------------------------------------------------------------
-
-  defp check_names(atoms, entities) do
-    names =
-      Enum.map(atoms, & &1.name) ++ (entities |> Enum.map(& &1.name) |> Enum.reject(&is_nil/1))
-
-    case names -- Enum.uniq(names) do
-      [] -> :ok
-      [dup | _] -> fail(:duplicate_name, "'#{dup}' is defined more than once")
-    end
-  end
-
-  defp check_extends(definitions, atom_map, entity_names) do
-    for d <- definitions, base <- d.extends do
-      cond do
-        Map.has_key?(atom_map, base) ->
-          :ok
-
-        MapSet.member?(entity_names, base) ->
-          fail(:invalid_extend, "'#{d.name}' cannot extend '#{base}': only atoms may be extended")
-
-        true ->
-          fail(:unknown_atom, "'#{d.name}' extends '#{base}', which is not an atom")
-      end
-    end
-  end
-
-  defp resolve_atom(name, atom_map, resolved, stack) do
-    cond do
-      Map.has_key?(resolved, name) ->
-        resolved
-
-      name in stack ->
-        fail(
-          :circular,
-          "circular inheritance: #{Enum.join(Enum.reverse([name | stack]), " -> ")}"
-        )
-
-      true ->
-        atom = atom_map[name]
-
-        resolved =
-          Enum.reduce(atom.extends, resolved, &resolve_atom(&1, atom_map, &2, [name | stack]))
-
-        inherited = atom.extends |> Enum.map(&resolved[&1]) |> Enum.reduce(%{}, &merge(&2, &1))
-        Map.put(resolved, name, merge(inherited, atom.components))
-    end
-  end
-
-  # Later components win property by property: rightmost atom, then the
-  # definition's own
-  defp merge(base, extension) do
-    Map.merge(base, extension, fn _component, a, b -> Map.merge(a, b) end)
-  end
-
-  # -- References -------------------------------------------------------------
-
-  defp resolve(%Ref{} = ref, by_name, seen), do: resolve_ref(ref, by_name, seen)
-
-  defp resolve(map, by_name, seen) when is_map(map),
-    do: Map.new(map, fn {k, v} -> {k, resolve(v, by_name, seen)} end)
-
-  defp resolve(list, by_name, seen) when is_list(list),
-    do: Enum.map(list, &resolve(&1, by_name, seen))
-
-  defp resolve(value, _by_name, _seen), do: value
-
-  defp resolve_ref(%Ref{name: name, path: path} = ref, by_name, seen) do
-    if MapSet.member?(seen, ref), do: fail(:circular, "circular reference: #{show(ref)}")
-
-    case {Map.fetch(by_name, name), path} do
-      {:error, _} ->
-        fail(:unknown_reference, "#{show(ref)} refers to '#{name}', which is not a named entity")
-
-      {{:ok, {nil, _}}, []} ->
-        fail(:unknown_reference, "#{show(ref)} refers to '#{name}', which is not a live entity")
-
-      {{:ok, {eid, _}}, []} ->
-        eid
-
-      {{:ok, {_, plan}}, [component | props]} ->
-        value =
-          case Map.fetch(plan, component) do
-            {:ok, data} ->
-              Enum.reduce(props, data, &step(&2, &1, ref))
-
-            :error ->
-              fail(:missing_component, "#{show(ref)}: '#{name}' has no component '#{component}'")
-          end
-
-        resolve(value, by_name, MapSet.put(seen, ref))
-    end
-  end
-
-  defp step(map, key, _ref) when is_map(map) and is_map_key(map, key), do: Map.fetch!(map, key)
-
-  defp step(list, i, _ref) when is_list(list) and is_integer(i) and i < length(list),
-    do: Enum.at(list, i)
-
-  defp step(_, _, ref), do: fail(:missing_property, "#{show(ref)}: no such property")
-
-  defp show(%Ref{name: name, path: path}),
-    do: Enum.join(["$" <> name | Enum.map(path, &to_string/1)], ".")
 
   # -- Scripts ----------------------------------------------------------------
 
