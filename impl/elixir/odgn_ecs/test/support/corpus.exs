@@ -15,6 +15,21 @@ defmodule OdgnEcs.Corpus do
     end
   end
 
+  def with_destination(backend, run) do
+    {:ok, world} =
+      if function_exported?(OdgnEcs.CorpusBackends, :open_destination, 1) do
+        apply(OdgnEcs.CorpusBackends, :open_destination, [backend])
+      else
+        OdgnEcs.CorpusBackends.open(backend)
+      end
+
+    try do
+      run.(world)
+    after
+      OdgnEcs.close(world)
+    end
+  end
+
   @doc "The suite's files as `{path, \"suite/file.json\", spec}`."
   def suite!(name) do
     files = Path.wildcard(Path.join([@dir, name, "*.json"]))

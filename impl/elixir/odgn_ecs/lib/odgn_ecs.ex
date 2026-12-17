@@ -10,7 +10,8 @@ defmodule OdgnEcs do
 
   The functions here check every operation, then hand it to the World's
   backend (`OdgnEcs.Store`), which holds its state. `OdgnEcs.Memory` is the
-  default when opening a World without a path; passing a path (including
+  default when opening a World without a path; passing `backend: OdgnEcs.Mnesia`
+  selects single-node Mnesia persistence; passing a path (including
   `":memory:"`) selects `OdgnEcs.SQLite`. Component and property names are
   strings.
   """
@@ -35,10 +36,11 @@ defmodule OdgnEcs do
 
   With no arguments (`open/0`) or an options keyword list (`open/1` with no
   path), opens a fresh private in-memory World backed by `OdgnEcs.Memory`
-  unless `backend:` names another `OdgnEcs.Store`. Passing a `path` string
-  (including `":memory:"`) selects `OdgnEcs.SQLite` unless `backend:` names
-  another `OdgnEcs.Store`. If the requested backend is unavailable, opening
-  fails with `:unavailable_backend` rather than falling back to memory.
+  unless `backend:` names another `OdgnEcs.Store` (such as `OdgnEcs.Mnesia`).
+  Passing a `path` string (including `":memory:"`) selects `OdgnEcs.SQLite`
+  unless `backend:` names another `OdgnEcs.Store`. If the requested backend is
+  unavailable, opening fails with `:unavailable_backend` rather than falling
+  back to memory.
 
   On SQLite, a file from a newer storage format is refused with a
   `:newer_format` error before anything is written to it. Otherwise the
@@ -91,6 +93,20 @@ defmodule OdgnEcs do
          Error.new(
            :unavailable_backend,
            "OdgnEcs.Memory does not accept a file path."
+         )}
+
+      backend == OdgnEcs.Mnesia and Keyword.has_key?(opts, :exclusive) ->
+        {:error,
+         Error.new(
+           :unavailable_backend,
+           "SQLite option :exclusive requires a path (or \":memory:\")."
+         )}
+
+      backend == OdgnEcs.Mnesia and is_binary(target) ->
+        {:error,
+         Error.new(
+           :unavailable_backend,
+           "OdgnEcs.Mnesia does not accept a file path."
          )}
 
       true ->

@@ -169,5 +169,40 @@ defmodule OdgnEcs.CorpusBackends do
   def open("portable"), do: OdgnEcs.open(":memory:", backend: OdgnEcs.PortableBackend)
 end
 
+defmodule OdgnEcsSQLite.MnesiaTestEnv do
+  @moduledoc false
+
+  def setup! do
+    Mix.ensure_application!(:mnesia)
+
+    dir =
+      Path.join(
+        System.tmp_dir!(),
+        "odgn_ecs_sqlite_mnesia_test_#{System.unique_integer([:positive, :monotonic])}"
+      )
+
+    File.mkdir_p!(dir)
+    _ = :mnesia.stop()
+    Application.put_env(:mnesia, :dir, String.to_charlist(dir))
+    :ok = :mnesia.create_schema([node()])
+    :ok = :mnesia.start()
+    :ok = OdgnEcs.Mnesia.ensure_tables()
+    Application.put_env(:odgn_ecs_sqlite, :test_mnesia_dir, dir)
+    dir
+  end
+
+  def cleanup! do
+    _ = :mnesia.stop()
+
+    case Application.get_env(:odgn_ecs_sqlite, :test_mnesia_dir) do
+      nil -> :ok
+      dir -> File.rm_rf!(dir)
+    end
+  end
+end
+
+OdgnEcsSQLite.MnesiaTestEnv.setup!()
+ExUnit.after_suite(fn _ -> OdgnEcsSQLite.MnesiaTestEnv.cleanup!() end)
+
 Code.require_file("../../odgn_ecs/test/support/corpus.exs", __DIR__)
 ExUnit.start()

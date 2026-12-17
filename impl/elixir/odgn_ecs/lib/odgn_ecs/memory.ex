@@ -141,6 +141,33 @@ defmodule OdgnEcs.Memory do
     :ok
   end
 
+  @doc false
+  def open_with_data(%Data{world_id: world_id} = data, next_timer_id \\ 0, next_waiting_id \\ 0) do
+    table = :ets.new(:odgn_ecs_memory, [:set, :public])
+
+    :ets.insert(table, [
+      {:state, data},
+      {:stack, []},
+      {:next_timer_id, next_timer_id},
+      {:next_waiting_id, next_waiting_id}
+    ])
+
+    %__MODULE__{table: table, world_id: world_id}
+  end
+
+  @doc false
+  def snapshot_data(%__MODULE__{table: table}), do: get_state!(table)
+
+  @doc false
+  def restore_data(%__MODULE__{table: table}, %Data{} = data, stack) do
+    put_state!(table, data)
+    put_stack!(table, stack)
+    :ok
+  end
+
+  @doc false
+  def stack(%__MODULE__{table: table}), do: get_stack!(table)
+
   # -- Components -------------------------------------------------------------
 
   @impl true

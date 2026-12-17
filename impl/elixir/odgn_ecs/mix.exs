@@ -18,7 +18,12 @@ defmodule OdgnEcs.MixProject do
     ]
   end
 
-  def application, do: [extra_applications: [:logger]]
+  def application do
+    [
+      mod: {OdgnEcs.Application, []},
+      extra_applications: [:logger]
+    ]
+  end
 
   defp deps do
     [{:nimble_parsec, "~> 1.4"}, {:telemetry, "~> 1.2"}]
@@ -28,7 +33,7 @@ defmodule OdgnEcs.MixProject do
     [
       licenses: ["MIT"],
       links: %{"GitHub" => @source},
-      files: ~w(lib mix.exs README.md EDL.md ENGINE.md LICENSE)
+      files: ~w(lib examples mix.exs README.md EDL.md ENGINE.md MNESIA.md LICENSE)
     ]
   end
 end

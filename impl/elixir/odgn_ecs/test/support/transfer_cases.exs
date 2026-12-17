@@ -309,7 +309,9 @@ defmodule OdgnEcs.TransferCorpusTest do
           @backend_name backend_name
           test c["name"] do
             Corpus.with_world(@backend_name, fn source ->
-              Corpus.with_world(@backend_name, fn dest -> run_case(source, dest, @case_data) end)
+              Corpus.with_destination(@backend_name, fn dest ->
+                run_case(source, dest, @case_data)
+              end)
             end)
           end
         end
