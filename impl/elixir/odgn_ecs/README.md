@@ -34,6 +34,13 @@ if entity && entity.lifetime == selected.lifetime, do: IO.inspect(entity.compone
 
 The opaque lifetime identifier distinguishes successive Entities under one ID within an open Store. The result also includes `definition_name` and `lineage`.
 
+Use `Inspection.references/4` to follow declared `eid` properties one hop at a time. Each entry includes `holder` and `target` identities, `component`, `property` and `on_delete`. Results sort by Component name, property name and holder ID before pagination.
+
+```elixir
+{:ok, incoming} = Inspection.references(world, room_id, :incoming, limit: 20)
+{:ok, outgoing} = Inspection.references(world, occupant_id, :outgoing)
+```
+
 ## How it works
 
 - **Storage** defaults to private memory. Use `OdgnEcs.open(backend: OdgnEcs.Mnesia)` for OTP-only persistence, replication and explicit failover, and `OdgnEcs.Router` to route Worlds across OTP nodes ([`MNESIA.md`](MNESIA.md)), or add `odgn_ecs_sqlite` and use `OdgnEcs.open("world.db")` for portable SQLite World files. Whoever holds a World is its only writer, as Mua's World process is in [Hero World ADR 0015](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0015-the-world-process-drives-northtalk-and-commits-once-per-step.md).

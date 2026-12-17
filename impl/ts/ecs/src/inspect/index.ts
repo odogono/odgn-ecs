@@ -4,12 +4,15 @@ import {
   entityGeneration,
   exists,
   query,
+  select,
   type Component,
   type Data,
   type Eid,
+  type OnDelete,
   type QueryOptions,
   type Store
 } from '../store';
+import { compareCodePoints } from '../store/query-eval';
 import type { Components } from '../types';
 import type { World } from '../world';
 
@@ -24,16 +27,33 @@ export type InspectedEntity = EntityIdentity & {
   storedBeforePending: Record<string, Data | null>;
 };
 
+export type ReferenceDirection = 'incoming' | 'outgoing';
+export type InspectedReference = {
+  component: string;
+  /** The holder's Component has a pending write, possibly to another property. */
+  componentPending: boolean;
+  holder: EntityIdentity;
+  onDelete: OnDelete;
+  property: string;
+  /** A pending write can name an absent Entity, which has no lifetime. */
+  target: EntityIdentity | { id: Eid; lifetime: null };
+  targetPendingDeletion: boolean;
+};
+
 type Source<T extends Components> = Store | World<T>;
+type View<T extends Components> = { store: Store; world?: World<T> };
 
 const read = <T extends Components, R>(
   source: Source<T>,
-  inspect: (store: Store) => R
+  inspect: (view: View<T>) => R
 ): Inspection<R> => {
-  const store = 'store' in source ? source.store : source;
-  return store.transactions.busy
+  const view =
+    'store' in source
+      ? { store: source.store, world: source }
+      : { store: source };
+  return view.store.transactions.busy
     ? { status: 'busy' }
-    : { status: 'ok', value: inspect(store) };
+    : { status: 'ok', value: inspect(view) };
 };
 
 const page = ({ limit = 100, offset = 0 }: Page) => {
@@ -66,7 +86,7 @@ export const inspectDefinitions = <T extends Components>(
   source: Source<T>,
   options: Page = {}
 ): Inspection<Component[]> =>
-  read(source, store => {
+  read(source, ({ store }) => {
     const { limit, offset } = page(options);
     const names = [...store.components.keys()]
       .sort()
@@ -74,49 +94,66 @@ export const inspectDefinitions = <T extends Components>(
     return structuredClone(names.map(name => store.components.get(name)!));
   });
 
+// Selecting no columns applies pending membership and ordering without
+// refreshing the World's cache or constructing Component proxies.
+const matchingIds = <T extends Components>(
+  { store, world }: View<T>,
+  options: QueryOptions
+) =>
+  world
+    ? selectWorldEntities(world, [], options).map(entity => entity.id)
+    : query(store, options);
+
 /** Page through matching identities without loading tracked Components. */
 export const inspectEntities = <T extends Components>(
   source: Source<T>,
   options: QueryOptions = {}
 ): Inspection<EntityIdentity[]> =>
-  read(source, store => {
-    const opts = { ...options, ...page(options) };
-    // Selecting no columns keeps the World's pending membership and ordering
-    // rules without refreshing its cache or constructing Component proxies.
-    const ids =
-      'store' in source
-        ? selectWorldEntities(source, [], opts).map(entity => entity.id)
-        : query(store, opts);
-    return ids.map(id => identity(store, id));
-  });
+  read(source, view =>
+    matchingIds(view, { ...options, ...page(options) }).map(id =>
+      identity(view.store, id)
+    )
+  );
+
+const overlayPending = <T extends Components>(
+  world: World<T> | undefined,
+  id: Eid,
+  stored: Record<string, Data>
+) => {
+  const values = { ...stored };
+  const storedBeforePending: Record<string, Data | null> = {};
+  if (world) {
+    const cache = world.entityCache.get(id);
+    for (const key of world.dirtyEntities.get(id) ?? []) {
+      const name = String(key);
+      const entry = cache?.[key];
+      if (entry) {
+        storedBeforePending[name] = stored[name] ?? null;
+        if (entry.data === null) {
+          delete values[name];
+        } else {
+          values[name] = entry.data as Data;
+        }
+      }
+    }
+  }
+  return { storedBeforePending, values };
+};
 
 /** Read one Entity, including its live EDL identity. Missing Entities return null. */
 export const inspectEntity = <T extends Components>(
   source: Source<T>,
   id: Eid
 ): Inspection<InspectedEntity | null> =>
-  read(source, store => {
-    const world = 'store' in source ? source : undefined;
+  read(source, ({ store, world }) => {
     if (world?.entitiesToDelete.has(id) || !exists(store, id)) {
       return null;
     }
-    const values = { ...components(store, id) };
-    const storedBeforePending: Record<string, Data | null> = {};
-    if (world) {
-      const cache = world.entityCache.get(id);
-      for (const key of world.dirtyEntities.get(id) ?? []) {
-        const name = String(key);
-        const entry = cache?.[key];
-        if (entry) {
-          storedBeforePending[name] = values[name] ?? null;
-          if (entry.data === null) {
-            delete values[name];
-          } else {
-            values[name] = entry.data as Data;
-          }
-        }
-      }
-    }
+    const { storedBeforePending, values } = overlayPending(
+      world,
+      id,
+      components(store, id)
+    );
     const definition = values.edl_definition?.name;
     return structuredClone({
       ...identity(store, id),
@@ -125,4 +162,113 @@ export const inspectEntity = <T extends Components>(
       lineage: store.backend.edl.entityLineage(id),
       storedBeforePending
     });
+  });
+
+const referenceColumns = (store: Store) =>
+  [...store.components.values()]
+    .flatMap(({ columns, name }) =>
+      columns
+        .filter(column => column.type === 'eid')
+        .map(({ name: property, onDelete }) => ({
+          component: name,
+          onDelete,
+          property
+        }))
+    )
+    .sort(
+      (a, b) =>
+        compareCodePoints(a.component, b.component) ||
+        compareCodePoints(a.property, b.property)
+    );
+
+const validId = (value: unknown): value is Eid =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+
+const referenceRows = function* <T extends Components>(
+  view: View<T>,
+  id: Eid,
+  direction: ReferenceDirection,
+  count: number
+) {
+  const { store, world } = view;
+  const columns = referenceColumns(store);
+  if (direction === 'incoming') {
+    // Query only matching holders. The target may be pending deletion.
+    for (const column of columns) {
+      const holders = matchingIds(view, {
+        limit: count,
+        where: [[column.component, column.property, id]]
+      });
+      for (const holder of holders) {
+        yield { column, holder, target: id };
+      }
+      count -= holders.length;
+      if (!count) {
+        return;
+      }
+    }
+    return;
+  }
+
+  if (world?.entitiesToDelete.has(id)) {
+    return;
+  }
+  const names = columns.map(column => column.component);
+  const row = select(store, names, { eids: [id] })[0];
+  if (row) {
+    const { values } = overlayPending(world, id, row[1]);
+    for (const column of columns) {
+      const target = values[column.component]?.[column.property];
+      if (validId(target)) {
+        yield { column, holder: id, target };
+      }
+    }
+  }
+};
+
+/** One hop, ordered by Component name, property and holder ID. */
+export const inspectReferences = <T extends Components>(
+  source: Source<T>,
+  id: Eid,
+  direction: ReferenceDirection,
+  options: Page = {}
+): Inspection<InspectedReference[]> =>
+  read(source, view => {
+    const { limit, offset } = page(options);
+    if (!validId(id)) {
+      throw new TypeError('Invalid Reference Entity ID');
+    }
+    if (direction !== 'incoming' && direction !== 'outgoing') {
+      throw new TypeError('Invalid Reference direction');
+    }
+    if (limit === 0) {
+      return [];
+    }
+
+    const { store, world } = view;
+    const result: InspectedReference[] = [];
+    const rows = referenceRows(view, id, direction, offset + limit);
+    let skipped = 0;
+    for (const { column, holder, target } of rows) {
+      if (skipped < offset) {
+        skipped++;
+        continue;
+      }
+      const componentPending =
+        world?.dirtyEntities.get(holder)?.has(column.component) ?? false;
+      result.push({
+        ...column,
+        componentPending,
+        holder: identity(store, holder),
+        target:
+          componentPending && !exists(store, target)
+            ? { id: target, lifetime: null }
+            : identity(store, target),
+        targetPendingDeletion: world?.entitiesToDelete.has(target) ?? false
+      });
+      if (result.length === limit) {
+        break;
+      }
+    }
+    return result;
   });

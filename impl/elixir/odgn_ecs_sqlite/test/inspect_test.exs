@@ -6,9 +6,10 @@ defmodule OdgnEcsSqlite.InspectTest do
     {:ok, world} = OdgnEcs.open(":memory:")
 
     try do
-      {:ok, world} = OdgnEcs.define(world, %OdgnEcs.Component{name: "tag", columns: []})
+      column = %OdgnEcs.Column{name: "to", type: :eid}
+      {:ok, world} = OdgnEcs.define(world, %OdgnEcs.Component{name: "tag", columns: [column]})
       {:ok, id} = OdgnEcs.create(world)
-      :ok = OdgnEcs.put(world, id, "tag", %{})
+      :ok = OdgnEcs.put(world, id, "tag", %{"to" => id})
       conn = OdgnEcsSqlite.conn!(world)
       schema = fn -> SQL.all!(conn, "SELECT name FROM main.sqlite_master ORDER BY name") end
       before = schema.()
@@ -16,12 +17,17 @@ defmodule OdgnEcsSqlite.InspectTest do
       assert {:ok, [_]} = OdgnEcs.Inspect.definitions(world)
       assert {:ok, [%{id: ^id}]} = OdgnEcs.Inspect.entities(world)
 
-      assert {:ok, %{definition_name: nil, lineage: [], components: %{"tag" => %{}}}} =
+      assert {:ok, %{definition_name: nil, lineage: [], components: %{"tag" => %{"to" => ^id}}}} =
                OdgnEcs.Inspect.entity(world, id)
 
+      assert {:ok,
+              [%{component: "tag", property: "to", target: %{id: ^id}, holder: %{id: ^id}} = link]} =
+               OdgnEcs.Inspect.references(world, id, :incoming)
+
+      assert {:ok, [^link]} = OdgnEcs.Inspect.references(world, id, :outgoing)
       assert schema.() == before
       SQL.exec!(conn, "PRAGMA query_only=OFF")
-      assert [{^id, "tag", :added, %{}}] = OdgnEcs.take_changes(world)
+      assert [{^id, "tag", :added, %{"to" => ^id}}] = OdgnEcs.take_changes(world)
     after
       OdgnEcs.close(world)
     end
@@ -60,6 +66,7 @@ defmodule OdgnEcsSqlite.InspectTest do
       assert {:error, :unavailable} = OdgnEcs.Inspect.entity(world, id)
       assert {:error, :unavailable} = OdgnEcs.Inspect.entities(world)
       assert {:error, :unavailable} = OdgnEcs.Inspect.definitions(world)
+      assert {:error, :unavailable} = OdgnEcs.Inspect.references(world, id, :incoming)
     after
       OdgnEcs.close(world)
     end

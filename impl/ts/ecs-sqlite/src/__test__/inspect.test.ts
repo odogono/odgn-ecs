@@ -3,7 +3,8 @@ import { expect, test } from 'bun:test';
 import {
   inspectDefinitions,
   inspectEntities,
-  inspectEntity
+  inspectEntity,
+  inspectReferences
 } from '@odgn/ecs/inspect';
 import {
   closeStore,
@@ -29,9 +30,9 @@ test('inspection on a query-only connection leaves EDL storage uninitialised and
   );
   try {
     const db = sqliteDb(store);
-    define(store, component('tag', []));
+    define(store, component('tag', [{ name: 'to', type: 'eid' }]));
     const id = createEntity(store);
-    put(store, id, 'tag', {});
+    put(store, id, 'tag', { to: id });
     const schema = () =>
       db.query('SELECT name FROM main.sqlite_master ORDER BY name');
     const before = schema();
@@ -40,11 +41,23 @@ test('inspection on a query-only connection leaves EDL storage uninitialised and
     expect(inspectEntities(store).status).toBe('ok');
     expect(inspectEntity(store, id)).toMatchObject({
       status: 'ok',
-      value: { components: { tag: {} }, definitionName: null, lineage: [] }
+      value: {
+        components: { tag: { to: id } },
+        definitionName: null,
+        lineage: []
+      }
     });
+    const incoming = inspectReferences(store, id, 'incoming');
+    expect(incoming).toMatchObject({
+      status: 'ok',
+      value: [
+        { component: 'tag', holder: { id }, property: 'to', target: { id } }
+      ]
+    });
+    expect(inspectReferences(store, id, 'outgoing')).toEqual(incoming);
     expect(schema()).toEqual(before);
     db.exec('PRAGMA query_only=OFF');
-    expect(takeChanges(store)).toEqual([[id, 'tag', 'added', {}]]);
+    expect(takeChanges(store)).toEqual([[id, 'tag', 'added', { to: id }]]);
   } finally {
     closeStore(store);
   }
