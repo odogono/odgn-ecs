@@ -1,0 +1,98 @@
+{
+  "components": [
+    { "name": "meta", "columns": [{ "name": "props", "type": "json" }] }
+  ],
+  "edl": "atom loud {}\nentity bell: loud { meta { props: { id: \"bell\" } } }\n",
+  "scripts": [
+    {
+      "atom": "loud",
+      "source": "on half\n  wait 0.5 ms\n  show the target, \"Half.\"\n  return \"done\"\nend half\n\non lag\n  wait 1.5 ms\n  show the target, \"Lag.\"\n  return \"done\"\nend lag\n\non whole\n  wait 1 ms\n  show the target, \"Whole.\"\n  return \"done\"\nend whole\n"
+    }
+  ],
+  "cases": [
+    {
+      "name": "a fractional wait resumes at the next whole millisecond",
+      "steps": [
+        {
+          "step": {
+            "ask": { "to": "bell", "message": "half", "asks": "request" }
+          },
+          "at": 0,
+          "expect": { "result": "waiting", "output": [], "next_deadline": 1 }
+        },
+        {
+          "advance": 0,
+          "expect": [],
+          "next_deadline": 1
+        },
+        {
+          "advance": 1,
+          "expect": [
+            {
+              "answered": { "replied": "done" },
+              "output": [["bell", "Half."]],
+              "world_time": 1
+            }
+          ],
+          "next_deadline": null
+        },
+        {
+          "advance": 1,
+          "expect": [],
+          "next_deadline": null
+        }
+      ]
+    },
+    {
+      "name": "a fractional deadline rounds up from World time zero",
+      "steps": [
+        {
+          "step": {
+            "ask": { "to": "bell", "message": "lag", "asks": "request" }
+          },
+          "at": 17,
+          "expect": { "result": "waiting", "output": [], "next_deadline": 19 }
+        },
+        {
+          "advance": 18,
+          "expect": [],
+          "next_deadline": 19
+        },
+        {
+          "advance": 19,
+          "expect": [
+            {
+              "answered": { "replied": "done" },
+              "output": [["bell", "Lag."]],
+              "world_time": 19
+            }
+          ],
+          "next_deadline": null
+        }
+      ]
+    },
+    {
+      "name": "a whole-millisecond wait resumes at exactly that millisecond",
+      "steps": [
+        {
+          "step": {
+            "ask": { "to": "bell", "message": "whole", "asks": "request" }
+          },
+          "at": 0,
+          "expect": { "result": "waiting", "output": [], "next_deadline": 1 }
+        },
+        {
+          "advance": 1,
+          "expect": [
+            {
+              "answered": { "replied": "done" },
+              "output": [["bell", "Whole."]],
+              "world_time": 1
+            }
+          ],
+          "next_deadline": null
+        }
+      ]
+    }
+  ]
+}
