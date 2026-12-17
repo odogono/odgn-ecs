@@ -8,7 +8,8 @@ import {
   inspectEntities,
   inspectEntity,
   inspectReferences,
-  type Page
+  type Page,
+  type ReferenceDirection
 } from '../../inspect';
 import {
   armSystems,
@@ -257,7 +258,7 @@ const runOp = (context: Awaited<ReturnType<typeof build>>, op: unknown[]) => {
       const result = inspectReferences(
         store,
         eid(),
-        b as 'incoming' | 'outgoing',
+        b as ReferenceDirection,
         c as Page
       );
       if (result.status !== 'ok') {

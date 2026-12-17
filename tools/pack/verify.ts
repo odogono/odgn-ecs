@@ -172,6 +172,7 @@ const install = (dir: string) => {
 
 const SCENARIO = `
 import * as ecs from '@odgn/ecs';
+import { inspectReferences, type ReferenceDirection } from '@odgn/ecs/inspect';
 import { defineComponent, s } from '@odgn/ecs/component';
 import { createWorld } from '@odgn/ecs/world';
 import { DatabaseType, registerSqliteBackend } from '@odgn/ecs-sqlite';
@@ -190,6 +191,11 @@ talk.loadAtomScript('bell', \`on arm secs
   tell timer to schedule "bell", it + secs * 1 s, "ring", [secs]
 end arm\`);
 const tower = world.getDefinitionNames().get('tower')!;
+const directions: ReferenceDirection[] = ['incoming', 'outgoing'];
+for (const direction of directions) {
+  const refs = inspectReferences(world, tower, direction);
+  if (refs.status !== 'ok' || refs.value.length) throw new Error('unexpected tower References');
+}
 const engine = createEngine(world.store, talk);
 const result = await engine.step([{ args: [toValue(5)], message: 'arm', to: tower }], { at: 1000 });
 const timers = timersOf(world.store, 'bell');

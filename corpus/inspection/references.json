@@ -10,7 +10,8 @@
         { "name": "to", "type": "eid" },
         { "name": "owner", "type": "eid", "on_delete": "cascade" },
         { "name": "count", "type": "int" },
-        { "name": "data", "type": "json" }
+        { "name": "data", "type": "json" },
+        { "name": "numbers", "type": "array" }
       ]
     }
   ],
@@ -24,7 +25,8 @@
           "to": { "$ref": "room" },
           "owner": { "$ref": "room" },
           "count": { "$ref": "room" },
-          "data": { "to": { "$ref": "room" } }
+          "data": { "to": { "$ref": "room" } },
+          "numbers": [{ "$ref": "room" }]
         }
       }
     },

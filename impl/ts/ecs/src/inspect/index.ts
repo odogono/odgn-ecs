@@ -27,6 +27,7 @@ export type InspectedEntity = EntityIdentity & {
   storedBeforePending: Record<string, Data | null>;
 };
 
+export type ReferenceDirection = 'incoming' | 'outgoing';
 export type InspectedReference = {
   component: string;
   /** The holder's Component has a pending write, possibly to another property. */
@@ -40,15 +41,19 @@ export type InspectedReference = {
 };
 
 type Source<T extends Components> = Store | World<T>;
+type View<T extends Components> = { store: Store; world?: World<T> };
 
 const read = <T extends Components, R>(
   source: Source<T>,
-  inspect: (store: Store) => R
+  inspect: (view: View<T>) => R
 ): Inspection<R> => {
-  const store = 'store' in source ? source.store : source;
-  return store.transactions.busy
+  const view =
+    'store' in source
+      ? { store: source.store, world: source }
+      : { store: source };
+  return view.store.transactions.busy
     ? { status: 'busy' }
-    : { status: 'ok', value: inspect(store) };
+    : { status: 'ok', value: inspect(view) };
 };
 
 const page = ({ limit = 100, offset = 0 }: Page) => {
@@ -81,7 +86,7 @@ export const inspectDefinitions = <T extends Components>(
   source: Source<T>,
   options: Page = {}
 ): Inspection<Component[]> =>
-  read(source, store => {
+  read(source, ({ store }) => {
     const { limit, offset } = page(options);
     const names = [...store.components.keys()]
       .sort()
@@ -92,21 +97,21 @@ export const inspectDefinitions = <T extends Components>(
 // Selecting no columns applies pending membership and ordering without
 // refreshing the World's cache or constructing Component proxies.
 const matchingIds = <T extends Components>(
-  source: Source<T>,
+  { store, world }: View<T>,
   options: QueryOptions
 ) =>
-  'store' in source
-    ? selectWorldEntities(source, [], options).map(entity => entity.id)
-    : query(source, options);
+  world
+    ? selectWorldEntities(world, [], options).map(entity => entity.id)
+    : query(store, options);
 
 /** Page through matching identities without loading tracked Components. */
 export const inspectEntities = <T extends Components>(
   source: Source<T>,
   options: QueryOptions = {}
 ): Inspection<EntityIdentity[]> =>
-  read(source, store =>
-    matchingIds(source, { ...options, ...page(options) }).map(id =>
-      identity(store, id)
+  read(source, view =>
+    matchingIds(view, { ...options, ...page(options) }).map(id =>
+      identity(view.store, id)
     )
   );
 
@@ -140,8 +145,7 @@ export const inspectEntity = <T extends Components>(
   source: Source<T>,
   id: Eid
 ): Inspection<InspectedEntity | null> =>
-  read(source, store => {
-    const world = 'store' in source ? source : undefined;
+  read(source, ({ store, world }) => {
     if (world?.entitiesToDelete.has(id) || !exists(store, id)) {
       return null;
     }
@@ -180,20 +184,18 @@ const referenceColumns = (store: Store) =>
 const validId = (value: unknown): value is Eid =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 
-type ReferenceDirection = 'incoming' | 'outgoing';
-
 const referenceRows = function* <T extends Components>(
-  source: Source<T>,
-  store: Store,
+  view: View<T>,
   id: Eid,
   direction: ReferenceDirection,
   count: number
 ) {
+  const { store, world } = view;
   const columns = referenceColumns(store);
   if (direction === 'incoming') {
     // Query only matching holders. The target may be pending deletion.
     for (const column of columns) {
-      const holders = matchingIds(source, {
+      const holders = matchingIds(view, {
         limit: count,
         where: [[column.component, column.property, id]]
       });
@@ -208,7 +210,6 @@ const referenceRows = function* <T extends Components>(
     return;
   }
 
-  const world = 'store' in source ? source : undefined;
   if (world?.entitiesToDelete.has(id)) {
     return;
   }
@@ -232,7 +233,7 @@ export const inspectReferences = <T extends Components>(
   direction: ReferenceDirection,
   options: Page = {}
 ): Inspection<InspectedReference[]> =>
-  read(source, store => {
+  read(source, view => {
     const { limit, offset } = page(options);
     if (!validId(id)) {
       throw new TypeError('Invalid Reference Entity ID');
@@ -244,9 +245,9 @@ export const inspectReferences = <T extends Components>(
       return [];
     }
 
-    const world = 'store' in source ? source : undefined;
+    const { store, world } = view;
     const result: InspectedReference[] = [];
-    const rows = referenceRows(source, store, id, direction, offset + limit);
+    const rows = referenceRows(view, id, direction, offset + limit);
     let skipped = 0;
     for (const { column, holder, target } of rows) {
       if (skipped < offset) {

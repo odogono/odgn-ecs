@@ -86,9 +86,9 @@ if (incoming.status === 'ok') {
 const outgoing = inspectReferences(world, occupantId, 'outgoing');
 ```
 
-Each `InspectedReference` follows one declared `eid` property. Both `holder` and `target` carry an ID and lifetime. Results sort by Component name, property name and holder ID before pagination. Two properties pointing to the same Entity give two entries.
+The exported `ReferenceDirection` type accepts `'incoming'` or `'outgoing'`. Each `InspectedReference` follows one declared `eid` property. Both `holder` and `target` carry an ID and lifetime. Results sort by Component name, property name and holder ID before pagination. Two properties pointing to the same Entity give two entries.
 
-With a World, `componentPending` marks a pending write to the holder's Component. A pending Reference to an absent ID has `target.lifetime === null`. If the room is marked for deletion, existing References to it retain its lifetime and set `targetPendingDeletion` in both directions. You can still ask for incoming References by room ID. The deletion rule takes effect only on a successful flush. Pass `world.store` to compare stored References.
+With a World, `componentPending` marks a pending write to the holder's Component. A pending Reference to an absent ID has `target.lifetime === null`. If the room is marked for deletion, existing References to it retain its lifetime and set `targetPendingDeletion` in both directions. You can still ask for incoming References by room ID. The deletion rule takes effect only on a successful flush. Pass `world.store` to compare stored References. Both pending flags are false on Store reads.
 
 ## Queries: `src/entity/index.ts`
 

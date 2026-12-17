@@ -143,6 +143,8 @@ Follow [References](#references) one hop at a time. An outgoing read takes the h
 
 Return one entry per non-null `eid` property, including self-references and distinct properties pointing to the same target. Ignore ordinary numbers and IDs inside JSON or arrays. Each entry gives the holder and target identities, Component Definition name, property name and declared `on_delete` action. Sort by Component name, then property name, then holder ID, all ascending. Apply the page to this combined order. A read with no matches returns an empty list.
 
+TypeScript always includes `componentPending` and `targetPendingDeletion`. Both flags are false on Store reads. Elixir has no pending Component view and omits both flags.
+
 A TypeScript World read uses pending Component values in both directions. Omit holders marked for deletion and removed Components. Mark a Reference whose Component has a pending write, even when another property changed. A pending value can name a positive safe ID that has no live Entity. Show that ID with a null lifetime. Skip malformed pending values.
 
 When a target is marked for deletion, keep its identity and flag the pending deletion in both directions. Incoming reads can still find its holders by ID. Never predict a deletion's effect. A failed flush leaves the pending view intact. A successful flush exposes the resulting References. Reading the Store directly always uses stored rows.
