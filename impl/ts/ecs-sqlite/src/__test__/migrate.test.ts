@@ -12,7 +12,7 @@ import {
   isEDLChanged,
   migrateEDL
 } from '@odgn/ecs/edl';
-import { get } from '@odgn/ecs/store';
+import { ensureEntity, get } from '@odgn/ecs/store';
 import { createWorld } from '@odgn/ecs/world';
 
 import { DatabaseType, registerSqliteBackend, sqliteDb } from '../index';
@@ -640,7 +640,7 @@ describe('a failed Build or Migration leaves the World as it was', () => {
     expect(isEDLBuilt(world)).toBe(false);
 
     world.executeEDL('entity ok { described { name: "Ok" } }');
-    expect(entities(world)).toEqual([1]);
+    expect(entities(world)).toEqual([3]);
   });
 
   it('after a value the store refuses, a Build records nothing and can run again', async () => {
@@ -828,10 +828,8 @@ describe('a failed Build or Migration leaves the World as it was', () => {
     expect(world.getEntityLineage(hall)).toEqual([]);
     expect(world.getScriptOwners()).toEqual([]);
 
-    const reused = world.create();
-    world.flush();
-    expect(reused.id).toBe(hall);
-    expect(world.getEntityLineage(reused.id)).toEqual([]);
+    ensureEntity(world.store, hall);
+    expect(world.getEntityLineage(hall)).toEqual([]);
     expect(world.getScriptOwners()).toEqual([]);
   });
 
@@ -844,9 +842,7 @@ describe('a failed Build or Migration leaves the World as it was', () => {
     const goneId = world.getDefinitionNames().get('gone')!;
     world.delete({ id: goneId });
     world.flush();
-    const reused = world.create();
-    world.flush();
-    expect(reused.id).toBe(goneId);
+    ensureEntity(world.store, goneId);
 
     const pruned: number[] = [];
     const plan = migrateEDL(world, 'entity keep {}', {

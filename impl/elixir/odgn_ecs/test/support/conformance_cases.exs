@@ -103,6 +103,16 @@ defmodule OdgnEcs.ConformanceTest do
   end
 
   # One store op (corpus/README.md, "Store-op cases"), on `{world, ids}`
+  defp op(["import", label, eid], {world, ids}) do
+    :ok = OdgnEcs.restore_entity(world, eid)
+    {world, Map.put(ids, label, eid)}
+  end
+
+  defp op(["eid", label, expected], {_, ids} = acc) do
+    assert Map.fetch!(ids, label) == expected
+    acc
+  end
+
   defp op(["create", label], {world, ids}) do
     {:ok, eid} = OdgnEcs.create(world)
     {world, Map.put(ids, label, eid)}
@@ -175,6 +185,9 @@ defmodule OdgnEcs.ConformanceTest do
 
   defp apply_op(world, op, ids) do
     case op do
+      ["create", _label] ->
+        OdgnEcs.create(world)
+
       ["define", spec] ->
         with {:ok, _} <- OdgnEcs.define(world, component(spec)), do: :ok
 

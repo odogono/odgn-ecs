@@ -293,6 +293,7 @@ export type StoreBackend = {
   begin: () => void;
   close: () => void;
   commit: () => void;
+  /** Allocates the next Entity ID for this open Store, even across rollback. */
   createEntity: () => Eid;
   /**
    * Optional hook for backends that may host external tables outside the
@@ -323,8 +324,6 @@ export type StoreBackend = {
   readonly edl: StoreEdlBackend;
   /** Engine state operations */
   readonly engine: StoreEngineBackend;
-  /** Ensures entity `eid` exists (for JSON import preserving explicit IDs) */
-  ensureEntity: (eid: Eid) => void;
   /** Every entity, in ascending id order */
   entities: () => Eid[];
   exists: (eid: Eid) => boolean;
@@ -332,6 +331,8 @@ export type StoreBackend = {
   frameTime: () => number;
   /** Transactional Host collection operations */
   readonly host: StoreHostBackend;
+  /** Inserts a supplied ID known to be absent and advances allocation. */
+  insertEntity: (eid: Eid) => void;
   /** True when a transaction or savepoint is currently open on this backend */
   inTransaction: () => boolean;
   /** The name a backend-specific error uses as its code, such as `sqlite` */

@@ -40,6 +40,16 @@ describe('the store over the portable backend contract', () => {
     ).toThrow(TypeError);
   });
 
+  test('Stores over one backend share allocation across rollback', () => {
+    const store = open();
+    const second = openStore(store.backend);
+    begin(store);
+    const rolledBack = createEntity(store);
+    rollback(store);
+    expect(createEntity(second)).toBe(rolledBack + 1);
+    expect(createEntity(store)).toBe(rolledBack + 2);
+  });
+
   test('a second Store over the backend sees the definitions', () => {
     const store = open();
     define(store, component('tag', []));

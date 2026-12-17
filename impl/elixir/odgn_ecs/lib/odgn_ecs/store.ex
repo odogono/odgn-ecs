@@ -104,11 +104,11 @@ defmodule OdgnEcs.Store do
   @callback define(state(), previous :: Component.t() | nil, next :: Component.t(), [change()]) ::
               :ok | {:error, Error.t()}
 
-  @doc "Makes an entity, with an id one more than the largest."
-  @callback create(state()) :: {:ok, eid()}
+  @doc "Largest live Entity ID on open, or zero for an empty World."
+  @callback largest_entity_id(state()) :: non_neg_integer()
 
-  @doc "Ensures entity `eid` exists (preserving explicit IDs on Restore and Fork)."
-  @callback ensure_entity(state(), eid()) :: :ok
+  @doc "Inserts a supplied Entity ID known to be absent."
+  @callback insert_entity(state(), eid()) :: :ok
 
   @doc "Whether the entity exists."
   @callback exists?(state(), eid()) :: boolean()

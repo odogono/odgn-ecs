@@ -70,7 +70,6 @@ export const portableBackend = (
     takeWaiting: () => inner.engine.takeWaiting(),
     worldTime: () => inner.engine.worldTime()
   },
-  ensureEntity: eid => inner.ensureEntity(eid),
   entities: () => inner.entities(),
   exists: eid => inner.exists(eid),
   frameTime: () => inner.frameTime(),
@@ -83,6 +82,7 @@ export const portableBackend = (
     put: (c, t, k, v) => inner.host.put(c, t, k, v),
     scan: (c, t, opts) => inner.host.scan(c, t, opts)
   },
+  insertEntity: eid => inner.insertEntity(eid),
   inTransaction: () => inner.inTransaction(),
   name: 'portable',
   presentState: () => inner.presentState(),

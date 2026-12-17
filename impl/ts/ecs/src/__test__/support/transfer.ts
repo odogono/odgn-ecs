@@ -222,7 +222,10 @@ const runCase = async (backend: CorpusBackend, c: TransferCase) => {
 
     const dest = await backend.open();
     try {
-      const { lastTimer } = populate(dest, c.destination ?? {});
+      const { ids: previousIds, lastTimer } = populate(
+        dest,
+        c.destination ?? {}
+      );
       // A live timer always has an owner, which alone would also block transfer.
       if (c.destination?.timers?.length) {
         expect(dest.backend.presentState().timers).toBe(true);
@@ -337,9 +340,11 @@ const runCase = async (backend: CorpusBackend, c: TransferCase) => {
         expect(takeChanges(target)).toEqual([]);
       }
 
-      // Creating a new entity after transfer allocates strictly after max preserved ID
+      // A previously used Empty World retains its own allocation counter.
       const nextEid = createEntity(target);
-      expect(nextEid).toBe(ids.get(exp.next_eid_after)! + 1);
+      expect(nextEid).toBe(
+        Math.max(ids.get(exp.next_eid_after)!, ...previousIds.values()) + 1
+      );
       if (timerIds.length) {
         expect(
           scheduleTimer(target, {

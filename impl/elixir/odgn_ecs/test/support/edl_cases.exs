@@ -187,6 +187,11 @@ defmodule OdgnEdl.CorpusTest do
   defp kind(%OdgnEdl.Error{kind: :ecs}), do: "store"
   defp kind(%OdgnEdl.Error{kind: kind}), do: Atom.to_string(kind)
 
+  defp play(["import", label, eid], run) do
+    :ok = OdgnEcs.restore_entity(run.world, eid)
+    %{run | labels: Map.put(run.labels, label, eid)}
+  end
+
   defp play(["create", label], run) do
     {:ok, eid} = OdgnEcs.create(run.world)
     %{run | labels: Map.put(run.labels, label, eid)}

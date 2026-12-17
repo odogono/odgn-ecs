@@ -387,6 +387,22 @@ defmodule OdgnEcsEngine.HostTest do
 
   describe "engine store edge cases and commit semantics (ADR 0006)" do
     @tag :tmp_dir
+    test "reopening seeds allocation from the largest surviving Entity ID before any deletion", %{
+      tmp_dir: dir
+    } do
+      path = Path.join(dir, "entities.db")
+      {:ok, first} = OdgnEcs.open(path)
+      {:ok, kept} = OdgnEcs.create(first)
+      {:ok, deleted} = OdgnEcs.create(first)
+      :ok = OdgnEcs.delete(first, deleted)
+      :ok = OdgnEcs.close(first)
+      {:ok, reopened} = OdgnEcs.open(path)
+      :ok = OdgnEcs.delete(reopened, kept)
+      assert {:ok, ^deleted} = OdgnEcs.create(reopened)
+      :ok = OdgnEcs.close(reopened)
+    end
+
+    @tag :tmp_dir
     test "seeds timer ID counter on reopen so cancelling B and scheduling C never reuses B id",
          %{tmp_dir: dir} do
       path = Path.join(dir, "timers.db")

@@ -250,8 +250,10 @@ defmodule OdgnEdl.Migrate do
   end
 
   defp create(world) do
-    {:ok, eid} = OdgnEcs.create(world)
-    eid
+    case OdgnEcs.create(world) do
+      {:ok, eid} -> eid
+      {:error, error} -> fail(:ecs, error.message)
+    end
   end
 
   # What the EDL now sets is what later Migrations compare play against

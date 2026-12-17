@@ -499,6 +499,20 @@ defmodule OdgnEcs.MnesiaTest do
 
   # -- Nested savepoints & rollback -------------------------------------------
 
+  test "reopening seeds Entity IDs from the live Mnesia records before any deletion" do
+    {:ok, world} = OdgnEcs.open(backend: Mnesia)
+    wid = OdgnEcs.world_id(world)
+    {:ok, kept} = OdgnEcs.create(world)
+    {:ok, deleted} = OdgnEcs.create(world)
+    :ok = OdgnEcs.delete(world, deleted)
+    :ok = OdgnEcs.close(world)
+
+    {:ok, reopened} = OdgnEcs.open(backend: Mnesia, world_id: wid)
+    :ok = OdgnEcs.delete(reopened, kept)
+    assert {:ok, ^deleted} = OdgnEcs.create(reopened)
+    :ok = OdgnEcs.close(reopened)
+  end
+
   test "nested savepoints and outermost savepoints commit and roll back cleanly in Mnesia" do
     {:ok, world} = OdgnEcs.open(backend: Mnesia)
     wid = OdgnEcs.world_id(world)

@@ -41,7 +41,7 @@ A Build or Migration runs in one savepoint. If it fails for any reason, the Worl
 - its Definition names, saved values, Lineage and hash;
 - the components its `def` blocks defined.
 
-A Build that failed can run again, and a corrected Migration runs after a failed one. A dry run makes the whole Migration, then rolls everything back. Its plan, or its error, is the real Migration's, and `prune` is called inside it. Writes a TypeScript World holds pending are flushed before a Migration starts, so they are kept either way. An open Change Scope's writes stay pending, and proxies taken before the Migration keep working.
+A Build that failed can run again, and a corrected Migration runs after a failed one. A dry run makes the whole Migration, then rolls back its World changes. As in a failed Build or Migration, [Entity IDs allocated during the run](store.md#entities) remain spent in the open Store. Its plan, or its error, is the real Migration's, and `prune` is called inside it. Writes a TypeScript World holds pending are flushed before a Migration starts, so they are kept either way. An open Change Scope's writes stay pending, and proxies taken before the Migration keep working.
 
 ## What a Migration keeps
 

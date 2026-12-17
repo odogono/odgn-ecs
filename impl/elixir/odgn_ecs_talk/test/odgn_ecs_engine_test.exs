@@ -265,9 +265,9 @@ defmodule OdgnEcsEngineTest do
     @impl true
     def define(%{sqlite: s}, p, n, c), do: SQLite.define(s, p, n, c)
     @impl true
-    def create(%{sqlite: s}), do: SQLite.create(s)
+    def largest_entity_id(%{sqlite: s}), do: SQLite.largest_entity_id(s)
     @impl true
-    def ensure_entity(%{sqlite: s}, eid), do: SQLite.ensure_entity(s, eid)
+    def insert_entity(%{sqlite: s}, eid), do: SQLite.insert_entity(s, eid)
     @impl true
     def exists?(%{sqlite: s}, eid), do: SQLite.exists?(s, eid)
     @impl true
@@ -590,7 +590,7 @@ defmodule OdgnEcsEngineTest do
       {{:error, %RuntimeError{message: "rollback reuse"}}, engine} =
         OdgnEcsEngine.step(engine, fn step ->
           :ok = OdgnEcs.delete(step.world, bell)
-          {:ok, ^bell} = OdgnEcs.create(step.world)
+          :ok = OdgnEcs.restore_entity(step.world, bell)
           :ok = OdgnEcs.put(step.world, bell, "meta", %{"props" => %{"id" => "replacement"}})
           :ok = OdgnEcs.put(step.world, bell, "location", %{"in" => hall})
 
@@ -621,7 +621,7 @@ defmodule OdgnEcsEngineTest do
       {{:ok, _}, _engine} =
         OdgnEcsEngine.step(engine, fn step ->
           :ok = OdgnEcs.delete(step.world, bell)
-          {:ok, ^bell} = OdgnEcs.create(step.world)
+          :ok = OdgnEcs.restore_entity(step.world, bell)
           :ok = OdgnEcs.put(step.world, bell, "meta", %{"props" => %{"id" => "replacement"}})
           :ok = OdgnEcs.put(step.world, bell, "location", %{"in" => hall})
         end)
@@ -636,6 +636,45 @@ defmodule OdgnEcsEngineTest do
       assert {:replied, "replacement"} = OdgnEcsTalk.outcome(p_fresh)
 
       :ok = OdgnEcs.close(world)
+    end
+
+    test "the same Group can take fresh Handles after rollback and deletion while another Request waits" do
+      %{talk: talk, world: world} = engine = engine()
+      test = self()
+
+      {{:ok, %{result: :waiting}}, engine} =
+        OdgnEcsEngine.step(engine, fn step ->
+          OdgnEcsEngine.ask(
+            step,
+            %{to_bell(engine, "slow") | asks: :request},
+            %{actor: bell(engine), input: "slow"},
+            fn _, outcome -> send(test, {:answered, outcome}) end
+          )
+        end)
+
+      create = fn step ->
+        {:ok, id} = OdgnEcs.create(step.world)
+        assert OdgnEcsTalk.handle(talk, id).id == to_string(id)
+        id
+      end
+
+      {{:ok, %{result: refused}}, engine} =
+        OdgnEcsEngine.step(engine, fn step ->
+          :ok = OdgnEcs.savepoint(world, "place")
+          id = create.(step)
+          :ok = OdgnEcs.rollback_to(world, "place")
+          id
+        end)
+
+      {{:ok, %{result: placed}}, engine} = OdgnEcsEngine.step(engine, create)
+      assert placed == refused + 1
+      {{:ok, _}, engine} = OdgnEcsEngine.step(engine, fn _ -> OdgnEcs.delete(world, placed) end)
+      {{:ok, %{result: next}}, engine} = OdgnEcsEngine.step(engine, create)
+      assert next == placed + 1
+      assert_raise ArgumentError, ~r/object gone/, fn -> OdgnEcsTalk.handle(talk, placed) end
+      engine = OdgnEcsEngine.advance(engine, 2_000)
+      assert_received {:answered, {:replied, "done"}}
+      assert waiting_rows(engine) == []
     end
 
     test "a Handle taken during a rolled-back creation never matches a later entity reusing that ID" do
@@ -655,7 +694,7 @@ defmodule OdgnEcsEngineTest do
       rolled_back_id = Agent.get(ref, & &1)
       :ok = OdgnEcs.begin(world)
       :ok = OdgnEcs.rollback(world)
-      {:ok, ^rolled_back_id} = OdgnEcs.create(world)
+      :ok = OdgnEcs.restore_entity(world, rolled_back_id)
 
       assert_raise ArgumentError, ~r/was replaced/, fn ->
         OdgnEcsTalk.handle(talk, rolled_back_id)
@@ -672,11 +711,11 @@ defmodule OdgnEcsEngineTest do
       :ok = OdgnEcs.begin(world)
       :ok = OdgnEcs.savepoint(world, "a")
       :ok = OdgnEcs.delete(world, eid)
-      {:ok, ^eid} = OdgnEcs.create(world)
+      :ok = OdgnEcs.restore_entity(world, eid)
 
       :ok = OdgnEcs.savepoint(world, "b")
       :ok = OdgnEcs.delete(world, eid)
-      {:ok, ^eid} = OdgnEcs.create(world)
+      :ok = OdgnEcs.restore_entity(world, eid)
 
       :ok = OdgnEcs.release(world, "a")
       :ok = OdgnEcs.rollback(world)
@@ -710,15 +749,15 @@ defmodule OdgnEcsEngineTest do
 
   describe "Receiver lifetimes" do
     @now ~U[2000-01-01 00:00:00Z]
-    test "rollback frees a new ID if no Handle was taken" do
+    test "rollback permits explicit reuse if no Handle was taken" do
       %{talk: talk, world: world} = engine()
       :ok = OdgnEcs.begin(world)
       :ok = OdgnEcs.savepoint(world, "inner")
       {:ok, id} = OdgnEcs.create(world)
       :ok = OdgnEcs.rollback_to(world, "inner")
-      {:ok, ^id} = OdgnEcs.create(world)
+      :ok = OdgnEcs.restore_entity(world, id)
       :ok = OdgnEcs.rollback(world)
-      {:ok, ^id} = OdgnEcs.create(world)
+      :ok = OdgnEcs.restore_entity(world, id)
       assert OdgnEcsTalk.handle(talk, id).id == to_string(id)
     end
 
@@ -784,7 +823,7 @@ defmodule OdgnEcsEngineTest do
       :ok = OdgnEcs.begin(world)
       :ok = OdgnEcs.savepoint(world, "inner")
       :ok = OdgnEcs.delete(world, id)
-      {:ok, ^id} = OdgnEcs.create(world)
+      :ok = OdgnEcs.restore_entity(world, id)
       :ok = OdgnEcs.release(world, "inner")
       :ok = apply(OdgnEcsTalk, :drop_handle, [talk, id])
       refute OdgnEcsTalk.scripted?(talk, id)
@@ -793,7 +832,7 @@ defmodule OdgnEcsEngineTest do
       assert OdgnEcsTalk.handle(talk, id) == original
       assert {:replied, "bell"} = peek.()
       :ok = OdgnEcs.delete(world, id)
-      {:ok, ^id} = OdgnEcs.create(world)
+      :ok = OdgnEcs.restore_entity(world, id)
       :ok = OdgnEcs.put(world, id, "meta", %{"props" => %{"id" => "replacement"}})
       {:ok, _} = OdgnEcsTalk.pump(talk, @now)
       refute OdgnEcsTalk.scripted?(talk, id)
@@ -810,7 +849,7 @@ defmodule OdgnEcsEngineTest do
       :ok = OdgnEcs.begin(world)
       :ok = OdgnEcs.delete(world, unseen)
       :ok = OdgnEcs.commit(world)
-      {:ok, ^unseen} = OdgnEcs.create(world)
+      :ok = OdgnEcs.restore_entity(world, unseen)
       assert_raise ArgumentError, ~r/object gone/, fn -> OdgnEcsTalk.handle(talk, unseen) end
       {:ok, fresh} = OdgnEcs.create(world)
       assert OdgnEcsTalk.handle(talk, fresh).id == to_string(fresh)
@@ -882,7 +921,7 @@ defmodule OdgnEcsEngineTest do
 
       :ok = OdgnEcs.begin(w)
       :ok = OdgnEcs.delete(w, id)
-      {:ok, ^id} = OdgnEcs.create(w)
+      :ok = OdgnEcs.restore_entity(w, id)
 
       for {msg, arg} <- [{"link", old}, {"link", id}, {"write_data", old}] do
         {:ok, p} = OdgnEcsTalk.request(t, hall, msg, [arg], @now)

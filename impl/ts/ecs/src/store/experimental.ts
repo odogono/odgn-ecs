@@ -27,6 +27,7 @@ export type {
   StoredWaiting,
   TimerFilter
 } from './backend';
+export { entityAllocation } from './entity-ids';
 export { normaliseQuery } from './index';
 export { memoryBackend } from './memory';
 export {

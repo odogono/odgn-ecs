@@ -298,9 +298,12 @@ defmodule OdgnEcs.Mnesia do
   # -- Entities ---------------------------------------------------------------
 
   @impl true
-  def create(%__MODULE__{mem: mem} = mnesia) do
+  def largest_entity_id(%__MODULE__{mem: mem}), do: Memory.largest_entity_id(mem)
+
+  @impl true
+  def insert_entity(%__MODULE__{mem: mem} = mnesia, eid) do
     before_data = Memory.snapshot_data(mem)
-    {:ok, eid} = Memory.create(mem)
+    :ok = Memory.insert_entity(mem, eid)
     after_data = Memory.snapshot_data(mem)
 
     dirty_keys = [{:ent, eid}]
@@ -321,20 +324,7 @@ defmodule OdgnEcs.Mnesia do
         else: dirty_keys
 
     mark_dirty(mem.table, dirty_keys)
-    maybe_autocommit!(mnesia, before_data, {:ok, eid})
-  end
-
-  @impl true
-  def ensure_entity(%__MODULE__{mem: mem} = mnesia, eid) do
-    before_data = Memory.snapshot_data(mem)
-    :ok = Memory.ensure_entity(mem, eid)
-
-    if not MapSet.member?(before_data.entities, eid) do
-      mark_dirty(mem.table, [{:ent, eid}])
-      maybe_autocommit!(mnesia, before_data, :ok)
-    else
-      :ok
-    end
+    maybe_autocommit!(mnesia, before_data, :ok)
   end
 
   @impl true

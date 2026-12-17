@@ -463,9 +463,8 @@ defmodule OdgnEdl.MigrateTest do
       assert OdgnEdl.entity_lineage(world, hall) == []
       assert OdgnEdl.script_owners(world) == []
 
-      {:ok, reused} = OdgnEcs.create(world)
-      assert reused == hall
-      assert OdgnEdl.entity_lineage(world, reused) == []
+      :ok = OdgnEcs.restore_entity(world, hall)
+      assert OdgnEdl.entity_lineage(world, hall) == []
       assert OdgnEdl.script_owners(world) == []
     end
 
@@ -474,8 +473,7 @@ defmodule OdgnEdl.MigrateTest do
       {:ok, world} = OdgnEdl.build(world, "entity keep {}\nentity gone {}\n")
       gone_id = id(world, "gone")
       :ok = OdgnEcs.delete(world, gone_id)
-      {:ok, reused} = OdgnEcs.create(world)
-      assert reused == gone_id
+      :ok = OdgnEcs.restore_entity(world, gone_id)
 
       me = self()
 

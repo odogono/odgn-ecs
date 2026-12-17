@@ -195,7 +195,7 @@ export const createEntity = (store: Store): Eid => {
 export const entityGeneration = (store: Store, eid: Eid): number =>
   store.transactions.generation(eid);
 
-/** @internal Ensures entity `eid` exists (for JSON import preserving IDs) */
+/** @internal Preserves an explicit ID on import, Restore or Fork and raises the allocation counter if needed */
 export const ensureEntity = (store: Store, eid: Eid): void => {
   if (!Number.isSafeInteger(eid) || eid < 1) {
     throw new StoreError(
@@ -203,9 +203,8 @@ export const ensureEntity = (store: Store, eid: Eid): void => {
       `Entity ID must be a positive safe integer, got ${String(eid)}.`
     );
   }
-  const existed = store.backend.exists(eid);
-  store.backend.ensureEntity(eid);
-  if (!existed) {
+  if (!store.backend.exists(eid)) {
+    store.backend.insertEntity(eid);
     store.transactions.recordCreation(eid);
   }
 };

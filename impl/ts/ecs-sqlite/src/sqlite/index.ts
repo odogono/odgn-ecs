@@ -4,23 +4,24 @@
  * 0019). It carries out the Store's operations with foreign keys, triggers
  * and SQL, and offers raw SQL as a capability of its own.
  */
-import type {
-  ChangeNote,
-  HostGetResult,
-  HostKey,
-  HostKeyType,
-  HostScanOptions,
-  PruneReceiptsOptions,
-  ScriptOwner,
-  StoreBackend,
-  StoreCondition,
-  StoreEdlBackend,
-  StoreEngineBackend,
-  StoreHostBackend,
-  StoreQuery,
-  StoredReceipt,
-  StoredTimer,
-  StoredWaiting
+import {
+  entityAllocation,
+  type ChangeNote,
+  type HostGetResult,
+  type HostKey,
+  type HostKeyType,
+  type HostScanOptions,
+  type PruneReceiptsOptions,
+  type ScriptOwner,
+  type StoreBackend,
+  type StoreCondition,
+  type StoreEdlBackend,
+  type StoreEngineBackend,
+  type StoreHostBackend,
+  type StoreQuery,
+  type StoredReceipt,
+  type StoredTimer,
+  type StoredWaiting
 } from '@odgn/ecs/experimental/store';
 import {
   StoreError,
@@ -730,6 +731,12 @@ export const sqliteBackend = (
   let edlReady = false;
   let engineReady = false;
   let metaReady = false;
+  const largestLiveId = Number(
+    all<{ id: number }>(
+      db,
+      'SELECT coalesce(max(eid), 0) AS id FROM entities'
+    )[0]!.id
+  );
   // Seed the monotonic timer ID floor from existing rows before any deletion
   // so reopening a World never reuses a cancelled/removed timer's id
   let nextTimerId = tableExists('ecs_engine_timers')
@@ -1283,7 +1290,9 @@ export const sqliteBackend = (
       inExplicitTx = false;
       openSavepoints.length = 0;
     },
-    createEntity: () => db.addEntity(),
+    ...entityAllocation(largestLiveId, eid => {
+      db.exec('INSERT INTO entities (eid) VALUES (?1)', [eid]);
+    }),
     customTables: {
       list: () => customTables(tableNames()),
       read: table =>
@@ -1314,9 +1323,6 @@ export const sqliteBackend = (
     },
     edl,
     engine,
-    ensureEntity: eid => {
-      db.exec('INSERT OR IGNORE INTO entities (eid) VALUES (?1)', [eid]);
-    },
     entities: () =>
       all<{ eid: Eid }>(db, 'SELECT eid FROM entities ORDER BY eid').map(r =>
         Number(r.eid)

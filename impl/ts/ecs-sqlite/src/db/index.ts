@@ -34,7 +34,6 @@ export type SaveToJSONOptions = {
 
 // Unified database interface
 export type Database = {
-  addEntity: () => number;
   /**
    * Sets the journal mode the database was opened for (such as WAL), which
    * writes the file's header. The store runs it once a World has opened, so

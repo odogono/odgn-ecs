@@ -63,11 +63,6 @@ export class BunDatabaseWrapper implements Database {
     this.db.close();
   }
 
-  addEntity(): number {
-    const r = this.db.run('INSERT INTO entities DEFAULT VALUES');
-    return r.lastInsertRowid as number;
-  }
-
   exec(
     sql: string,
     input?: StatementArgs,

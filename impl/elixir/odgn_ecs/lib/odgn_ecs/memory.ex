@@ -256,32 +256,23 @@ defmodule OdgnEcs.Memory do
   # -- Entities ---------------------------------------------------------------
 
   @impl true
-  def create(%__MODULE__{table: table}) do
-    data = get_state!(table)
-    eid = if MapSet.size(data.entities) == 0, do: 1, else: Enum.max(data.entities) + 1
+  def largest_entity_id(%__MODULE__{table: table}) do
+    Enum.max(get_state!(table).entities, fn -> 0 end)
+  end
 
-    next_data = %{
+  @impl true
+  def insert_entity(%__MODULE__{table: table}, eid) do
+    data = get_state!(table)
+
+    put_state!(table, %{
       data
       | entities: MapSet.put(data.entities, eid),
         edl_entity_lineage: Map.delete(data.edl_entity_lineage, eid),
         edl_values: Map.delete(data.edl_values, eid),
         edl_entity_scripts: Enum.reject(data.edl_entity_scripts, fn {id, _} -> id == eid end)
-    }
+    })
 
-    put_state!(table, next_data)
-    {:ok, eid}
-  end
-
-  @impl true
-  def ensure_entity(%__MODULE__{table: table}, eid) do
-    data = get_state!(table)
-
-    if MapSet.member?(data.entities, eid) do
-      :ok
-    else
-      put_state!(table, %{data | entities: MapSet.put(data.entities, eid)})
-      :ok
-    end
+    :ok
   end
 
   @impl true

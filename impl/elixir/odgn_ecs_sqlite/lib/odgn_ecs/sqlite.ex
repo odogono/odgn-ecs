@@ -17,7 +17,8 @@ defmodule OdgnEcs.SQLite do
   alias OdgnEcs.SQLite.Format, as: SQLiteFormat
   alias Exqlite.Sqlite3
 
-  # Atomics slots: 1 = edl_ready (0|1), 2 = engine_ready (0|1), 3 = next_timer_id floor
+  # Atomics slots: 1 = edl_ready (0|1), 2 = engine_ready (0|1), 3 = next_timer_id floor,
+  # 4 = transaction depth
   defstruct conn: nil, flags: nil, world_id: nil
 
   @type t :: %__MODULE__{
@@ -549,15 +550,14 @@ defmodule OdgnEcs.SQLite do
   # -- Entities ---------------------------------------------------------------
 
   @impl true
-  def create(%__MODULE__{conn: conn}) do
-    SQL.run!(conn, "INSERT INTO entities DEFAULT VALUES")
-    [eid] = SQL.one!(conn, "SELECT last_insert_rowid()")
-    {:ok, eid}
+  def largest_entity_id(%__MODULE__{conn: conn}) do
+    [last] = SQL.one!(conn, "SELECT coalesce(max(eid), 0) FROM entities")
+    last
   end
 
   @impl true
-  def ensure_entity(%__MODULE__{conn: conn}, eid) do
-    SQL.run!(conn, "INSERT OR IGNORE INTO entities (eid) VALUES (?1)", [eid])
+  def insert_entity(%__MODULE__{conn: conn}, eid) do
+    SQL.run!(conn, "INSERT INTO entities (eid) VALUES (?1)", [eid])
     :ok
   end
 

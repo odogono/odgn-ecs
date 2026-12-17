@@ -14,6 +14,7 @@ import {
   defineCollection,
   deleteEntity,
   dueSystems,
+  ensureEntity,
   entities,
   exists,
   get,
@@ -148,6 +149,13 @@ const runOp = (store: Store, ids: Ids, op: unknown[]) => {
   const [kind, a, b, c] = op as [string, string, string, unknown];
   const eid = () => ids.get(a)!;
   switch (kind) {
+    case 'import':
+      ensureEntity(store, op[2] as number);
+      ids.set(a, op[2] as number);
+      break;
+    case 'eid':
+      expect(eid()).toBe(op[2] as number);
+      break;
     case 'create':
       ids.set(a, createEntity(store));
       break;

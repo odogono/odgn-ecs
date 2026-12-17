@@ -30,6 +30,7 @@ import {
   commit,
   createEntity,
   deleteEntity,
+  ensureEntity,
   get,
   put,
   release,
@@ -407,10 +408,9 @@ end read_id`
     // Step 1: delete chapel and reuse its ID (placed back inside tower) inside an open Step that rolls back
     const rFail = await engine.step(async step => {
       deleteEntity(step.store, chapel);
-      const reused = createEntity(step.store);
-      expect(reused).toBe(chapel);
-      put(step.store, reused, 'meta', { props: { id: 'replacement' } });
-      put(step.store, reused, 'location', { in: tower });
+      ensureEntity(step.store, chapel);
+      put(step.store, chapel, 'meta', { props: { id: 'replacement' } });
+      put(step.store, chapel, 'location', { in: tower });
 
       // Existing Script Group must NOT see the replacement via resolve, Elements, find, or change
       const pResolve = talk.request(
@@ -483,10 +483,9 @@ end read_id`
     // Step 2: commit deletion + replacement reusing chapel's ID
     const rCommit = await engine.step(step => {
       deleteEntity(step.store, chapel);
-      const reused = createEntity(step.store);
-      expect(reused).toBe(chapel);
-      put(step.store, reused, 'meta', { props: { id: 'replacement' } });
-      put(step.store, reused, 'location', { in: tower });
+      ensureEntity(step.store, chapel);
+      put(step.store, chapel, 'meta', { props: { id: 'replacement' } });
+      put(step.store, chapel, 'location', { in: tower });
     });
     expect(rCommit.ok).toBe(true);
     expect(() => talk.handle(chapel)).toThrow(/was replaced/);
@@ -515,6 +514,42 @@ end read_id`
     await world.close();
   });
 
+  test('the same Group can take fresh Handles after rollback and deletion while another Request waits', async () => {
+    const { store, talk, tower } = await setup();
+    const engine = createEngine(store, talk);
+    let answered = false;
+    const waiting = await engine.step(step =>
+      step.ask(
+        { asks: 'request', message: 'slow', to: tower },
+        { actor: tower, input: 'slow' },
+        (_, outcome) => {
+          answered = outcome.kind === 'replied';
+        }
+      )
+    );
+    expect(waiting.ok && waiting.output.result).toBe('waiting');
+    const create = () => talk.handle(createEntity(store)).native.eid;
+    const refused = await engine.step(() => {
+      savepoint(store, 'place');
+      const id = create();
+      rollbackTo(store, 'place');
+      return id;
+    });
+    const placed = await engine.step(create);
+    if (!refused.ok || !placed.ok) {
+      throw new Error('placement failed');
+    }
+    expect(placed.output.result).toBe(refused.output.result + 1);
+    const id = placed.output.result;
+    expect((await engine.step(() => deleteEntity(store, id))).ok).toBe(true);
+    const next = await engine.step(create);
+    expect(next.ok && next.output.result).toBe(id + 1);
+    expect(() => talk.handle(id)).toThrow(/object gone/);
+    await engine.advance(2000);
+    expect(answered).toBe(true);
+    expect(takeWaiting(store)).toEqual([]);
+  });
+
   test('a Handle taken during a rolled-back creation never matches a later entity reusing that ID', async () => {
     const world = await createWorld([location, meta], {
       type: DatabaseType.BUN
@@ -536,24 +571,23 @@ end read_id`
 
     begin(store);
     rollback(store);
-    const nextId = createEntity(store);
-    expect(nextId).toBe(rolledBackId);
-    expect(() => talk.handle(nextId)).toThrow(/was replaced/);
+    ensureEntity(store, rolledBackId);
+    expect(() => talk.handle(rolledBackId)).toThrow(/was replaced/);
 
     await world.close();
   });
 });
 
 describe('Receiver lifetimes', () => {
-  test('rollback frees a new ID if no Handle was taken', async () => {
+  test('rollback permits explicit reuse if no Handle was taken', async () => {
     const { store, talk } = await setup();
     begin(store);
     savepoint(store, 'inner');
     const id = createEntity(store);
     rollbackTo(store, 'inner');
-    expect(createEntity(store)).toBe(id);
+    ensureEntity(store, id);
     rollback(store);
-    expect(createEntity(store)).toBe(id);
+    ensureEntity(store, id);
     expect(talk.handle(id).native.eid).toBe(id);
   });
 
@@ -585,7 +619,7 @@ describe('Receiver lifetimes', () => {
     begin(store);
     savepoint(store, 'inner');
     deleteEntity(store, chapel);
-    expect(createEntity(store)).toBe(chapel);
+    ensureEntity(store, chapel);
     release(store, 'inner');
     talk.dropHandle(chapel);
     expect(talk.isScripted(chapel)).toBe(false);
@@ -597,7 +631,7 @@ describe('Receiver lifetimes', () => {
       value: toValue('chapel')
     });
     deleteEntity(store, chapel);
-    expect(createEntity(store)).toBe(chapel);
+    ensureEntity(store, chapel);
     put(store, chapel, 'meta', { props: { id: 'replacement' } });
     talk.pump(0n);
     expect(talk.isScripted(chapel)).toBe(false);
@@ -624,7 +658,7 @@ describe('Receiver lifetimes', () => {
     begin(store);
     deleteEntity(store, unseen);
     commit(store);
-    expect(createEntity(store)).toBe(unseen);
+    ensureEntity(store, unseen);
     expect(() => talk.handle(unseen)).toThrow(/object gone/);
     const fresh = createEntity(store);
     expect(talk.handle(fresh).native.eid).toBe(fresh);
@@ -696,7 +730,7 @@ describe('Receiver lifetimes', () => {
     const old = talk.handle(chapel).value;
     begin(store);
     deleteEntity(store, chapel);
-    expect(createEntity(store)).toBe(chapel);
+    ensureEntity(store, chapel);
     for (const [name, arg] of [
       ['link', old],
       ['link', toValue(chapel)],

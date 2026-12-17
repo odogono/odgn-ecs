@@ -110,7 +110,7 @@ CREATE TABLE ecs_host_items_int (
 - **World ID (`ecs_world_meta`):** holds `key = 'world_id'` with the World's canonical lowercase RFC 4122 UUID. Preserved across reopening, EDL Migration and Restore; a Fork receives a new World ID.
 - **Host collections (`ecs_host_collections`, `ecs_host_items_string`, `ecs_host_items_int`):** each collection declares `key_type` as `'string'` or `'int'`. `value` is JSON text (`"null"` for a stored `null`, distinct from a missing key). String keys order by SQLite's default `BINARY` (UTF-8 byte) collation; integer keys order numerically within ±(2<sup>53</sup> − 1).
 
-**Entity ids.** An id is `INTEGER PRIMARY KEY` without `AUTOINCREMENT`, which gives the id rule in [`store.md`](store.md#entities).
+**Entity ids.** The `eid` column is an `INTEGER PRIMARY KEY` without `AUTOINCREMENT`. The [Store](store.md#entities) supplies each ID and keeps its allocation counter outside the World file.
 
 **A component table** has one typed column per property:
 

@@ -34,6 +34,7 @@ import {
   type Column,
   type Component
 } from '../component';
+import { entityAllocation } from '../entity-ids';
 import { StoreError } from '../error';
 import { generateWorldId, normaliseWorldId } from '../format';
 import { createJournal } from './journal';
@@ -294,6 +295,7 @@ export const memoryBackend = (
   };
 
   const addEntity = (eid: Eid) => {
+    ensureOpen();
     journal.record(() => state.entities.delete(eid));
     state.entities.add(eid);
     // A reused ID starts with no EDL history.
@@ -714,18 +716,7 @@ export const memoryBackend = (
       ensureOpen();
       journal.commit();
     },
-    createEntity: () => {
-      ensureOpen();
-      let max = 0;
-      for (const eid of state.entities) {
-        if (eid > max) {
-          max = eid;
-        }
-      }
-      const eid = max + 1;
-      addEntity(eid);
-      return eid;
-    },
+    ...entityAllocation(0, addEntity),
     define: (
       previous: Component | undefined,
       next: Component,
@@ -896,12 +887,6 @@ export const memoryBackend = (
     },
     edl,
     engine,
-    ensureEntity: eid => {
-      ensureOpen();
-      if (!state.entities.has(eid)) {
-        addEntity(eid);
-      }
-    },
     entities: () => {
       ensureOpen();
       return [...state.entities].sort((a, b) => a - b);

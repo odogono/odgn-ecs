@@ -16,8 +16,10 @@ Where the implementations still differ, [`discrepancies.md`](discrepancies.md) s
 
 ## Entities
 
-- **An entity** is its id, a positive integer.
-- **Creating one** gives it the largest id in the World plus one, or 1 in an empty World. So ids below the largest are never reused. When the entity with the largest id is deleted, its id is reused.
+- **An Entity ID** is a positive integer identifying a live Entity in the World.
+- **Automatic creation** allocates the next integer after the greatest ID seen by this open Store ([ADR 0008](../docs/adr/0008-allocate-entity-ids-for-the-open-store.md)). Opening seeds the counter from the largest live Entity ID, or zero if there are none. At 9,007,199,254,740,991, creation fails with `invalid_value` and leaves the World unchanged.
+- **Deletion and rollback** never lower the counter. Every successful creation consumes its ID, even inside a rolled-back savepoint or Step, with or without a Handle. Closing discards the counter. Reopening can therefore reuse a deleted ID.
+- **Explicit insertion** is internal to Restore, Fork and TypeScript World JSON import. It preserves the supplied Entity ID and raises the counter if the ID is higher. This applies even if the insertion later rolls back. Inserting a replacement does not revive [retired Handles](engine.md#entity-lifetime-in-a-script-group).
 - **Deleting one** removes all its components, then applies the [Reference actions](#references) of everything that refers to it.
 - **Listing entities** gives every entity in the World in ascending id order.
 
@@ -123,7 +125,7 @@ A malformed query is the caller's mistake, not a Store error. That covers an unk
 
 ## Transactions
 
-Every change the Store makes takes part in transactions: entities, components, definitions and System schedules. A transaction is opened by `begin` and ended by `commit` or `rollback`.
+Changes to World state take part in transactions, including Entities, Components, definitions and System schedules. The open Store’s Entity ID counter survives rollback. A transaction is opened by `begin` and ended by `commit` or `rollback`.
 
 **Savepoints** nest within a transaction or within one another. Each is named. A savepoint opened outside a transaction starts one, which ends when the savepoint does.
 
@@ -205,6 +207,7 @@ A World moves between backends (such as SQLite to memory, memory to SQLite, or b
   - Standard storage tables alone, explicitly stored zero clocks, temporary Change sets and session allocation counters do not count. Both SQLite implementations recognise the standard TypeScript `ecs_meta` entry for zero Frame time on the destination. Source mapping rules are unchanged.
   - Each backend reports the categories present through `presentState` / `present_state` without copying a World or creating tables. The Store checks these facts before any Host transformation and again inside the load transaction before writing the World ID.
   - Each requested Fork transformation runs once outside that transaction. Independent Host effects survive a refused transfer. If a callback creates an Entity in the destination, Fork returns `lossy_transfer` and leaves that Entity and the original World ID intact. If the Host leaves a transaction open, transfer refuses it with `uncommitted_transaction` and leaves the transaction to the Host.
+  - Restore and Fork preserve each transferred Entity ID. Subsequent automatic creation uses one more than the greater of the destination’s previous counter and the largest transferred Entity ID. The source’s allocation counter does not transfer.
   - Restore and Fork preserve each transferred timer ID. Subsequent timer allocation must exceed both the greatest transferred ID and every timer ID previously allocated in the open destination.
 - **Restore** (`restoreWorld` / `OdgnEcs.restore/3`):
   - Requires a fresh positive integer Writer generation (`writerGeneration` / `:writer_generation`); missing or invalid generations fail with `authority_required`. On memory and SQLite, this gates Restore so the Host explicitly establishes fresh authority after retiring any prior Writer; backends that persist Writer generations (such as Elixir's `OdgnEcs.Mnesia`, [ADR 0007](../docs/adr/0007-mnesia-stages-in-memory-and-persists-dirty-records.md), and replicated backends) also persist the generation on Restore, reject stale generations with `authority_required`, and check it atomically on every commit.
@@ -226,7 +229,7 @@ A failed operation reports one of these codes. Every backend reports the same co
 | `unknown_collection`  | a Host collection name that isn't declared                                                                        |
 | `unknown_entity`      | an entity that doesn't exist                                                                                      |
 | `unknown_property`    | data with a property the definition doesn't have                                                                  |
-| `invalid_value`       | a value of the wrong type                                                                                         |
+| `invalid_value`       | a value of the wrong type or an exhausted Entity ID range                                                         |
 | `missing_value`       | a required property with no value and no default                                                                  |
 | `invalid_component`   | a definition with a bad name, an unknown type, a property named twice, or a bad option                            |
 | `reserved_column`     | a property named `id` or `eid`                                                                                    |

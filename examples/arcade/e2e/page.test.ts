@@ -35,7 +35,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await browser?.close();
   server?.stop(true);
-});
+}, 30_000);
 
 test('the ship breaches the shields and destroys the castle in the Worker', async () => {
   const page = await browser.newPage({

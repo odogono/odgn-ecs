@@ -69,8 +69,13 @@ A portable representation of a **World** at a committed point in its history.
 _Avoid_: World, storage backend
 
 **Entity**:
-A thing that exists in a World and carries components. It is nothing but its id.
+A thing that exists in a **World** and carries **Components**. Two Entities can have the same **Entity ID** at different times.
 _Avoid_: object, instance
+
+**Entity ID**
+
+The number that identifies one **Entity** in a **World** for the lifetime of that Entity. The number alone cannot establish that an Entity is the same one a **Host** saw before reopening the **Store**.
+_Avoid_: Handle, Definition name
 
 **Component Definition**:
 The named schema for one kind of component. Its name is its identity.
