@@ -5,12 +5,32 @@
 //
 //   bun tools/pack/pack.ts [<outdir>]     tarballs into <outdir> (dist/packages)
 //
+// <outdir> must be new, empty or hold only this version's tarballs, which are
+// replaced; anything else in it stops the packer before it builds
+// (tools/release/output-directory.ts).
+//
 // The workspace's own package.json files keep exporting src/, so the
 // workspace runs the TypeScript directly; only the packed manifests change.
-import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  rmdirSync,
+  symlinkSync
+} from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
+import {
+  OutputRefusal,
+  planOutput,
+  prepareOutput
+} from '../release/output-directory';
+
 const ROOT = resolve(import.meta.dir, '../..');
+/** Where each run stages its packages, in a folder of its own */
+export const STAGE_ROOT = join(ROOT, 'dist/stage');
 
 /** The packages, in dependency order */
 export const PACKAGES = [
@@ -202,37 +222,62 @@ const versionsOf = () =>
   new Map(PACKAGES.map(p => [p.name, readManifest(p.dir).version] as const));
 
 if (import.meta.main) {
-  const out = resolve(process.argv[2] ?? join(ROOT, 'dist/packages'));
-  const stageRoot = join(ROOT, 'dist/stage');
-  rmSync(stageRoot, { force: true, recursive: true });
-  rmSync(out, { force: true, recursive: true });
-  mkdirSync(out, { recursive: true });
-
-  // Each staged package links its source package's node_modules until every
-  // package is built, so declarations that a later package reads resolve
-  // their own dependencies, such as @northtalk/ts, as an installed copy's
-  // would. The links go before anything is packed.
-  const built = new Map<string, string>();
-  const links: string[] = [];
+  // Checked before anything changes: only this version's tarballs may be there
+  const versions = versionsOf();
+  let plan;
   try {
-    for (const { dir, name } of PACKAGES) {
-      const stage = join(stageRoot, name);
-      mkdirSync(stage, { recursive: true });
-      const modules = join(stage, 'node_modules');
-      symlinkSync(join(ROOT, dir, 'node_modules'), modules);
-      links.push(modules);
-      await build(dir, stage, built);
+    plan = planOutput(
+      process.argv[2] ?? join(ROOT, 'dist/packages'),
+      PACKAGES.map(p => tarballName(p.name, versions.get(p.name)!)),
+      { checkout: ROOT, protect: [STAGE_ROOT] }
+    );
+  } catch (error) {
+    if (!(error instanceof OutputRefusal)) {
+      throw error;
+    }
+    console.error(`pack: ${error.message}`);
+    process.exit(1);
+  }
+  prepareOutput(plan);
+  const out = plan.root;
+  mkdirSync(STAGE_ROOT, { recursive: true });
+  const stageRoot = mkdtempSync(join(STAGE_ROOT, 'pack-'));
+
+  try {
+    // Each staged package links its source package's node_modules until
+    // every package is built, so declarations that a later package reads
+    // resolve their own dependencies, such as @northtalk/ts, as an installed
+    // copy's would. The links go before anything is packed.
+    const built = new Map<string, string>();
+    const links: string[] = [];
+    try {
+      for (const { dir, name } of PACKAGES) {
+        const stage = join(stageRoot, name);
+        mkdirSync(stage, { recursive: true });
+        const modules = join(stage, 'node_modules');
+        symlinkSync(join(ROOT, dir, 'node_modules'), modules);
+        links.push(modules);
+        await build(dir, stage, built);
+      }
+    } finally {
+      for (const link of links) {
+        rmSync(link);
+      }
+    }
+    for (const [, stage] of built) {
+      const tarball = run(
+        ['bun', 'pm', 'pack', '--quiet', '--destination', out],
+        stage
+      ).trim();
+      console.log(relative(ROOT, join(out, tarball.split('/').pop()!)));
     }
   } finally {
-    for (const link of links) {
-      rmSync(link);
+    // this run's own folder, made above; staging itself only if it's empty
+    rmSync(stageRoot, { force: true, recursive: true });
+    try {
+      rmdirSync(STAGE_ROOT);
+    } catch {
+      // another run's folder, or an old one, is still there
     }
-  }
-  for (const [, stage] of built) {
-    const tarball = run(
-      ['bun', 'pm', 'pack', '--quiet', '--destination', out],
-      stage
-    ).trim();
-    console.log(relative(ROOT, join(out, tarball.split('/').pop()!)));
   }
 }
