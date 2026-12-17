@@ -15,6 +15,7 @@ import {
   text,
   type Value
 } from '@northtalk/ts';
+import { inspectEntities } from '@odgn/ecs/inspect';
 import { exists, query } from '@odgn/ecs/store';
 
 import {
@@ -66,6 +67,24 @@ const plain = (v: unknown) =>
         : x
     )
   );
+
+test('World inspection stays busy during a standalone Pump', async () => {
+  const { id, world } = await buildWorld(EDL);
+  const reads: string[] = [];
+  const { talk } = startTalk(world, {
+    onShow: () => {
+      reads.push(inspectEntities(world).status);
+    }
+  });
+  talk.loadEntityScript(
+    id('hero'),
+    'on probe\n  show the target, "ok"\nend probe'
+  );
+  await ask(talk, id('hero'), 'probe');
+  expect(reads).toEqual(['busy']);
+  expect(inspectEntities(world).status).toBe('ok');
+  await world.close();
+});
 
 describe('Handles', () => {
   test('read components and Elements', async () => {

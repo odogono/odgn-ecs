@@ -181,6 +181,10 @@ defmodule OdgnEcsEngine do
   `{{:error, reason}, engine}`.
   """
   def step(%__MODULE__{} = engine, input, opts \\ []) do
+    OdgnEcs.during_execution(engine.world, fn -> guarded_step(engine, input, opts) end)
+  end
+
+  defp guarded_step(engine, input, opts) do
     ensure_running!(engine)
 
     case Keyword.get(opts, :idempotency_key) do

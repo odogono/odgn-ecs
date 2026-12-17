@@ -123,6 +123,18 @@ Without `order_by` the results come in ascending id order. With `order_by`, ties
 
 A malformed query is the caller's mistake, not a Store error. That covers an unknown property, an unknown operator, or `in` without a list. Each language raises its argument error: `TypeError` in TypeScript, `ArgumentError` in Elixir.
 
+## Read-only inspection
+
+[ADR 0010](../docs/adr/0010-keep-inspection-independent-of-gameplay.md) separates inspection of current state from recording history. The Host serialises inspection with gameplay through the active Writer. Mnesia checks Writer authority before serving a read and propagates authority errors.
+
+- A read during an open Store transaction or savepoint, a Step (including its completion hook), a System callback, a TypeScript Frame or an adapter Pump returns `busy`. A direct System callback ends on return or throw. The engine continues to guard the Step while awaiting an asynchronous result.
+- Each successful read returns detached data. Inspection leaves the Store's Change set, pending writes, schedules, clocks and persistent schema unchanged. It never flushes writes or loads tracked Components into an Entity cache.
+- List Component Definitions in ascending name order. Query matching Entity identities in [query order](#queries). Both lists accept a non-negative offset and limit, defaulting to 0 and 100. Their sum must be at most 9,007,199,254,740,991. A malformed page raises the language's argument error. Each page reads current state, so concurrent changes between requests can move results.
+- Each identity pairs an Entity ID with an opaque lifetime identifier. It stays equal for the same live Entity in the same open Store. An explicit replacement gets a new identifier even when its ID is unchanged. Rolling back a deletion restores the original identifier. Rolling back only an insertion after a committed deletion leaves the ID absent. Revalidate identity after reopening.
+- Reading an Entity by ID returns its identity, Components by name, live Definition name (or null) and Lineage (or an empty list). A missing Entity gives null. A live Entity with no Components gives an empty Component map.
+
+TypeScript World reads include pending Component additions, edits and removals in query selection and Entity data. The Entity read also gives the stored value for each pending Component, or null for an addition. A pending Entity deletion hides the Entity. Pending writes alone never make the World busy. Reading the Store directly gives its stored view.
+
 ## Transactions
 
 Changes to World state take part in transactions, including Entities, Components, definitions and System schedules. The open Store’s Entity ID counter survives rollback. A transaction is opened by `begin` and ended by `commit` or `rollback`.

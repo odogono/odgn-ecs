@@ -32,6 +32,31 @@ defmodule OdgnEcsTalkTest do
 
   defp map(entries), do: NorthTalk.Map.new(entries)
 
+  test "World inspection stays busy during a standalone Pump" do
+    world = world(@edl)
+    host = self()
+
+    talk =
+      talk(world,
+        on_show: fn _, _ -> send(host, {:inspection, OdgnEcs.Inspect.entities(world)}) end
+      )
+
+    hero = id(world, "hero")
+
+    :ok =
+      OdgnEcsTalk.load_entity_script(talk, hero, ~S"""
+      on probe
+        show the target, "ok"
+      end probe
+      """)
+
+    ask(talk, hero, "probe")
+    assert_received {:inspection, {:error, :busy}}
+    assert {:ok, _} = OdgnEcs.Inspect.entities(world)
+    OdgnEcsTalk.close(talk)
+    OdgnEcs.close(world)
+  end
+
   describe "Handles" do
     test "read components and Elements" do
       {world, talk} = setup_world()

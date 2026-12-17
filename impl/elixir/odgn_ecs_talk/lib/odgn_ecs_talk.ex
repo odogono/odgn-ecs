@@ -559,6 +559,10 @@ defmodule OdgnEcsTalk do
 
   @doc "Pumps the Group once, with the Clock at `now` (a `DateTime`)."
   def pump(%__MODULE__{} = talk, now) do
+    OdgnEcs.during_execution(talk.world, fn -> guarded_pump(talk, now) end)
+  end
+
+  defp guarded_pump(talk, now) do
     :ets.delete(talk.table, :wake)
     # Exclusive manual pumping with Fuel Slices disabled; per-Run limits stay active
     with {:ok, %{reports: reports}} = result <-

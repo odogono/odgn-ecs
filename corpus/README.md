@@ -7,6 +7,7 @@ This table is the one index of suites and runners; other docs point here rather 
 | Suite                         | What it checks                                                         | Core runners (memory, and Elixir Mnesia)                                                               | SQLite runners                                                                                                       |
 | ----------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
 | [`query/`](query)             | queries                                                                | `impl/ts/ecs/src/store/__test__/conformance.test.ts`, `impl/elixir/odgn_ecs/test/conformance_test.exs` | `impl/ts/ecs-sqlite/src/__test__/conformance.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/conformance_test.exs`       |
+| [`inspection/`](inspection)   | detached Entity and definition reads, pagination and busy results      | the same                                                                                               | the same                                                                                                             |
 | [`changes/`](changes)         | transactions, savepoints and change sets                               | the same                                                                                               | the same                                                                                                             |
 | [`references/`](references)   | Reference actions on delete                                            | the same                                                                                               | the same                                                                                                             |
 | [`definitions/`](definitions) | Component Definitions and redefinition                                 | the same                                                                                               | the same                                                                                                             |
@@ -57,7 +58,7 @@ Each file builds one World and runs cases against it:
   - `limit`: a number.
 - **`select`** (optional): component names to read with each result. `expect` is then a list of `[label, {component: data}]`, holding only the selected components the entity has. Without `select`, `expect` lists labels in order.
 
-## Store-op cases (`changes/`, `references/`, `definitions/`, `values/`, `host/`)
+## Store-op cases (`inspection/`, `changes/`, `references/`, `definitions/`, `values/`, `host/`)
 
 Each case builds the World from `components` and `entities`, as the query cases do, and takes its change set. It then runs `ops` in order, takes the change set again, and compares it with `expect`.
 
@@ -74,6 +75,11 @@ Each case builds the World from `components` and `entities`, as the query cases 
   - `["host_define", name, key_type]`, `["host_put", collection, key, value]`, `["host_delete", collection, key]`
 - **`ops`**, which check it:
   - `["fails", kind, op]` runs `op` and expects it to fail with that error kind, such as `unknown_entity` or `constraint` ([the codes](../spec/store.md#errors)).
+  - `["inspect_definitions", page, names]` checks a page of Component Definition names.
+  - `["inspect_entities", query, labels]` checks Entity identities in query order. Both lists accept `offset` and `limit`.
+  - `["inspect_entity", label, components]` checks an Entity's Components, or `null` for an absent Entity.
+  - `["inspect_lifetime", label, name]` checks that the Entity and query agree on identity. Equal names must have equal lifetime identifiers within a case, different names must have different identifiers.
+  - `["inspect_busy", label]` expects all three reads to return `busy`.
   - `["get", label, component, data]`: the entity's component, or `null` when it hasn't one.
   - `["eid", label, id]` checks the numeric Entity ID assigned to a label.
   - `["exists", label, true | false]`

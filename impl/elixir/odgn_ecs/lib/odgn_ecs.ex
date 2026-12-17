@@ -18,7 +18,12 @@ defmodule OdgnEcs do
 
   alias OdgnEcs.{Component, Error, Format}
 
-  defstruct backend: nil, state: nil, components: %{}, cache: nil, entity_ids: nil
+  defstruct backend: nil,
+            state: nil,
+            components: %{},
+            cache: nil,
+            entity_ids: nil,
+            execution_depth: nil
 
   @type eid :: pos_integer()
   @type data :: %{String.t() => term()}
@@ -27,6 +32,7 @@ defmodule OdgnEcs do
           state: OdgnEcs.Store.state(),
           components: %{String.t() => Component.t()},
           entity_ids: :atomics.atomics_ref(),
+          execution_depth: :atomics.atomics_ref(),
           cache: :ets.tid() | nil
         }
 
@@ -130,7 +136,8 @@ defmodule OdgnEcs do
              state: state,
              components: components,
              cache: cache,
-             entity_ids: entity_ids
+             entity_ids: entity_ids,
+             execution_depth: :atomics.new(1, [])
            }}
         end
     end
@@ -156,6 +163,18 @@ defmodule OdgnEcs do
     end
 
     backend.close(state)
+  end
+
+  # Shared by copies of the World, including callbacks in NorthTalk Tasks.
+  @doc false
+  def during_execution(%__MODULE__{execution_depth: depth}, fun) do
+    :atomics.add(depth, 1, 1)
+
+    try do
+      fun.()
+    after
+      :atomics.sub(depth, 1, 1)
+    end
   end
 
   @doc "The World's stable UUID."

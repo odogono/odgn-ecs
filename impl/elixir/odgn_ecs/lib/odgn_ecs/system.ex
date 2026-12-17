@@ -85,6 +85,6 @@ defmodule OdgnEcs.System do
       end
 
     :ok = OdgnEcs.record_system_run(world, system.name, now)
-    system.run.(entities, context)
+    OdgnEcs.during_execution(world, fn -> system.run.(entities, context) end)
   end
 end

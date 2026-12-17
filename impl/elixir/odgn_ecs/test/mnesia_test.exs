@@ -926,6 +926,7 @@ defmodule OdgnEcs.MnesiaTest do
       end)
 
     assert {:error, %Error{kind: :stale_writer}} = Mnesia.check_authority(world)
+    assert {:error, %Error{kind: :stale_writer}} = OdgnEcs.Inspect.entity(world, hero)
     assert :ok = Mnesia.check_authority(world, verify_generation: false)
 
     :ok = OdgnEcs.close(world)

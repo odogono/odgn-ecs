@@ -1,0 +1,85 @@
+{
+  "components": [
+    { "name": "stats", "columns": [{ "name": "hp", "type": "int" }] },
+    { "name": "info", "columns": [{ "name": "data", "type": "json" }] }
+  ],
+  "entities": [
+    { "id": "a", "components": { "stats": { "hp": 3 } } },
+    { "id": "b", "components": { "stats": { "hp": 5 } } },
+    { "id": "empty" }
+  ],
+  "cases": [
+    {
+      "name": "pages follow name and query order, reads preserve the Change set",
+      "ops": [
+        ["put", "b", "info", { "data": { "tags": ["x"] } }],
+        ["inspect_definitions", { "offset": 1, "limit": 1 }, ["stats"]],
+        [
+          "inspect_entities",
+          {
+            "where": [["stats", "hp", ">", 1]],
+            "order_by": [["stats", "hp", "desc"]],
+            "offset": 1,
+            "limit": 1
+          },
+          ["a"]
+        ],
+        ["inspect_entities", { "limit": 0 }, []],
+        ["inspect_entities", {}, ["a", "b", "empty"]],
+        [
+          "inspect_entity",
+          "b",
+          { "stats": { "hp": 5 }, "info": { "data": { "tags": ["x"] } } }
+        ],
+        ["inspect_entity", "empty", {}],
+        ["delete", "empty"],
+        ["inspect_entity", "empty", null]
+      ],
+      "expect": [["b", "info", "added", { "data": { "tags": ["x"] } }]]
+    },
+    {
+      "name": "only a committed replacement changes the lifetime under an explicit ID",
+      "ops": [
+        ["import", "item", 42],
+        ["inspect_lifetime", "item", "original"],
+        ["begin"],
+        ["delete", "item"],
+        ["import", "item", 42],
+        ["rollback"],
+        ["inspect_lifetime", "item", "original"],
+        ["begin"],
+        ["delete", "item"],
+        ["import", "item", 42],
+        ["commit"],
+        ["inspect_lifetime", "item", "replacement"],
+        ["begin"],
+        ["delete", "item"],
+        ["commit"],
+        ["inspect_entity", "item", null],
+        ["begin"],
+        ["import", "item", 42],
+        ["rollback"],
+        ["inspect_entity", "item", null]
+      ],
+      "expect": []
+    },
+    {
+      "name": "reads stay busy through inner releases until the outer boundary",
+      "ops": [
+        ["begin"],
+        ["inspect_busy", "a"],
+        ["savepoint", "inner"],
+        ["delete", "a"],
+        ["release", "inner"],
+        ["inspect_busy", "a"],
+        ["rollback"],
+        ["inspect_entity", "a", { "stats": { "hp": 3 } }],
+        ["savepoint", "outer"],
+        ["inspect_busy", "a"],
+        ["release", "outer"],
+        ["inspect_entity", "a", { "stats": { "hp": 3 } }]
+      ],
+      "expect": []
+    }
+  ]
+}

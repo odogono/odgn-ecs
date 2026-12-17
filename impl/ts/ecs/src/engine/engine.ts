@@ -336,6 +336,18 @@ export const createEngine = <V = unknown>(
     input: Input<R, V>,
     stepOptions: StepOptions<R> = {}
   ): Promise<StepResult<R>> => {
+    const leave = store.transactions.enterExecution();
+    try {
+      return await runStep(input, stepOptions);
+    } finally {
+      leave();
+    }
+  };
+
+  const runStep = async <R>(
+    input: Input<R, V>,
+    stepOptions: StepOptions<R>
+  ): Promise<StepResult<R>> => {
     ensureRunning();
     const hasKey = stepOptions.idempotencyKey !== undefined;
     let idempotencyKey: string | undefined;

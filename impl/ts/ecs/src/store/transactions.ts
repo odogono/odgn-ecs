@@ -55,8 +55,24 @@ export class StoreTransactions {
   private readonly observers = new Set<WeakRef<EntityObserver>>();
   private readonly owners = new WeakMap<object, EntityObserver>();
   private readonly generations = new Map<Eid, number>();
-  private nextGeneration = 1;
   private readonly stack: Transaction[] = [];
+  private nextGeneration = 1;
+  private executionDepth = 0;
+
+  /** Also guard direct Systems, Pumps and Step hooks outside a transaction. */
+  get busy() {
+    return this.executionDepth > 0 || this.backend.inTransaction();
+  }
+
+  private readonly leaveExecution = () => {
+    this.executionDepth--;
+  };
+
+  /** Pair with the returned function in finally, including for nested calls. */
+  enterExecution() {
+    this.executionDepth++;
+    return this.leaveExecution;
+  }
 
   constructor(backend: StoreBackend, components: Map<string, Component>) {
     this.backend = backend;
