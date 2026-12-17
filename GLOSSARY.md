@@ -101,12 +101,12 @@ One entity's data for one Component Definition.
 _Avoid_: attribute, property bag
 
 **Reference**:
-A **Component** property such as **Location** that refers to an **Entity**, outgoing from the holder and incoming to the target. Its deletion rule can prevent the target's deletion, clear the Reference or delete the holder.
+A **Component** property that refers to an **Entity**, outgoing from the holder and incoming to the target (for example, the holder's **Location**). Its deletion rule can prevent the target's deletion, clear the Reference or delete the holder.
 _Avoid_: link, pointer, foreign key (for the concept)
 
 **Pending write**
 
-A change visible in the **World** that the **Host** has yet to apply to the **Store**, such as removing a **Component** or deleting an **Entity**.
+A change visible in the **World** that the **Host** has yet to apply to the **Store**, such as removing a **Component** or deleting an **Entity**. It is TypeScript-only.
 _Avoid_: Change set, uncommitted transaction
 
 **Change set**:
@@ -115,7 +115,7 @@ _Avoid_: diff, patch, events
 
 **Recording**
 
-A temporary, bounded history of **System** executions and committed **Component** changes observed by a **Host**. It can include failed executions and remains independent of the **Store**'s **Change set**.
+A temporary, bounded history of **System** executions (including failed attempts) and committed **Component** changes. Each recorder tracks changes independently of the **Store**'s **Change set** and keeps its history readable after the **Host** detaches it.
 _Avoid_: Change set, World file, replay
 
 **System**:
@@ -124,7 +124,7 @@ _Avoid_: processor, handler
 
 **System schedule**
 
-The timing information that determines when a **System** is due. Arming a System starts its first interval without running it.
+The timing information that determines when a **System** is due. The **Store** keeps the System's last run time in the **World**, using the arming time until the System first runs.
 _Avoid_: execution history
 
 **Event**:
@@ -225,7 +225,7 @@ _Avoid_: invocation, execution
 
 **Active Run**
 
-A **Run** that has started and has yet to finish, including time spent suspended. When an **Atom**'s **Script** handles a message, the **Receiver** identifies the **Entity** the message reached.
+A **Run** that has started and has yet to finish, including time spent suspended. For a Run in an **Atom**'s **Script**, the target is the **Receiver** and the **Owner** stands for the Atom.
 _Avoid_: active Owner, loaded Script, Waiting input
 
 **Segment**:
