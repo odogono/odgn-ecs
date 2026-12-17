@@ -16,6 +16,24 @@ mix test
 [{^eid, %{"stats" => %{"hp" => 10}}}] = OdgnEcs.select(world, ["stats"], where: [{"stats", "hp", :<, 20}])
 ```
 
+## Read-only inspection
+
+Through the active Writer, use `OdgnEcs.Inspect.definitions/2` for Component Definitions, `entities/2` for a page of matching identities and `entity/2` for detached data. Lists take `:offset` and `:limit` (defaults 0 and 100). Reads during execution, a transaction or a savepoint return `{:error, :busy}`. This check takes precedence over Mnesia Writer authority and argument validation. An absent Entity gives `{:ok, nil}`.
+
+Keep the process that opened the World alive. Losing its ETS tables makes inspection return `{:error, :unavailable}`. Reopen the World to start tracking lifetimes again. A killed System Task stops counting as busy, though any transaction it left open still needs to be ended.
+
+Use the qualified module name or alias it as `Inspection` to keep Elixir's `Inspect` protocol in scope.
+
+```elixir
+alias OdgnEcs.Inspect, as: Inspection
+
+{:ok, [selected | _]} = Inspection.entities(world, with: ["stats"], limit: 20)
+{:ok, entity} = Inspection.entity(world, selected.id)
+if entity && entity.lifetime == selected.lifetime, do: IO.inspect(entity.components)
+```
+
+The opaque lifetime identifier distinguishes successive Entities under one ID within an open Store. The result also includes `definition_name` and `lineage`.
+
 ## How it works
 
 - **Storage** defaults to private memory. Use `OdgnEcs.open(backend: OdgnEcs.Mnesia)` for OTP-only persistence, replication and explicit failover, and `OdgnEcs.Router` to route Worlds across OTP nodes ([`MNESIA.md`](MNESIA.md)), or add `odgn_ecs_sqlite` and use `OdgnEcs.open("world.db")` for portable SQLite World files. Whoever holds a World is its only writer, as Mua's World process is in [Hero World ADR 0015](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0015-the-world-process-drives-northtalk-and-commits-once-per-step.md).

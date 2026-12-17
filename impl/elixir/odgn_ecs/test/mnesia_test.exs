@@ -919,6 +919,8 @@ defmodule OdgnEcs.MnesiaTest do
     # Cannot retire while local Writer is open
     assert {:error, %Error{kind: :mnesia}} = Mnesia.retire_world(wid)
 
+    # Busy wins even if the Writer loses authority during a transaction.
+    :ok = OdgnEcs.begin(world)
     # Stale generation detected by default check_authority/1 (verify_generation: true)
     {:atomic, :ok} =
       :mnesia.transaction(fn ->
@@ -926,6 +928,9 @@ defmodule OdgnEcs.MnesiaTest do
       end)
 
     assert {:error, %Error{kind: :stale_writer}} = Mnesia.check_authority(world)
+    assert {:error, :busy} = OdgnEcs.Inspect.entity(world, hero)
+    :ok = OdgnEcs.rollback(world)
+    assert {:error, %Error{kind: :stale_writer}} = OdgnEcs.Inspect.entity(world, hero)
     assert :ok = Mnesia.check_authority(world, verify_generation: false)
 
     :ok = OdgnEcs.close(world)

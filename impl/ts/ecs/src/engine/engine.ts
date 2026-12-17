@@ -332,9 +332,15 @@ export const createEngine = <V = unknown>(
    * milliseconds first, without running what is due. Option `idempotencyKey`
    * deduplicates retries against committed Step receipts in this World.
    */
-  const step = async <R = unknown>(
+  const step = <R = unknown>(
     input: Input<R, V>,
     stepOptions: StepOptions<R> = {}
+  ): Promise<StepResult<R>> =>
+    store.transactions.duringAsyncExecution(() => runStep(input, stepOptions));
+
+  const runStep = async <R>(
+    input: Input<R, V>,
+    stepOptions: StepOptions<R>
   ): Promise<StepResult<R>> => {
     ensureRunning();
     const hasKey = stepOptions.idempotencyKey !== undefined;

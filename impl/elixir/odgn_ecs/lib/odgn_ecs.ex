@@ -18,7 +18,12 @@ defmodule OdgnEcs do
 
   alias OdgnEcs.{Component, Error, Format}
 
-  defstruct backend: nil, state: nil, components: %{}, cache: nil, entity_ids: nil
+  defstruct backend: nil,
+            state: nil,
+            components: %{},
+            cache: nil,
+            entity_ids: nil,
+            executors: nil
 
   @type eid :: pos_integer()
   @type data :: %{String.t() => term()}
@@ -27,6 +32,7 @@ defmodule OdgnEcs do
           state: OdgnEcs.Store.state(),
           components: %{String.t() => Component.t()},
           entity_ids: :atomics.atomics_ref(),
+          executors: :ets.tid(),
           cache: :ets.tid() | nil
         }
 
@@ -130,7 +136,8 @@ defmodule OdgnEcs do
              state: state,
              components: components,
              cache: cache,
-             entity_ids: entity_ids
+             entity_ids: entity_ids,
+             executors: :ets.new(:odgn_ecs_executors, [:set, :public])
            }}
         end
     end
@@ -146,16 +153,42 @@ defmodule OdgnEcs do
 
   @doc "Closes the World. Changes not yet committed are lost."
   @spec close(t()) :: :ok
-  def close(%__MODULE__{backend: backend, state: state, cache: cache}) do
-    if cache do
+  def close(%__MODULE__{} = world) do
+    for table <- [world.cache, world.executors] do
       try do
-        :ets.delete(cache)
+        :ets.delete(table)
       rescue
         ArgumentError -> :ok
       end
     end
 
-    backend.close(state)
+    world.backend.close(world.state)
+  end
+
+  # One entry per outermost call per process. A killed Task cannot run its
+  # after clause, so inspection ignores and removes dead executors.
+  @doc false
+  def during_execution(%__MODULE__{executors: table}, fun) do
+    outer? = enter_execution(table)
+
+    try do
+      fun.()
+    after
+      if outer?, do: leave_execution(table)
+    end
+  end
+
+  # Losing the opener's tables disables inspection, never gameplay.
+  defp enter_execution(table) do
+    :ets.insert_new(table, {self()})
+  rescue
+    ArgumentError -> false
+  end
+
+  defp leave_execution(table) do
+    :ets.delete(table, self())
+  rescue
+    ArgumentError -> :ok
   end
 
   @doc "The World's stable UUID."

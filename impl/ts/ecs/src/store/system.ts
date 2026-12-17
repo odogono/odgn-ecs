@@ -99,5 +99,7 @@ export const runSystem = <C, R>(
     ? select(store, system.select, options)
     : query(store, options);
   record(store, system.name, now);
-  return system.run(entities, context);
+  return store.transactions.duringExecution(() =>
+    system.run(entities, context)
+  );
 };

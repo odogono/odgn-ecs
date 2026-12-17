@@ -46,6 +46,32 @@ The World is stored in the layout `odgn_ecs` uses, so a World file opens in eith
 
 `takeChanges(store)` returns the change set since it was last called and starts a new one. Each entry is `[eid, component, 'added' | 'changed' | 'removed', data]`. Changes are recorded by temporary triggers on the connection, as in `OdgnEcs.take_changes/1`, so the set includes cascades and leaves out rolled-back changes. It covers only flushed writes.
 
+## Read-only inspection
+
+```ts
+import {
+  inspectDefinitions,
+  inspectEntities,
+  inspectEntity
+} from '@odgn/ecs/inspect';
+
+const definitions = inspectDefinitions(world, { limit: 20 });
+const page = inspectEntities(world, { with: ['stats'], limit: 20, offset: 0 });
+if (page.status === 'ok') {
+  const first = page.value[0];
+  if (first) {
+    const result = inspectEntity(world, first.id);
+    if (result.status === 'ok' && result.value?.lifetime === first.lifetime) {
+      console.log(result.value.components, result.value.storedBeforePending);
+    }
+  }
+}
+```
+
+Call between executions through the Writer. Each read returns `{ status: 'ok', value }` or `{ status: 'busy' }` during execution or an open transaction or savepoint. The busy check runs before query and page validation. The two lists default to 100 entries starting at offset 0. Definitions sort by name. Entity queries use Store options and return `{ id, lifetime }` pairs. Compare the opaque lifetime identifier when following a selection across reads. It is local to the open Store.
+
+An absent Entity gives an OK result with `null`. A live Entity includes its identity, `definitionName`, `lineage` and detached `components`. Pass the World for pending writes or `world.store` for stored rows. With a World, `storedBeforePending` holds the previous stored values of pending Components. An addition has a null previous value, a removal has no current value, and an Entity marked for deletion is absent. Changing returned data never updates the World.
+
 ## Queries: `src/entity/index.ts`
 
 `QueryOptions`: `with`, `without`, `maybe` (included only when present), `where`, `orderBy`, `limit`, `offset`, `entity`, `asProxy`.

@@ -425,12 +425,18 @@ check(
 // Pure-memory browser bundle (main thread + Web Worker), zero SQLite
 const aloneSite = join(alone, 'site');
 const browserScript = `
+import { inspectEntities, inspectEntity } from '@odgn/ecs/inspect';
 import { defineComponent, s } from '@odgn/ecs/component';
 import { createWorld } from '@odgn/ecs/world';
 const position = defineComponent({ id: 'position', schema: { x: s.int() } });
 export const runMemory = async () => {
   const world = await createWorld([position]);
-  world.create({ position: { x: 7 } });
+  const { id } = world.create({ position: { x: 7 } });
+  const page = inspectEntities(world, { with: ['position'] });
+  const hit = inspectEntity(world, id);
+  if (page.status !== 'ok' || hit.status !== 'ok' ||
+      hit.value?.lifetime !== page.value[0]?.lifetime ||
+      hit.value?.components.position?.x !== 7) throw new Error('inspection failed');
   world.flush();
   const n = world.queryAll({ with: ['position'] }).length;
   let rejected = false;

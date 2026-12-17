@@ -6,7 +6,7 @@ defmodule OdgnEcs.ConformanceTest do
   alias OdgnEcs.{Column, Component, Corpus, CorpusBackends, System}
 
   # The suites whose cases are store ops, checked against a change set
-  @op_suites ~w(changes references definitions values host)
+  @op_suites ~w(changes references definitions values host inspection)
 
   # Each suite is read once, then its cases run once per backend
   for {suite, runner} <-
@@ -127,6 +127,45 @@ defmodule OdgnEcs.ConformanceTest do
   defp op(["fails", kind, inner], {world, ids} = acc) do
     assert {:error, %OdgnEcs.Error{kind: actual}} = apply_op(world, inner, ids)
     assert Atom.to_string(actual) == kind
+    acc
+  end
+
+  defp op(["inspect_lifetime", label, name], {world, ids}) do
+    id = Map.fetch!(ids, label)
+    {:ok, %{id: ^id, lifetime: token}} = OdgnEcs.Inspect.entity(world, id)
+    assert {:ok, [%{id: ^id, lifetime: ^token}]} = OdgnEcs.Inspect.entities(world, eids: [id])
+
+    for {{:lifetime, seen}, previous} <- ids do
+      assert seen == name == (previous == token)
+    end
+
+    {world, Map.put(ids, {:lifetime, name}, token)}
+  end
+
+  defp op(["inspect_entity", label, expected], {world, ids} = acc) do
+    {:ok, entity} = OdgnEcs.Inspect.entity(world, Map.fetch!(ids, label))
+    assert (entity && entity.components) == resolve(expected, ids)
+    acc
+  end
+
+  defp op(["inspect_definitions", query, expected], {world, ids} = acc) do
+    {:ok, defs} = OdgnEcs.Inspect.definitions(world, options(query, ids))
+    assert Enum.map(defs, & &1.name) == expected
+    acc
+  end
+
+  defp op(["inspect_entities", query, expected], {world, ids} = acc) do
+    {:ok, entities} = OdgnEcs.Inspect.entities(world, query |> resolve(ids) |> options(ids))
+    assert Enum.map(entities, & &1.id) == Enum.map(expected, &Map.fetch!(ids, &1))
+    acc
+  end
+
+  defp op(["inspect_busy", label], {world, ids} = acc) do
+    assert {:error, :busy} = OdgnEcs.Inspect.entity(world, Map.fetch!(ids, label))
+    assert {:error, :busy} = OdgnEcs.Inspect.entities(world)
+    assert {:error, :busy} = OdgnEcs.Inspect.definitions(world)
+    assert {:error, :busy} = OdgnEcs.Inspect.definitions(world, limit: -1)
+    assert {:error, :busy} = OdgnEcs.Inspect.entities(world, offset: -1)
     acc
   end
 
@@ -328,6 +367,7 @@ defmodule OdgnEcs.ConformanceTest do
       {"eids", labels} -> [eids: Enum.map(labels, &Map.get(ids, &1, &1))]
       {"order_by", orders} -> [order_by: Enum.map(orders, &order/1)]
       {"limit", n} -> [limit: n]
+      {"offset", n} -> [offset: n]
     end)
   end
 

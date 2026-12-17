@@ -4,6 +4,11 @@
 import { describe, expect, onTestFinished, test } from 'bun:test';
 
 import {
+  inspectDefinitions,
+  inspectEntities,
+  inspectEntity
+} from '../../inspect';
+import {
   armSystems,
   begin,
   closeStore,
@@ -43,7 +48,6 @@ import {
   type HostScanOptions,
   type Order,
   type QueryOptions,
-  type Store,
   type System
 } from '../../store';
 import type { CorpusBackend } from './backends';
@@ -123,7 +127,7 @@ const build = async (backend: CorpusBackend, spec: Omit<Spec, 'cases'>) => {
       );
     }
   }
-  return { ids, store };
+  return { ids, lifetimes: new Map<string, string>(), store };
 };
 
 const options = (q: Record<string, unknown>, ids: Ids): QueryOptions => ({
@@ -145,7 +149,8 @@ type OpSpec = Omit<Spec, 'cases'> & {
 };
 
 /** Runs one store op (corpus/README.md, "Store-op cases") */
-const runOp = (store: Store, ids: Ids, op: unknown[]) => {
+const runOp = (context: Awaited<ReturnType<typeof build>>, op: unknown[]) => {
+  const { ids, lifetimes, store } = context;
   const [kind, a, b, c] = op as [string, string, string, unknown];
   const eid = () => ids.get(a)!;
   switch (kind) {
@@ -182,7 +187,7 @@ const runOp = (store: Store, ids: Ids, op: unknown[]) => {
       // `["fails", kind, op]`: the op throws a StoreError of that kind
       let thrown: unknown;
       try {
-        runOp(store, ids, b as unknown as unknown[]);
+        runOp(context, b as unknown as unknown[]);
       } catch (error) {
         thrown = error;
       }
@@ -194,6 +199,63 @@ const runOp = (store: Store, ids: Ids, op: unknown[]) => {
       break;
     case 'delete':
       deleteEntity(store, eid());
+      break;
+    case 'inspect_lifetime': {
+      const result = inspectEntity(store, eid());
+      if (result.status !== 'ok' || !result.value) {
+        throw new Error('Expected a live Entity');
+      }
+      const { id, lifetime } = result.value;
+      expect(id).toBe(eid());
+      expect(inspectEntities(store, { eids: [eid()] })).toEqual({
+        status: 'ok',
+        value: [{ id, lifetime }]
+      });
+      if (lifetimes.has(b)) {
+        expect(lifetime).toBe(lifetimes.get(b)!);
+      } else {
+        expect([...lifetimes.values()]).not.toContain(lifetime);
+        lifetimes.set(b, lifetime);
+      }
+      break;
+    }
+    case 'inspect_entity': {
+      const result = inspectEntity(store, eid());
+      expect(result.status).toBe('ok');
+      if (result.status === 'ok') {
+        expect(result.value?.components ?? null).toEqual(
+          resolve(b, ids) as never
+        );
+      }
+      break;
+    }
+    case 'inspect_entities':
+    case 'inspect_definitions': {
+      const q = resolve(a, ids) as Record<string, unknown>;
+      const opts = {
+        ...options(q, ids),
+        offset: q.offset as number | undefined
+      };
+      const expected = b as unknown as string[];
+      if (kind === 'inspect_definitions') {
+        const result = inspectDefinitions(store, opts);
+        expect(result.status === 'ok' && result.value.map(d => d.name)).toEqual(
+          expected
+        );
+      } else {
+        const result = inspectEntities(store, opts);
+        expect(result.status === 'ok' && result.value.map(e => e.id)).toEqual(
+          expected.map(label => ids.get(label)!)
+        );
+      }
+      break;
+    }
+    case 'inspect_busy':
+      expect(inspectEntity(store, eid()).status).toBe('busy');
+      expect(inspectEntities(store).status).toBe('busy');
+      expect(inspectDefinitions(store).status).toBe('busy');
+      expect(inspectDefinitions(store, { limit: -1 }).status).toBe('busy');
+      expect(inspectEntities(store, { offset: -1 }).status).toBe('busy');
       break;
     case 'get':
       expect(get(store, eid(), b) ?? null).toEqual(resolve(c, ids) as never);
@@ -294,7 +356,14 @@ type SystemSpec = Omit<Spec, 'cases'> & {
 };
 
 /** The suites whose cases are store ops, checked against a change set */
-const OP_SUITES = ['changes', 'references', 'definitions', 'values', 'host'];
+const OP_SUITES = [
+  'changes',
+  'references',
+  'definitions',
+  'values',
+  'host',
+  'inspection'
+];
 
 export const storeCases = (backend: CorpusBackend) => {
   describe(backend.name, () => {
@@ -327,10 +396,11 @@ export const storeCases = (backend: CorpusBackend) => {
             // Builds the World, takes its change set, runs the case's ops,
             // and takes the change set again
             test(c.name, async () => {
-              const { ids, store } = await build(backend, spec);
+              const context = await build(backend, spec);
+              const { ids, store } = context;
               takeChanges(store);
               for (const op of c.ops) {
-                runOp(store, ids, op);
+                runOp(context, op);
               }
               if (c.expect) {
                 const expected = c.expect.map(([label, comp, kind, data]) => [
@@ -351,7 +421,8 @@ export const storeCases = (backend: CorpusBackend) => {
       describe(`systems/${file}`, () => {
         for (const c of spec.cases) {
           test(c.name, async () => {
-            const { ids, store } = await build(backend, spec);
+            const context = await build(backend, spec);
+            const { ids, store } = context;
             const systems = new Map<string, System<undefined, unknown>>(
               spec.systems.map(s => [
                 s.name,
@@ -401,7 +472,7 @@ export const storeCases = (backend: CorpusBackend) => {
                   break;
                 }
                 default:
-                  runOp(store, ids, op);
+                  runOp(context, op);
               }
             }
           });
