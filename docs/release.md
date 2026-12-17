@@ -31,6 +31,12 @@ Ordinary CI runs on Woodpecker ([`tools/ci`](../tools/ci/README.md)). Releasing 
 
 It writes `dist/release/rehearsal.md` with the candidate commit, every step's result and each artifact's SHA-256, and keeps the artifacts beside it. The Release check uploads that folder.
 
+### Output directories
+
+The rehearsal's `--out` and the packer's `<outdir>` (`bun tools/pack/pack.ts <outdir>`, `dist/packages` by default) are checked before anything changes, by [`tools/release/output-directory.ts`](../tools/release/output-directory.ts). Each may be absent or empty, or hold an earlier run's files at exactly this version's names: `rehearsal.md`, `npm/<package>-<version>.tgz` and `hex/<app>-<version>.tar` for the rehearsal, and the three tarballs for the packer. A rerun replaces those files, whether the earlier run finished or not, and removes no folder.
+
+Anything else stops the command before it builds or writes a report, naming the path: a hidden file, another version's tarball, a folder of notes, a link, or a file where a folder goes. So does the checkout itself, or a folder that holds it, the packer's `dist/stage`, or an empty argument. Choose a new or empty directory, or move the files yourself; the commands never delete them. A dirty checkout stops the rehearsal the same way, before it writes anything.
+
 npm tarballs are reproducible: the same commit packs the same bytes on macOS and Linux. Publish uploads the tarballs its own rehearsal checked, then checks that npm serves those bytes. Hex tarballs carry build times, so Publish builds them from the tag, and checks the published package by installing it.
 
 ## Before tagging

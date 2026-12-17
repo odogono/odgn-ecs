@@ -14,7 +14,10 @@
 //   6. checks no name and version is on npm or Hex yet;
 //
 // then writes a report, with the candidate commit and each artifact's
-// SHA-256, to <out>/rehearsal.md, and keeps the artifacts beside it.
+// SHA-256, to <out>/rehearsal.md, and keeps the artifacts beside it. <out>
+// must be new, empty or hold only an earlier rehearsal's files of this
+// version, which are replaced; anything else stops it before it starts
+// (tools/release/output-directory.ts).
 //
 //   bun tools/release/rehearse.ts [--tag v0.1.0] [--out dist/release]
 //   ... --allow-published   on a rerun after a partial publication
@@ -22,17 +25,12 @@
 // It needs Bun, Node's npm, Mix, Git, OpenSSL, Playwright's Chromium and the
 // network, and no credentials: it never logs in to a registry.
 import { spawnSync } from 'node:child_process';
-import {
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync
-} from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { PACKAGES, tarballName } from '../pack/pack';
+import { PACKAGES, STAGE_ROOT, tarballName } from '../pack/pack';
+import { OutputRefusal, planOutput, prepareOutput } from './output-directory';
 import { MANIFESTS, versionOf } from './versions';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -46,7 +44,6 @@ const { values } = parseArgs({
     tag: { type: 'string' }
   }
 });
-const out = resolve(values.out ?? join(ROOT, 'dist/release'));
 
 type Step = { name: string; ok: boolean; seconds: number };
 const steps: Step[] = [];
@@ -146,12 +143,37 @@ const finish = (failure?: string): never => {
   process.exit(failure ? 1 : 0);
 };
 
-rmSync(out, { force: true, recursive: true });
-mkdirSync(out, { recursive: true });
-
-if (capture(['git', 'status', '--porcelain']).out !== '') {
-  finish('the checkout has uncommitted changes; the rehearsal uses HEAD');
+// Nothing is written, not even the report, until the checkout is clean and
+// the output directory holds nothing but an earlier rehearsal's files
+const status = capture(['git', 'status', '--porcelain']);
+if (!status.ok || status.out !== '') {
+  console.error(
+    status.ok
+      ? 'release rehearsal: the checkout has uncommitted changes; the rehearsal uses HEAD'
+      : `release rehearsal: can't read the checkout's status: ${status.out}`
+  );
+  process.exit(1);
 }
+let plan;
+try {
+  plan = planOutput(
+    values.out ?? join(ROOT, 'dist/release'),
+    [
+      'rehearsal.md',
+      ...PACKAGES.map(p => `npm/${tarballName(p.name, version)}`),
+      ...HEX.map(app => `hex/${app}-${version}.tar`)
+    ],
+    { checkout: ROOT, protect: [STAGE_ROOT] }
+  );
+} catch (error) {
+  if (!(error instanceof OutputRefusal)) {
+    throw error;
+  }
+  console.error(`release rehearsal: ${error.message}`);
+  process.exit(1);
+}
+prepareOutput(plan);
+const out = plan.root;
 
 // -- 1. Versions --------------------------------------------------------------------
 
@@ -194,7 +216,6 @@ for (const file of readdirSync(npm)
 // -- 4. Hex ----------------------------------------------------------------------------
 
 const hex = join(out, 'hex');
-mkdirSync(hex, { recursive: true });
 for (const app of HEX) {
   const tarball = join(hex, `${app}-${version}.tar`);
   run(`hex.build ${app}`, ['mix', 'hex.build', '--output', tarball], {
