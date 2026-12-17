@@ -393,33 +393,37 @@ defmodule OdgnEcs.MnesiaTest do
     output_runs = :counters.new(1, [])
     on_step_runs = :counters.new(1, [])
 
+    parent = self()
+    restarts_before = :mnesia.system_info(:transaction_restarts)
+    blocker_ref = :ets.new(:blocker_ref, [:set, :public])
+
     engine =
       OdgnEcsEngine.new(world,
         output: fn ->
           :counters.add(output_runs, 1, 1)
+
+          # Start an older Mnesia transaction right before commit! holds a write
+          # lock on {wid, :meta} until Mnesia restarts the commit transaction.
+          blocker =
+            Task.async(fn ->
+              :mnesia.transaction(fn ->
+                [{:odgn_ecs_mnesia, {^wid, :meta}, _}] =
+                  :mnesia.wread({:odgn_ecs_mnesia, {wid, :meta}})
+
+                send(parent, :lock_held)
+                wait_for_restart(restarts_before, 400)
+                :blocker_done
+              end)
+            end)
+
+          :ets.insert(blocker_ref, {:task, blocker})
+          assert_receive :lock_held
           :ok_out
         end,
         on_step: fn _ ->
           :counters.add(on_step_runs, 1, 1)
         end
       )
-
-    parent = self()
-    restarts_before = :mnesia.system_info(:transaction_restarts)
-
-    # Start an older Mnesia transaction that holds a write lock on {wid, :meta}
-    # so wait-die forces OdgnEcs.Mnesia's younger commit transaction to restart.
-    blocker =
-      Task.async(fn ->
-        :mnesia.transaction(fn ->
-          [{:odgn_ecs_mnesia, {^wid, :meta}, _}] = :mnesia.wread({:odgn_ecs_mnesia, {wid, :meta}})
-          send(parent, :lock_held)
-          Process.sleep(80)
-          :blocker_done
-        end)
-      end)
-
-    assert_receive :lock_held
 
     {{:ok, out}, _engine} =
       OdgnEcsEngine.step(
@@ -434,6 +438,8 @@ defmodule OdgnEcs.MnesiaTest do
         receipt_result: "ok"
       )
 
+    [{:task, blocker}] = :ets.lookup(blocker_ref, :task)
+    :ets.delete(blocker_ref)
     assert {:atomic, :blocker_done} = Task.await(blocker)
     restarts_after = :mnesia.system_info(:transaction_restarts)
 
@@ -592,13 +598,141 @@ defmodule OdgnEcs.MnesiaTest do
     assert {:error, %Error{kind: :authority_required}} =
              OdgnEcs.restore(snap, empty_reopened, writer_generation: 2)
 
-    {:ok, restored_higher, %{writer_generation: 3}} =
-      OdgnEcs.restore(snap, empty_reopened, writer_generation: 3)
+    assert {:ok, restored_higher, %{writer_generation: 3}} =
+             OdgnEcs.restore(snap, empty_reopened, writer_generation: 3)
 
     assert Mnesia.writer_generation(restored_higher) == 3
 
     :ok = OdgnEcs.close(restored_higher)
     :ok = Mnesia.delete_world(source_id)
     :ok = Mnesia.delete_world(source_id, table: :odgn_ecs_mnesia_transfer_dest)
+  end
+
+  test "rejects calls inside an enclosing :mnesia.transaction/1 without leaving ETS ahead of Mnesia" do
+    {:ok, world} = OdgnEcs.open(backend: Mnesia)
+    wid = OdgnEcs.world_id(world)
+
+    {:atomic, :ok} =
+      :mnesia.transaction(fn ->
+        assert {:error, %Error{kind: :mnesia}} = OdgnEcs.open(backend: Mnesia)
+        assert {:error, %Error{kind: :mnesia}} = Mnesia.ensure_tables()
+        assert {:error, %Error{kind: :mnesia}} = Mnesia.delete_world(wid)
+
+        assert_raise Error, ~r/enclosing :mnesia\.transaction/, fn ->
+          OdgnEcs.create(world)
+        end
+
+        :ok
+      end)
+
+    assert OdgnEcs.exists?(world, 1) == false
+    assert OdgnEcs.entities(world) == []
+
+    # Also refuses explicit commit inside an enclosing Mnesia transaction
+    :ok = OdgnEcs.begin(world)
+    {:ok, eid} = OdgnEcs.create(world)
+
+    {:atomic, :ok} =
+      :mnesia.transaction(fn ->
+        assert {:error, %Error{kind: :mnesia}} = OdgnEcs.commit(world)
+        :ok
+      end)
+
+    assert OdgnEcs.exists?(world, eid) == false
+    assert world.backend.in_transaction?(world.state) == false
+
+    :ok = OdgnEcs.close(world)
+    :ok = Mnesia.delete_world(wid)
+  end
+
+  test "Restore refuses targets with newer or invalid metadata format and leaves target unchanged" do
+    {:ok, source} = OdgnEcs.open(backend: Mnesia)
+    target_id = OdgnEcs.world_id(source)
+    {:ok, source} = OdgnEcs.define(source, @wallet)
+    {:ok, hero} = OdgnEcs.create(source)
+    :ok = OdgnEcs.put(source, hero, "wallet", %{"gold" => 12})
+    {:ok, snap} = OdgnEcs.snapshot(source)
+    :ok = OdgnEcs.close(source)
+    :ok = Mnesia.delete_world(target_id)
+
+    dest_table = :odgn_ecs_mnesia_transfer_dest
+
+    for {meta, expected_kind} <- [
+          {%{format: 99, writer_generation: 1}, :newer_format},
+          {%{format: 0, writer_generation: 1}, :invalid_format}
+        ] do
+      {:atomic, :ok} =
+        :mnesia.transaction(fn ->
+          :mnesia.write({dest_table, {target_id, :meta}, meta})
+        end)
+
+      {:ok, dest} = OdgnEcs.open(backend: Mnesia, table: dest_table)
+      temp_id = OdgnEcs.world_id(dest)
+
+      assert {:error, %Error{kind: ^expected_kind}} =
+               OdgnEcs.restore(snap, dest, writer_generation: 3)
+
+      assert OdgnEcs.world_id(dest) == temp_id
+
+      {:atomic, [{^dest_table, {^target_id, :meta}, ^meta}]} =
+        :mnesia.transaction(fn -> :mnesia.read({dest_table, {target_id, :meta}}) end)
+
+      :ok = OdgnEcs.close(dest)
+      :ok = Mnesia.delete_world(temp_id, table: dest_table)
+      :ok = Mnesia.delete_world(target_id, table: dest_table)
+    end
+  end
+
+  test "failed commit and outer release refresh public definition cache and do not resurrect consumed Change sets" do
+    other = %Component{name: "other", columns: [%Column{name: "n", type: :int}]}
+    {:ok, world} = OdgnEcs.open(backend: Mnesia)
+    wid = OdgnEcs.world_id(world)
+    {:ok, world} = OdgnEcs.define(world, @wallet)
+    {:ok, hero} = OdgnEcs.create(world)
+    :ok = OdgnEcs.put(world, hero, "wallet", %{"gold" => 10})
+
+    # Consume Change set before entering transaction
+    assert [{^hero, "wallet", :added, %{"gold" => 10}}] = OdgnEcs.take_changes(world)
+    assert OdgnEcs.take_changes(world) == []
+
+    # Force stale generation so commit fails
+    {:atomic, :ok} =
+      :mnesia.transaction(fn ->
+        :mnesia.write({:odgn_ecs_mnesia, {wid, :meta}, %{format: 1, writer_generation: 2}})
+      end)
+
+    :ok = OdgnEcs.begin(world)
+    {:ok, world} = OdgnEcs.define(world, other)
+    :ok = OdgnEcs.put(world, hero, "other", %{"n" => 1})
+    assert {:error, %Error{kind: :mnesia}} = OdgnEcs.commit(world)
+
+    # Public definition cache matches backend and consumed Change set stays empty
+    assert OdgnEcs.component(world, "other") == nil
+    assert world.backend.definition(world.state, "other") == nil
+    assert OdgnEcs.take_changes(world) == []
+
+    # Same guarantee for failed outermost savepoint release
+    :ok = OdgnEcs.savepoint(world, "outer")
+    {:ok, world} = OdgnEcs.define(world, other)
+    :ok = OdgnEcs.put(world, hero, "other", %{"n" => 2})
+    assert {:error, %Error{kind: :mnesia}} = OdgnEcs.release(world, "outer")
+
+    assert OdgnEcs.component(world, "other") == nil
+    assert world.backend.definition(world.state, "other") == nil
+    assert OdgnEcs.take_changes(world) == []
+
+    :ok = OdgnEcs.close(world)
+    :ok = Mnesia.delete_world(wid)
+  end
+
+  defp wait_for_restart(_before, 0), do: :ok
+
+  defp wait_for_restart(before, remaining) do
+    if :mnesia.system_info(:transaction_restarts) > before do
+      :ok
+    else
+      Process.sleep(5)
+      wait_for_restart(before, remaining - 1)
+    end
   end
 end

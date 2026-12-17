@@ -742,11 +742,21 @@ defmodule OdgnEcs do
   end
 
   @doc "Commits the transaction."
-  def commit(%__MODULE__{backend: backend, state: state, cache: cache}) do
-    with :ok <- backend.commit(state) do
-      commit_gen_frame(cache)
-      notify_entities(cache, :commit)
-      :ok
+  def commit(%__MODULE__{backend: backend, state: state, cache: cache} = world) do
+    case backend.commit(state) do
+      :ok ->
+        commit_gen_frame(cache)
+        notify_entities(cache, :commit)
+        :ok
+
+      {:error, _} = err ->
+        if not backend.in_transaction?(state) do
+          rollback_gen_frame(cache)
+          notify_entities(cache, :rollback)
+          refresh_definitions(world)
+        end
+
+        err
     end
   end
 
@@ -771,11 +781,21 @@ defmodule OdgnEcs do
   end
 
   @doc "Keeps the changes since the savepoint, and closes it."
-  def release(%__MODULE__{backend: backend, state: state, cache: cache}, name) do
-    with :ok <- backend.release(state, name) do
-      release_gen_frame(cache, name)
-      notify_entities(cache, :commit)
-      :ok
+  def release(%__MODULE__{backend: backend, state: state, cache: cache} = world, name) do
+    case backend.release(state, name) do
+      :ok ->
+        release_gen_frame(cache, name)
+        notify_entities(cache, :commit)
+        :ok
+
+      {:error, _} = err ->
+        if not backend.in_transaction?(state) do
+          rollback_gen_to(cache, name)
+          notify_entities(cache, :rollback)
+          refresh_definitions(world)
+        end
+
+        err
     end
   end
 

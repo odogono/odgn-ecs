@@ -254,39 +254,8 @@ defmodule OdgnEcsTalk.PortableBackend do
   def host_count(%{mod: m, inner: s}, c, kt), do: m.host_count(s, c, kt)
 end
 
-defmodule OdgnEcsTalk.MnesiaTestEnv do
-  @moduledoc false
-
-  def setup! do
-    Mix.ensure_application!(:mnesia)
-
-    dir =
-      Path.join(
-        System.tmp_dir!(),
-        "odgn_ecs_talk_mnesia_test_#{System.unique_integer([:positive, :monotonic])}"
-      )
-
-    File.mkdir_p!(dir)
-    _ = :mnesia.stop()
-    Application.put_env(:mnesia, :dir, String.to_charlist(dir))
-    :ok = :mnesia.create_schema([node()])
-    :ok = :mnesia.start()
-    :ok = OdgnEcs.Mnesia.ensure_tables()
-    Application.put_env(:odgn_ecs_talk, :test_mnesia_dir, dir)
-    dir
-  end
-
-  def cleanup! do
-    _ = :mnesia.stop()
-
-    case Application.get_env(:odgn_ecs_talk, :test_mnesia_dir) do
-      nil -> :ok
-      dir -> File.rm_rf!(dir)
-    end
-  end
-end
-
-OdgnEcsTalk.MnesiaTestEnv.setup!()
-ExUnit.after_suite(fn _ -> OdgnEcsTalk.MnesiaTestEnv.cleanup!() end)
+Code.require_file("../../odgn_ecs/test/support/mnesia_env.exs", __DIR__)
+OdgnEcs.MnesiaTestEnv.setup!("odgn_ecs_talk_mnesia")
+ExUnit.after_suite(fn _ -> OdgnEcs.MnesiaTestEnv.cleanup!() end)
 
 ExUnit.start()

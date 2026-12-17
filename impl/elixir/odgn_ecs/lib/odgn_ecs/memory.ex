@@ -165,9 +165,6 @@ defmodule OdgnEcs.Memory do
     :ok
   end
 
-  @doc false
-  def stack(%__MODULE__{table: table}), do: get_stack!(table)
-
   # -- Components -------------------------------------------------------------
 
   @impl true

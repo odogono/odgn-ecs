@@ -8,22 +8,26 @@ Mix.ensure_application!(:mnesia)
 
 alias OdgnEcs.{Column, Component, Mnesia}
 
+make_temp_dir = fn make_temp_dir ->
+  token = :crypto.strong_rand_bytes(12) |> Base.url_encode64(padding: false)
+  path = Path.join(System.tmp_dir!(), "odgn_ecs_mnesia_example_#{token}")
+
+  case File.mkdir(path) do
+    :ok -> path
+    {:error, :eexist} -> make_temp_dir.(make_temp_dir)
+    {:error, reason} -> raise "Failed to create temp directory #{path}: #{inspect(reason)}"
+  end
+end
+
 {dir, cleanup?} =
   case System.argv() do
     [custom_dir | _] ->
+      File.mkdir_p!(custom_dir)
       {custom_dir, false}
 
     [] ->
-      tmp =
-        Path.join(
-          System.tmp_dir!(),
-          "odgn_ecs_mnesia_example_#{System.unique_integer([:positive, :monotonic])}"
-        )
-
-      {tmp, true}
+      {make_temp_dir.(make_temp_dir), true}
   end
-
-File.mkdir_p!(dir)
 
 try do
   # 1. Host configures :dir, creates the on-disk schema once, and starts Mnesia.

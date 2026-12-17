@@ -43,21 +43,30 @@ defmodule OdgnEcsTalk.MnesiaTalkTest do
       end heal
       """)
 
-    engine = OdgnEcsEngine.new(world, talk)
     parent = self()
     restarts_before = :mnesia.system_info(:transaction_restarts)
+    blocker_ref = :ets.new(:talk_blocker_ref, [:set, :public])
 
-    blocker =
-      Task.async(fn ->
-        :mnesia.transaction(fn ->
-          [{:odgn_ecs_mnesia, {^wid, :meta}, _}] = :mnesia.wread({:odgn_ecs_mnesia, {wid, :meta}})
-          send(parent, :lock_held)
-          Process.sleep(80)
+    engine =
+      OdgnEcsEngine.new(world, talk,
+        output: fn ->
+          blocker =
+            Task.async(fn ->
+              :mnesia.transaction(fn ->
+                [{:odgn_ecs_mnesia, {^wid, :meta}, _}] =
+                  :mnesia.wread({:odgn_ecs_mnesia, {wid, :meta}})
+
+                send(parent, :lock_held)
+                wait_for_restart(restarts_before, 400)
+                :ok
+              end)
+            end)
+
+          :ets.insert(blocker_ref, {:task, blocker})
+          assert_receive :lock_held
           :ok
-        end)
-      end)
-
-    assert_receive :lock_held
+        end
+      )
 
     {{:ok, _out}, _engine} =
       OdgnEcsEngine.step(
@@ -67,6 +76,8 @@ defmodule OdgnEcsTalk.MnesiaTalkTest do
         idempotency_key: "script-retry-1"
       )
 
+    [{:task, blocker}] = :ets.lookup(blocker_ref, :task)
+    :ets.delete(blocker_ref)
     assert {:atomic, :ok} = Task.await(blocker)
     assert :mnesia.system_info(:transaction_restarts) > restarts_before
     assert :counters.get(show_runs, 1) == 1
@@ -74,6 +85,17 @@ defmodule OdgnEcsTalk.MnesiaTalkTest do
 
     :ok = OdgnEcs.close(world)
     :ok = Mnesia.delete_world(wid)
+  end
+
+  defp wait_for_restart(_before, 0), do: :ok
+
+  defp wait_for_restart(before, remaining) do
+    if :mnesia.system_info(:transaction_restarts) > before do
+      :ok
+    else
+      Process.sleep(5)
+      wait_for_restart(before, remaining - 1)
+    end
   end
 
   test "Segment rollback discards failed Script writes while preserving earlier Step work on Mnesia" do

@@ -62,7 +62,7 @@ world_id = OdgnEcs.world_id(world)
 - **Single Writer:** `OdgnEcs.Application` supervises a local `Registry` (`OdgnEcs.Mnesia.Writers`, independent of Mnesia) so only one Writer can open a given `{table, world_id}` at a time. A second concurrent open fails with `:mnesia`. Calling `OdgnEcs.close/1` or exiting the owning process releases the Writer lock automatically.
 - **Writer generation:** each World persists a layout format marker and a `writer_generation` (starting at `1`, incrementing on reopen, and checked atomically inside every `:mnesia.transaction/1` commit). Read the active generation with `OdgnEcs.Mnesia.writer_generation/1`.
 - **Retries and rollbacks:** mutations are staged in an ETS working copy and flushed as dirty granular records inside `:mnesia.transaction/1` on commit, so Mnesia transaction restarts never re-run Steps, Systems, Scripts, or Host callbacks ([ADR 0006](../../../docs/adr/0006-retry-storage-without-repeating-a-step.md)). If a commit aborts, the working copy reverts to the last committed snapshot and `OdgnEcsEngine` marks itself stopped.
-- **Restart behaviour:** committed Entities, Components, Definitions, EDL history, World time, System schedules, timers (preserving ID monotonicity), Host collections, Step receipts, and Waiting inputs survive disk-backed restarts. Uncommitted transactions and temporary Change sets are discarded; Waiting inputs are reported abandoned once by `OdgnEcsEngine.Tables.take_waiting/1`.
+- **Restart behaviour:** committed Entities, Components, Definitions, EDL history, World time, System schedules, timers (surviving timers retain their IDs, and newly scheduled timers advance monotonically within an open session), Host collections, Step receipts, and Waiting inputs survive disk-backed restarts. Uncommitted transactions and temporary Change sets are discarded; Waiting inputs are reported abandoned once by `OdgnEcsEngine.Tables.take_waiting/1`.
 
 ## Helpers and SQLite interchange
 
@@ -92,10 +92,9 @@ Because Mnesia uses one `:dir` per BEAM node, configure a unique temporary direc
 ```elixir
 Mix.ensure_application!(:mnesia)
 
-mnesia_dir =
-  Path.join(System.tmp_dir!(), "my_app_mnesia_#{System.unique_integer([:positive, :monotonic])}")
-
-File.mkdir_p!(mnesia_dir)
+token = :crypto.strong_rand_bytes(12) |> Base.url_encode64(padding: false)
+mnesia_dir = Path.join(System.tmp_dir!(), "my_app_mnesia_#{token}")
+:ok = File.mkdir(mnesia_dir)
 _ = :mnesia.stop()
 Application.put_env(:mnesia, :dir, String.to_charlist(mnesia_dir))
 :ok = :mnesia.create_schema([node()])

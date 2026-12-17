@@ -57,6 +57,7 @@ defmodule OdgnEcs.Mnesia do
   @spec ensure_tables(keyword()) :: :ok | {:error, Error.t()}
   def ensure_tables(opts \\ []) when is_list(opts) do
     with :ok <- require_mnesia_running(),
+         :ok <- require_not_in_mnesia_transaction(),
          {:ok, table} <- validate_table(Keyword.get(opts, :table, @default_table)),
          {:ok, storage} <- validate_storage(Keyword.get(opts, :storage, @default_storage)),
          {:ok, timeout} <- validate_timeout(Keyword.get(opts, :timeout, @default_timeout)) do
@@ -73,39 +74,35 @@ defmodule OdgnEcs.Mnesia do
   @spec delete_world(String.t(), keyword()) :: :ok | {:error, Error.t()}
   def delete_world(world_id, opts \\ []) when is_list(opts) do
     with :ok <- require_mnesia_running(),
+         :ok <- require_not_in_mnesia_transaction(),
          {:ok, normalized_id} <- Format.normalise_world_id(world_id),
          {:ok, table} <- validate_table(Keyword.get(opts, :table, @default_table)),
-         {:ok, timeout} <- validate_timeout(Keyword.get(opts, :timeout, @default_timeout)) do
-      case Registry.lookup(@writers_registry, {table, normalized_id}) do
-        [{pid, _} | _] ->
-          {:error,
-           Error.new(
-             :mnesia,
-             "Cannot delete World '#{normalized_id}' in #{inspect(table)} while Writer #{inspect(pid)} is active."
-           )}
+         {:ok, timeout} <- validate_timeout(Keyword.get(opts, :timeout, @default_timeout)),
+         :ok <- acquire_writer_lock(table, normalized_id) do
+      try do
+        if table_exists?(table) do
+          with :ok <- wait_for_table(table, timeout) do
+            case :mnesia.transaction(fn ->
+                   keys =
+                     :mnesia.select(table, [
+                       {{table, {normalized_id, :"$1"}, :_}, [], [:"$1"]}
+                     ])
 
-        [] ->
-          if table_exists?(table) do
-            with :ok <- wait_for_table(table, timeout) do
-              case :mnesia.transaction(fn ->
-                     keys =
-                       :mnesia.select(table, [
-                         {{table, {normalized_id, :"$1"}, :_}, [], [:"$1"]}
-                       ])
+                   Enum.each(keys, fn subkey ->
+                     :mnesia.delete({table, {normalized_id, subkey}})
+                   end)
 
-                     Enum.each(keys, fn subkey ->
-                       :mnesia.delete({table, {normalized_id, subkey}})
-                     end)
-
-                     :ok
-                   end) do
-                {:atomic, :ok} -> :ok
-                {:aborted, reason} -> {:error, mnesia_error("delete_world", reason)}
-              end
+                   :ok
+                 end) do
+              {:atomic, :ok} -> :ok
+              {:aborted, reason} -> {:error, mnesia_error("delete_world", reason)}
             end
-          else
-            :ok
           end
+        else
+          :ok
+        end
+      after
+        release_writer_lock(table, normalized_id)
       end
     end
   end
@@ -176,6 +173,7 @@ defmodule OdgnEcs.Mnesia do
   @impl true
   def open(_target, opts) do
     with :ok <- require_mnesia_running(),
+         :ok <- require_not_in_mnesia_transaction(),
          {:ok, world_id} <- resolve_world_id(Keyword.get(opts, :world_id)),
          {:ok, table} <- validate_table(Keyword.get(opts, :table, @default_table)),
          {:ok, storage} <- validate_storage(Keyword.get(opts, :storage, @default_storage)),
@@ -190,7 +188,6 @@ defmodule OdgnEcs.Mnesia do
             {{:mnesia, :committed_world_id}, world_id},
             {{:mnesia, :generation}, generation},
             {{:mnesia, :fresh_empty}, fresh_empty?},
-            {{:mnesia, :committed_data}, data},
             {{:mnesia, :dirty}, MapSet.new()},
             {{:mnesia, :pending_generation}, nil},
             {{:mnesia, :tx_stack}, []},
@@ -275,7 +272,7 @@ defmodule OdgnEcs.Mnesia do
 
     with :ok <- Memory.define(mem, prev, next, changes) do
       after_data = Memory.snapshot_data(mem)
-      dirty_keys = [{:def, name}]
+      dirty_keys = [{:component_definition, name}]
 
       dirty_keys =
         if changes != [] do
@@ -421,7 +418,7 @@ defmodule OdgnEcs.Mnesia do
           :ok
 
         {:error, _} = err ->
-          revert_to_committed(mem)
+          revert_failed_transaction(mem)
           err
       end
     else
@@ -481,7 +478,7 @@ defmodule OdgnEcs.Mnesia do
             end
 
           {:error, _} = err ->
-            revert_to_committed(mem)
+            revert_failed_transaction(mem)
             err
         end
 
@@ -865,7 +862,8 @@ defmodule OdgnEcs.Mnesia do
     else
       ops = build_mnesia_ops(current_data, dirty)
 
-      with :ok <- maybe_acquire_new_lock(table, committed_id, target_id) do
+      with :ok <- require_not_in_mnesia_transaction(),
+           :ok <- maybe_acquire_new_lock(table, committed_id, target_id) do
         tx_result =
           :mnesia.transaction(fn ->
             verify_writer_meta!(table, committed_id, active_gen)
@@ -903,7 +901,6 @@ defmodule OdgnEcs.Mnesia do
             put_meta!(ets, :committed_world_id, target_id)
             put_meta!(ets, :generation, next_gen)
             put_meta!(ets, :fresh_empty, false)
-            put_meta!(ets, :committed_data, current_data)
             put_meta!(ets, :dirty, MapSet.new())
             put_meta!(ets, :pending_generation, nil)
             :ok
@@ -960,12 +957,21 @@ defmodule OdgnEcs.Mnesia do
         [] ->
           pending_gen || 1
 
-        [{^table, {^target_id, :meta}, %{writer_generation: existing_gen}}] ->
-          if pending_gen != nil and pending_gen <= existing_gen do
-            :mnesia.abort({:authority_required, existing_gen, pending_gen})
-          end
+        [{^table, {^target_id, :meta}, %{format: format, writer_generation: existing_gen}}]
+        when is_integer(format) and is_integer(existing_gen) ->
+          cond do
+            format < 1 or existing_gen < 1 ->
+              :mnesia.abort({:invalid_format, {format, existing_gen}})
 
-          pending_gen || existing_gen + 1
+            format > @format_version ->
+              :mnesia.abort({:newer_format, format})
+
+            pending_gen != nil and pending_gen <= existing_gen ->
+              :mnesia.abort({:authority_required, existing_gen, pending_gen})
+
+            true ->
+              pending_gen || existing_gen + 1
+          end
 
         other ->
           :mnesia.abort({:invalid_format, other})
@@ -1003,7 +1009,7 @@ defmodule OdgnEcs.Mnesia do
 
   defp value_for_subkey(data, :world_time), do: {:put, data.engine_world_time}
 
-  defp value_for_subkey(data, {:def, name}) do
+  defp value_for_subkey(data, {:component_definition, name}) do
     case Map.fetch(data.definitions, name) do
       {:ok, comp} -> {:put, comp}
       :error -> :delete
@@ -1164,7 +1170,7 @@ defmodule OdgnEcs.Mnesia do
         {:world_time, ms}, %{data: d} = state ->
           %{state | data: %{d | engine_world_time: ms}}
 
-        {{:def, name}, comp}, %{data: d} = state ->
+        {{:component_definition, name}, comp}, %{data: d} = state ->
           %{
             state
             | data: %{
@@ -1352,9 +1358,8 @@ defmodule OdgnEcs.Mnesia do
 
   defp find_savepoint_frame([_ | rest], name), do: find_savepoint_frame(rest, name)
 
-  defp revert_to_committed(%Memory{table: ets} = mem) do
-    committed = get_meta!(ets, :committed_data)
-    Memory.restore_data(mem, committed, [])
+  defp revert_failed_transaction(%Memory{table: ets} = mem) do
+    _ = Memory.rollback(mem)
     put_meta!(ets, :tx_stack, [])
     put_meta!(ets, :dirty, MapSet.new())
     put_meta!(ets, :pending_generation, nil)
@@ -1385,6 +1390,18 @@ defmodule OdgnEcs.Mnesia do
              "Mnesia is not running (status: #{inspect(other)}). Configure and start Mnesia in the Host before opening an OdgnEcs.Mnesia World."
            )}
       end
+    end
+  end
+
+  defp require_not_in_mnesia_transaction do
+    if :mnesia.is_transaction() do
+      {:error,
+       Error.new(
+         :mnesia,
+         "OdgnEcs.Mnesia cannot run inside an enclosing :mnesia.transaction/1."
+       )}
+    else
+      :ok
     end
   end
 
