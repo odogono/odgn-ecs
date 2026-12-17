@@ -1,5 +1,6 @@
 defmodule OdgnEcs.MnesiaMultiNodeTest do
   use ExUnit.Case, async: false
+  @moduletag :distributed
   @compile {:no_warn_undefined, :mnesia}
 
   alias OdgnEcs.{Error, Format, Router}
@@ -41,11 +42,31 @@ defmodule OdgnEcs.MnesiaMultiNodeTest do
     end
 
     def concurrent_calls(router, calls) do
-      calls
-      |> Enum.map(fn {world_id, req} ->
-        Task.async(fn -> OdgnEcs.Router.call(router, world_id, req) end)
-      end)
-      |> Enum.map(&Task.await/1)
+      coordinator = self()
+
+      tasks =
+        Enum.map(calls, fn {world_id, {:create_and_fund, amount, kv_val, opts}} ->
+          opts_with_barrier = Keyword.put(opts, :barrier, {coordinator, world_id})
+
+          Task.async(fn ->
+            OdgnEcs.Router.call(router, world_id, {:create_and_fund, amount, kv_val, opts_with_barrier})
+          end)
+        end)
+
+      # Wait until every Writer is simultaneously inside its active Step transaction
+      # before releasing any of them to commit.
+      held =
+        Enum.map(calls, fn {world_id, _req} ->
+          receive do
+            {:in_step, ^world_id, writer_pid} -> writer_pid
+          after
+            5_000 ->
+              raise "Timed out waiting for Writer for #{world_id} to enter Step barrier"
+          end
+        end)
+
+      Enum.each(held, &send(&1, :release_step))
+      Enum.map(tasks, &Task.await/1)
     end
 
     def start_link(opts) do
@@ -111,6 +132,7 @@ defmodule OdgnEcs.MnesiaMultiNodeTest do
     def handle_call({:create_and_fund, amount, kv_val, opts}, _from, state) do
       parent = self()
       ran = :atomics.new(1, [])
+      {barrier, step_opts} = Keyword.pop(opts, :barrier)
 
       {{:ok, out}, next_engine} =
         OdgnEcsEngine.step(
@@ -120,9 +142,21 @@ defmodule OdgnEcs.MnesiaMultiNodeTest do
             {:ok, eid} = OdgnEcs.create(step.world)
             :ok = OdgnEcs.put(step.world, eid, "wallet", %{"gold" => amount})
             :ok = OdgnEcs.host_put(step.world, "kv", "shared", kv_val)
+
+            if barrier do
+              {coordinator, tag} = barrier
+              send(coordinator, {:in_step, tag, parent})
+
+              receive do
+                :release_step -> :ok
+              after
+                5_000 -> raise "Timed out at Step rendezvous barrier for #{inspect(tag)}"
+              end
+            end
+
             {node(), eid, parent}
           end,
-          opts
+          step_opts
         )
 
       next_runs = state.step_runs + :atomics.get(ran, 1)
@@ -167,6 +201,10 @@ defmodule OdgnEcs.MnesiaMultiNodeTest do
     :crypto.strong_rand_bytes(6) |> Base.url_encode64(padding: false) |> String.downcase()
   end
 
+  defp random_cookie do
+    :crypto.strong_rand_bytes(16) |> Base.url_encode64(padding: false) |> String.to_charlist()
+  end
+
   defp make_unique_dir!(prefix) do
     dir = Path.join(System.tmp_dir!(), "#{prefix}_#{random_token()}")
 
@@ -184,6 +222,9 @@ defmodule OdgnEcs.MnesiaMultiNodeTest do
       [
         ~c"-setcookie",
         cookie_charlist,
+        ~c"-kernel",
+        ~c"inet_dist_use_interface",
+        ~c"{127,0,0,1}",
         ~c"-kernel",
         ~c"prevent_overlapping_partitions",
         ~c"false"
@@ -239,7 +280,7 @@ defmodule OdgnEcs.MnesiaMultiNodeTest do
   test "runs independent Worlds concurrently on separate OTP nodes with isolated state and independent restarts" do
     ensure_epmd!()
     tok = random_token()
-    cookie = String.to_charlist("odgn_t1_#{tok}")
+    cookie = random_cookie()
     dir_a = make_unique_dir!("odgn_mn_node_a")
     dir_b = make_unique_dir!("odgn_mn_node_b")
 
@@ -428,7 +469,7 @@ defmodule OdgnEcs.MnesiaMultiNodeTest do
   test "isolates independent Worlds in node-local tables inside a shared Mnesia cluster and refuses remote-only opens" do
     ensure_epmd!()
     tok = random_token()
-    cookie = String.to_charlist("odgn_t2_#{tok}")
+    cookie = random_cookie()
     dir_a = make_unique_dir!("odgn_cluster_a")
     dir_b = make_unique_dir!("odgn_cluster_b")
 
@@ -507,8 +548,22 @@ defmodule OdgnEcs.MnesiaMultiNodeTest do
                {:create_and_fund, 80, "cluster-b", [at: 100, idempotency_key: "k1"]}
              ])
 
+    # Deleting node_a's un-replicated World from node_b must refuse (no local copy)
+    # rather than bypassing node_a's WriterLock and erasing node_a's World.
+    assert {:error, %Error{kind: :mnesia, message: del_msg}} =
+             :peer.call(peer_b, OdgnEcs.Mnesia, :delete_world, [
+               world_id_a,
+               [table: :worlds_node_a]
+             ])
+
+    assert del_msg =~ "no local copy"
+    assert del_msg =~ inspect(node_a)
+
+    assert {:ok, %{"gold" => 40}} =
+             :peer.call(peer_b, Router, :call, [router, world_id_a, {:get_wallet, 1}])
+
     # Stop node_a: node_b's un-replicated table stays readable and writable,
-    # and attempting to open node_a's table from node_b still fails immediately (no hang).
+    # and attempting to open or delete node_a's table from node_b fails immediately (no hang).
     stop_peer_safe(peer_a)
     Agent.update(peers_agent, &Map.delete(&1, :a))
     wait_for_node_down!(peer_b, node_a)
@@ -519,6 +574,14 @@ defmodule OdgnEcs.MnesiaMultiNodeTest do
              ])
 
     assert down_msg =~ "no local copy"
+
+    assert {:error, %Error{kind: :mnesia, message: down_del_msg}} =
+             :peer.call(peer_b, OdgnEcs.Mnesia, :delete_world, [
+               world_id_a,
+               [table: :worlds_node_a, timeout: 5_000]
+             ])
+
+    assert down_del_msg =~ "no local copy"
 
     assert {:ok, %{result: {^node_b, 2, _}}} =
              :peer.call(peer_b, Router, :call, [
@@ -543,5 +606,126 @@ defmodule OdgnEcs.MnesiaMultiNodeTest do
 
     assert {:ok, %{"gold" => 40}} =
              :peer.call(peer_b, Router, :call, [router, world_id_a, {:get_wallet, 1}])
+  end
+
+  # -- Shared table isolation under concurrent Writers ------------------------
+
+  test "isolates concurrent Writers sharing one Mnesia table with overlapping Entity IDs, Host keys, Systems and Idempotency keys" do
+    ensure_epmd!()
+    tok = random_token()
+    cookie = random_cookie()
+    dir = make_unique_dir!("odgn_shared_tbl")
+
+    name_gw = String.to_atom("odgn_sgw_#{tok}")
+    name_host = String.to_atom("odgn_shost_#{tok}")
+
+    {peer_gw, _node_gw} = start_peer!(name_gw, cookie)
+    {peer_host, node_host} = start_peer!(name_host, cookie)
+
+    {:ok, peers_agent} = Agent.start(fn -> %{gw: peer_gw, host: peer_host} end)
+
+    on_exit(fn ->
+      peers = Agent.get(peers_agent, &Map.values/1)
+      Agent.stop(peers_agent)
+      for p <- peers, do: stop_peer_safe(p)
+      File.rm_rf!(dir)
+    end)
+
+    assert true == :peer.call(peer_gw, Node, :connect, [node_host])
+    assert :ok = :peer.call(peer_host, @peer_writer_mod, :setup_independent_mnesia, [dir])
+
+    world_id_1 = Format.generate_world_id()
+    world_id_2 = Format.generate_world_id()
+
+    # Both Writers share the exact same :odgn_ecs_mnesia table on node_host
+    {:ok, _} =
+      :peer.call(peer_host, @peer_writer_mod, :start_link, [
+        [name: :shared_writer_1, world_id: world_id_1, arm_at: 0]
+      ])
+
+    {:ok, _} =
+      :peer.call(peer_host, @peer_writer_mod, :start_link, [
+        [name: :shared_writer_2, world_id: world_id_2, arm_at: 0]
+      ])
+
+    router =
+      Router.new(
+        placements: %{
+          world_id_1 => {:shared_writer_1, node_host},
+          world_id_2 => {:shared_writer_2, node_host}
+        }
+      )
+
+    # Rendezvous barrier forces both Steps to overlap in-flight in the same Mnesia table
+    [res_1, res_2] =
+      :peer.call(peer_gw, @peer_writer_mod, :concurrent_calls, [
+        router,
+        [
+          {world_id_1,
+           {:create_and_fund, 111, "shared-1",
+            [at: 150, idempotency_key: "purchase-1", receipt_result: "r1"]}},
+          {world_id_2,
+           {:create_and_fund, 222, "shared-2",
+            [at: 350, idempotency_key: "purchase-1", receipt_result: "r2"]}}
+        ]
+      ])
+
+    assert {:ok, %{result: {^node_host, 1, _}, deduplicated: false, receipt: %{result: "r1"}}} =
+             res_1
+
+    assert {:ok, %{result: {^node_host, 1, _}, deduplicated: false, receipt: %{result: "r2"}}} =
+             res_2
+
+    assert {:ok, 250} = :peer.call(peer_gw, Router, :call, [router, world_id_1, {:advance, 250}])
+
+    assert {:ok, %{"gold" => 112}} =
+             :peer.call(peer_gw, Router, :call, [router, world_id_1, {:get_wallet, 1}])
+
+    assert {:ok, %{"gold" => 222}} =
+             :peer.call(peer_gw, Router, :call, [router, world_id_2, {:get_wallet, 1}])
+
+    assert {:ok, "shared-1"} =
+             :peer.call(peer_gw, Router, :call, [router, world_id_1, {:host_get, "shared"}])
+
+    assert {:ok, "shared-2"} =
+             :peer.call(peer_gw, Router, :call, [router, world_id_2, {:host_get, "shared"}])
+
+    assert {:ok, %{result: "r1", world_time: 150}} =
+             :peer.call(peer_gw, Router, :call, [router, world_id_1, {:get_receipt, "purchase-1"}])
+
+    assert {:ok, %{result: "r2", world_time: 350}} =
+             :peer.call(peer_gw, Router, :call, [router, world_id_2, {:get_receipt, "purchase-1"}])
+
+    # Restart node_host and verify both Worlds survive cleanly side-by-side in the same table
+    stop_peer_safe(peer_host)
+    Agent.update(peers_agent, &Map.delete(&1, :host))
+    wait_for_node_down!(peer_gw, node_host)
+
+    {peer_host2, ^node_host} = start_peer!(name_host, cookie)
+    Agent.update(peers_agent, &Map.put(&1, :host, peer_host2))
+    assert true == :peer.call(peer_gw, Node, :connect, [node_host])
+    assert :ok = :peer.call(peer_host2, @peer_writer_mod, :restart_mnesia, [dir])
+
+    {:ok, _} =
+      :peer.call(peer_host2, @peer_writer_mod, :start_link, [
+        [name: :shared_writer_1, world_id: world_id_1, arm_at: 0]
+      ])
+
+    {:ok, _} =
+      :peer.call(peer_host2, @peer_writer_mod, :start_link, [
+        [name: :shared_writer_2, world_id: world_id_2, arm_at: 0]
+      ])
+
+    assert {:ok, %{"gold" => 112}} =
+             :peer.call(peer_gw, Router, :call, [router, world_id_1, {:get_wallet, 1}])
+
+    assert {:ok, %{"gold" => 222}} =
+             :peer.call(peer_gw, Router, :call, [router, world_id_2, {:get_wallet, 1}])
+
+    assert {:ok, %{result: "r1", world_time: 150}} =
+             :peer.call(peer_gw, Router, :call, [router, world_id_1, {:get_receipt, "purchase-1"}])
+
+    assert {:ok, %{result: "r2", world_time: 350}} =
+             :peer.call(peer_gw, Router, :call, [router, world_id_2, {:get_receipt, "purchase-1"}])
   end
 end

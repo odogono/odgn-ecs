@@ -770,6 +770,110 @@ defmodule OdgnEcs.MnesiaTest do
     assert :ok = Mnesia.delete_world(wid)
   end
 
+  test "post-commit sync_log failure keeps ETS aligned with Mnesia, invalidates handle, and stops engine" do
+    # 1. Explicit begin/commit
+    fail_sync = :atomics.new(1, [])
+
+    sync_log = fn ->
+      if :atomics.get(fail_sync, 1) == 1, do: {:error, :enospc}, else: :mnesia.sync_log()
+    end
+
+    {:ok, w1} = OdgnEcs.open(backend: Mnesia, sync_log: sync_log)
+    wid1 = OdgnEcs.world_id(w1)
+    {:ok, w1} = OdgnEcs.define(w1, @wallet)
+    {:ok, e1} = OdgnEcs.create(w1)
+    :ok = OdgnEcs.put(w1, e1, "wallet", %{"gold" => 10})
+
+    :atomics.put(fail_sync, 1, 1)
+    :ok = OdgnEcs.begin(w1)
+    :ok = OdgnEcs.put(w1, e1, "wallet", %{"gold" => 99})
+    assert {:error, %Error{kind: :mnesia, message: msg}} = OdgnEcs.commit(w1)
+    assert msg =~ "sync_log"
+    assert w1.backend.in_transaction?(w1.state) == false
+    # ETS working copy matches Mnesia's already-committed state (not reverted to 10)
+    assert OdgnEcs.get(w1, e1, "wallet") == %{"gold" => 99}
+    # Invalidated handle refuses further writes and transactions until closed and reopened
+    assert {:error, %Error{kind: :mnesia}} = OdgnEcs.begin(w1)
+    assert {:error, %Error{kind: :mnesia}} = OdgnEcs.put(w1, e1, "wallet", %{"gold" => 100})
+    assert_raise Error, ~r/sync_log/, fn -> OdgnEcs.create(w1) end
+    :ok = OdgnEcs.close(w1)
+
+    {:ok, w1_reopened} = OdgnEcs.open(backend: Mnesia, world_id: wid1)
+    assert OdgnEcs.get(w1_reopened, e1, "wallet") == %{"gold" => 99}
+    :ok = OdgnEcs.close(w1_reopened)
+    :ok = Mnesia.delete_world(wid1)
+
+    # 2. Auto-commit write and outermost savepoint release
+    :atomics.put(fail_sync, 1, 0)
+    {:ok, w2} = OdgnEcs.open(backend: Mnesia, sync_log: sync_log)
+    wid2 = OdgnEcs.world_id(w2)
+    {:ok, w2} = OdgnEcs.define(w2, @wallet)
+    {:ok, e2} = OdgnEcs.create(w2)
+
+    :atomics.put(fail_sync, 1, 1)
+    assert {:error, %Error{kind: :mnesia}} = OdgnEcs.put(w2, e2, "wallet", %{"gold" => 42})
+    assert OdgnEcs.get(w2, e2, "wallet") == %{"gold" => 42}
+    assert {:error, %Error{kind: :mnesia}} = OdgnEcs.put(w2, e2, "wallet", %{"gold" => 43})
+    :ok = OdgnEcs.close(w2)
+
+    # sync_log failure during open releases the Writer lock so a subsequent open succeeds
+    assert {:error, %Error{kind: :mnesia}} =
+             OdgnEcs.open(backend: Mnesia, world_id: wid2, sync_log: sync_log)
+
+    :atomics.put(fail_sync, 1, 0)
+    {:ok, w2_reopened} = OdgnEcs.open(backend: Mnesia, world_id: wid2, sync_log: sync_log)
+    assert OdgnEcs.get(w2_reopened, e2, "wallet") == %{"gold" => 42}
+    :ok = OdgnEcs.savepoint(w2_reopened, "outer")
+    :ok = OdgnEcs.put(w2_reopened, e2, "wallet", %{"gold" => 77})
+    :atomics.put(fail_sync, 1, 1)
+    assert {:error, %Error{kind: :mnesia}} = OdgnEcs.release(w2_reopened, "outer")
+    assert w2_reopened.backend.in_transaction?(w2_reopened.state) == false
+    assert OdgnEcs.get(w2_reopened, e2, "wallet") == %{"gold" => 77}
+    assert {:error, %Error{kind: :mnesia}} = OdgnEcs.savepoint(w2_reopened, "again")
+    :ok = OdgnEcs.close(w2_reopened)
+    :ok = Mnesia.delete_world(wid2)
+
+    # 3. OdgnEcsEngine stops on sync_log failure and reopening deduplicates committed receipt
+    :atomics.put(fail_sync, 1, 0)
+    {:ok, w3} = OdgnEcs.open(backend: Mnesia, sync_log: sync_log)
+    wid3 = OdgnEcs.world_id(w3)
+    {:ok, w3} = OdgnEcs.define(w3, @wallet)
+    {:ok, e3} = OdgnEcs.create(w3)
+    engine = OdgnEcsEngine.new(w3)
+
+    :atomics.put(fail_sync, 1, 1)
+
+    assert {:commit_failed, %Error{kind: :mnesia}} =
+             catch_exit(
+               OdgnEcsEngine.step(
+                 engine,
+                 fn step -> :ok = OdgnEcs.put(step.world, e3, "wallet", %{"gold" => 88}) end,
+                 at: 100,
+                 idempotency_key: "sync-fail-1",
+                 receipt_result: "committed"
+               )
+             )
+
+    assert OdgnEcsEngine.stopped?(engine) == true
+    assert OdgnEcs.get(w3, e3, "wallet") == %{"gold" => 88}
+    :ok = OdgnEcs.close(w3)
+
+    {:ok, w3_reopened} = OdgnEcs.open(backend: Mnesia, world_id: wid3)
+    assert OdgnEcs.get(w3_reopened, e3, "wallet") == %{"gold" => 88}
+
+    {{:ok, %{deduplicated: true, receipt: %{result: "committed"}}}, _} =
+      OdgnEcsEngine.step(
+        OdgnEcsEngine.new(w3_reopened),
+        fn _step -> flunk("retried Step must deduplicate instead of running again") end,
+        at: 200,
+        idempotency_key: "sync-fail-1",
+        receipt_result: "other"
+      )
+
+    :ok = OdgnEcs.close(w3_reopened)
+    :ok = Mnesia.delete_world(wid3)
+  end
+
   defp wait_for_restart(_before, 0), do: :ok
 
   defp wait_for_restart(before, remaining) do

@@ -104,7 +104,7 @@ defmodule OdgnEcs.RouterTest do
     GenServer.stop(pid)
   end
 
-  test "reports :writer_unreachable for stopped/timed-out Writers without swallowing Writer exceptions" do
+  test "reports :writer_timeout on call timeout and :writer_unreachable for stopped/down Writers without swallowing Writer exceptions" do
     id_a = Format.generate_world_id()
     id_b = Format.generate_world_id()
     {:ok, pid_a} = EchoWriter.start_link(:a)
@@ -113,9 +113,12 @@ defmodule OdgnEcs.RouterTest do
     {:ok, router} = Router.place(Router.new(), id_a, pid_a)
     {:ok, router} = Router.place(router, id_b, pid_b)
 
-    # Timeout returns :writer_unreachable
-    assert {:error, %Error{kind: :writer_unreachable}} =
+    # Timeout returns :writer_timeout (unknown outcome; retry with same Idempotency key)
+    assert {:error, %Error{kind: :writer_timeout, message: timeout_msg}} =
              Router.call(router, id_a, {:sleep, 200}, 20)
+
+    assert timeout_msg =~ "unknown"
+    assert timeout_msg =~ "Idempotency key"
 
     # Application exception inside Writer propagates instead of being masked
     Process.flag(:trap_exit, true)

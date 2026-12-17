@@ -119,7 +119,10 @@ end
 
 _ = :os.cmd(~c"epmd -daemon")
 tok = :crypto.strong_rand_bytes(6) |> Base.url_encode64(padding: false) |> String.downcase()
-cookie = String.to_charlist("odgn_ex_#{tok}")
+
+cookie =
+  :crypto.strong_rand_bytes(16) |> Base.url_encode64(padding: false) |> String.to_charlist()
+
 pa_args = Enum.flat_map(:code.get_path(), fn p -> [~c"-pa", p] end)
 
 start_peer = fn name ->
@@ -131,7 +134,16 @@ start_peer = fn name ->
       connection: :standard_io,
       shutdown: :halt,
       args:
-        [~c"-setcookie", cookie, ~c"-kernel", ~c"prevent_overlapping_partitions", ~c"false"] ++
+        [
+          ~c"-setcookie",
+          cookie,
+          ~c"-kernel",
+          ~c"inet_dist_use_interface",
+          ~c"{127,0,0,1}",
+          ~c"-kernel",
+          ~c"prevent_overlapping_partitions",
+          ~c"false"
+        ] ++
           pa_args
     })
 
@@ -154,13 +166,17 @@ stop_peer = fn peer ->
   end
 end
 
-wait_for_node_down = fn wait_for_node_down, observer, target, attempts ->
-  if target in :peer.call(observer, Node, :list, []) and attempts > 0 do
-    Process.sleep(10)
-    wait_for_node_down.(wait_for_node_down, observer, target, attempts - 1)
-  else
-    :ok
-  end
+wait_for_node_down = fn
+  _wait_for_node_down, _observer, target, 0 ->
+    raise "Timed out waiting for #{inspect(target)} to disconnect"
+
+  wait_for_node_down, observer, target, attempts ->
+    if target in :peer.call(observer, Node, :list, []) do
+      Process.sleep(10)
+      wait_for_node_down.(wait_for_node_down, observer, target, attempts - 1)
+    else
+      :ok
+    end
 end
 
 dir_a = make_temp_dir.(make_temp_dir, "odgn_ex_node_a")
@@ -256,6 +272,43 @@ try do
   IO.puts(
     "Restarted Node A: world_id=#{summary_a.world_id}, generation=#{summary_a.generation}, " <>
       "entities=#{inspect(summary_a.entities)}, deduplicated=#{retry_a.deduplicated}"
+  )
+
+  # 6. Stop Node B while Node A keeps accepting Steps, then restart Node B independently.
+  stop_peer.(peer_b)
+  Agent.update(peers_agent, &Map.delete(&1, :b))
+  wait_for_node_down.(wait_for_node_down, peer_gw, node_b, 200)
+
+  {:error, %Error{kind: :writer_unreachable}} =
+    :peer.call(peer_gw, Router, :call, [router, world_b, :summary])
+
+  {:ok, out_a2} =
+    :peer.call(peer_gw, Router, :call, [
+      router,
+      world_a,
+      {:fund, 250, "world-a-2", "purchase-a-2", 500}
+    ])
+
+  IO.puts("While Node B is down, World A committed entity #{elem(out_a2.result, 1)}")
+
+  {peer_b2, ^node_b} = start_peer.(name_b)
+  Agent.update(peers_agent, &Map.put(&1, :b, peer_b2))
+  true = :peer.call(peer_gw, Node, :connect, [node_b])
+  :ok = :peer.call(peer_b2, writer_mod, :restart_mnesia, [dir_b])
+  {:ok, _} = :peer.call(peer_b2, writer_mod, :start_link, [[name: :writer_b, world_id: world_b]])
+
+  {:ok, summary_b} = :peer.call(peer_gw, Router, :call, [router, world_b, :summary])
+
+  {:ok, retry_b} =
+    :peer.call(peer_gw, Router, :call, [router, world_b, {:fund, 999, "dup", "purchase-1", 600}])
+
+  true = retry_b.deduplicated
+  2 = summary_b.generation
+  [1, 2] = summary_b.entities
+
+  IO.puts(
+    "Restarted Node B: world_id=#{summary_b.world_id}, generation=#{summary_b.generation}, " <>
+      "entities=#{inspect(summary_b.entities)}, deduplicated=#{retry_b.deduplicated}"
   )
 after
   for p <- Agent.get(peers_agent, &Map.values/1), do: stop_peer.(p)

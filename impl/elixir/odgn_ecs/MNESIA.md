@@ -62,7 +62,7 @@ world_id = OdgnEcs.world_id(world)
 - **Single Writer:** `OdgnEcs.Application` supervises a local lock server (`OdgnEcs.Mnesia.WriterLock`, independent of Mnesia) so only one Writer can open a given `{table, world_id}` at a time. A second concurrent open fails with `:mnesia`. Calling `OdgnEcs.close/1` (even from another process handed the World handle) or exiting the owning process releases the Writer lock automatically.
 - **Writer generation:** each World persists a layout format marker and a `writer_generation` (starting at `1`, incrementing on reopen, and checked atomically inside every `:mnesia.transaction/1` commit). Read the active generation with `OdgnEcs.Mnesia.writer_generation/1`.
 - **Retries and rollbacks:** mutations are staged in an ETS working copy and flushed as dirty granular records inside `:mnesia.transaction/1` on commit, so Mnesia transaction restarts never re-run Steps, Systems, Scripts, or Host callbacks ([ADR 0006](../../../docs/adr/0006-retry-storage-without-repeating-a-step.md)). If a commit aborts, the working copy reverts to the last committed snapshot and `OdgnEcsEngine` marks itself stopped.
-- **Crash durability:** on `:disc_copies` tables, `OdgnEcs.Mnesia` calls `:mnesia.sync_log/0` on commit, open, and delete so committed Steps, Step receipts, and Writer generations survive immediate hard node stops without waiting for Mnesia's delayed-write log flush.
+- **Crash durability:** on `:disc_copies` tables, `OdgnEcs.Mnesia` calls `:mnesia.sync_log/0` on commit, open, and delete so committed Steps, Step receipts, and Writer generations survive immediate hard node stops without waiting for Mnesia's delayed-write log flush. If `sync_log` fails after Mnesia has already committed a transaction, the handle keeps its working copy aligned with Mnesia's committed state, invalidates itself against further writes, and returns the error so the Host or `OdgnEcsEngine` stops and reopens from committed state.
 - **Restart behaviour:** committed Entities, Components, Definitions, EDL history, World time, System schedules, timers (surviving timers retain their IDs, and newly scheduled timers advance monotonically within an open session), Host collections, Step receipts, and Waiting inputs survive disk-backed restarts. Uncommitted transactions and temporary Change sets are discarded; Waiting inputs are reported abandoned once by `OdgnEcsEngine.Tables.take_waiting/1`.
 
 ## Independent Worlds across OTP nodes
@@ -93,14 +93,14 @@ router =
 
 - `place/3,4` normalises the World ID and refuses accidental overwrites with `:already_placed` unless `replace: true` is passed.
 - `call/3,4` defaults to `GenServer.call/3` for OTP server targets (`{name, node}`, `pid`, registered atom, `{:via, ...}`) or invokes 1-arity function targets directly; pass `dispatch: fn target, request, timeout -> ... end` to `Router.new/1` for custom transports.
-- Unplaced World IDs return `:unplaced_world`, and down/stopped/timed-out Writers return `:writer_unreachable` without masking application exceptions raised inside the Writer.
+- Unplaced World IDs return `:unplaced_world`; down or stopped Writers return `:writer_unreachable`; call timeouts return `:writer_timeout` (a timed-out Step may still commit on the Writer, so retry with the same Idempotency key). Application exceptions raised inside the Writer propagate unchanged.
 
 ### Node topologies without full replication
 
 Two Mnesia topologies keep independent Worlds isolated without replicating every World:
 
 1. **Independent per-node Mnesia schemas (recommended default):** connect nodes with Erlang distribution (`Node.connect/1`) solely for Host routing, while each node runs its own local Mnesia schema (`:mnesia.create_schema([node()])`) and default `:odgn_ecs_mnesia` table. Stopping or restarting one node has zero impact on Mnesia on any other node.
-2. **Node-local tables in a shared Mnesia cluster:** if your Host shares one Mnesia schema across nodes (for example, to replicate selected Worlds later), give each node's un-replicated Worlds its own table name (`table: :worlds_node_a` on `node_a`, `table: :worlds_node_b` on `node_b`). `OdgnEcs.Mnesia.ensure_tables/1` creates local-only copies (`[node()]`), and `OdgnEcs.open/2` refuses to open a table that has no local copy on `node()` rather than performing remote-only writes.
+2. **Node-local tables in a shared Mnesia cluster:** if your Host shares one Mnesia schema across nodes (for example, to replicate selected Worlds later), give each node's un-replicated Worlds its own table name (`table: :worlds_node_a` on `node_a`, `table: :worlds_node_b` on `node_b`). `OdgnEcs.Mnesia.ensure_tables/1` creates local-only copies (`[node()]`), and `OdgnEcs.open/2` and `OdgnEcs.Mnesia.delete_world/2` refuse tables with no local copy on `node()` rather than performing remote-only writes or deletes.
 
 ### Runnable multi-node example
 
@@ -110,7 +110,7 @@ Run the two-World, two-Writer OTP `:peer` example from `impl/elixir/odgn_ecs`:
 mix run examples/mnesia_multi_node.exs
 ```
 
-It boots a gateway node and two independent World nodes on loopback `127.0.0.1`, runs Steps with overlapping Entity IDs and Idempotency keys, stops one node while the other stays usable, and restarts the stopped node independently from disk.
+It boots a gateway node and two independent World nodes on loopback `127.0.0.1`, runs Steps with overlapping Entity IDs and Idempotency keys, and stops and restarts each node independently from disk while the other keeps serving Steps.
 
 ## Helpers and SQLite interchange
 
@@ -119,7 +119,7 @@ It boots a gateway node and two independent World nodes on loopback `127.0.0.1`,
 - `OdgnEcs.Mnesia.ensure_tables/0,1` (`:table`, `:storage`, `:timeout`)
 - `OdgnEcs.Mnesia.world_exists?/1,2`
 - `OdgnEcs.Mnesia.list_worlds/0,1`
-- `OdgnEcs.Mnesia.delete_world/1,2` (refuses while a Writer is active)
+- `OdgnEcs.Mnesia.delete_world/1,2` (refuses while a Writer is active or when the table has no local copy on `node()`)
 - `OdgnEcs.Mnesia.writer_generation/1`
 
 Worlds move losslessly between Mnesia, memory, and optional SQLite World files (`odgn_ecs_sqlite`) via `OdgnEcs.snapshot/2`, `OdgnEcs.restore/3` (requiring a fresh `:writer_generation`), and `OdgnEcs.fork/3`.

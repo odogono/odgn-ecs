@@ -99,14 +99,7 @@ defmodule OdgnEcs.Router do
   @spec locate(t(), String.t()) :: {:ok, target()} | {:error, Error.t()}
   def locate(%__MODULE__{} = router, world_id) do
     with {:ok, normalized_id} <- Format.normalise_world_id(world_id) do
-      case Map.fetch(router.placements, normalized_id) do
-        {:ok, target} ->
-          {:ok, target}
-
-        :error ->
-          {:error,
-           Error.new(:unplaced_world, "World '#{normalized_id}' has no placement in this router.")}
-      end
+      do_locate(router, normalized_id)
     end
   end
 
@@ -121,21 +114,33 @@ defmodule OdgnEcs.Router do
   @doc """
   Routes `request` to the Writer placed for `world_id`.
 
-  Returns `{:error, %OdgnEcs.Error{kind: :invalid_value | :unplaced_world | :writer_unreachable}}`
-  when the World ID is invalid, unplaced, or the target Writer/node cannot be
-  reached or times out. Application errors raised inside the Writer propagate
-  unchanged.
+  Returns `{:error, %OdgnEcs.Error{kind: :invalid_value | :unplaced_world | :writer_unreachable | :writer_timeout}}`
+  when the World ID is invalid, unplaced, the target Writer/node cannot be
+  reached, or the call times out (in which case a Step may still commit on the
+  Writer, so the caller should retry with the same Idempotency key). Application
+  errors raised inside the Writer propagate unchanged.
   """
   @spec call(t(), String.t(), term(), timeout()) :: term()
   def call(%__MODULE__{} = router, world_id, request, timeout \\ 5_000) do
     with :ok <- validate_timeout(timeout),
          {:ok, normalized_id} <- Format.normalise_world_id(world_id),
-         {:ok, target} <- locate(router, normalized_id) do
+         {:ok, target} <- do_locate(router, normalized_id) do
       dispatch_request(router.dispatch, normalized_id, target, request, timeout)
     end
   end
 
   # -- Helpers ----------------------------------------------------------------
+
+  defp do_locate(%__MODULE__{placements: placements}, normalized_id) do
+    case Map.fetch(placements, normalized_id) do
+      {:ok, target} ->
+        {:ok, target}
+
+      :error ->
+        {:error,
+         Error.new(:unplaced_world, "World '#{normalized_id}' has no placement in this router.")}
+    end
+  end
 
   defp dispatch_request(dispatch, _world_id, target, request, timeout)
        when is_function(dispatch, 3) do
@@ -158,7 +163,11 @@ defmodule OdgnEcs.Router do
         unreachable(world_id, target, {:nodedown, node})
 
       :exit, {:timeout, _} ->
-        unreachable(world_id, target, :timeout)
+        {:error,
+         Error.new(
+           :writer_timeout,
+           "Writer #{inspect(target)} for World '#{world_id}' timed out; Step outcome is unknown (retry with the same Idempotency key)."
+         )}
 
       :exit, {:normal, _} ->
         unreachable(world_id, target, :normal)
