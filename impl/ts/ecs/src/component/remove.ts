@@ -21,7 +21,12 @@ export const removeComponent = <
   world.noteChange(id);
 
   // Mark component for deletion in cache
-  const cacheEntry = world.entityCache.get(id)?.[componentName as string];
+  let cache = world.entityCache.get(id);
+  if (!cache) {
+    cache = {};
+    world.entityCache.set(id, cache);
+  }
+  const cacheEntry = cache[componentName as string];
   if (cacheEntry) {
     if (cacheEntry.data !== null && typeof cacheEntry.data === 'object') {
       world.noteRemovedComponent(
@@ -32,6 +37,8 @@ export const removeComponent = <
     }
     cacheEntry.exists = false; // Mark as deleted
     cacheEntry.data = null; // Clear the data
+  } else {
+    cache[componentName] = { data: null, exists: false };
   }
 
   // Remove from entity object

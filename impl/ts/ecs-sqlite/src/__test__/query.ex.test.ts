@@ -70,6 +70,13 @@ describe('Query Extended', () => {
         maybe: ['authenticated'],
         where: 'authenticated.eid IS NOT NULL'
       });
+    expect(
+      queryEntitySql(world, {
+        entity: first,
+        maybe: ['authenticated'],
+        where: 'authenticated.eid IS NULL'
+      })
+    ).toBeNull();
     const match = read();
     expect(match?.id).toBe(first.id);
     expect(match).not.toHaveProperty('authenticated');

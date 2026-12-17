@@ -6,11 +6,13 @@ import {
 } from '../component';
 import {
   createEntity as createInStore,
+  normaliseQuery,
   select,
   type Condition,
   type Order,
   type QueryOptions as StoreQueryOptions
 } from '../store';
+import { compareOrderValues, matchesCondition } from '../store/query-eval';
 import type {
   Components,
   Entity,
@@ -146,11 +148,28 @@ const buildQuery = <T extends Components>(
 const fromStored = (type: string | undefined, value: unknown) =>
   type === 'datetime' && typeof value === 'string' ? new Date(value) : value;
 
-const isPendingRemoval = <T extends Components>(
-  world: World<T>,
-  eid: number,
-  name: string
-) => world.entityCache.get(eid)?.[name]?.data === null;
+const isDate = (value: unknown): value is Date =>
+  Object.prototype.toString.call(value) === '[object Date]';
+
+const getEffectiveComponent = <T extends Components>(
+  name: string,
+  dirtySet: Set<keyof T>,
+  cache:
+    Record<string, { data: unknown; exists: boolean } | undefined> | undefined,
+  base: Record<string, Record<string, unknown>>
+): Record<string, unknown> | undefined => {
+  if (dirtySet.has(name as keyof T)) {
+    const entry = cache?.[name];
+    if (!entry || entry.data === null) {
+      return undefined;
+    }
+    return entry.data as Record<string, unknown>;
+  }
+  return base[name];
+};
+
+const toEvalValue = (value: unknown): unknown =>
+  isDate(value) ? value.toISOString() : value;
 
 export const mapRowToEntity = <T extends Components>(
   world: World<T>,
@@ -158,8 +177,47 @@ export const mapRowToEntity = <T extends Components>(
 ) => {
   const entity = { id: eid, world } as Entity<keyof Components>;
   for (const [name, stored] of Object.entries(components)) {
-    // The stored row survives until flush. Loading it would undo the removal.
-    if (isPendingRemoval(world, eid, name)) {
+    const def = world.defs.get(name)!;
+    const data: Record<string, unknown> = {};
+    for (const col of def.schema.columns) {
+      data[col.name] = fromStored(col.type, stored[col.name]);
+    }
+    (entity as Record<PropertyKey, unknown>)[name] = makeTrackedComponent(
+      entity,
+      name,
+      data,
+      true,
+      'read'
+    );
+  }
+  return entity;
+};
+
+const mapSelectedRow = <T extends Components>(
+  world: World<T>,
+  eid: number,
+  storedComponents: Record<string, Record<string, unknown>>,
+  names: readonly string[],
+  dirtySet?: Set<keyof T>
+) => {
+  const entity = { id: eid, world } as Entity<keyof Components>;
+  const cache = dirtySet ? world.entityCache.get(eid) : undefined;
+  for (const name of names) {
+    if (dirtySet?.has(name as keyof T)) {
+      const entry = cache?.[name];
+      if (entry && entry.data !== null) {
+        (entity as Record<PropertyKey, unknown>)[name] = makeTrackedComponent(
+          entity,
+          name,
+          entry.data as Record<string, unknown>,
+          false,
+          'read'
+        );
+      }
+      continue;
+    }
+    const stored = storedComponents[name];
+    if (stored === undefined) {
       continue;
     }
     const def = world.defs.get(name)!;
@@ -178,6 +236,26 @@ export const mapRowToEntity = <T extends Components>(
   return entity;
 };
 
+const selectWithoutPendingDeletes = <T extends Components>(
+  world: World<T>,
+  names: readonly string[],
+  opts: StoreQueryOptions,
+  selectRows: typeof select
+) => {
+  const pendingDeletes = world.entitiesToDelete;
+  const { limit, offset = 0, ...rest } = opts;
+  const storeOpts: StoreQueryOptions =
+    limit === undefined
+      ? rest
+      : { ...rest, limit: offset + limit + pendingDeletes.size };
+  const rows = selectRows(world.store, names, storeOpts).filter(
+    ([eid]) => !pendingDeletes.has(eid)
+  );
+  return rows
+    .slice(offset, limit === undefined ? undefined : offset + limit)
+    .map(row => mapRowToEntity(world, row));
+};
+
 const run = <T extends Components>(
   world: World<T>,
   options: QueryOptions<T> | undefined
@@ -186,55 +264,205 @@ const run = <T extends Components>(
   return selectWorldEntities(world, names, opts);
 };
 
-/** Apply pending removals to both ordinary and SQLite World queries. */
+/** Apply the same pending writes and pagination to World and SQLite queries. */
 export const selectWorldEntities = <T extends Components>(
   world: World<T>,
-  names: string[],
+  names: readonly string[],
   opts: StoreQueryOptions,
   selectRows = select
 ) => {
-  const required = [...(opts.with ?? []), ...(opts.where ?? []).map(c => c[0])];
-  const excluded = opts.without ?? [];
+  const pendingDeletes = world.entitiesToDelete;
+  const dirtyEntities = world.dirtyEntities;
 
-  // Only relax Store filters for components with a pending removal.
-  const namesWithPendingRemoval = new Set<string>();
-  const filters = [...required, ...excluded];
-  if (filters.length) {
-    for (const eid of world.dirtyEntities.keys()) {
-      for (const name of filters) {
-        if (isPendingRemoval(world, eid, name)) {
-          namesWithPendingRemoval.add(name);
-        }
-      }
-    }
-  }
-  const pending = world.entitiesToDelete;
-  if (pending.size === 0 && namesWithPendingRemoval.size === 0) {
+  // Clean fast path: no pending writes or deletions anywhere in the World.
+  if (dirtyEntities.size === 0 && pendingDeletes.size === 0) {
     return selectRows(world.store, names, opts).map(row =>
       mapRowToEntity(world, row)
     );
   }
 
-  // A stored row can no longer disqualify an entity from a 'without'
-  // query if that entity has removed it. Check those rows here instead.
-  const withoutToRecheck = excluded.filter(name =>
-    namesWithPendingRemoval.has(name)
+  // Delete-only fast path: an entity deleted since the last flush is gone
+  // from the World's view, though its rows stay until the flush.
+  if (dirtyEntities.size === 0) {
+    return selectWithoutPendingDeletes(world, names, opts, selectRows);
+  }
+
+  const q = normaliseQuery(world.store, opts);
+  if (!q) {
+    return [];
+  }
+
+  const orderNames = q.orderBy.map(o => o.name);
+  const relevant = new Set<string>([
+    ...q.with,
+    ...q.without,
+    ...orderNames,
+    ...names
+  ]);
+
+  const eidFilter = q.eids ? new Set(q.eids) : undefined;
+  const dirtyRelevant = new Set<number>();
+  for (const [eid, dirtySet] of dirtyEntities) {
+    if (pendingDeletes.has(eid)) {
+      continue;
+    }
+    if (eidFilter && !eidFilter.has(eid)) {
+      continue;
+    }
+    for (const comp of dirtySet) {
+      if (relevant.has(comp as string)) {
+        dirtyRelevant.add(eid);
+        break;
+      }
+    }
+  }
+
+  // No dirty entity touches any component relevant to this query.
+  if (dirtyRelevant.size === 0) {
+    if (pendingDeletes.size === 0) {
+      return selectRows(world.store, names, opts).map(row =>
+        mapRowToEntity(world, row)
+      );
+    }
+    return selectWithoutPendingDeletes(world, names, opts, selectRows);
+  }
+
+  const { limit, offset = 0, ...unpaged } = opts;
+  if (limit === 0) {
+    return [];
+  }
+
+  // Fetch clean matching rows (including orderBy components for sorting),
+  // skipping entities that are deleted or have dirty relevant components.
+  // Because the store returns rows already sorted by `(orderBy, eid)`, at most
+  // `offset + limit` clean rows can appear in the final page, and at most
+  // `pendingDeletes.size + dirtyRelevant.size` store rows can be skipped.
+  const storeSelectNames = [...new Set([...names, ...orderNames])];
+  const baseOpts: StoreQueryOptions =
+    limit === undefined
+      ? unpaged
+      : {
+          ...unpaged,
+          limit: offset + limit + pendingDeletes.size + dirtyRelevant.size
+        };
+  const candidates: Array<{
+    dirtySet?: Set<keyof T>;
+    eid: number;
+    stored: Record<string, Record<string, unknown>>;
+  }> = [];
+
+  for (const [eid, stored] of selectRows(
+    world.store,
+    storeSelectNames,
+    baseOpts
+  )) {
+    if (pendingDeletes.has(eid) || dirtyRelevant.has(eid)) {
+      continue;
+    }
+    candidates.push({ eid, stored });
+  }
+
+  // Batch-read stored components for dirty relevant entities so we can overlay
+  // their pending component state and evaluate membership, predicates, and order.
+  const dirtyList = [...dirtyRelevant];
+  const storedByEid = new Map<number, Record<string, Record<string, unknown>>>(
+    selectRows(world.store, [...relevant], { eids: dirtyList })
   );
-  const { limit, offset = 0, ...rest } = opts;
-  const rows = selectRows(world.store, [...names, ...withoutToRecheck], {
-    ...rest,
-    without: excluded.filter(name => !namesWithPendingRemoval.has(name))
-  }).filter(
-    ([eid, components]) =>
-      !pending.has(eid) &&
-      !required.some(name => isPendingRemoval(world, eid, name)) &&
-      !withoutToRecheck.some(
-        name => components[name] && !isPendingRemoval(world, eid, name)
-      )
+
+  for (const eid of dirtyList) {
+    const base = storedByEid.get(eid);
+    if (!base) {
+      continue;
+    }
+    const dirtySet = dirtyEntities.get(eid)!;
+    const cache = world.entityCache.get(eid);
+
+    let matched = true;
+    for (const name of q.with) {
+      if (getEffectiveComponent(name, dirtySet, cache, base) === undefined) {
+        matched = false;
+        break;
+      }
+    }
+    if (!matched) {
+      continue;
+    }
+    for (const name of q.without) {
+      if (getEffectiveComponent(name, dirtySet, cache, base) !== undefined) {
+        matched = false;
+        break;
+      }
+    }
+    if (!matched) {
+      continue;
+    }
+    for (const cond of q.where) {
+      const data = getEffectiveComponent(cond.name, dirtySet, cache, base);
+      if (data === undefined) {
+        matched = false;
+        break;
+      }
+      const raw = dirtySet.has(cond.name as keyof T)
+        ? toEvalValue(data[cond.prop])
+        : data[cond.prop];
+      if (!matchesCondition(cond, raw)) {
+        matched = false;
+        break;
+      }
+    }
+    if (!matched) {
+      continue;
+    }
+
+    candidates.push({ dirtySet, eid, stored: base });
+  }
+
+  const orderCols = q.orderBy.map(order => {
+    const comp = world.store.components.get(order.name)!;
+    const col = comp.columns.find(c => c.name === order.prop)!;
+    return { col, order };
+  });
+
+  const orderValue = (
+    row: (typeof candidates)[number],
+    name: string,
+    prop: string
+  ): unknown => {
+    const data = row.dirtySet
+      ? getEffectiveComponent(
+          name,
+          row.dirtySet,
+          world.entityCache.get(row.eid),
+          row.stored
+        )
+      : row.stored[name];
+    const raw = data?.[prop];
+    return row.dirtySet?.has(name as keyof T) ? toEvalValue(raw) : raw;
+  };
+
+  candidates.sort((a, b) => {
+    for (const { col, order } of orderCols) {
+      const cmp = compareOrderValues(
+        col,
+        order.dir,
+        orderValue(a, order.name, order.prop),
+        orderValue(b, order.name, order.prop)
+      );
+      if (cmp !== 0) {
+        return cmp;
+      }
+    }
+    return a.eid - b.eid;
+  });
+
+  const page = candidates.slice(
+    offset,
+    limit === undefined ? undefined : offset + limit
   );
-  return rows
-    .slice(offset, limit === undefined ? undefined : offset + limit)
-    .map(row => mapRowToEntity(world, row));
+
+  return page.map(row =>
+    mapSelectedRow(world, row.eid, row.stored, names, row.dirtySet)
+  );
 };
 
 /**

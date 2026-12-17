@@ -32,8 +32,7 @@ test('the shockwave breaks only surviving plates and all fragments burn out', as
   world.flush();
   sim.frame();
   const start = world.time;
-  expect(world.queryAll({ with: ['fracture'] })).toHaveLength(4);
-  sim.frame();
+  expect(world.queryAll({ with: ['fracture'] })).toHaveLength(3);
   expect(debrisCount(sim)).toBe(40);
   expect(fragments(world)).toHaveLength(4);
   let count = 40;

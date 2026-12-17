@@ -1,5 +1,6 @@
 import { defineComponent, s, type InferComponentType } from '../component';
-import { get as getFromStore, type Condition } from '../store';
+import type { Condition } from '../store';
+import { asciiLower } from '../store/query-eval';
 import type { Components, EntityWithComponents } from '../types';
 import type { World } from '../world';
 
@@ -33,9 +34,6 @@ type EventWorld = World<Components & { event: EventComponent }>;
 const isWildcard = (pattern: string) =>
   pattern.includes('*') || pattern.includes('?') || pattern === '%';
 
-const asciiLower = (s: string) =>
-  s.replaceAll(/[A-Z]/g, ch => ch.toLowerCase());
-
 /**
  * Matches an event type against a pattern:
  * - Wildcard patterns (`*` / `?`) preserve SQLite LIKE's ASCII case folding
@@ -53,20 +51,6 @@ const compileMatcher = (pattern: string): ((value: string) => boolean) => {
   const source = escaped.replaceAll('*', '.*').replaceAll('?', '.');
   const re = new RegExp(`^${source}$`, 'su');
   return value => re.test(asciiLower(value));
-};
-
-const storedEventType = (
-  world: EventWorld,
-  eid: number,
-  fallback: string
-): string => {
-  if (!world.dirtyEntities.get(eid)?.has('event')) {
-    return fallback;
-  }
-  return (
-    (getFromStore(world.store, eid, 'event')?.type as string | undefined) ??
-    fallback
-  );
 };
 
 const queryEvents = (
@@ -109,10 +93,7 @@ const queryEvents = (
   }
 
   const matchers = types.map(compileMatcher);
-  return results.filter(e => {
-    const storedType = storedEventType(world, e.id, e.event.type);
-    return matchers.some(match => match(storedType));
-  });
+  return results.filter(e => matchers.some(match => match(e.event.type)));
 };
 
 /** Events of `type` whose time has come, earliest first */

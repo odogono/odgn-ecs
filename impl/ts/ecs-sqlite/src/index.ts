@@ -230,7 +230,11 @@ const runWorldSql = <T extends Components>(
     ...(options?.offset !== undefined ? { offset: options.offset } : {})
   };
   try {
-    return selectWorldEntities(world, names, opts, selectSql);
+    // Keep the raw predicate on both the clean query and the batch read
+    // of dirty entities. Only the World filters see pending values.
+    return selectWorldEntities(world, names, opts, (store, selected, query) =>
+      selectSql(store, selected, { ...query, sql: opts.sql })
+    );
   } catch (error) {
     if (raw !== undefined) {
       const msg = error instanceof Error ? error.message : String(error);

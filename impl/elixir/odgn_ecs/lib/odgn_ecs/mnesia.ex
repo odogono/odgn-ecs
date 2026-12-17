@@ -28,14 +28,16 @@ defmodule OdgnEcs.Mnesia do
   @default_timeout 5_000
   @format_version 1
 
-  defstruct [:mem, :table, :storage, :owner]
+  defstruct [:mem, :table, :storage, :owner, :sync_log]
 
   @type storage_type :: :disc_copies | :ram_copies
+  @type sync_log_fn :: (-> :ok | {:error, term()})
   @type t :: %__MODULE__{
           mem: Memory.t(),
           table: atom(),
           storage: storage_type(),
-          owner: pid()
+          owner: pid(),
+          sync_log: sync_log_fn()
         }
 
   # -- Host helpers -----------------------------------------------------------
@@ -69,7 +71,8 @@ defmodule OdgnEcs.Mnesia do
   Deletes all persisted Mnesia records for `world_id`.
 
   Refuses with `:mnesia` if a Writer currently holds `world_id` in the target
-  table. Options accept `:table` (default `:odgn_ecs_mnesia`) and `:timeout`.
+  table or if the target table has no local copy on `node()`. Options accept
+  `:table` (default `:odgn_ecs_mnesia`) and `:timeout`.
   """
   @spec delete_world(String.t(), keyword()) :: :ok | {:error, Error.t()}
   def delete_world(world_id, opts \\ []) when is_list(opts) do
@@ -81,7 +84,8 @@ defmodule OdgnEcs.Mnesia do
          {:ok, lease} <- acquire_writer_lock(table, normalized_id, self()) do
       try do
         if table_exists?(table) do
-          with :ok <- wait_for_table(table, timeout) do
+          with :ok <- require_local_copy(table),
+               :ok <- wait_for_table(table, timeout) do
             case :mnesia.transaction(fn ->
                    keys =
                      :mnesia.select(table, [
@@ -94,8 +98,15 @@ defmodule OdgnEcs.Mnesia do
 
                    :ok
                  end) do
-              {:atomic, :ok} -> :ok
-              {:aborted, reason} -> {:error, mnesia_error("delete_world", reason)}
+              {:atomic, :ok} ->
+                if :mnesia.table_info(table, :storage_type) == :disc_copies do
+                  maybe_sync_log(:disc_copies, &:mnesia.sync_log/0)
+                else
+                  :ok
+                end
+
+              {:aborted, reason} ->
+                {:error, mnesia_error("delete_world", reason)}
             end
           end
         else
@@ -178,24 +189,39 @@ defmodule OdgnEcs.Mnesia do
          {:ok, table} <- validate_table(Keyword.get(opts, :table, @default_table)),
          {:ok, storage} <- validate_storage(Keyword.get(opts, :storage, @default_storage)),
          {:ok, timeout} <- validate_timeout(Keyword.get(opts, :timeout, @default_timeout)),
+         {:ok, sync_log} <- validate_sync_log(Keyword.get(opts, :sync_log, &:mnesia.sync_log/0)),
          :ok <- do_ensure_table(table, storage, timeout),
          {:ok, lease} <- acquire_writer_lock(table, world_id, self()) do
       case load_or_create_world(table, world_id) do
         {:ok, data, generation, fresh_empty?, next_timer_id, next_waiting_id} ->
-          mem = Memory.open_with_data(data, next_timer_id, next_waiting_id)
+          with :ok <- maybe_sync_log(storage, sync_log) do
+            mem = Memory.open_with_data(data, next_timer_id, next_waiting_id)
 
-          :ets.insert(mem.table, [
-            {{:mnesia, :committed_world_id}, world_id},
-            {{:mnesia, :lease}, lease},
-            {{:mnesia, :generation}, generation},
-            {{:mnesia, :fresh_empty}, fresh_empty?},
-            {{:mnesia, :dirty}, MapSet.new()},
-            {{:mnesia, :pending_generation}, nil},
-            {{:mnesia, :tx_stack}, []},
-            {{:mnesia, :closed}, false}
-          ])
+            :ets.insert(mem.table, [
+              {{:mnesia, :committed_world_id}, world_id},
+              {{:mnesia, :lease}, lease},
+              {{:mnesia, :generation}, generation},
+              {{:mnesia, :fresh_empty}, fresh_empty?},
+              {{:mnesia, :dirty}, MapSet.new()},
+              {{:mnesia, :pending_generation}, nil},
+              {{:mnesia, :tx_stack}, []},
+              {{:mnesia, :invalidated}, nil},
+              {{:mnesia, :closed}, false}
+            ])
 
-          {:ok, %__MODULE__{mem: mem, table: table, storage: storage, owner: self()}}
+            {:ok,
+             %__MODULE__{
+               mem: mem,
+               table: table,
+               storage: storage,
+               owner: self(),
+               sync_log: sync_log
+             }}
+          else
+            {:error, _} = err ->
+              release_writer_lock(table, world_id, lease)
+              err
+          end
 
         {:error, _} = err ->
           release_writer_lock(table, world_id, lease)
@@ -233,25 +259,29 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def set_world_id(%__MODULE__{mem: mem} = mnesia, next_id) do
-    before_data = Memory.snapshot_data(mem)
+    with :ok <- require_valid_handle(mem.table) do
+      before_data = Memory.snapshot_data(mem)
 
-    with :ok <- Memory.set_world_id(mem, next_id) do
-      maybe_autocommit(mnesia, before_data, :ok)
+      with :ok <- Memory.set_world_id(mem, next_id) do
+        maybe_autocommit(mnesia, before_data, :ok)
+      end
     end
   end
 
   @impl true
   def set_writer_generation(%__MODULE__{mem: mem} = mnesia, generation) do
-    if is_integer(generation) and generation >= 1 do
-      before_data = Memory.snapshot_data(mem)
-      put_meta!(mem.table, :pending_generation, generation)
-      maybe_autocommit(mnesia, before_data, :ok)
-    else
-      {:error,
-       Error.new(
-         :authority_required,
-         "Writer generation must be a positive integer, got #{inspect(generation)}."
-       )}
+    with :ok <- require_valid_handle(mem.table) do
+      if is_integer(generation) and generation >= 1 do
+        before_data = Memory.snapshot_data(mem)
+        put_meta!(mem.table, :pending_generation, generation)
+        maybe_autocommit(mnesia, before_data, :ok)
+      else
+        {:error,
+         Error.new(
+           :authority_required,
+           "Writer generation must be a positive integer, got #{inspect(generation)}."
+         )}
+      end
     end
   end
 
@@ -271,27 +301,29 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def define(%__MODULE__{mem: mem} = mnesia, prev, %Component{name: name} = next, changes) do
-    before_data = Memory.snapshot_data(mem)
+    with :ok <- require_valid_handle(mem.table) do
+      before_data = Memory.snapshot_data(mem)
 
-    with :ok <- Memory.define(mem, prev, next, changes) do
-      after_data = Memory.snapshot_data(mem)
-      dirty_keys = [{:component_definition, name}]
+      with :ok <- Memory.define(mem, prev, next, changes) do
+        after_data = Memory.snapshot_data(mem)
+        dirty_keys = [{:component_definition, name}]
 
-      dirty_keys =
-        if changes != [] do
-          row_keys =
-            after_data.tables
-            |> Map.get(name, %{})
-            |> Map.keys()
-            |> Enum.map(&{:comp, name, &1})
+        dirty_keys =
+          if changes != [] do
+            row_keys =
+              after_data.tables
+              |> Map.get(name, %{})
+              |> Map.keys()
+              |> Enum.map(&{:comp, name, &1})
 
-          dirty_keys ++ row_keys
-        else
-          dirty_keys
-        end
+            dirty_keys ++ row_keys
+          else
+            dirty_keys
+          end
 
-      mark_dirty(mem.table, dirty_keys)
-      maybe_autocommit(mnesia, before_data, :ok)
+        mark_dirty(mem.table, dirty_keys)
+        maybe_autocommit(mnesia, before_data, :ok)
+      end
     end
   end
 
@@ -302,6 +334,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def insert_entity(%__MODULE__{mem: mem} = mnesia, eid) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.insert_entity(mem, eid)
     after_data = Memory.snapshot_data(mem)
@@ -335,17 +368,19 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def delete(%__MODULE__{mem: mem} = mnesia, eid) do
-    before_data = Memory.snapshot_data(mem)
+    with :ok <- require_valid_handle(mem.table) do
+      before_data = Memory.snapshot_data(mem)
 
-    with :ok <- Memory.delete(mem, eid) do
-      after_data = Memory.snapshot_data(mem)
-      dirty_keys = dirty_keys_for_delete(before_data, after_data)
+      with :ok <- Memory.delete(mem, eid) do
+        after_data = Memory.snapshot_data(mem)
+        dirty_keys = dirty_keys_for_delete(before_data, after_data)
 
-      if dirty_keys != [] do
-        mark_dirty(mem.table, dirty_keys)
-        maybe_autocommit(mnesia, before_data, :ok)
-      else
-        :ok
+        if dirty_keys != [] do
+          mark_dirty(mem.table, dirty_keys)
+          maybe_autocommit(mnesia, before_data, :ok)
+        else
+          :ok
+        end
       end
     end
   end
@@ -354,21 +389,24 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def write(%__MODULE__{mem: mem} = mnesia, %Component{name: name} = comp, rows) do
-    before_data = Memory.snapshot_data(mem)
+    with :ok <- require_valid_handle(mem.table) do
+      before_data = Memory.snapshot_data(mem)
 
-    with :ok <- Memory.write(mem, comp, rows) do
-      if rows != [] do
-        dirty_keys = Enum.map(rows, fn {eid, _values} -> {:comp, name, eid} end)
-        mark_dirty(mem.table, dirty_keys)
-        maybe_autocommit(mnesia, before_data, :ok)
-      else
-        :ok
+      with :ok <- Memory.write(mem, comp, rows) do
+        if rows != [] do
+          dirty_keys = Enum.map(rows, fn {eid, _values} -> {:comp, name, eid} end)
+          mark_dirty(mem.table, dirty_keys)
+          maybe_autocommit(mnesia, before_data, :ok)
+        else
+          :ok
+        end
       end
     end
   end
 
   @impl true
   def remove(%__MODULE__{mem: mem} = mnesia, %Component{name: name} = comp, eid) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.remove(mem, comp, eid)
     after_data = Memory.snapshot_data(mem)
@@ -394,113 +432,139 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def begin(%__MODULE__{mem: mem}) do
-    push_tx_frame(mem.table, :tx, nil)
-    Memory.begin(mem)
+    with :ok <- require_valid_handle(mem.table) do
+      push_tx_frame(mem.table, :tx, nil)
+      Memory.begin(mem)
+    end
   end
 
   @impl true
   def commit(%__MODULE__{mem: mem} = mnesia) do
-    tx_stack = get_meta!(mem.table, :tx_stack)
-    rest = pop_until_tx(tx_stack)
+    with :ok <- require_valid_handle(mem.table) do
+      tx_stack = get_meta!(mem.table, :tx_stack)
+      rest = pop_until_tx(tx_stack)
 
-    if rest == [] do
-      case flush_to_mnesia(mnesia, force_check: true) do
-        :ok ->
-          :ok = Memory.commit(mem)
-          put_meta!(mem.table, :tx_stack, [])
-          :ok
-
-        {:error, _} = err ->
-          revert_failed_transaction(mem)
-          err
-      end
-    else
-      :ok = Memory.commit(mem)
-      put_meta!(mem.table, :tx_stack, rest)
-      :ok
-    end
-  end
-
-  @impl true
-  def rollback(%__MODULE__{mem: mem}) do
-    tx_stack = get_meta!(mem.table, :tx_stack)
-
-    case find_tx_frame(tx_stack) do
-      {:ok, saved_dirty, saved_pgen, rest} ->
-        with :ok <- Memory.rollback(mem) do
-          put_meta!(mem.table, :dirty, saved_dirty)
-          put_meta!(mem.table, :pending_generation, saved_pgen)
-          put_meta!(mem.table, :tx_stack, rest)
-          :ok
-        end
-
-      :error ->
-        case List.last(tx_stack) do
-          {:savepoint, _name, saved_dirty, saved_pgen} ->
-            with :ok <- Memory.rollback(mem) do
-              put_meta!(mem.table, :dirty, saved_dirty)
-              put_meta!(mem.table, :pending_generation, saved_pgen)
-              put_meta!(mem.table, :tx_stack, [])
-              :ok
-            end
-
-          _ ->
-            {:error, Error.new(:mnesia, "No active transaction to roll back.")}
-        end
-    end
-  end
-
-  @impl true
-  def savepoint(%__MODULE__{mem: mem}, name) do
-    push_tx_frame(mem.table, :savepoint, name)
-    Memory.savepoint(mem, name)
-  end
-
-  @impl true
-  def release(%__MODULE__{mem: mem} = mnesia, name) do
-    tx_stack = get_meta!(mem.table, :tx_stack)
-
-    case find_savepoint_frame(tx_stack, name) do
-      {:ok, _saved_dirty, _saved_pgen, []} ->
-        # Outermost savepoint opened outside `begin` ends the transaction.
-        case flush_to_mnesia(mnesia, force_check: false) do
+      if rest == [] do
+        case flush_to_mnesia(mnesia, force_check: true) do
           :ok ->
-            with :ok <- Memory.release(mem, name) do
-              put_meta!(mem.table, :tx_stack, [])
-              :ok
-            end
+            :ok = Memory.commit(mem)
+            put_meta!(mem.table, :tx_stack, [])
+            :ok
+
+          {:sync_error, err} ->
+            # Mnesia already committed the transaction; keep ETS aligned with
+            # Mnesia's committed state instead of rolling it back, close the
+            # transaction stack, and return the error so the Host/Engine stops
+            # and reopens from committed state.
+            :ok = Memory.commit(mem)
+            put_meta!(mem.table, :tx_stack, [])
+            {:error, err}
 
           {:error, _} = err ->
             revert_failed_transaction(mem)
             err
         end
+      else
+        :ok = Memory.commit(mem)
+        put_meta!(mem.table, :tx_stack, rest)
+        :ok
+      end
+    end
+  end
 
-      {:ok, _saved_dirty, _saved_pgen, rest} ->
-        with :ok <- Memory.release(mem, name) do
-          put_meta!(mem.table, :tx_stack, rest)
-          :ok
-        end
+  @impl true
+  def rollback(%__MODULE__{mem: mem}) do
+    with :ok <- require_valid_handle(mem.table) do
+      tx_stack = get_meta!(mem.table, :tx_stack)
 
-      :error ->
-        {:error, Error.new(:mnesia, "No savepoint named '#{name}'.")}
+      case find_tx_frame(tx_stack) do
+        {:ok, saved_dirty, saved_pgen, rest} ->
+          with :ok <- Memory.rollback(mem) do
+            put_meta!(mem.table, :dirty, saved_dirty)
+            put_meta!(mem.table, :pending_generation, saved_pgen)
+            put_meta!(mem.table, :tx_stack, rest)
+            :ok
+          end
+
+        :error ->
+          case List.last(tx_stack) do
+            {:savepoint, _name, saved_dirty, saved_pgen} ->
+              with :ok <- Memory.rollback(mem) do
+                put_meta!(mem.table, :dirty, saved_dirty)
+                put_meta!(mem.table, :pending_generation, saved_pgen)
+                put_meta!(mem.table, :tx_stack, [])
+                :ok
+              end
+
+            _ ->
+              {:error, Error.new(:mnesia, "No active transaction to roll back.")}
+          end
+      end
+    end
+  end
+
+  @impl true
+  def savepoint(%__MODULE__{mem: mem}, name) do
+    with :ok <- require_valid_handle(mem.table) do
+      push_tx_frame(mem.table, :savepoint, name)
+      Memory.savepoint(mem, name)
+    end
+  end
+
+  @impl true
+  def release(%__MODULE__{mem: mem} = mnesia, name) do
+    with :ok <- require_valid_handle(mem.table) do
+      tx_stack = get_meta!(mem.table, :tx_stack)
+
+      case find_savepoint_frame(tx_stack, name) do
+        {:ok, _saved_dirty, _saved_pgen, []} ->
+          # Outermost savepoint opened outside `begin` ends the transaction.
+          case flush_to_mnesia(mnesia, force_check: false) do
+            :ok ->
+              with :ok <- Memory.release(mem, name) do
+                put_meta!(mem.table, :tx_stack, [])
+                :ok
+              end
+
+            {:sync_error, err} ->
+              _ = Memory.release(mem, name)
+              put_meta!(mem.table, :tx_stack, [])
+              {:error, err}
+
+            {:error, _} = err ->
+              revert_failed_transaction(mem)
+              err
+          end
+
+        {:ok, _saved_dirty, _saved_pgen, rest} ->
+          with :ok <- Memory.release(mem, name) do
+            put_meta!(mem.table, :tx_stack, rest)
+            :ok
+          end
+
+        :error ->
+          {:error, Error.new(:mnesia, "No savepoint named '#{name}'.")}
+      end
     end
   end
 
   @impl true
   def rollback_to(%__MODULE__{mem: mem}, name) do
-    tx_stack = get_meta!(mem.table, :tx_stack)
+    with :ok <- require_valid_handle(mem.table) do
+      tx_stack = get_meta!(mem.table, :tx_stack)
 
-    case find_savepoint_frame(tx_stack, name) do
-      {:ok, saved_dirty, saved_pgen, rest} ->
-        with :ok <- Memory.rollback_to(mem, name) do
-          put_meta!(mem.table, :dirty, saved_dirty)
-          put_meta!(mem.table, :pending_generation, saved_pgen)
-          put_meta!(mem.table, :tx_stack, rest)
-          :ok
-        end
+      case find_savepoint_frame(tx_stack, name) do
+        {:ok, saved_dirty, saved_pgen, rest} ->
+          with :ok <- Memory.rollback_to(mem, name) do
+            put_meta!(mem.table, :dirty, saved_dirty)
+            put_meta!(mem.table, :pending_generation, saved_pgen)
+            put_meta!(mem.table, :tx_stack, rest)
+            :ok
+          end
 
-      :error ->
-        {:error, Error.new(:mnesia, "No savepoint named '#{name}'.")}
+        :error ->
+          {:error, Error.new(:mnesia, "No savepoint named '#{name}'.")}
+      end
     end
   end
 
@@ -511,6 +575,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def record_system_run(%__MODULE__{mem: mem} = mnesia, name, at) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.record_system_run(mem, name, at)
     mark_dirty(mem.table, [{:sys, name}])
@@ -527,6 +592,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def edl_put_hash(%__MODULE__{mem: mem} = mnesia, hash) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.edl_put_hash(mem, hash)
     mark_dirty(mem.table, [{:edl, :hash}])
@@ -541,6 +607,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def edl_replace_atoms(%__MODULE__{mem: mem} = mnesia, atoms) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.edl_replace_atoms(mem, atoms)
     mark_dirty(mem.table, [{:edl, :atoms}])
@@ -552,6 +619,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def edl_put_entity_lineage(%__MODULE__{mem: mem} = mnesia, eid, bases) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.edl_put_entity_lineage(mem, eid, bases)
 
@@ -568,6 +636,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def edl_sync_entity_scripts(%__MODULE__{mem: mem} = mnesia, entries) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.edl_sync_entity_scripts(mem, entries)
     mark_dirty(mem.table, [{:edl, :entity_scripts}])
@@ -579,6 +648,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def edl_put_deleted_name(%__MODULE__{mem: mem} = mnesia, name, eid) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.edl_put_deleted_name(mem, name, eid)
     mark_dirty(mem.table, [{:edl, :deleted_name, name}])
@@ -587,6 +657,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def edl_delete_deleted_name(%__MODULE__{mem: mem} = mnesia, name) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.edl_delete_deleted_name(mem, name)
     mark_dirty(mem.table, [{:edl, :deleted_name, name}])
@@ -598,6 +669,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def edl_replace_values(%__MODULE__{mem: mem} = mnesia, eid, values) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.edl_replace_values(mem, eid, values)
 
@@ -619,6 +691,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def engine_put_world_time(%__MODULE__{mem: mem} = mnesia, ms) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.engine_put_world_time(mem, ms)
     mark_dirty(mem.table, [:world_time])
@@ -627,6 +700,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def engine_schedule_timer(%__MODULE__{mem: mem} = mnesia, timer) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
 
     replaced_keys =
@@ -642,6 +716,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def engine_cancel_timer(%__MODULE__{mem: mem} = mnesia, owner, script, name) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
 
     removed_keys =
@@ -662,6 +737,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def engine_remove_timer(%__MODULE__{mem: mem} = mnesia, id) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.engine_remove_timer(mem, id)
 
@@ -675,6 +751,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def engine_restore_timer(%__MODULE__{mem: mem} = mnesia, timer) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     id = timer["id"]
 
@@ -700,6 +777,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def engine_insert_waiting(%__MODULE__{mem: mem} = mnesia, actor, input) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     {:ok, id} = Memory.engine_insert_waiting(mem, actor, input)
     mark_dirty(mem.table, [{:waiting, id}])
@@ -708,6 +786,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def engine_delete_waiting(%__MODULE__{mem: mem} = mnesia, id) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.engine_delete_waiting(mem, id)
 
@@ -724,6 +803,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def engine_take_waiting(%__MODULE__{mem: mem} = mnesia) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     rows = Memory.engine_take_waiting(mem)
 
@@ -741,6 +821,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def engine_put_receipt(%__MODULE__{mem: mem} = mnesia, %{key: key} = receipt) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.engine_put_receipt(mem, receipt)
     mark_dirty(mem.table, [{:receipt, key}])
@@ -752,6 +833,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def engine_prune_receipts(%__MODULE__{mem: mem} = mnesia, opts) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     {:ok, pruned} = Memory.engine_prune_receipts(mem, opts)
 
@@ -778,6 +860,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def host_define_collection(%__MODULE__{mem: mem} = mnesia, name, key_type) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.host_define_collection(mem, name, key_type)
     mark_dirty(mem.table, [{:host_col, name}])
@@ -790,6 +873,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def host_put(%__MODULE__{mem: mem} = mnesia, collection, key_type, key, value) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.host_put(mem, collection, key_type, key, value)
     mark_dirty(mem.table, [{:host_item, collection, key}])
@@ -798,6 +882,7 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def host_delete(%__MODULE__{mem: mem} = mnesia, collection, key_type, key) do
+    require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.host_delete(mem, collection, key_type, key)
     mark_dirty(mem.table, [{:host_item, collection, key}])
@@ -822,6 +907,9 @@ defmodule OdgnEcs.Mnesia do
         :ok ->
           ok_result
 
+        {:sync_error, err} ->
+          {:error, err}
+
         {:error, _} = err ->
           Memory.restore_data(mem, before_data)
           put_meta!(mem.table, :dirty, MapSet.new())
@@ -838,7 +926,10 @@ defmodule OdgnEcs.Mnesia do
     end
   end
 
-  defp flush_to_mnesia(%__MODULE__{mem: mem, table: table, owner: owner}, opts) do
+  defp flush_to_mnesia(
+         %__MODULE__{mem: mem, table: table, storage: storage, owner: owner, sync_log: sync_log},
+         opts
+       ) do
     force_check? = Keyword.get(opts, :force_check, false)
     ets = mem.table
     current_data = Memory.snapshot_data(mem)
@@ -899,7 +990,15 @@ defmodule OdgnEcs.Mnesia do
             put_meta!(ets, :fresh_empty, false)
             put_meta!(ets, :dirty, MapSet.new())
             put_meta!(ets, :pending_generation, nil)
-            :ok
+
+            case maybe_sync_log(storage, sync_log) do
+              :ok ->
+                :ok
+
+              {:error, err} ->
+                put_meta!(ets, :invalidated, err)
+                {:sync_error, err}
+            end
 
           {:aborted, reason} ->
             if id_changed?, do: release_writer_lock(table, target_id, new_lease)
@@ -1365,10 +1464,33 @@ defmodule OdgnEcs.Mnesia do
     :ok
   end
 
+  defp require_valid_handle(ets) do
+    case get_meta!(ets, :invalidated) do
+      nil -> :ok
+      %Error{} = err -> {:error, err}
+    end
+  end
+
+  defp require_valid_handle!(ets) do
+    case require_valid_handle(ets) do
+      :ok -> :ok
+      {:error, %Error{} = err} -> raise err
+    end
+  end
+
   defp get_meta!(ets, key), do: :ets.lookup_element(ets, {:mnesia, key}, 2)
   defp put_meta!(ets, key, val), do: :ets.insert(ets, {{:mnesia, key}, val})
 
   # -- Mnesia setup & locking helpers -----------------------------------------
+
+  defp maybe_sync_log(:disc_copies, sync_log) do
+    case sync_log.() do
+      :ok -> :ok
+      {:error, reason} -> {:error, mnesia_error("sync_log", reason)}
+    end
+  end
+
+  defp maybe_sync_log(:ram_copies, _sync_log), do: :ok
 
   defp require_mnesia_running do
     if not Code.ensure_loaded?(:mnesia) do
@@ -1436,12 +1558,22 @@ defmodule OdgnEcs.Mnesia do
          "Mnesia :timeout must be :infinity or a non-negative integer, got #{inspect(other)}."
        )}
 
+  defp validate_sync_log(fun) when is_function(fun, 0), do: {:ok, fun}
+
+  defp validate_sync_log(other),
+    do:
+      {:error,
+       Error.new(
+         :invalid_value,
+         "Mnesia :sync_log must be a 0-arity function, got #{inspect(other)}."
+       )}
+
   defp table_exists?(table), do: table in :mnesia.system_info(:tables)
 
   defp do_ensure_table(table, storage, timeout) do
     if table_exists?(table) do
-      with :ok <- wait_for_table(table, timeout) do
-        verify_existing_table(table, storage)
+      with :ok <- verify_existing_table(table, storage) do
+        wait_for_table(table, timeout)
       end
     else
       with :ok <- verify_schema_for_storage(storage) do
@@ -1456,8 +1588,8 @@ defmodule OdgnEcs.Mnesia do
             wait_for_table(table, timeout)
 
           {:aborted, {:already_exists, ^table}} ->
-            with :ok <- wait_for_table(table, timeout) do
-              verify_existing_table(table, storage)
+            with :ok <- verify_existing_table(table, storage) do
+              wait_for_table(table, timeout)
             end
 
           {:aborted, reason} ->
@@ -1485,28 +1617,52 @@ defmodule OdgnEcs.Mnesia do
     end
   end
 
-  defp verify_existing_table(table, expected_storage) do
-    actual_storage = :mnesia.table_info(table, :storage_type)
-    actual_type = :mnesia.table_info(table, :type)
-    actual_attrs = :mnesia.table_info(table, :attributes)
+  defp require_local_copy(table) do
+    case :mnesia.table_info(table, :storage_type) do
+      :unknown ->
+        holders =
+          (:mnesia.table_info(table, :disc_copies) ++
+             :mnesia.table_info(table, :ram_copies) ++
+             :mnesia.table_info(table, :disc_only_copies))
+          |> Enum.uniq()
+          |> Enum.sort()
 
-    cond do
-      actual_storage != expected_storage ->
         {:error,
          Error.new(
            :mnesia,
-           "Mnesia table #{inspect(table)} uses #{inspect(actual_storage)}, not requested #{inspect(expected_storage)}."
+           "Mnesia table #{inspect(table)} has no local copy on #{inspect(node())} " <>
+             "(held on #{inspect(holders)})."
          )}
 
-      actual_type != :set or actual_attrs != [:key, :value] ->
-        {:error,
-         Error.new(
-           :mnesia,
-           "Mnesia table #{inspect(table)} has incompatible schema (type: #{inspect(actual_type)}, attributes: #{inspect(actual_attrs)})."
-         )}
-
-      true ->
+      _storage ->
         :ok
+    end
+  end
+
+  defp verify_existing_table(table, expected_storage) do
+    with :ok <- require_local_copy(table) do
+      actual_storage = :mnesia.table_info(table, :storage_type)
+      actual_type = :mnesia.table_info(table, :type)
+      actual_attrs = :mnesia.table_info(table, :attributes)
+
+      cond do
+        actual_storage != expected_storage ->
+          {:error,
+           Error.new(
+             :mnesia,
+             "Mnesia table #{inspect(table)} uses #{inspect(actual_storage)}, not requested #{inspect(expected_storage)}."
+           )}
+
+        actual_type != :set or actual_attrs != [:key, :value] ->
+          {:error,
+           Error.new(
+             :mnesia,
+             "Mnesia table #{inspect(table)} has incompatible schema (type: #{inspect(actual_type)}, attributes: #{inspect(actual_attrs)})."
+           )}
+
+        true ->
+          :ok
+      end
     end
   end
 
