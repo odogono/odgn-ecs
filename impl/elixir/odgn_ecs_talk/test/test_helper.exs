@@ -127,9 +127,9 @@ defmodule OdgnEcsTalk.PortableBackend do
   @impl true
   def define(%{mod: m, inner: s}, prev, next, changes), do: m.define(s, prev, next, changes)
   @impl true
-  def create(%{mod: m, inner: s}), do: m.create(s)
+  def largest_entity_id(%{mod: m, inner: s}), do: m.largest_entity_id(s)
   @impl true
-  def ensure_entity(%{mod: m, inner: s}, eid), do: m.ensure_entity(s, eid)
+  def insert_entity(%{mod: m, inner: s}, eid), do: m.insert_entity(s, eid)
   @impl true
   def exists?(%{mod: m, inner: s}, eid), do: m.exists?(s, eid)
   @impl true

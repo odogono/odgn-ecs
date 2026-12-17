@@ -4,23 +4,24 @@
  * 0019). It carries out the Store's operations with foreign keys, triggers
  * and SQL, and offers raw SQL as a capability of its own.
  */
-import type {
-  ChangeNote,
-  HostGetResult,
-  HostKey,
-  HostKeyType,
-  HostScanOptions,
-  PruneReceiptsOptions,
-  ScriptOwner,
-  StoreBackend,
-  StoreCondition,
-  StoreEdlBackend,
-  StoreEngineBackend,
-  StoreHostBackend,
-  StoreQuery,
-  StoredReceipt,
-  StoredTimer,
-  StoredWaiting
+import {
+  entityAllocation,
+  type ChangeNote,
+  type HostGetResult,
+  type HostKey,
+  type HostKeyType,
+  type HostScanOptions,
+  type PruneReceiptsOptions,
+  type ScriptOwner,
+  type StoreBackend,
+  type StoreCondition,
+  type StoreEdlBackend,
+  type StoreEngineBackend,
+  type StoreHostBackend,
+  type StoreQuery,
+  type StoredReceipt,
+  type StoredTimer,
+  type StoredWaiting
 } from '@odgn/ecs/experimental/store';
 import {
   StoreError,
@@ -730,8 +731,7 @@ export const sqliteBackend = (
   let edlReady = false;
   let engineReady = false;
   let metaReady = false;
-  // Keep the counter outside SQLite so savepoints cannot rewind it.
-  let lastEntityId = Number(
+  const largestLiveId = Number(
     all<{ id: number }>(
       db,
       'SELECT coalesce(max(eid), 0) AS id FROM entities'
@@ -1290,15 +1290,9 @@ export const sqliteBackend = (
       inExplicitTx = false;
       openSavepoints.length = 0;
     },
-    createEntity: () => {
-      if (lastEntityId >= Number.MAX_SAFE_INTEGER) {
-        throw new StoreError('invalid_value', 'Entity ID range exhausted.');
-      }
-      const eid = lastEntityId + 1;
+    ...entityAllocation(largestLiveId, eid => {
       db.exec('INSERT INTO entities (eid) VALUES (?1)', [eid]);
-      lastEntityId = eid;
-      return eid;
-    },
+    }),
     customTables: {
       list: () => customTables(tableNames()),
       read: table =>
@@ -1329,10 +1323,6 @@ export const sqliteBackend = (
     },
     edl,
     engine,
-    ensureEntity: eid => {
-      db.exec('INSERT OR IGNORE INTO entities (eid) VALUES (?1)', [eid]);
-      lastEntityId = Math.max(lastEntityId, eid);
-    },
     entities: () =>
       all<{ eid: Eid }>(db, 'SELECT eid FROM entities ORDER BY eid').map(r =>
         Number(r.eid)

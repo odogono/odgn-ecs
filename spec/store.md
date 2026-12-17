@@ -19,7 +19,7 @@ Where the implementations still differ, [`discrepancies.md`](discrepancies.md) s
 - **An Entity ID** is a positive integer identifying a live Entity in the World.
 - **Automatic creation** allocates the next integer after the greatest ID seen by this open Store ([ADR 0007](../docs/adr/0007-allocate-entity-ids-for-the-open-store.md)). Opening seeds the counter from the largest live Entity ID, or zero if there are none. At 9,007,199,254,740,991, creation fails with `invalid_value` and leaves the World unchanged.
 - **Deletion and rollback** never lower the counter. Every successful creation consumes its ID, even inside a rolled-back savepoint or Step, with or without a Handle. Closing discards the counter. Reopening can therefore reuse a deleted ID.
-- **Explicit insertion** preserves the supplied Entity ID and raises the counter if the ID is higher. This applies even if the insertion later rolls back. Inserting a replacement does not revive [retired Handles](engine.md#entity-lifetime-in-a-script-group).
+- **Explicit insertion** is internal to Restore, Fork and TypeScript World JSON import. It preserves the supplied Entity ID and raises the counter if the ID is higher. This applies even if the insertion later rolls back. Inserting a replacement does not revive [retired Handles](engine.md#entity-lifetime-in-a-script-group).
 - **Deleting one** removes all its components, then applies the [Reference actions](#references) of everything that refers to it.
 - **Listing entities** gives every entity in the World in ascending id order.
 

@@ -33,11 +33,6 @@ export class WasmDatabaseWrapper implements Database {
     return this.sqlite3.capi.sqlite3_js_db_export(this.db);
   }
 
-  addEntity(): number {
-    this.db.exec('INSERT INTO entities DEFAULT VALUES');
-    return this.lastInsertRowId();
-  }
-
   exec(sql: string, input?: StatementArgs, ...rest: StatementArgs[]): void {
     const args = parseArgs(input, ...rest);
     if (!args) {

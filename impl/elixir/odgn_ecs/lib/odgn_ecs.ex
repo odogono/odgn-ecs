@@ -17,7 +17,7 @@ defmodule OdgnEcs do
 
   alias OdgnEcs.{Component, Error, Format}
 
-  defstruct backend: nil, state: nil, components: %{}, cache: nil
+  defstruct backend: nil, state: nil, components: %{}, cache: nil, entity_ids: nil
 
   @type eid :: pos_integer()
   @type data :: %{String.t() => term()}
@@ -25,6 +25,7 @@ defmodule OdgnEcs do
           backend: module(),
           state: OdgnEcs.Store.state(),
           components: %{String.t() => Component.t()},
+          entity_ids: :atomics.atomics_ref(),
           cache: :ets.tid() | nil
         }
 
@@ -95,6 +96,9 @@ defmodule OdgnEcs do
 
       true ->
         with {:ok, state} <- backend.open(target, Keyword.delete(opts, :backend)) do
+          # Shared by copies of this open World, outside transaction snapshots.
+          entity_ids = :atomics.new(1, [])
+          :atomics.put(entity_ids, 1, backend.largest_entity_id(state))
           defs = backend.definitions(state)
           # Shared across copies of the same open World, including NorthTalk callbacks
           # running in Task processes that read definitions or roll back Segments.
@@ -103,7 +107,15 @@ defmodule OdgnEcs do
           cache = :ets.new(:odgn_ecs_definitions, [:set, :public, read_concurrency: true])
           sync_cache(cache, defs)
           components = Map.new(defs, &{&1.name, &1})
-          {:ok, %__MODULE__{backend: backend, state: state, components: components, cache: cache}}
+
+          {:ok,
+           %__MODULE__{
+             backend: backend,
+             state: state,
+             components: components,
+             cache: cache,
+             entity_ids: entity_ids
+           }}
         end
     end
   end
@@ -433,20 +445,27 @@ defmodule OdgnEcs do
 
   @doc "Makes an entity with no components."
   @spec create(t()) :: {:ok, eid()} | {:error, Error.t()}
-  def create(%__MODULE__{backend: backend, state: state, cache: cache}) do
-    with {:ok, eid} <- backend.create(state) do
-      record_creation(cache, eid)
+  def create(%__MODULE__{entity_ids: ids} = world) do
+    last = :atomics.get(ids, 1)
+
+    if last >= @max_safe_int do
+      {:error, Error.new(:invalid_value, "Entity ID range exhausted.")}
+    else
+      eid = last + 1
+      :ok = insert_entity(world, eid)
       {:ok, eid}
     end
   end
 
   @doc false
-  def restore_entity(%__MODULE__{backend: backend, state: state, cache: cache}, eid) do
-    :ok = backend.ensure_entity(state, eid)
-    record_creation(cache, eid)
-  end
+  def restore_entity(world, eid), do: insert_entity(world, eid)
 
-  defp record_creation(cache, eid) do
+  defp insert_entity(
+         %__MODULE__{backend: backend, state: state, cache: cache, entity_ids: ids},
+         eid
+       ) do
+    :ok = backend.insert_entity(state, eid)
+    if eid > :atomics.get(ids, 1), do: :atomics.put(ids, 1, eid)
     bump_generation(cache, eid)
     notify_entities(cache, {:created, eid})
   end

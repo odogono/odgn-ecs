@@ -54,7 +54,6 @@ defmodule OdgnEcs.Memory do
       :ets.insert(table, [
         {:state, %Data{world_id: world_id}},
         {:stack, []},
-        {:last_entity_id, 0},
         {:next_timer_id, 0},
         {:next_waiting_id, 0}
       ])
@@ -233,35 +232,21 @@ defmodule OdgnEcs.Memory do
   # -- Entities ---------------------------------------------------------------
 
   @impl true
-  def create(%__MODULE__{table: table} = state) do
-    last = :ets.lookup_element(table, :last_entity_id, 2)
-
-    if last >= 9_007_199_254_740_991 do
-      {:error, Error.new(:invalid_value, "Entity ID range exhausted.")}
-    else
-      eid = last + 1
-      :ok = ensure_entity(state, eid)
-      {:ok, eid}
-    end
+  def largest_entity_id(%__MODULE__{table: table}) do
+    Enum.max(get_state!(table).entities, fn -> 0 end)
   end
 
   @impl true
-  def ensure_entity(%__MODULE__{table: table}, eid) do
+  def insert_entity(%__MODULE__{table: table}, eid) do
     data = get_state!(table)
 
-    unless MapSet.member?(data.entities, eid) do
-      put_state!(table, %{
-        data
-        | entities: MapSet.put(data.entities, eid),
-          edl_entity_lineage: Map.delete(data.edl_entity_lineage, eid),
-          edl_values: Map.delete(data.edl_values, eid),
-          edl_entity_scripts: Enum.reject(data.edl_entity_scripts, fn {id, _} -> id == eid end)
-      })
-
-      # Keep allocation outside the transactional state.
-      if eid > :ets.lookup_element(table, :last_entity_id, 2),
-        do: :ets.insert(table, {:last_entity_id, eid})
-    end
+    put_state!(table, %{
+      data
+      | entities: MapSet.put(data.entities, eid),
+        edl_entity_lineage: Map.delete(data.edl_entity_lineage, eid),
+        edl_values: Map.delete(data.edl_values, eid),
+        edl_entity_scripts: Enum.reject(data.edl_entity_scripts, fn {id, _} -> id == eid end)
+    })
 
     :ok
   end

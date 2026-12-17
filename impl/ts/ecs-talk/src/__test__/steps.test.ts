@@ -184,7 +184,6 @@ const portable = (inner: StoreBackend): StoreBackend => ({
     takeWaiting: () => inner.engine.takeWaiting(),
     worldTime: () => inner.engine.worldTime()
   },
-  ensureEntity: eid => inner.ensureEntity(eid),
   entities: () => inner.entities(),
   exists: eid => inner.exists(eid),
   frameTime: () => inner.frameTime(),
@@ -200,6 +199,7 @@ const portable = (inner: StoreBackend): StoreBackend => ({
     scan: (collection, keyType, options) =>
       inner.host.scan(collection, keyType, options)
   },
+  insertEntity: eid => inner.insertEntity(eid),
   inTransaction: () => inner.inTransaction(),
   name: 'portable',
   presentState: () => inner.presentState(),

@@ -34,6 +34,7 @@ import {
   type Column,
   type Component
 } from '../component';
+import { entityAllocation } from '../entity-ids';
 import { StoreError } from '../error';
 import { generateWorldId, normaliseWorldId } from '../format';
 import { createJournal } from './journal';
@@ -283,8 +284,6 @@ export const memoryBackend = (
       : normaliseWorldId(options.worldId);
   let state = emptyState(initialId);
   const journal = createJournal();
-  // Allocation survives journal rollback, even for explicit imports.
-  let lastEntityId = 0;
   let nextTimerId = 1;
   let nextWaitingId = 1;
   let closed = false;
@@ -296,9 +295,9 @@ export const memoryBackend = (
   };
 
   const addEntity = (eid: Eid) => {
+    ensureOpen();
     journal.record(() => state.entities.delete(eid));
     state.entities.add(eid);
-    lastEntityId = Math.max(lastEntityId, eid);
     // A reused ID starts with no EDL history.
     journal.remove(state.edl.entityLineage, eid);
     journal.remove(state.edl.values, eid);
@@ -717,15 +716,7 @@ export const memoryBackend = (
       ensureOpen();
       journal.commit();
     },
-    createEntity: () => {
-      ensureOpen();
-      if (lastEntityId >= Number.MAX_SAFE_INTEGER) {
-        throw new StoreError('invalid_value', 'Entity ID range exhausted.');
-      }
-      const eid = lastEntityId + 1;
-      addEntity(eid);
-      return eid;
-    },
+    ...entityAllocation(0, addEntity),
     define: (
       previous: Component | undefined,
       next: Component,
@@ -896,12 +887,6 @@ export const memoryBackend = (
     },
     edl,
     engine,
-    ensureEntity: eid => {
-      ensureOpen();
-      if (!state.entities.has(eid)) {
-        addEntity(eid);
-      }
-    },
     entities: () => {
       ensureOpen();
       return [...state.entities].sort((a, b) => a - b);

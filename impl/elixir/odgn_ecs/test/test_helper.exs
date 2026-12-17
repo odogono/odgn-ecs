@@ -32,9 +32,9 @@ defmodule OdgnEcs.PortableBackend do
   @impl true
   def define(%{inner: s}, prev, next, changes), do: Memory.define(s, prev, next, changes)
   @impl true
-  def create(%{inner: s}), do: Memory.create(s)
+  def largest_entity_id(%{inner: s}), do: Memory.largest_entity_id(s)
   @impl true
-  def ensure_entity(%{inner: s}, eid), do: Memory.ensure_entity(s, eid)
+  def insert_entity(%{inner: s}, eid), do: Memory.insert_entity(s, eid)
   @impl true
   def exists?(%{inner: s}, eid), do: Memory.exists?(s, eid)
   @impl true

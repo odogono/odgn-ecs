@@ -265,9 +265,9 @@ defmodule OdgnEcsEngineTest do
     @impl true
     def define(%{sqlite: s}, p, n, c), do: SQLite.define(s, p, n, c)
     @impl true
-    def create(%{sqlite: s}), do: SQLite.create(s)
+    def largest_entity_id(%{sqlite: s}), do: SQLite.largest_entity_id(s)
     @impl true
-    def ensure_entity(%{sqlite: s}, eid), do: SQLite.ensure_entity(s, eid)
+    def insert_entity(%{sqlite: s}, eid), do: SQLite.insert_entity(s, eid)
     @impl true
     def exists?(%{sqlite: s}, eid), do: SQLite.exists?(s, eid)
     @impl true

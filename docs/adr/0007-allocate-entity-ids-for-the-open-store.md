@@ -27,4 +27,5 @@ Closing the Store ends the guarantee. If a Host deletes Entities 91–100 from a
 ## Considered options
 
 - Persisting the greatest ID ever allocated would extend the guarantee across restarts. Recording even rolled-back creations durably would require writes that survive the rollback.
+- Persisting only the largest committed ID could prevent reuse after committed deletions without writing outside a transaction. That would add state to the World file and require rules for upgrades, Restore and Fork. It would still leave Hosts responsible for IDs exposed before rollback or after restoring an older backup. The live Script Group needs protection only while its Store is open, so we chose that boundary.
 - Giving each replacement a distinct NorthTalk object ID would preserve the old allocation rule. It would also require Scripts, Message Paths and queued work to distinguish successive Entities with the same number, while a saved number alone would remain ambiguous.

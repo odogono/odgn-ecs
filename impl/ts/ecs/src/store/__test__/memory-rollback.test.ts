@@ -65,7 +65,7 @@ test('a released cascade and a reused ID roll back with the outer transaction', 
   expect(edl.deletedNames().get('pilot')).toBe(child);
   expect(engine.listTimers()).toEqual([]);
   release(store, 'delete');
-  store.backend.ensureEntity(child);
+  store.backend.insertEntity(child);
   expect(edl.entityLineage(child)).toEqual([]);
   const abandoned = engine.scheduleTimer(timer);
   rollback(store);
