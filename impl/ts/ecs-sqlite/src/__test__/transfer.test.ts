@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { transferCases } from '#ecs-test-support/transfer';
+import { Database as BunDatabase } from 'bun:sqlite';
 import { describe, expect, mock, test } from 'bun:test';
 
 import { createEngine, listReceipts, storedWorldTime } from '@odgn/ecs/engine';
@@ -28,6 +29,7 @@ import {
   type StoreError
 } from '@odgn/ecs/store';
 
+import { BunDatabaseWrapper } from '../db/bun';
 import {
   DatabaseType,
   createDatabase,
@@ -44,10 +46,14 @@ for (const backend of backends) {
 const schema = (src: Store) =>
   sqliteDb(src).query(
     'SELECT type, name, sql FROM main.sqlite_master ORDER BY type, name'
-  );
+  ) as { name: string; sql: string | null; type: string }[];
 
-const withSource = async (check: (src: Store) => void) => {
-  const src = openSqliteStore(await createDatabase({ type: DatabaseType.BUN }));
+const hasSystemsTable = (rows: ReturnType<typeof schema>) =>
+  rows.some(row => row.type === 'table' && row.name === 'ecs_systems');
+
+const withSource = (check: (src: Store) => void) => {
+  const connection = new BunDatabase(':memory:');
+  const src = openSqliteStore(new BunDatabaseWrapper(connection));
   try {
     const db = sqliteDb(src);
     const [previous] = db.query('PRAGMA query_only') as [
@@ -55,6 +61,8 @@ const withSource = async (check: (src: Store) => void) => {
     ];
     try {
       check(src);
+      expect(src.backend.inTransaction()).toBe(false);
+      expect(connection.inTransaction).toBe(false);
     } finally {
       db.exec(`PRAGMA query_only=${previous.query_only}`);
     }
@@ -68,9 +76,7 @@ describe('SQLite schedule capture', () => {
     test(`empty schedule leaves the schema unchanged (${mode})`, () =>
       withSource(src => {
         const before = schema(src);
-        expect(before).not.toContainEqual(
-          expect.objectContaining({ name: 'ecs_systems' })
-        );
+        expect(hasSystemsTable(before)).toBe(false);
         const id = worldId(src);
         if (mode === 'query-only') {
           sqliteDb(src).exec('PRAGMA query_only=ON');
@@ -81,7 +87,6 @@ describe('SQLite schedule capture', () => {
         expect(schema(src)).toEqual(before);
         expect(snapshotWorld(src)).toEqual(snap);
         expect(schema(src)).toEqual(before);
-        expect(src.backend.inTransaction()).toBe(false);
       }));
   }
 
@@ -90,15 +95,12 @@ describe('SQLite schedule capture', () => {
       expect(snapshotWorld(src).systems).toEqual([]);
       src.backend.recordSystemRun('decay', 3000);
       const written = schema(src);
-      expect(written).toContainEqual(
-        expect.objectContaining({ name: 'ecs_systems' })
-      );
+      expect(hasSystemsTable(written)).toBe(true);
       sqliteDb(src).exec('PRAGMA query_only=ON');
       const snap = snapshotWorld(src);
       expect(snap.systems).toEqual([['decay', 3000]]);
       expect(snapshotWorld(src)).toEqual(snap);
       expect(schema(src)).toEqual(written);
-      expect(src.backend.inTransaction()).toBe(false);
     }));
 
   test('rolling back the first write leaves no schedule table', () =>
@@ -106,9 +108,7 @@ describe('SQLite schedule capture', () => {
       const before = schema(src);
       src.backend.begin();
       src.backend.recordSystemRun('decay', 3000);
-      expect(schema(src)).toContainEqual(
-        expect.objectContaining({ name: 'ecs_systems' })
-      );
+      expect(hasSystemsTable(schema(src))).toBe(true);
       src.backend.rollback();
       expect(snapshotWorld(src).systems).toEqual([]);
       expect(schema(src)).toEqual(before);

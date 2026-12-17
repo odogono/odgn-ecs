@@ -1,5 +1,0 @@
-# Implementation plans
-
-| Plan                                                                                                           | Status | Verification                                                                                                                                                                                                                                                     |
-| -------------------------------------------------------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [005 — Read System schedules without changing the source World](https://github.com/odogono/odgn-ecs/issues/70) | DONE   | Both SQLite backends reproduced the bug before the fix. Transfer and conformance suites passed, as did typechecking, lint, formatting and all 132 interchange checks. The full workspace passed on rerun after a receipt test timed out and passed in isolation. |

@@ -22,6 +22,8 @@ defmodule OdgnEcsSqlite.TransferTest do
 
       try do
         check.(src, conn)
+        refute src.backend.in_transaction?(src.state)
+        assert {:ok, :idle} = Exqlite.Sqlite3.transaction_status(conn)
       after
         SQL.exec!(conn, "PRAGMA query_only=#{previous}")
       end
@@ -43,7 +45,6 @@ defmodule OdgnEcsSqlite.TransferTest do
         assert schema(conn) == before
         assert {:ok, ^snap} = OdgnEcs.snapshot(src)
         assert schema(conn) == before
-        refute src.backend.in_transaction?(src.state)
       end)
     end
   end
@@ -59,7 +60,6 @@ defmodule OdgnEcsSqlite.TransferTest do
       assert snap.systems == [{"decay", 3000}]
       assert {:ok, ^snap} = OdgnEcs.snapshot(src)
       assert schema(conn) == written
-      refute src.backend.in_transaction?(src.state)
     end)
   end
 
