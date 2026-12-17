@@ -1,9 +1,32 @@
 import { describe, expect, expectTypeOf, it } from 'bun:test';
 
+import { composeEDL, isReference } from '..';
 import { defineComponent, s } from '../../component';
+import { get } from '../../store';
 import { createWorld } from '../../world';
 
 describe('World EDL', () => {
+  it('binds symbolic References anew for each World using a Composition', async () => {
+    const composition = composeEDL(
+      'def link { target: eid }\nentity a {} entity b {} override a { link { target: $b } }'
+    );
+    const first = await createWorld(composition);
+    const second = await createWorld([]);
+    second.create();
+    second.executeEDL(composition);
+    for (const [world, id] of [
+      [first, 2],
+      [second, 3]
+    ] as const) {
+      expect(world.getDefinitionNames().get('b')).toBe(id);
+      expect(get(world.store, id - 1, 'link')?.target).toBe(id);
+      await world.close();
+    }
+    expect(isReference(composition.entities[0]!.components.link!.target)).toBe(
+      true
+    );
+  });
+
   it('should create a world with defs from edl', async () => {
     const edl = `
     def position {

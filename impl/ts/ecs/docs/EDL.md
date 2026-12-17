@@ -29,7 +29,7 @@ atom child: base { thing { size: 15 } }
 
 - Basic: `entity Name { ComponentX { ... } }`
 - Inheritance: `entity Name: Base1 Base2 { ... }`
-  - Bases may be atoms or other entities; forward references supported.
+  - Only Atoms may be bases. Forward references are supported.
   - Merge/override rules identical to atoms.
 
 Example:
@@ -38,6 +38,34 @@ Example:
 entity chest: child {}
 # chest.thing -> { size: 15, weight: 20 }
 ```
+
+## Composition and Overrides
+
+Use `override` to change one named Entity in generated input. Compose each entry point separately to inspect the original and the edited result without creating a World.
+
+```ts
+import { composeEDL, createWorld, migrateEDL } from '@odgn/ecs';
+
+const generated = `def position { x: int }
+entity gate { position { x: 10 } }`;
+const baseline = composeEDL(generated);
+const edited = composeEDL(
+  'include "base.edl"\noverride gate { position { x: 15 } }',
+  { path: '/main.edl', readFile: () => generated }
+);
+const gate = edited.entities[0]!;
+console.log(gate.components.position?.x); // 15
+console.log(gate.provenance.position?.x?.history.map(a => a.value)); // [10, 15]
+
+const world = await createWorld(baseline);
+migrateEDL(world, edited);
+```
+
+The same frozen result works with `world.executeEDL`. Applying it uses the inspected source hash and never rereads includes. Bare References stay symbolic until application. Use `isReference(value)` and `value.path` to follow an assignment through another Entity's Provenance.
+
+An Override can add Components or assign properties. Disjoint changes compose in any order. Two Overrides writing the same property conflict even for equal values. Replace lists and JSON values whole. A Script supplied by an Override belongs to the Entity and resolves relative to the supplying file.
+
+On failure, inspect `EDLError.diagnostics` for the ordered kinds, source identifiers, positions, affected names and property paths, and related locations. See the [shared rules](../../../../spec/edl.md#composition) for source validation and Migration behaviour.
 
 ## Components and Properties
 
@@ -123,7 +151,7 @@ if (isEDLChanged(world, edl)) {
 - Parse errors include a line/column frame.
 - Circular inheritance and circular value references are reported.
 - Unknown entity references in `$` paths or `entity ... :` lists are reported.
-- Unknown atom bases within `atom ... :` are ignored during atom resolution.
+- An unknown Atom base is an error, even in an unused Atom.
 
 ## Tips
 

@@ -3,13 +3,13 @@ defmodule OdgnEdl do
   The Entity Definition Language: atoms, entities and component definitions
   written as text.
 
-  `parse/1` turns EDL source into `OdgnEdl.Atom`, `OdgnEdl.Entity` and
+  `parse/1` turns EDL source into `OdgnEdl.Atom`, `OdgnEdl.Entity`, `OdgnEdl.Override` and
   `OdgnEdl.ComponentDef` structs, in source order. Component and property
   names are kept exactly as written, and references are `OdgnEdl.Ref`s, left
-  for Build to resolve.
+  for Composition to check and Build to bind.
   """
 
-  alias OdgnEdl.{Error, Parser}
+  alias OdgnEdl.{Composition, Error, Parser}
 
   @type value ::
           String.t()
@@ -20,28 +20,45 @@ defmodule OdgnEdl do
           | [value()]
           | %{String.t() => value()}
   @type components :: %{String.t() => %{String.t() => value()}}
-  @type definition :: OdgnEdl.Atom.t() | OdgnEdl.Entity.t() | OdgnEdl.ComponentDef.t()
+  @type definition ::
+          OdgnEdl.Atom.t() | OdgnEdl.Entity.t() | OdgnEdl.Override.t() | OdgnEdl.ComponentDef.t()
 
   @doc "Parses EDL source into its definitions."
   @spec parse(String.t()) :: {:ok, [definition()]} | {:error, Error.t()}
-  def parse(source) when is_binary(source) do
-    with :ok <- reject_commands(source) do
-      case Parser.edl(source) do
-        {:ok, definitions, "", _, _, _} ->
-          {:ok, definitions}
+  def parse(source) when is_binary(source), do: parse_source(source, nil)
 
-        {:error, _reason, rest, _, {line, line_offset}, offset} ->
-          column = offset - line_offset + 1
-          near = rest |> String.split("\n", parts: 2) |> hd() |> String.trim()
+  @doc false
+  def parse_source(source, file) do
+    context = if file, do: %{source: source, file: file}, else: %{}
 
-          {:error,
-           %Error{
-             kind: :syntax,
-             line: line,
-             column: column,
-             message: "EDL syntax error at line #{line}, column #{column}: #{near}"
-           }}
-      end
+    case Parser.edl(source, context: context) do
+      {:ok, definitions, "", _, _, _} ->
+        {:ok, definitions}
+
+      {:error, _reason, rest, _, {line, line_offset}, offset} ->
+        column =
+          length(String.to_charlist(binary_part(source, line_offset, offset - line_offset))) + 1
+
+        near = rest |> String.split("\n", parts: 2) |> hd() |> String.trim()
+        location = %{source: file || "<input>", line: line, column: column}
+
+        if String.starts_with?(near, "!") do
+          Error.collect([
+            Error.at(
+              :command,
+              "EDL has no commands, at line #{line}: #{near}\nwrite the value inline on the entity or atom instead",
+              location
+            )
+          ])
+        else
+          Error.collect([
+            Error.at(
+              :syntax,
+              "EDL syntax error at line #{line}, column #{column}: #{near}",
+              location
+            )
+          ])
+        end
     end
   end
 
@@ -66,9 +83,21 @@ defmodule OdgnEdl do
   """
   @spec read(String.t(), keyword()) :: {:ok, [definition()], String.t()} | {:error, Error.t()}
   def read(source, opts \\ []) do
-    with {:ok, definitions} <- parse(source),
+    with {:ok, definitions} <- parse_source(source, opts[:path] || "<input>"),
          do: OdgnEdl.Includes.expand(definitions, source, opts)
   end
+
+  @doc """
+  Compose EDL without a World. The immutable result can be inspected and passed
+  to build/3 or migrate/3 without reading the source files again.
+  """
+  @spec compose(String.t(), keyword()) :: {:ok, Composition.t()} | {:error, Error.t()}
+  def compose(text, opts \\ []) do
+    with {:ok, nodes, source} <- read(text, opts), do: Composition.new(nodes, source, opts[:path])
+  end
+
+  defp prepared(%Composition{} = result, _opts), do: {:ok, result}
+  defp prepared(text, opts), do: compose(text, opts)
 
   # -- Build ------------------------------------------------------------------
 
@@ -82,10 +111,11 @@ defmodule OdgnEdl do
   relative includes are resolved against; `:roots` names include roots, as
   for `read/2`.
   """
-  @spec build(OdgnEcs.t(), String.t(), keyword()) :: {:ok, OdgnEcs.t()} | {:error, Error.t()}
+  @spec build(OdgnEcs.t(), String.t() | Composition.t(), keyword()) ::
+          {:ok, OdgnEcs.t()} | {:error, Error.t()}
   def build(%OdgnEcs{} = world, source, opts \\ []) do
-    with {:ok, definitions, source} <- read(source, opts) do
-      OdgnEdl.Build.run(world, source, definitions, opts)
+    with {:ok, result} <- prepared(source, opts) do
+      OdgnEdl.Build.run(world, result, opts)
     end
   end
 
@@ -114,22 +144,28 @@ defmodule OdgnEdl do
       caller's own changes and checks. Returning `{:error, reason}` rolls the
       Migration back and returns a `:check_failed` error.
   """
-  @spec migrate(OdgnEcs.t(), String.t(), keyword()) ::
+  @spec migrate(OdgnEcs.t(), String.t() | Composition.t(), keyword()) ::
           {:ok, OdgnEcs.t(), OdgnEdl.Plan.t()} | {:error, Error.t()}
   def migrate(%OdgnEcs{} = world, source, opts \\ []) do
-    with {:ok, definitions, source} <- read(source, opts) do
-      OdgnEdl.Migrate.run(world, source, definitions, Keyword.delete(opts, :build))
+    with {:ok, result} <- prepared(source, opts) do
+      OdgnEdl.Migrate.run(world, result, Keyword.delete(opts, :build))
     end
+  end
+
+  defp source_hash(%Composition{hash: hash}, _opts), do: {:ok, hash}
+
+  defp source_hash(text, opts) do
+    with {:ok, _, source} <- read(text, opts), do: {:ok, OdgnEdl.Migrate.hash(source)}
   end
 
   @doc """
   Whether `source`, with the files it includes, differs from the EDL the
   World was built or last migrated from. Takes the options of `read/2`.
   """
-  @spec changed?(OdgnEcs.t(), String.t(), keyword()) :: boolean()
+  @spec changed?(OdgnEcs.t(), String.t() | Composition.t(), keyword()) :: boolean()
   def changed?(%OdgnEcs{} = world, source, opts \\ []) do
-    case read(source, opts) do
-      {:ok, _definitions, source} -> OdgnEdl.Record.hash(world) != OdgnEdl.Migrate.hash(source)
+    case source_hash(source, opts) do
+      {:ok, hash} -> OdgnEdl.Record.hash(world) != hash
       {:error, _} -> true
     end
   end
@@ -140,7 +176,7 @@ defmodule OdgnEdl do
   (Hero World ADR 0004). A World whose EDL has changed needs `migrate/3` first, so this
   is a `:migration_needed` error.
   """
-  @spec load(OdgnEcs.t(), String.t(), keyword()) ::
+  @spec load(OdgnEcs.t(), String.t() | Composition.t(), keyword()) ::
           {:ok, OdgnEcs.t(), :built | :resumed} | {:error, Error.t()}
   def load(%OdgnEcs{} = world, source, opts \\ []) do
     case OdgnEdl.Record.hash(world) do
@@ -148,8 +184,8 @@ defmodule OdgnEdl do
         with {:ok, world} <- build(world, source, opts), do: {:ok, world, :built}
 
       hash ->
-        with {:ok, _definitions, source} <- read(source, opts) do
-          if hash == OdgnEdl.Migrate.hash(source) do
+        with {:ok, current} <- source_hash(source, opts) do
+          if hash == current do
             {:ok, world, :resumed}
           else
             {:error,
@@ -175,27 +211,4 @@ defmodule OdgnEdl do
   defdelegate script_owners(world), to: OdgnEdl.Record
   defdelegate definition_names(world), to: OdgnEdl.Record
   defdelegate entity_named(world, name), to: OdgnEdl.Record
-
-  # EDL commands were removed (Hero World ADR 0007); name the line rather than report a
-  # bare syntax error.
-  defp reject_commands(source) do
-    source
-    |> String.split(~r/\r?\n/)
-    |> Enum.with_index(1)
-    |> Enum.find_value(:ok, fn {line, n} ->
-      trimmed = line |> Parser.strip_comment() |> String.trim()
-
-      if String.starts_with?(trimmed, "!") do
-        {:error,
-         %Error{
-           kind: :command,
-           line: n,
-           column: 1,
-           message:
-             "EDL has no commands, at line #{n}: #{trimmed}\n" <>
-               "write the value inline on the entity or atom instead"
-         }}
-      end
-    end)
-  end
 end

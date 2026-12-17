@@ -10,6 +10,27 @@ The `odgn_ecs` package includes the Entity Definition Language. `OdgnEdl` parses
   """)
 ```
 
+## Composition and Overrides
+
+`OdgnEdl.compose/2` checks source without a World. It accepts the same paths and roots as `OdgnEdl.read/2`. Keep the result to apply exactly what you inspected, even when the included files change. `build/3`, `migrate/3`, `load/3` and `changed?/3` all accept it in place of source text.
+
+```elixir
+generated = "def position { x: int }\nentity gate { position { x: 10 } }"
+{:ok, baseline} = OdgnEdl.compose(generated)
+{:ok, edited} = OdgnEdl.compose(generated <> "\noverride gate { position { x: 15 } }")
+[gate] = edited.entities
+15 = gate.components["position"]["x"]
+[10, 15] = Enum.map(gate.provenance["position"]["x"].history, & &1.value)
+
+{:ok, world} = OdgnEcs.open()
+{:ok, world} = OdgnEdl.build(world, baseline)
+{:ok, world, _plan} = OdgnEdl.migrate(world, edited)
+```
+
+A named Entity can have several Overrides assigning distinct properties. Competing assignments conflict even for equal values. Provenance records the winner and all original assignments with locations. Follow `%OdgnEdl.Ref{}` values to inspect indirect changes. Bare References bind to Entity IDs during application.
+
+On failure, `{:error, %OdgnEdl.Error{}}` reports the first error and its `diagnostics` list contains the ordered source errors with related locations. See the [shared rules](../../../spec/edl.md#composition).
+
 ## Building a World
 
 `OdgnEdl.load/3` builds an empty World from EDL, or resumes one already built from the same EDL: a World is built once, then resumed ([Hero World ADR 0004](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0004-the-world-is-built-once-then-resumed.md)). A World whose EDL has changed is a `:migration_needed` error until `OdgnEdl.migrate/3` brings it up to date.
@@ -22,8 +43,8 @@ The `odgn_ecs` package includes the Entity Definition Language. `OdgnEdl` parses
 A Build ([Hero World ADR 0007](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0007-a-build-is-a-migration-from-an-empty-world.md)):
 
 - Defines the `def` components.
-- Makes every entity before resolving references, so they can point forwards.
-- Merges each entity's atoms, rightmost winning property by property, then its own components.
+- Allocates the Entities in declaration order before binding symbolic References to IDs.
+- Uses the composed values from Atoms, the Entity's own Components and explicit Overrides.
 - Records Lineage, Script owners, Definition names and the values the EDL set, which a later Migration compares play against ([Hero World ADR 0008](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0008-a-migration-keeps-any-component-changed-since-the-edl-set-it.md)).
 
 It runs in one savepoint, so any error leaves the World as it was. `OdgnEdl.entity_named/2`, `entity_lineage/2`, `atom_lineage/2`, `script_owners/1` and `definition_names/1` read what it recorded.
@@ -49,7 +70,7 @@ Lineage is the atoms a definition directly extends, in order. Linearizing them i
 
 The grammar is a rule-by-rule port of [`edl.peggy`](../../ts/ecs/src/edl/edl.peggy) to NimbleParsec. The language it accepts is the same, but what it returns differs:
 
-- **Definitions are structs:** `OdgnEdl.Atom`, `OdgnEdl.Entity`, `OdgnEdl.ComponentDef` and `OdgnEdl.Column`.
+- **Definitions are structs:** `OdgnEdl.Atom`, `OdgnEdl.Entity`, `OdgnEdl.Override`, `OdgnEdl.ComponentDef` and `OdgnEdl.Column`.
 - **References are `OdgnEdl.Ref` structs, not strings:** `$parent.items.1` parses to `%Ref{name: "parent", path: ["items", 1]}`.
 - **Property names are kept as written:** they are not camelCased, so `is_closed` stays `is_closed`.
 - **Errors are values:** `parse/1` returns `{:error, %OdgnEdl.Error{}}` with a line and column, and `parse!/1` raises it.

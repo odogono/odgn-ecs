@@ -7,8 +7,8 @@ import {
 } from '../component';
 import type { ComponentInput } from '../component/types';
 import { executeEDL, type ExecuteOptions } from '../edl';
-import { parseNodes } from '../edl/compile';
-import { parseDefsFromEDL } from '../edl/helpers';
+import { composeEDL, type EDLComposition } from '../edl/compose';
+import { cdefFromEDL } from '../edl/helpers';
 import { edlRecord, type ScriptOwner } from '../edl/record';
 import {
   queryEntities,
@@ -640,7 +640,7 @@ export class World<TComponents extends Components> {
    *
    * @param edl
    */
-  executeEDL(edl: string, options?: ExecuteOptions) {
+  executeEDL(edl: string | EDLComposition, options?: ExecuteOptions) {
     executeEDL(this, edl, options);
   }
 
@@ -749,23 +749,29 @@ export async function createWorld(
 export async function createWorld<
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped EDL worlds must allow arbitrary component access
   TComponents extends Record<string, any> = Record<string, any>
->(edl: string, options?: CreateWorldOptions): Promise<World<TComponents>>;
+>(
+  edl: string | EDLComposition,
+  options?: CreateWorldOptions
+): Promise<World<TComponents>>;
 export async function createWorld(
-  componentDefs: CDef[] | string,
+  componentDefs: CDef[] | string | EDLComposition,
   options?: CreateWorldOptions
 ) {
-  // Support creating a world from an EDL string by parsing component defs
-  if (typeof componentDefs === 'string') {
-    const defs = parseDefsFromEDL(componentDefs);
+  // Validate the entire source before opening or initialising a backend.
+  if (!Array.isArray(componentDefs)) {
+    const composition =
+      typeof componentDefs === 'string'
+        ? composeEDL(componentDefs, options?.edl)
+        : componentDefs;
+    const defs = composition.definitions.map(cdefFromEDL);
 
     const world = new World(options || {});
     await world.open();
     await initialiseWorldDb(world, defs, options);
     // Build its atoms and entities, if it has any; one with only `def`s
     // leaves the world unbuilt, for a later executeEDL
-    const nodes = parseNodes(componentDefs);
-    if (nodes.some(node => node.type !== 'component')) {
-      executeEDL(world, componentDefs, options?.edl);
+    if (composition.entities.length || composition.atoms.length) {
+      executeEDL(world, composition);
     }
     return world;
   }

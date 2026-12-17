@@ -10,7 +10,13 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'bun:test';
 
-import { EDLIncludeError, EDLParseError, isEDLChanged, readEDL } from '..';
+import {
+  EDLIncludeError,
+  EDLParseError,
+  composeEDL,
+  isEDLChanged,
+  readEDL
+} from '..';
 import { defineComponent, s } from '../../component';
 import { createWorld } from '../../world';
 
@@ -181,6 +187,21 @@ describe('building from an EDL with includes', () => {
     world.executeEDL(edl, { path: '/game/main.edl', readFile });
     return { edl, readFile, world };
   };
+
+  it('anchors an Override Script once in a relative browser bundle', async () => {
+    const snapshot = composeEDL('entity hall {} include "edits/rooms.edl"', {
+      path: 'game/main.edl',
+      readFile: files({
+        'game/edits/rooms.edl': 'override hall { script { src: "hall.talk" } }'
+      })
+    });
+    const world = await createWorld([script]);
+    world.executeEDL(snapshot);
+    expect(world.getScriptOwners()).toEqual([
+      { eid: 1, kind: 'entity', src: 'game/edits/hall.talk' }
+    ]);
+    await world.close();
+  });
 
   it('makes the entities an included file defines', async () => {
     const { world } = await build(

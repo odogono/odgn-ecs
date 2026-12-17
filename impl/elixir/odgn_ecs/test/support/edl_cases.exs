@@ -71,6 +71,34 @@ defmodule OdgnEdl.CorpusTest do
 
     {run, plan, error} =
       case s do
+        %{"compose" => source} ->
+          case OdgnEdl.compose(source, edl_opts(run)) do
+            {:ok, result} ->
+              for probe <- get_in(s, ["expect", "provenance"]) || [] do
+                entity = Enum.find(result.entities, &(&1.name == probe["entity"]))
+                path = [probe["component"], probe["property"]]
+                entry = get_in(entity.provenance, path)
+                assert entry.winner == List.last(entry.history)
+                assert neutral(get_in(entity.components, path)) == probe["value"]
+
+                assert Enum.map(entry.history, fn a ->
+                         [to_string(a.kind), a.name, neutral(a.value) | loc(a.location, run.dir)]
+                       end) == probe["history"]
+              end
+
+              {run, nil, nil}
+
+            {:error, e} ->
+              diagnostics =
+                Enum.map(e.diagnostics, fn d ->
+                  [kind(d)] ++
+                    loc(d, run.dir) ++ [d.name, d.path, Enum.map(d.related, &loc(&1, run.dir))]
+                end)
+
+              assert diagnostics == s["expect"]["diagnostics"]
+              {run, nil, kind(e)}
+          end
+
         %{"parse" => source} ->
           case OdgnEdl.read(source, edl_opts(run)) do
             {:ok, definitions, _source} ->
@@ -159,6 +187,11 @@ defmodule OdgnEdl.CorpusTest do
 
     run
   end
+
+  defp loc(pos, dir), do: [Path.relative_to(pos.source, dir), pos.line, pos.column]
+
+  defp definition(%OdgnEdl.Override{} = o),
+    do: %{"override" => o.name, "components" => neutral(o.components)}
 
   # A definition as parse cases state it
   defp definition(%OdgnEdl.ComponentDef{name: name, columns: columns}),

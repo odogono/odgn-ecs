@@ -1,4 +1,5 @@
 import { ECSError } from '../error';
+import type { EDLLocation } from './grammar-types';
 
 export const EDLErrorCodes = {
   /** A Build of a World already built from an EDL */
@@ -16,7 +17,30 @@ export const EDLErrorCodes = {
   EDL_UNKNOWN_ENTITY_REFERENCE: 'EDL_UNKNOWN_ENTITY_REFERENCE'
 } as const;
 
+export type EDLDiagnostic = EDLLocation & {
+  kind: string;
+  message: string;
+  name?: string;
+  path?: string[];
+  related: EDLLocation[];
+};
+
 export class EDLError extends ECSError {
+  diagnostics: EDLDiagnostic[] = [];
+
+  at(
+    kind: string,
+    location: EDLLocation,
+    name?: string,
+    path?: string[],
+    related: EDLLocation[] = []
+  ) {
+    this.diagnostics = [
+      { kind, ...location, message: this.message, name, path, related }
+    ];
+    return this;
+  }
+
   constructor(
     message: string,
     context?: Record<string, unknown>,
@@ -32,6 +56,9 @@ export class EDLParseError extends EDLError {
   constructor(message: string, context?: Record<string, unknown>) {
     super(message, context, EDLErrorCodes.EDL_PARSE_ERROR);
     this.name = 'EDLParseError';
+    if (context?.source) {
+      this.at('syntax', context as EDLLocation);
+    }
     Object.setPrototypeOf(this, EDLParseError.prototype);
   }
 }
@@ -101,14 +128,20 @@ export class EDLExecutionError extends EDLError {
   constructor(errors: EDLError[]) {
     super(
       [
-        'EDL execution encountered reference errors:',
-        ...errors.map(e => `- ${e.message}`)
+        'EDL validation failed:',
+        ...errors.map(e => {
+          const at = e.diagnostics[0];
+          return at
+            ? `- ${at.source}:${at.line}:${at.column} ${e.message}`
+            : `- ${e.message}`;
+        })
       ].join('\n'),
       { count: errors.length },
       EDLErrorCodes.EDL_EXECUTION_ERROR
     );
     this.name = 'EDLExecutionError';
     this.errors = errors;
+    this.diagnostics = errors.flatMap(e => e.diagnostics);
     Object.setPrototypeOf(this, EDLExecutionError.prototype);
   }
 }

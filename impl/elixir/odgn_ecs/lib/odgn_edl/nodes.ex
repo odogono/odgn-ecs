@@ -1,6 +1,6 @@
 defmodule OdgnEdl.Atom do
   @moduledoc "A named template of components that entities and other atoms extend."
-  defstruct name: nil, extends: [], components: %{}
+  defstruct name: nil, extends: [], components: %{}, meta: nil, own: %{}, provenance: %{}
 
   @type t :: %__MODULE__{
           name: String.t(),
@@ -14,7 +14,13 @@ defmodule OdgnEdl.Entity do
   An entity the EDL describes. `name` is its Definition name, or `nil` for an
   anonymous entity; `was` is the name it had before a rename.
   """
-  defstruct name: nil, was: nil, extends: [], components: %{}
+  defstruct name: nil,
+            was: nil,
+            extends: [],
+            components: %{},
+            meta: nil,
+            own: %{},
+            provenance: %{}
 
   @type t :: %__MODULE__{
           name: String.t() | nil,
@@ -52,7 +58,7 @@ defmodule OdgnEdl.Ref do
   A reference to another definition: `$name` is the entity itself, and
   `$name.component.property` (with integer steps into arrays) is a value of it.
   """
-  defstruct name: nil, path: []
+  defstruct name: nil, path: [], location: nil
 
   @type t :: %__MODULE__{name: String.t(), path: [String.t() | non_neg_integer()]}
 end
@@ -63,7 +69,13 @@ defmodule OdgnEdl.Include do
   its place. `root:rest` names a root the caller configures; any other path
   is relative to the including file.
   """
-  defstruct path: nil
+  defstruct path: nil, location: nil
 
   @type t :: %__MODULE__{path: String.t()}
+end
+
+defmodule OdgnEdl.Override do
+  @moduledoc "An explicit change to one named Entity."
+  defstruct name: nil, components: %{}, meta: nil, own: %{}, provenance: %{}
+  @type t :: %__MODULE__{name: String.t(), components: OdgnEdl.components()}
 end

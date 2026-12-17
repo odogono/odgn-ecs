@@ -9,10 +9,12 @@ import { describe, expect, onTestFinished, test } from 'bun:test';
 import { addComponents, defineComponent, s } from '../../component';
 import { removeComponent } from '../../component/remove';
 import {
+  composeEDL,
   executeEDL,
   migrateEDL,
   readEDL,
   type EDLExecutionError,
+  type EDLLocation,
   type MigrationPlan
 } from '../../edl';
 import { isReference } from '../../edl/grammar-types';
@@ -41,10 +43,19 @@ type Expect = {
   /** The World's components, less `edl_definition` */
   components?: string[];
   definitions?: unknown[];
+
+  diagnostics?: unknown[];
   error?: string;
   lineage?: Record<string, string[]>;
   names?: Record<string, number>;
   plan?: Json;
+  provenance?: {
+    component: string;
+    entity: string;
+    history: unknown[][];
+    property: string;
+    value: unknown;
+  }[];
   pruned_eids?: number[];
   scripts?: ({ atom: string; src: string } | { entity: number; src: string })[];
   world?: Record<string, Json>;
@@ -52,6 +63,7 @@ type Expect = {
 
 type Step = {
   build?: string;
+  compose?: string;
   dry_run?: boolean;
   expect?: Expect;
   files?: Record<string, string>;
@@ -111,7 +123,10 @@ const KINDS: Record<string, string> = {
 const kindOf = (error: unknown): string => {
   const { code, isECSError } = error as { code?: string; isECSError?: boolean };
   if (code === 'EDL_EXECUTION_ERROR') {
-    return kindOf((error as EDLExecutionError).errors[0]);
+    return (
+      (error as EDLExecutionError).diagnostics[0]?.kind ??
+      kindOf((error as EDLExecutionError).errors[0])
+    );
   }
   if (code && KINDS[code]) {
     return KINDS[code];
@@ -283,6 +298,9 @@ const definition = (node: Json): Json => {
     };
   }
   const components = neutral(node.components);
+  if (node.type === 'override') {
+    return { components, override: node.id };
+  }
   const bases = (node.extends as string[] | undefined) ?? [];
   return node.type === 'atom'
     ? { atom: node.id, components, extends: bases }
@@ -303,11 +321,36 @@ const runStep = (run: Run, step: Step) => {
     return;
   }
   let plan: MigrationPlan | undefined;
+  let diagnostics: unknown[] | undefined;
+  const loc = ({ column, line, source }: EDLLocation) => [
+    source.slice(run.dir.length + 1),
+    line,
+    column
+  ];
   let definitions: unknown[] | undefined;
   let error: string | undefined;
   const prunedEids: number[] = [];
   try {
-    if (step.parse !== undefined) {
+    if (step.compose !== undefined) {
+      const result = composeEDL(step.compose, edlOptions(run));
+      for (const probe of step.expect?.provenance ?? []) {
+        const entity = result.entities.find(e => e.name === probe.entity)!;
+        const { component, property } = probe;
+        const entry = entity.provenance[component]![property]!;
+        expect(entry.winner).toEqual(entry.history.at(-1)!);
+        expect(neutral(entity.components[component]![property])).toEqual(
+          probe.value
+        );
+        expect(
+          entry.history.map(a => [
+            a.kind,
+            a.name,
+            neutral(a.value),
+            ...loc(a.location)
+          ])
+        ).toEqual(probe.history);
+      }
+    } else if (step.parse !== undefined) {
       definitions = readEDL(step.parse, edlOptions(run)).nodes.map(n =>
         definition(n as unknown as Json)
       );
@@ -328,9 +371,19 @@ const runStep = (run: Run, step: Step) => {
     }
   } catch (error_) {
     error = kindOf(error_);
+    diagnostics = (error_ as EDLExecutionError).diagnostics?.map(d => [
+      d.kind,
+      ...loc(d),
+      d.name ?? null,
+      d.path ?? null,
+      d.related.map(loc)
+    ]);
   }
   const want = step.expect ?? {};
   expect(error).toEqual(want.error as never);
+  if (want.diagnostics) {
+    expect(diagnostics).toEqual(want.diagnostics);
+  }
   if (want.definitions) {
     expect(definitions).toEqual(want.definitions);
   }

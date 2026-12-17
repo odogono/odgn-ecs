@@ -9,7 +9,7 @@ defmodule OdgnEdl.Includes do
   # file's, so the World's EDL hash changes when an included file does. An
   # EDL with no includes keeps the hash of its source alone.
 
-  alias OdgnEdl.{Atom, Entity, Error, Include}
+  alias OdgnEdl.{Atom, Entity, Error, Include, Override}
 
   @spec expand([OdgnEdl.definition() | Include.t()], String.t(), keyword()) ::
           {:ok, [OdgnEdl.definition()], String.t()} | {:error, Error.t()}
@@ -27,13 +27,13 @@ defmodule OdgnEdl.Includes do
   defp expand_all(definitions, from, roots, seen) do
     {defs, sources, seen} =
       Enum.reduce(definitions, {[], [], seen}, fn
-        %Include{path: include}, {defs, sources, seen} ->
-          file = resolve(include, from, roots)
+        %Include{path: include, location: loc}, {defs, sources, seen} ->
+          file = at_include(loc, fn -> resolve(include, from, roots) end)
 
           if MapSet.member?(seen, file) do
             {defs, sources, seen}
           else
-            source = read(file, include)
+            source = at_include(loc, fn -> read(file, include) end)
             seen = MapSet.put(seen, file)
 
             {included, nested, seen} =
@@ -83,7 +83,7 @@ defmodule OdgnEdl.Includes do
   end
 
   defp parse(source, file) do
-    case OdgnEdl.parse(source) do
+    case OdgnEdl.parse_source(source, file) do
       {:ok, definitions} ->
         definitions
 
@@ -94,11 +94,19 @@ defmodule OdgnEdl.Includes do
 
   # A script in an included file is relative to that file, not the includer
   defp anchor_script(%struct{components: %{"script" => %{"src" => src} = script}} = d, file)
-       when struct in [Atom, Entity] and is_binary(src) and src != "" do
+       when struct in [Atom, Entity, Override] and is_binary(src) and src != "" do
     put_in(d.components["script"], %{script | "src" => Path.expand(src, Path.dirname(file))})
   end
 
   defp anchor_script(definition, _file), do: definition
+
+  defp at_include(loc, fun) do
+    fun.()
+  catch
+    {:edl_error, error} ->
+      {:error, located} = Error.collect([Error.at(:include, error.message, loc)])
+      throw({:edl_error, located})
+  end
 
   defp fail(message), do: throw({:edl_error, Error.new(:include, message)})
 end

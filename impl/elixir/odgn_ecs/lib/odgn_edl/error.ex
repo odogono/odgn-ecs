@@ -1,9 +1,34 @@
 defmodule OdgnEdl.Error do
   @moduledoc """
   An EDL error. `kind` says what went wrong; `line` and `column` say where in
-  the source, when that is known.
+  the source, when that is known. On a Composition failure, `diagnostics`
+  contains each independent source error in order, including the first.
   """
-  defexception [:kind, :message, :line, :column]
+  defexception [
+    :kind,
+    :message,
+    :line,
+    :column,
+    :source,
+    :name,
+    :path,
+    related: [],
+    diagnostics: []
+  ]
+
+  @doc false
+  def at(kind, message, location, name \\ nil, path \\ nil, related \\ []) do
+    struct!(new(kind, message), Map.merge(location, %{name: name, path: path, related: related}))
+  end
+
+  @doc false
+  def collect([]), do: :ok
+
+  def collect(errors) do
+    key = fn e -> {e.source, e.line, e.column, e.kind} end
+    [first | _] = ordered = errors |> Enum.sort_by(key) |> Enum.uniq_by(key)
+    {:error, %{first | diagnostics: ordered}}
+  end
 
   @type kind ::
           :syntax
@@ -14,6 +39,11 @@ defmodule OdgnEdl.Error do
           | :invalid_rename
           | :check_failed
           | :duplicate_name
+          | :duplicate_component
+          | :duplicate_property
+          | :missing_target
+          | :empty_name
+          | :override_conflict
           | :unknown_atom
           | :invalid_extend
           | :circular
@@ -30,6 +60,11 @@ defmodule OdgnEdl.Error do
           kind: kind(),
           message: String.t(),
           line: pos_integer() | nil,
-          column: pos_integer() | nil
+          column: pos_integer() | nil,
+          source: String.t() | nil,
+          name: String.t() | nil,
+          path: [String.t()] | nil,
+          related: [map()],
+          diagnostics: [t()]
         }
 end

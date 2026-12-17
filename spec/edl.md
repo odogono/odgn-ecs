@@ -2,16 +2,50 @@
 
 EDL describes a World in text. A Build makes a World from it once, and a Migration brings a World up to date with changed text while keeping what play did ([Hero World ADRs 0004–0008](https://github.com/odogono/hero-world/tree/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr)). The cases in [`corpus/edl`](../corpus/edl) are the rules both implementations run. This chapter records the rules that cases settle only by example.
 
+## Composition
+
+[Composition](../docs/adr/0011-compose-edl-before-allocating-entity-ids.md) produces an immutable description of the input without a World. The Host can inspect it, Build or Migrate from it repeatedly without rereading files, or compose a generated entry point independently to compare values before authored additions and Overrides. Text entry points compose internally. The result retains the source hash and origin information. Provenance stays outside the World.
+
+```edl
+# generated.edl
+atom gate { position { x: 0 y: 0 } }
+entity gate_42 : gate { position { x: 10 } }
+entity marker { position { x: $gate_42.position.x } }
+```
+
+```edl
+# main.edl
+override gate_42 { position { x: 15 } }
+include "generated.edl"
+override gate_42 { position { y: 20 } }
+```
+
+The one gate has position (15, 20). The marker reads 15. The [shared cases](../corpus/edl/composition.json) check the position, the marker and the source history of both.
+
+- Collect declarations across includes before matching Overrides. Atoms and named Entities share one namespace. Repeating a name is `duplicate_name`. Explicit names must be non-empty (`empty_name`). An anonymous Entity is written `entity {}`.
+- An Override takes an identifier or quoted name and Component blocks. Match exactly one Entity's current Definition name. An Atom, a historical name in `was` or an absent name gives `missing_target`. Overrides cannot extend, rename or delete anything. They leave declaration order, Lineage and Entity allocation order intact.
+- Apply Overrides after inheritance and the Entity's own assignments. Each may add Components or set properties. Omission preserves a property, an empty block asserts presence and `null` is a value. Replace a list or JSON value whole. A Script supplied by an Override belongs to the Entity. Resolve its path relative to the supplying file.
+- Distinct Overrides can set different properties of the same Component. Assigning the same property twice across Overrides is `override_conflict`, even for equal values. Within an Atom, Entity or Override, repeated Component blocks and repeated property names give `duplicate_component` and `duplicate_property`.
+- Each property's Provenance identifies the winner and retains the history of contributions in precedence order, including original values, declaration kinds, names and locations. A Reference in a contribution, including one nested in a collection, identifies the target whose Provenance explains an indirect change.
+
+### Validation and diagnostics
+
+Validate inheritance for all declarations, including unused Atoms. An absent base is `unknown_atom`. Check surviving References of every composed Entity, including anonymous Entities and those Migration might skip. A replaced Reference or an unused Atom value cannot invalidate the result. Paths resolve before defaults. A bare Reference stays symbolic until application.
+
+Composition reports independent semantic errors together, ordered by source identifier, line, column and kind. Identify the original token with one-based lines and Unicode code point columns. Include the kind, explanation, affected name and property path where applicable, plus related locations for conflicts. Use `<input>` for an unnamed entry point. A parse or include failure can stop reading the source. A failed Composition gives no applicable result.
+
+Source validation precedes the already-built check, flushing pending writes, defining Components, creating EDL records and allocating Entity IDs. Application checks schemas, defaults, types and Store constraints. After accounting for renames and deletions, check the bare References needed by live and new Entities before allocating IDs. An Override of a deleted Entity still composes and Migration reports it as `missing`. The usual whole-Component rules for Play state apply.
+
 ## References
 
 **A Reference is a bare `$name`.** It may be followed by a path: `$name.component.property`, with integer steps into lists, such as `$b.stats.tags.1`.
 
 - **`$name` is the entity's id,** wherever that entity is defined in the text, before or after.
-- **A path is the value the EDL gives,** with the entity's atoms merged in and before defaults are applied. A value that is itself a Reference resolves through it, as does every Reference in a list or map the path leads to. A path can't step into a Reference: `$b.shape.x.path`, where `x` is `$c`, is `missing_property`.
+- **A path is the value the EDL gives,** after Atom inheritance and Overrides and before defaults are applied. A value that is itself a Reference resolves through it, as does every Reference in a list or map the path leads to. A path can't step into a Reference: `$b.shape.x.path`, where `x` is `$c`, is `missing_property`.
 - **These fail the Build or Migration:**
   - a name no entity has, an atom's name, or a bare `$name` whose entity was deleted in play: `unknown_reference` (a path such as `$name.component.property` still resolves from the EDL source);
   - a component the entity isn't given: `missing_component`;
-  - a property it isn't given, or a step past the end of a list: `missing_property`;
+  - a property it isn't given, or a step through null, a numeric step into a map or a step past the end of a list: `missing_property`;
   - Reference values that lead in a circle: `circular`.
 
 **A quoted string is text, always.** `"$name"`, `'$name'`, `"$5"` and `"$"` are strings, as is `"$name"` inside a list or map. Only the bare token is a Reference.
@@ -41,7 +75,7 @@ A Build or Migration runs in one savepoint. If it fails for any reason, the Worl
 - its Definition names, saved values, Lineage and hash;
 - the components its `def` blocks defined.
 
-A Build that failed can run again, and a corrected Migration runs after a failed one. A dry run makes the whole Migration, then rolls back its World changes. As in a failed Build or Migration, [Entity IDs allocated during the run](store.md#entities) remain spent in the open Store. Its plan, or its error, is the real Migration's, and `prune` is called inside it. Writes a TypeScript World holds pending are flushed before a Migration starts, so they are kept either way. An open Change Scope's writes stay pending, and proxies taken before the Migration keep working.
+A Build that failed can run again, and a corrected Migration runs after a failed one. A dry run makes the whole Migration, then rolls back its World changes. As in a failed Build or Migration, [Entity IDs allocated during the run](store.md#entities) remain spent in the open Store. Its plan, or its error, is the real Migration's, and `prune` is called inside it. Source errors spend no Entity IDs. A TypeScript World flushes pending writes after Composition succeeds and before applying a Migration. Those writes survive an application failure. An open Change Scope's writes stay pending, and proxies taken before the Migration keep working.
 
 ## What a Migration keeps
 

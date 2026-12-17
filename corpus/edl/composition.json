@@ -1,0 +1,404 @@
+{
+  "components": [
+    {
+      "name": "position",
+      "columns": [
+        {
+          "name": "x",
+          "type": "int"
+        },
+        {
+          "name": "y",
+          "type": "int"
+        }
+      ]
+    },
+    {
+      "name": "tag",
+      "columns": []
+    },
+    {
+      "name": "meta",
+      "columns": [
+        {
+          "name": "data",
+          "type": "json"
+        }
+      ]
+    },
+    {
+      "name": "script",
+      "columns": [
+        {
+          "name": "src",
+          "type": "string"
+        }
+      ]
+    }
+  ],
+  "files": {
+    "generated.edl": "atom gate { position { x: 0 y: 0 } }\nentity gate_42 : gate { position { x: 10 } }\nentity marker { position { x: $gate_42.position.x } }"
+  },
+  "cases": [
+    {
+      "name": "disjoint Overrides preserve order and Lineage and change indirect values",
+      "steps": [
+        {
+          "build": "override gate_42 { position { x: 15 } }\ninclude \"generated.edl\"\noverride gate_42 { position { y: 20 } tag {} }",
+          "expect": {
+            "names": {
+              "gate_42": 1,
+              "marker": 2
+            },
+            "lineage": {
+              "gate_42": ["gate"]
+            },
+            "world": {
+              "gate_42": {
+                "position": {
+                  "x": 15,
+                  "y": 20
+                },
+                "tag": {}
+              },
+              "marker": {
+                "position": {
+                  "x": 15,
+                  "y": null
+                }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "include \"generated.edl\"\noverride gate_42 { position { x: 30 } }",
+          "expect": {
+            "names": {
+              "gate_42": 1,
+              "marker": 2
+            },
+            "world": {
+              "gate_42": {
+                "position": {
+                  "x": 30,
+                  "y": 0
+                }
+              },
+              "marker": {
+                "position": {
+                  "x": 30,
+                  "y": null
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a quoted target replaces a whole map and shadows a bad Reference",
+      "steps": [
+        {
+          "build": "entity 'a-b' { meta { data: { x: $bad y: 2 } } } override 'a-b' { meta { data: { x: 3 } } }",
+          "expect": {
+            "world": {
+              "a-b": {
+                "meta": {
+                  "data": {
+                    "x": 3
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an included Override owns its relative Script",
+      "steps": [
+        {
+          "files": {
+            "edits/g.edl": "override g { script { src: 'g.talk' } }"
+          },
+          "build": "include 'edits/g.edl' entity g {}",
+          "expect": {
+            "scripts": [
+              {
+                "entity": 1,
+                "src": "edits/g.talk"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "conflicting assignments cannot be ordered or silently dropped",
+      "steps": [
+        {
+          "build": "entity a {} override a { position { x: 2 } } override a { position { x: 2 } }",
+          "expect": {
+            "error": "override_conflict",
+            "world": {}
+          }
+        },
+        {
+          "build": "atom a {} entity a {}",
+          "expect": {
+            "error": "duplicate_name"
+          }
+        },
+        {
+          "build": "include 'generated.edl' entity gate_42 {}",
+          "expect": {
+            "error": "duplicate_name"
+          }
+        },
+        {
+          "build": "entity a { position {} position {} }",
+          "expect": {
+            "error": "duplicate_component"
+          }
+        },
+        {
+          "build": "atom a { position { x: 1 x: 2 } }",
+          "expect": {
+            "error": "duplicate_property"
+          }
+        },
+        {
+          "build": "entity a {} override a { position { x: 1 x: 2 } }",
+          "expect": {
+            "error": "duplicate_property"
+          }
+        },
+        {
+          "build": "entity a {}",
+          "expect": {
+            "names": {
+              "a": 1
+            }
+          }
+        },
+        {
+          "build": "override missing {}",
+          "expect": {
+            "error": "missing_target"
+          }
+        }
+      ]
+    },
+    {
+      "name": "only a current non-empty Entity name can be targeted",
+      "steps": [
+        {
+          "build": "atom a {} override a {}",
+          "expect": {
+            "error": "missing_target"
+          }
+        },
+        {
+          "build": "entity b was a {} override a {}",
+          "expect": {
+            "error": "missing_target"
+          }
+        },
+        {
+          "build": "entity '' {}",
+          "expect": {
+            "error": "empty_name"
+          }
+        },
+        {
+          "build": "atom '' {}",
+          "expect": {
+            "error": "empty_name"
+          }
+        },
+        {
+          "build": "override '' {}",
+          "expect": {
+            "error": "empty_name"
+          }
+        },
+        {
+          "build": "atom a : absent {}",
+          "expect": {
+            "error": "unknown_atom"
+          }
+        },
+        {
+          "build": "entity a {} override a { position { x: $a.position.x } }",
+          "expect": {
+            "error": "circular"
+          }
+        },
+        {
+          "migrate": "entity { meta { data: $bad } }",
+          "expect": {
+            "error": "unknown_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "source assignments explain a change through a path Reference",
+      "steps": [
+        {
+          "parse": "override gate_42 { position { x: 15 } }",
+          "expect": {
+            "definitions": [
+              {
+                "override": "gate_42",
+                "components": {
+                  "position": {
+                    "x": 15
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "compose": "include 'generated.edl'\noverride gate_42 { position { x: 15 } }",
+          "expect": {
+            "provenance": [
+              {
+                "entity": "gate_42",
+                "component": "position",
+                "property": "x",
+                "value": 15,
+                "history": [
+                  ["atom", "gate", 0, "generated.edl", 1, 24],
+                  ["entity", "gate_42", 10, "generated.edl", 2, 36],
+                  ["override", "gate_42", 15, "main.edl", 2, 31]
+                ]
+              },
+              {
+                "entity": "marker",
+                "component": "position",
+                "property": "x",
+                "value": 15,
+                "history": [
+                  [
+                    "entity",
+                    "marker",
+                    {
+                      "reference": "$gate_42.position.x"
+                    },
+                    "generated.edl",
+                    3,
+                    28
+                  ]
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "conflicting sites and independent errors in original Unicode coordinates",
+      "steps": [
+        {
+          "files": {
+            "edits.edl": "override gate_42 { position { x: 15 } }\n"
+          },
+          "compose": "include 'generated.edl'\ninclude 'edits.edl'\nentity i { meta { data: 'line#1\n\nline3' } }\noverride gate_42 { position { x: 20 } }\noverride gone {}\nentity b { meta { data: ['🪐', $absent] } }",
+          "expect": {
+            "error": "override_conflict",
+            "diagnostics": [
+              [
+                "override_conflict",
+                "main.edl",
+                6,
+                31,
+                "gate_42",
+                ["position", "x"],
+                [["edits.edl", 1, 31]]
+              ],
+              ["missing_target", "main.edl", 7, 10, "gone", null, []],
+              [
+                "unknown_reference",
+                "main.edl",
+                8,
+                31,
+                "b",
+                ["meta", "data", "1"],
+                []
+              ]
+            ],
+            "world": {}
+          }
+        }
+      ]
+    },
+    {
+      "name": "original string contents survive and invalid path steps fail before allocation",
+      "steps": [
+        {
+          "build": "entity a { meta { data: null } } entity b { meta { data: $a.meta.data.x } }",
+          "expect": {
+            "error": "missing_property"
+          }
+        },
+        {
+          "build": "entity a { meta { data: { '0': 1 } } } entity b { meta { data: $a.meta.data.0 } }",
+          "expect": {
+            "error": "missing_property"
+          }
+        },
+        {
+          "build": "entity a { meta { data: 'line#1\n\nline3' } }",
+          "expect": {
+            "names": {
+              "a": 1
+            },
+            "world": {
+              "a": {
+                "meta": {
+                  "data": "line#1\n\nline3"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an Override never recreates a deleted target or spends IDs on a dead Reference",
+      "steps": [
+        {
+          "build": "entity a {}"
+        },
+        {
+          "play": [["delete", "a"]]
+        },
+        {
+          "migrate": "entity a {} override a { position { x: 12 } } entity b { meta { data: $a } }",
+          "expect": {
+            "error": "unknown_reference",
+            "world": {}
+          }
+        },
+        {
+          "migrate": "entity a {} override a { position { x: 12 } } entity b { meta { data: $a.position.x } }",
+          "expect": {
+            "names": {
+              "a": 1,
+              "b": 2
+            },
+            "world": {
+              "b": {
+                "meta": {
+                  "data": 12
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
