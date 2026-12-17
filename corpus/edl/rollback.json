@@ -62,7 +62,7 @@
               }
             },
             "names": {
-              "ok": 1
+              "ok": 3
             }
           }
         }
@@ -83,7 +83,7 @@
           "build": "entity ok {\n  described { name: \"Ok\" }\n}\n",
           "expect": {
             "names": {
-              "ok": 1
+              "ok": 3
             }
           }
         }
@@ -142,7 +142,7 @@
             },
             "names": {
               "hall": 1,
-              "extra": 2
+              "extra": 3
             }
           }
         }

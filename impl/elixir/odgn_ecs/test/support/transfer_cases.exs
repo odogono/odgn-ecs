@@ -133,7 +133,7 @@ defmodule OdgnEcs.TransferCorpusTest do
     {source, ids, _} = populate(source, c["setup"])
     if c["open_transaction"], do: :ok = OdgnEcs.begin(source)
 
-    {dest, _, last_timer} = populate(dest, c["destination"] || %{})
+    {dest, previous_ids, last_timer} = populate(dest, c["destination"] || %{})
     # The owner alone would block transfer, so also check the timer category.
     if (c["destination"]["timers"] || []) != [] do
       assert dest.backend.present_state(dest.state).timers
@@ -243,7 +243,8 @@ defmodule OdgnEcs.TransferCorpusTest do
         if exp["changes_empty"], do: assert(OdgnEcs.take_changes(target) == [])
 
         {:ok, next_eid} = OdgnEcs.create(target)
-        assert next_eid == Map.fetch!(ids, exp["next_eid_after"]) + 1
+        last = Enum.max([Map.fetch!(ids, exp["next_eid_after"]) | Map.values(previous_ids)])
+        assert next_eid == last + 1
 
         if timer_ids != [] do
           {:ok, id} = target.backend.engine_schedule_timer(target.state, timer(next_eid))

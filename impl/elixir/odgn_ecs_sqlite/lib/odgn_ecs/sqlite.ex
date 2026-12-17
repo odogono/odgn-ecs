@@ -17,7 +17,8 @@ defmodule OdgnEcs.SQLite do
   alias OdgnEcs.SQLite.Format, as: SQLiteFormat
   alias Exqlite.Sqlite3
 
-  # Atomics slots: 1 = edl_ready (0|1), 2 = engine_ready (0|1), 3 = next_timer_id floor
+  # Atomics slots: 1 = edl_ready (0|1), 2 = engine_ready (0|1), 3 = next_timer_id floor,
+  # 4 = transaction depth, 5 = last Entity ID (outside SQLite rollback)
   defstruct conn: nil, flags: nil, world_id: nil
 
   @type t :: %__MODULE__{
@@ -134,7 +135,9 @@ defmodule OdgnEcs.SQLite do
                    )
 
   defp init_flags(conn) do
-    flags = :atomics.new(4, [])
+    flags = :atomics.new(5, [])
+    [last] = SQL.one!(conn, "SELECT coalesce(max(eid), 0) FROM entities")
+    :atomics.put(flags, 5, last)
 
     # Seed the monotonic timer ID floor before any timer deletion so reopening
     # a World never reuses a cancelled or removed timer's id
@@ -549,15 +552,23 @@ defmodule OdgnEcs.SQLite do
   # -- Entities ---------------------------------------------------------------
 
   @impl true
-  def create(%__MODULE__{conn: conn}) do
-    SQL.run!(conn, "INSERT INTO entities DEFAULT VALUES")
-    [eid] = SQL.one!(conn, "SELECT last_insert_rowid()")
-    {:ok, eid}
+  def create(%__MODULE__{conn: conn, flags: flags}) do
+    last = :atomics.get(flags, 5)
+
+    if last >= 9_007_199_254_740_991 do
+      {:error, Error.new(:invalid_value, "Entity ID range exhausted.")}
+    else
+      eid = last + 1
+      SQL.run!(conn, "INSERT INTO entities (eid) VALUES (?1)", [eid])
+      :atomics.put(flags, 5, eid)
+      {:ok, eid}
+    end
   end
 
   @impl true
-  def ensure_entity(%__MODULE__{conn: conn}, eid) do
+  def ensure_entity(%__MODULE__{conn: conn, flags: flags}, eid) do
     SQL.run!(conn, "INSERT OR IGNORE INTO entities (eid) VALUES (?1)", [eid])
+    if eid > :atomics.get(flags, 5), do: :atomics.put(flags, 5, eid)
     :ok
   end
 

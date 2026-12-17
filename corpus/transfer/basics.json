@@ -82,7 +82,11 @@
     {
       "name": "fork generates a new world ID, preserves IDs/references/timers, transforms host collections, and clears waiting and receipts",
       "mode": "fork",
-      "destination": { "world_time": 0 },
+      "destination": {
+        "world_time": 0,
+        "entities": [{ "id": "a" }, { "id": "b" }, { "id": "c" }, { "id": "d" }, { "id": "e" }],
+        "delete": ["a", "b", "c", "d", "e"]
+      },
       "clear_host_collections": ["outbox"],
       "setup": {
         "components": [

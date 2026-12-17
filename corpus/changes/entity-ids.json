@@ -1,0 +1,50 @@
+{
+  "components": [],
+  "entities": [],
+  "cases": [
+    {
+      "name": "deletion and rollback never rewind automatic Entity IDs",
+      "ops": [
+        ["create", "first"],
+        ["eid", "first", 1],
+        ["delete", "first"],
+        ["begin"],
+        ["create", "second"],
+        ["eid", "second", 2],
+        ["savepoint", "inner"],
+        ["create", "third"],
+        ["create", "fourth"],
+        ["rollback_to", "inner"],
+        ["create", "fifth"],
+        ["eid", "fifth", 5],
+        ["rollback"],
+        ["entities", []],
+        ["create", "sixth"],
+        ["eid", "sixth", 6]
+      ]
+    },
+    {
+      "name": "explicit IDs raise the counter even when rolled back and never lower it",
+      "ops": [
+        ["begin"],
+        ["import", "high", 500],
+        ["rollback"],
+        ["import", "low", 20],
+        ["create", "next"],
+        ["eid", "next", 501],
+        ["entities", ["low", "next"]]
+      ]
+    },
+    {
+      "name": "the last safe ID is usable and exhaustion leaves the World unchanged",
+      "ops": [
+        ["import", "high", 9007199254740990],
+        ["create", "last"],
+        ["eid", "last", 9007199254740991],
+        ["delete", "last"],
+        ["fails", "invalid_value", ["create", "overflow"]],
+        ["entities", ["high"]]
+      ]
+    }
+  ]
+}

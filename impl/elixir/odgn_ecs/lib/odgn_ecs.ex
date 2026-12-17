@@ -432,7 +432,7 @@ defmodule OdgnEcs do
   # -- Entities ---------------------------------------------------------------
 
   @doc "Makes an entity with no components."
-  @spec create(t()) :: {:ok, eid()}
+  @spec create(t()) :: {:ok, eid()} | {:error, Error.t()}
   def create(%__MODULE__{backend: backend, state: state, cache: cache}) do
     with {:ok, eid} <- backend.create(state) do
       record_creation(cache, eid)

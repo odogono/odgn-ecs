@@ -730,6 +730,13 @@ export const sqliteBackend = (
   let edlReady = false;
   let engineReady = false;
   let metaReady = false;
+  // Keep the counter outside SQLite so savepoints cannot rewind it.
+  let lastEntityId = Number(
+    all<{ id: number }>(
+      db,
+      'SELECT coalesce(max(eid), 0) AS id FROM entities'
+    )[0]!.id
+  );
   // Seed the monotonic timer ID floor from existing rows before any deletion
   // so reopening a World never reuses a cancelled/removed timer's id
   let nextTimerId = tableExists('ecs_engine_timers')
@@ -1283,7 +1290,15 @@ export const sqliteBackend = (
       inExplicitTx = false;
       openSavepoints.length = 0;
     },
-    createEntity: () => db.addEntity(),
+    createEntity: () => {
+      if (lastEntityId >= Number.MAX_SAFE_INTEGER) {
+        throw new StoreError('invalid_value', 'Entity ID range exhausted.');
+      }
+      const eid = lastEntityId + 1;
+      db.exec('INSERT INTO entities (eid) VALUES (?1)', [eid]);
+      lastEntityId = eid;
+      return eid;
+    },
     customTables: {
       list: () => customTables(tableNames()),
       read: table =>
@@ -1316,6 +1331,7 @@ export const sqliteBackend = (
     engine,
     ensureEntity: eid => {
       db.exec('INSERT OR IGNORE INTO entities (eid) VALUES (?1)', [eid]);
+      lastEntityId = Math.max(lastEntityId, eid);
     },
     entities: () =>
       all<{ eid: Eid }>(db, 'SELECT eid FROM entities ORDER BY eid').map(r =>

@@ -18,7 +18,7 @@ The NorthTalk adapter supplies the `world`, `clock` and `timer` Capabilities, co
 
 ## Entity lifetime in a Script Group
 
-A Group binds each numeric ID to the first Entity it sees at startup or creation, even before a Handle is requested. Deletion makes the Entity gone immediately, including a cascade or a direct Host delete. A replacement is invisible to this Group, even within the deleting Step. If a creation rolls back, a Handle already taken for it stays stale. If no Handle was taken, the creation leaves the ID available. A genuinely new ID remains available.
+A Group binds each numeric ID to the first Entity it sees at startup or creation, even before a Handle is requested. Deletion makes the Entity gone immediately, including a cascade or a direct Host delete. An explicitly inserted replacement is invisible to this Group, even within the deleting Step. If a creation rolls back, a Handle already taken for it stays stale. If no Handle was taken for that new ID, the Group can accept an explicit insertion at that ID. [Automatic creation](store.md#entities) always moves on to a fresh ID in the open Store, so the Group can issue a new Handle without disturbing unrelated Waiting inputs.
 
 A gone Entity has no Script or Message Path in the Group. Relinking skips it. `resolve`, `named`, `find` and Elements omit it. Its Component properties read as Nothing and its Elements are empty, including after commit. Mutations, explicit Delivery, timer ownership and output to a gone actor fail with `object gone`. Validate Handles recursively before converting them to IDs, and check numeric IDs in Reference columns. Ordinary numeric data keeps its value.
 

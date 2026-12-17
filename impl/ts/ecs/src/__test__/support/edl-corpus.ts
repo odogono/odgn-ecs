@@ -16,7 +16,12 @@ import {
   type MigrationPlan
 } from '../../edl';
 import { isReference } from '../../edl/grammar-types';
-import { components as componentsOf, entities, type Eid } from '../../store';
+import {
+  components as componentsOf,
+  ensureEntity,
+  entities,
+  type Eid
+} from '../../store';
 import type { Components, GenericEntity } from '../../types';
 import { createWorld, type World } from '../../world';
 import type { CorpusBackend } from './backends';
@@ -234,6 +239,10 @@ const entity = (run: Run, label: string) => {
 const play = (run: Run, op: unknown[]) => {
   const [kind, label] = op as [string, string];
   switch (kind) {
+    case 'import':
+      ensureEntity(run.world.store, op[2] as number);
+      run.labels.set(label, op[2] as number);
+      break;
     case 'create':
       run.labels.set(label, run.world.create().id);
       break;

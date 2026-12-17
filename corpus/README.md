@@ -63,6 +63,7 @@ Each case builds the World from `components` and `entities`, as the query cases 
 
 - **`ops`**, which change the World:
   - `["create", label]`
+  - `["import", label, id]` inserts an Entity with the supplied numeric ID.
   - `["define", component]`, with a component as in `components`. It defines a new component or redefines one.
   - `["put", label, component, data]`
   - `["put_many", component, [[label, data], …]]`
@@ -74,6 +75,7 @@ Each case builds the World from `components` and `entities`, as the query cases 
 - **`ops`**, which check it:
   - `["fails", kind, op]` runs `op` and expects it to fail with that error kind, such as `unknown_entity` or `constraint` ([the codes](../spec/store.md#errors)).
   - `["get", label, component, data]`: the entity's component, or `null` when it hasn't one.
+  - `["eid", label, id]` checks the numeric Entity ID assigned to a label.
   - `["exists", label, true | false]`
   - `["entities", [label, …]]`: every entity in the World, in ascending id order.
   - `["changes", [[label, component, kind, data], …]]`: takes the change set now, as `expect` below describes, which starts the next one.
@@ -144,6 +146,7 @@ A step is one of these:
 - **`{"migrate": edl, "dry_run"?: true, "prune"?: true}`**: migrates it. With `prune`, entities gone from the EDL are pruned, by a callback that does nothing else. A dry run makes the Migration, then rolls it back.
 - **`{"play": ops}`**: edits made during play, between Builds and Migrations:
   - `["create", label]`
+  - `["import", label, id]` inserts an Entity with the supplied numeric ID.
   - `["put", label, component, data]`
   - `["remove", label, component]`
   - `["delete", label]`
@@ -223,4 +226,4 @@ Cases for [World transfer, Restore and Fork](../spec/store.md#moving-a-world-bet
 - **`non_empty_destination`** (optional): creates an entity in the destination before loading.
 - **`setup`**: `components`, `entities` (with `{"$ref": label}`), optional `delete`, `world_time`, `system_runs`, `timers`, `waiting`, `host_collections`, and `receipts`. An optional `edl_hash` records EDL history. A positive `retired_timers` allocates that many timer IDs on a temporary Entity and deletes it before the rest of setup.
 - **`expect_error`** (optional): the runner compares the destination snapshot before and after refusal and checks the expected Store error code (such as `authority_required`, `uncommitted_transaction`, or `lossy_transfer`).
-- **`expect`** (when no error): `same_world_id`, `entities`, `next_eid_after`, `world_time`, `system_runs`, `timers`, `abandoned_waiting` (read through the engine's restart `takeWaiting` path), `host_collections`, `receipts`, and `changes_empty`. Optional `get` entries are `[entity label, component name, expected data]` with `$ref` labels resolved as in setup. The runner compares transferred timer IDs to the source and checks that the next timer ID exceeds both the transferred IDs and any retired destination IDs.
+- **`expect`** (when no error): `same_world_id`, `entities`, `next_eid_after`, `world_time`, `system_runs`, `timers`, `abandoned_waiting` (read through the engine's restart `takeWaiting` path), `host_collections`, `receipts`, and `changes_empty`. Optional `get` entries are `[entity label, component name, expected data]` with `$ref` labels resolved as in setup. The runner takes the larger of the source ID labelled by `next_eid_after` and the highest labelled destination ID. It expects the next automatic Entity ID to be one greater. The runner compares transferred timer IDs to the source and checks that the next timer ID exceeds both the transferred IDs and any retired destination IDs.

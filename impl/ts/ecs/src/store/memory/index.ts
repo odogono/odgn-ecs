@@ -283,6 +283,8 @@ export const memoryBackend = (
       : normaliseWorldId(options.worldId);
   let state = emptyState(initialId);
   const journal = createJournal();
+  // Allocation survives journal rollback, even for explicit imports.
+  let lastEntityId = 0;
   let nextTimerId = 1;
   let nextWaitingId = 1;
   let closed = false;
@@ -296,6 +298,7 @@ export const memoryBackend = (
   const addEntity = (eid: Eid) => {
     journal.record(() => state.entities.delete(eid));
     state.entities.add(eid);
+    lastEntityId = Math.max(lastEntityId, eid);
     // A reused ID starts with no EDL history.
     journal.remove(state.edl.entityLineage, eid);
     journal.remove(state.edl.values, eid);
@@ -716,13 +719,10 @@ export const memoryBackend = (
     },
     createEntity: () => {
       ensureOpen();
-      let max = 0;
-      for (const eid of state.entities) {
-        if (eid > max) {
-          max = eid;
-        }
+      if (lastEntityId >= Number.MAX_SAFE_INTEGER) {
+        throw new StoreError('invalid_value', 'Entity ID range exhausted.');
       }
-      const eid = max + 1;
+      const eid = lastEntityId + 1;
       addEntity(eid);
       return eid;
     },

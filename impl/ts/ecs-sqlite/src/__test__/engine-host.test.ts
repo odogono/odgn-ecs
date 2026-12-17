@@ -458,6 +458,24 @@ for (const kind of ['sqlite', 'portable'] as const) {
 }
 
 describe('engine store edge cases and commit semantics (ADR 0006)', () => {
+  test('reopening seeds allocation from the largest surviving Entity ID before any deletion', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'odgn-entity-reopen-'));
+    const path = join(dir, 'world.db');
+    try {
+      const first = await openBackendStore('sqlite', undefined, path);
+      const kept = createEntity(first);
+      const deleted = createEntity(first);
+      deleteEntity(first, deleted);
+      closeStore(first);
+      const reopened = await openBackendStore('sqlite', undefined, path);
+      deleteEntity(reopened, kept);
+      expect(createEntity(reopened)).toBe(deleted);
+      closeStore(reopened);
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  });
+
   test('seeds the timer ID counter on reopen so cancelling B and scheduling C never reuses B id', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'odgn-engine-timer-reopen-'));
     const path = join(dir, 'world.db');

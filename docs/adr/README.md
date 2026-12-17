@@ -8,3 +8,4 @@ Architecture decisions about the libraries, numbered in order. Decisions made wh
 - [0004](0004-separate-worlds-from-storage-backends.md) separates Worlds from storage backends
 - [0005](0005-the-store-backend-contract-is-synchronous-and-checks-before-the-backend.md): The Store backend contract is synchronous and checks before the backend
 - [0006](0006-retry-storage-without-repeating-a-step.md) explains when a backend can retry storage and when the engine must stop
+- [0007](0007-allocate-entity-ids-for-the-open-store.md) explains why deleting an Entity or rolling back its creation spends its ID until the Store closes

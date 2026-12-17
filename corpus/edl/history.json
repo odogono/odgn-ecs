@@ -31,7 +31,7 @@
         {
           "play": [
             ["delete", "hall"],
-            ["create", "stranger"],
+            ["import", "stranger", 1],
             ["put", "stranger", "described", { "name": "Stranger" }]
           ]
         },
@@ -76,7 +76,7 @@
         {
           "play": [
             ["delete", "a"],
-            ["create", "stranger"],
+            ["import", "stranger", 1],
             ["put", "stranger", "described", { "name": "Stranger" }]
           ]
         },
@@ -104,7 +104,7 @@
         {
           "play": [
             ["delete", "gone"],
-            ["create", "stranger"],
+            ["import", "stranger", 2],
             ["put", "stranger", "described", { "name": "Stranger" }]
           ]
         },

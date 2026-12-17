@@ -104,10 +104,10 @@ defmodule OdgnEcs.Store do
   @callback define(state(), previous :: Component.t() | nil, next :: Component.t(), [change()]) ::
               :ok | {:error, Error.t()}
 
-  @doc "Makes an entity, with an id one more than the largest."
-  @callback create(state()) :: {:ok, eid()}
+  @doc "Allocates the next Entity ID for this open Store, even across rollback."
+  @callback create(state()) :: {:ok, eid()} | {:error, Error.t()}
 
-  @doc "Ensures entity `eid` exists (preserving explicit IDs on Restore and Fork)."
+  @doc "Preserves an explicit ID and raises the allocation counter if necessary."
   @callback ensure_entity(state(), eid()) :: :ok
 
   @doc "Whether the entity exists."

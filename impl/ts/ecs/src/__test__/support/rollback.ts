@@ -7,6 +7,7 @@ import {
   commit,
   createEntity,
   deleteEntity,
+  ensureEntity,
   entityGeneration,
   get,
   release,
@@ -149,12 +150,12 @@ export const rollbackCases = (backend: CorpusBackend) => {
       begin(store);
       savepoint(store, 'middle');
       deleteEntity(store, id);
-      expect(createEntity(store)).toBe(id);
+      ensureEntity(store, id);
       savepoint(store, 'inner');
       held.value = 7;
       world.flush();
       deleteEntity(store, id);
-      expect(createEntity(store)).toBe(id);
+      ensureEntity(store, id);
       const abandoned = entityGeneration(store, id);
       release(store, 'middle');
       rollback(store);
@@ -163,7 +164,7 @@ export const rollbackCases = (backend: CorpusBackend) => {
       expect(held.value).toBe(1);
       begin(store);
       deleteEntity(store, id);
-      expect(createEntity(store)).toBe(id);
+      ensureEntity(store, id);
       commit(store);
       expect(entityGeneration(store, id)).toBeGreaterThan(abandoned);
     });
