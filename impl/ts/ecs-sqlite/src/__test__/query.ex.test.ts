@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 
+import { removeComponent } from '@odgn/ecs/component';
 import { createWorld } from '@odgn/ecs/world';
 
 import {
@@ -55,6 +56,25 @@ entity {
 `;
 
 describe('Query Extended', () => {
+  test('filters pending removals before paginating SQL queries', async () => {
+    const world = await createWorld(edl, {
+      path: ':memory:',
+      type: DatabaseType.BUN
+    });
+    const authenticated = queryEntitiesSql(world, {
+      with: ['authenticated']
+    });
+    const first = authenticated[0]!;
+    removeComponent(first, 'authenticated');
+    expect(
+      queryEntitySql(world, { offset: 1, with: ['authenticated'] })?.id
+    ).toBe(authenticated[2]!.id);
+    expect(queryEntitySql(world, { without: ['authenticated'] })?.id).toBe(
+      first.id
+    );
+    await world.close();
+  });
+
   test('should query', async () => {
     const world = await createWorld(edl, {
       path: ':memory:',

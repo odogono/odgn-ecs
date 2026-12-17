@@ -51,8 +51,9 @@ export const makeTrackedComponent = <
       }
       Object.assign(tracked, fresh);
     }
-    // a read can only confirm the row exists; a write knows best
-    cached.exists = mode === 'read' ? cached.exists || exists : exists;
+    if (!keepPending) {
+      cached.exists = mode === 'read' ? cached.exists || exists : exists;
+    }
   } else {
     cache[componentName] = {
       data,
