@@ -62,6 +62,35 @@
   ],
   "cases": [
     {
+      "name": "inspection reads arming and run times without arming unseen Systems",
+      "ops": [
+        ["inspect_schedules", ["slow"], {}, [["slow", null, null]]],
+        ["next_due", ["slow"], null],
+        ["arm", ["fast"], 0],
+        ["run", "heartbeat", 8, ["a"]],
+        [
+          "inspect_schedules",
+          ["heartbeat", "slow", "fast"],
+          { "offset": 1, "limit": 1 },
+          [["slow", null, null]]
+        ],
+        [
+          "inspect_schedules",
+          ["heartbeat", "slow", "fast"],
+          {},
+          [
+            ["heartbeat", 8, 53],
+            ["slow", null, null],
+            ["fast", 0, 10]
+          ]
+        ],
+        ["next_due", ["slow"], null],
+        ["next_due", ["fast", "heartbeat"], 10],
+        ["due", ["slow", "fast"], 130, ["fast"]],
+        ["inspect_schedules", ["slow"], {}, [["slow", 130, 230]]]
+      ]
+    },
+    {
       "name": "first runs one interval after it is first seen",
       "ops": [
         ["due", ["heartbeat"], 100, []],

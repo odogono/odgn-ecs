@@ -35,6 +35,20 @@ defmodule OdgnEcs.Inspect do
           on_delete: :restrict | :cascade | :nullify,
           target: identity()
         }
+  @type inspected_change :: %{
+          id: OdgnEcs.eid(),
+          lifetime: String.t(),
+          component: String.t(),
+          kind: :added | :changed | :removed,
+          data: OdgnEcs.data() | nil
+        }
+  @type schedule :: %{
+          name: String.t(),
+          every: pos_integer(),
+          time_source: :caller | :engine,
+          recorded_at: integer() | nil,
+          next_due: integer() | nil
+        }
   @type result(value) :: {:ok, value} | {:error, :busy | :unavailable | Error.t()}
 
   @doc "A page of Component Definitions in ascending name order."
@@ -137,6 +151,77 @@ defmodule OdgnEcs.Inspect do
         do: {column, holder, target}
   end
 
+  @doc """
+  A page of the Store's net changes, leaving the next take intact.
+  The lifetime identifies the original Entity for a removal and the resulting
+  Entity for an addition or change.
+  """
+  @spec changes(OdgnEcs.t(), keyword()) :: result([inspected_change()])
+  def changes(world, opts \\ []) do
+    read(world, fn ->
+      {offset, limit} = page(opts)
+
+      original =
+        case OdgnEcs.change_generations(world) do
+          {:ok, generations} -> generations
+          :error -> throw({__MODULE__, :unavailable})
+        end
+
+      world.backend.peek_changes(world.state)
+      |> Stream.map(&OdgnEcs.change_entry(world, &1))
+      |> Stream.reject(&is_nil/1)
+      |> Stream.drop(offset)
+      |> Enum.take(limit)
+      |> Enum.map(fn {id, name, kind, data} ->
+        entity =
+          if kind == :removed and Map.has_key?(original, id) do
+            identity(world, id, original[id])
+          else
+            identity(world, id)
+          end
+
+        Map.merge(entity, %{component: name, kind: kind, data: data})
+      end)
+    end)
+  end
+
+  @doc "Stored engine World time in milliseconds."
+  @spec clocks(OdgnEcs.t()) :: result(%{engine_world_time_ms: integer()})
+  def clocks(world) do
+    read(world, fn -> %{engine_world_time_ms: world.backend.engine_world_time(world.state)} end)
+  end
+
+  @doc """
+  System schedules in Host order. Supply the intervals and their time source
+  (:engine for World milliseconds or :caller for direct Systems). The recorded
+  time can come from arming. Unseen Systems keep both times nil.
+  """
+  @spec schedules(OdgnEcs.t(), [OdgnEcs.System.t()], :engine | :caller, keyword()) ::
+          result([schedule()])
+  def schedules(world, systems, time_source, opts \\ []) do
+    read(world, fn ->
+      {offset, limit} = page(opts)
+
+      unless time_source in [:caller, :engine] do
+        raise ArgumentError, "Invalid System time source"
+      end
+
+      times = OdgnEcs.system_runs(world)
+
+      for %{name: name, every: every} <- Enum.slice(systems, offset, limit) do
+        recorded = times[name]
+
+        %{
+          name: name,
+          every: every,
+          time_source: time_source,
+          recorded_at: recorded,
+          next_due: if(recorded, do: recorded + every)
+        }
+      end
+    end)
+  end
+
   defp page(opts) do
     offset = Keyword.get(opts, :offset, 0)
     limit = Keyword.get(opts, :limit, 100)
@@ -184,12 +269,16 @@ defmodule OdgnEcs.Inspect do
   defp identity(world, id) do
     case OdgnEcs.entity_generation(world, id) do
       {:ok, generation} ->
-        token = :crypto.hash(:sha256, :erlang.term_to_binary({world.cache, id, generation}))
-        %{id: id, lifetime: Base.url_encode64(token, padding: false)}
+        identity(world, id, generation)
 
       :error ->
         # The opener may exit during a page. Discard the whole result.
         throw({__MODULE__, :unavailable})
     end
+  end
+
+  defp identity(world, id, generation) do
+    token = :crypto.hash(:sha256, :erlang.term_to_binary({world.cache, id, generation}))
+    %{id: id, lifetime: Base.url_encode64(token, padding: false)}
   end
 end

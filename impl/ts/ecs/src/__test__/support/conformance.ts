@@ -4,10 +4,13 @@
 import { describe, expect, onTestFinished, test } from 'bun:test';
 
 import {
+  inspectChanges,
+  inspectClocks,
   inspectDefinitions,
   inspectEntities,
   inspectEntity,
   inspectReferences,
+  inspectSchedules,
   type Page,
   type ReferenceDirection
 } from '../../inspect';
@@ -21,6 +24,7 @@ import {
   define,
   defineCollection,
   deleteEntity,
+  discardChanges,
   dueSystems,
   ensureEntity,
   entities,
@@ -286,7 +290,29 @@ const runOp = (context: Awaited<ReturnType<typeof build>>, op: unknown[]) => {
       );
       break;
     }
+    case 'inspect_changes': {
+      const result = inspectChanges(store, op[1] as Page);
+      if (result.status !== 'ok') {
+        throw new Error('Expected Change set inspection to be available');
+      }
+      const expected = op[2] as [string, string, string, unknown, string][];
+      expect(result.value).toEqual(
+        expected.map(([label, component, kind, data, lifetime]) => ({
+          component,
+          data: resolve(data, ids),
+          id: ids.get(label),
+          kind,
+          lifetime: lifetimes.get(lifetime)
+        })) as never
+      );
+      break;
+    }
     case 'inspect_busy':
+      expect(inspectChanges(store, { offset: -1 }).status).toBe('busy');
+      expect(inspectClocks(store).status).toBe('busy');
+      expect(inspectSchedules(store, [], 'caller', { limit: -1 }).status).toBe(
+        'busy'
+      );
       expect(inspectReferences(store, eid(), 'incoming').status).toBe('busy');
       expect(
         inspectReferences(store, eid(), 'outgoing', { limit: -1 }).status
@@ -302,6 +328,9 @@ const runOp = (context: Awaited<ReturnType<typeof build>>, op: unknown[]) => {
       break;
     case 'exists':
       expect(exists(store, eid())).toBe(b as unknown as boolean);
+      break;
+    case 'discard_changes':
+      discardChanges(store);
       break;
     case 'changes': {
       // `["changes", expect]`: takes the change set now, which starts the next
@@ -482,6 +511,30 @@ export const storeCases = (backend: CorpusBackend) => {
             for (const op of c.ops) {
               const [kind, a, b, d] = op as [string, unknown, unknown, unknown];
               switch (kind) {
+                case 'inspect_schedules': {
+                  const result = inspectSchedules(
+                    store,
+                    named(a as string[]),
+                    'caller',
+                    b as Page
+                  );
+                  const expected = d as [
+                    string,
+                    number | null,
+                    number | null
+                  ][];
+                  expect(result).toEqual({
+                    status: 'ok',
+                    value: expected.map(([name, recordedAt, nextDue]) => ({
+                      every: systems.get(name)!.every,
+                      name,
+                      nextDue,
+                      recordedAt,
+                      timeSource: 'caller'
+                    }))
+                  });
+                  break;
+                }
                 case 'arm':
                   armSystems(store, named(a as string[]), b as number);
                   break;

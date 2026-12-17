@@ -143,6 +143,8 @@ defmodule OdgnEcsTalk.PortableBackend do
   @impl true
   def select(%{mod: m, inner: s}, q, selected), do: m.select(s, q, selected)
   @impl true
+  def peek_changes(%{mod: m, inner: s}), do: m.peek_changes(s)
+  @impl true
   def take_changes(%{mod: m, inner: s}), do: m.take_changes(s)
   @impl true
   def system_runs(%{mod: m, inner: s}), do: m.system_runs(s)

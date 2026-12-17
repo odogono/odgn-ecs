@@ -720,6 +720,8 @@ defmodule OdgnEcs.Mnesia do
 
   # Change sets are temporary and never persisted (spec/store.md).
   @impl true
+  def peek_changes(%__MODULE__{mem: mem}), do: Memory.peek_changes(mem)
+  @impl true
   def take_changes(%__MODULE__{mem: mem}), do: Memory.take_changes(mem)
 
   # -- Transactions -----------------------------------------------------------

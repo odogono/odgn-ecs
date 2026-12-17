@@ -141,6 +141,9 @@ defmodule OdgnEcs.Store do
               {eid(), %{String.t() => map()}}
             ]
 
+  @doc "The same ordered notes as take_changes/1, leaving the next take intact."
+  @callback peek_changes(state()) :: [{eid(), String.t(), existed :: boolean()}]
+
   @doc """
   The components touched since the changes were last taken, in entity then
   component order, with whether each entity had it before, and starts again.
@@ -156,7 +159,7 @@ defmodule OdgnEcs.Store do
   @doc "Undoes the changes since the savepoint, and ends it."
   @callback rollback_to(state(), name :: String.t()) :: :ok | {:error, Error.t()}
 
-  @doc "When each System last ran."
+  @doc "Each System's recorded time (arming or run), in its caller's units."
   @callback system_runs(state()) :: %{String.t() => integer()}
 
   @doc "Records that the System ran at `at`."

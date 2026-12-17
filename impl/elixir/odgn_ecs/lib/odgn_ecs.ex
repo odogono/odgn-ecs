@@ -514,8 +514,9 @@ defmodule OdgnEcs do
          eid
        ) do
     :ok = backend.insert_entity(state, eid)
-    if eid > :atomics.get(ids, 1), do: :atomics.put(ids, 1, eid)
-    bump_generation(cache, eid)
+    last = :atomics.get(ids, 1)
+    if eid > last, do: :atomics.put(ids, 1, eid)
+    bump_generation(cache, eid, eid <= last)
     notify_entities(cache, {:created, eid})
   end
 
@@ -762,24 +763,29 @@ defmodule OdgnEcs do
   when the World opens.
   """
   @spec take_changes(t()) :: [change()]
-  def take_changes(%__MODULE__{backend: backend, state: state} = world) do
-    for {eid, name, existed} <- backend.take_changes(state),
-        change = change(get(world, eid, name), existed),
-        change != nil do
-      {op, data} = change
-      {eid, name, op, data}
+  def take_changes(world) do
+    for note <- take_change_notes(world), entry = change_entry(world, note), do: entry
+  end
+
+  defp take_change_notes(%__MODULE__{backend: backend, state: state, cache: cache}) do
+    notes = backend.take_changes(state)
+    clear_change_generations(cache)
+    notes
+  end
+
+  @doc false
+  def change_entry(world, {eid, name, existed}) do
+    case get(world, eid, name) do
+      nil when not existed -> nil
+      nil -> {eid, name, :removed, nil}
+      data -> {eid, name, if(existed, do: :changed, else: :added), data}
     end
   end
 
-  defp change(nil, false), do: nil
-  defp change(nil, true), do: {:removed, nil}
-  defp change(data, false), do: {:added, data}
-  defp change(data, true), do: {:changed, data}
-
   @doc "Starts a new change set without reading the components touched so far."
   @spec discard_changes(t()) :: :ok
-  def discard_changes(%__MODULE__{backend: backend, state: state}) do
-    backend.take_changes(state)
+  def discard_changes(world) do
+    take_change_notes(world)
     :ok
   end
 
@@ -940,24 +946,52 @@ defmodule OdgnEcs do
     ArgumentError -> :ok
   end
 
-  defp bump_generation(nil, _eid), do: :ok
+  # Deleting an Entity leaves its generation intact. An explicit insertion
+  # can overwrite it before the next take. Save just those original generations
+  # and roll the map back with the other generation changes.
+  @doc false
+  def change_generations(%__MODULE__{cache: cache}) do
+    {:ok, :ets.lookup_element(cache, :change_generations, 2, %{})}
+  rescue
+    ArgumentError -> :error
+  end
 
-  defp bump_generation(cache, eid) do
-    prev =
-      case :ets.lookup(cache, {:gen, eid}) do
-        [{{:gen, ^eid}, g}] -> g
-        [] -> 0
-      end
-
-    case get_gen_stack(cache) do
-      [{:tx, saved} | rest] ->
-        put_gen_stack(cache, [{:tx, Map.put_new(saved, eid, prev)} | rest])
-
-      [{:savepoint, name, saved} | rest] ->
-        put_gen_stack(cache, [{:savepoint, name, Map.put_new(saved, eid, prev)} | rest])
+  defp clear_change_generations(cache) do
+    case :ets.lookup(cache, :change_generations) do
+      [{_, saved}] ->
+        save_generation(cache, :change_generations, saved)
+        :ets.delete(cache, :change_generations)
 
       [] ->
         :ok
+    end
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp save_generation(cache, key, prev) do
+    case get_gen_stack(cache) do
+      [{:tx, saved} | rest] ->
+        put_gen_stack(cache, [{:tx, Map.put_new(saved, key, prev)} | rest])
+
+      [{:savepoint, name, saved} | rest] ->
+        put_gen_stack(cache, [{:savepoint, name, Map.put_new(saved, key, prev)} | rest])
+
+      [] ->
+        :ok
+    end
+  end
+
+  defp bump_generation(nil, _eid, _reuse), do: :ok
+
+  defp bump_generation(cache, eid, reuse) do
+    prev = :ets.lookup_element(cache, {:gen, eid}, 2, 0)
+    save_generation(cache, eid, prev)
+
+    if reuse do
+      original = :ets.lookup_element(cache, :change_generations, 2, %{})
+      save_generation(cache, :change_generations, original)
+      :ets.insert(cache, {:change_generations, Map.put_new(original, eid, prev)})
     end
 
     # Draw from a monotonic counter that survives rollback so a rolled-back
@@ -1045,12 +1079,21 @@ defmodule OdgnEcs do
   defp frame_saved({:savepoint, _, saved}), do: saved
 
   defp restore_gens(cache, frames) do
-    for frame <- frames, {eid, prev} <- frame_saved(frame) do
-      if prev == 0,
-        do: :ets.delete(cache, {:gen, eid}),
-        else: :ets.insert(cache, {{:gen, eid}, prev})
+    for frame <- frames, {key, prev} <- frame_saved(frame) do
+      case key do
+        :change_generations when map_size(prev) == 0 ->
+          :ets.delete(cache, :change_generations)
 
-      notify_entities(cache, {:restored, eid, prev})
+        :change_generations ->
+          :ets.insert(cache, {:change_generations, prev})
+
+        eid ->
+          if prev == 0,
+            do: :ets.delete(cache, {:gen, eid}),
+            else: :ets.insert(cache, {{:gen, eid}, prev})
+
+          notify_entities(cache, {:restored, eid, prev})
+      end
     end
 
     :ok
@@ -1088,7 +1131,7 @@ defmodule OdgnEcs do
   # -- Systems ----------------------------------------------------------------
 
   @doc false
-  # When each System last ran, for `OdgnEcs.System`
+  # The arming or run time of each System, for `OdgnEcs.System`
   def system_runs(%__MODULE__{backend: backend, state: state}), do: backend.system_runs(state)
 
   @doc false

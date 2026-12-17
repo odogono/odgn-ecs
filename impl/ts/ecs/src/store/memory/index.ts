@@ -604,6 +604,13 @@ export const memoryBackend = (
     }
   };
 
+  const peekChanges = () => {
+    ensureOpen();
+    return Array.from(state.changeNotes.values(), note => ({ ...note })).sort(
+      (a, b) => a.eid - b.eid || compareCodePoints(a.name, b.name)
+    );
+  };
+
   return {
     begin: () => {
       ensureOpen();
@@ -807,6 +814,7 @@ export const memoryBackend = (
       return journal.active();
     },
     name: 'memory',
+    peekChanges,
     presentState: () => {
       ensureOpen();
       const { edl, engine } = state;
@@ -954,18 +962,7 @@ export const memoryBackend = (
       return new Map(state.systemRuns);
     },
     takeChanges: () => {
-      ensureOpen();
-      const notes = Array.from(state.changeNotes.values(), note => ({
-        ...note
-      })).sort((a, b) =>
-        a.eid !== b.eid
-          ? a.eid - b.eid
-          : a.name < b.name
-            ? -1
-            : a.name > b.name
-              ? 1
-              : 0
-      );
+      const notes = peekChanges();
       if (journal.active()) {
         journal.replace(state, 'changeNotes', new Map());
       } else {

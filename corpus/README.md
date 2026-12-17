@@ -7,7 +7,7 @@ This table is the one index of suites and runners; other docs point here rather 
 | Suite                         | What it checks                                                                    | Core runners (memory, and Elixir Mnesia)                                                               | SQLite runners                                                                                                       |
 | ----------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
 | [`query/`](query)             | queries                                                                           | `impl/ts/ecs/src/store/__test__/conformance.test.ts`, `impl/elixir/odgn_ecs/test/conformance_test.exs` | `impl/ts/ecs-sqlite/src/__test__/conformance.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/conformance_test.exs`       |
-| [`inspection/`](inspection)   | Entity, Component Definition and Reference reads, pagination and busy results     | the same                                                                                               | the same                                                                                                             |
+| [`inspection/`](inspection)   | Entity, Component Definition, Reference and Change set reads, pages and busy results | the same                                                                                               | the same                                                                                                             |
 | [`changes/`](changes)         | transactions, savepoints and change sets                                          | the same                                                                                               | the same                                                                                                             |
 | [`references/`](references)   | Reference actions on delete                                                       | the same                                                                                               | the same                                                                                                             |
 | [`definitions/`](definitions) | Component Definitions and redefinition                                            | the same                                                                                               | the same                                                                                                             |
@@ -80,11 +80,13 @@ Each case builds the World from `components` and `entities`, as the query cases 
   - `["inspect_entity", label, components]` checks an Entity's Components, or `null` for an absent Entity.
   - `["inspect_lifetime", label, name]` checks that the Entity and query agree on identity. Equal names must have equal lifetime identifiers within a case, different names must have different identifiers.
   - `["inspect_references", label, direction, page, expected]` checks one page of `incoming` or `outgoing` References. Each expected row is `[holder_label, component, property, on_delete, target_label]`. Both endpoint identities must match the corresponding Entity reads.
+  - `["inspect_changes", page, expected]` checks net changes without taking them. Each row is `[label, component, kind, data, lifetime_name]`. The name comes from an earlier `inspect_lifetime` and identifies the original Entity for a removal.
   - `["inspect_busy", label]` expects all inspection reads to return `busy`, including list reads with invalid pages.
   - `["get", label, component, data]`: the entity's component, or `null` when it hasn't one.
   - `["eid", label, id]` checks the numeric Entity ID assigned to a label.
   - `["exists", label, true | false]`
   - `["entities", [label, …]]`: every entity in the World, in ascending id order.
+  - `["discard_changes"]` starts a new Change set without taking the previous one.
   - `["changes", [[label, component, kind, data], …]]`: takes the change set now, as `expect` below describes, which starts the next one.
   - `["host_collections", {name: key_type, …}]`: the declared Host collections and their key types.
   - `["host_get", collection, key, "missing" | {"value": data}]`: missing key vs stored JSON value (including `null`).
@@ -98,6 +100,7 @@ Each file builds the World from `components` and `entities`, as the query cases 
 
 - **`["arm", names, now]`**: arms those Systems at `now`.
 - **`["due", names, now, expect]`**: the names of the Systems due at `now`, in the order given.
+- `["inspect_schedules", names, page, expected]` checks caller-time schedules in the supplied order. Each row is `[name, recorded_at, next_due]`, with both times `null` for an unseen System.
 - **`["next_due", names, expect]`**: when the first armed one is next due, or `null`.
 - **`["run", name, now, expect]`**: runs it at `now`. `expect` lists labels, or `[label, data]` with `select`.
 - Any store op, as in the store-op cases.

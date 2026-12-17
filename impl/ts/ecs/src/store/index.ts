@@ -22,6 +22,7 @@ import type {
   StoreOrder,
   StoreQuery
 } from './backend';
+import { changeEntry } from './changes';
 import {
   changes,
   defaultValue,
@@ -205,7 +206,7 @@ export const ensureEntity = (store: Store, eid: Eid): void => {
   }
   if (!store.backend.exists(eid)) {
     store.backend.insertEntity(eid);
-    store.transactions.recordCreation(eid);
+    store.transactions.recordExplicitCreation(eid);
   }
 };
 
@@ -328,12 +329,10 @@ export type ChangeSetEntry = [
  */
 export const takeChanges = (store: Store): ChangeSetEntry[] => {
   const out: ChangeSetEntry[] = [];
-  for (const { eid, existed, name } of store.backend.takeChanges()) {
-    const data = store.components.has(name) ? get(store, eid, name) : undefined;
-    if (data) {
-      out.push([eid, name, existed ? 'changed' : 'added', data]);
-    } else if (existed) {
-      out.push([eid, name, 'removed', null]);
+  for (const note of store.transactions.takeChangeNotes()) {
+    const entry = changeEntry(store, note);
+    if (entry) {
+      out.push(entry);
     }
   }
   return out;
@@ -341,7 +340,7 @@ export const takeChanges = (store: Store): ChangeSetEntry[] => {
 
 /** Starts a new change set without reading the one so far */
 export const discardChanges = (store: Store) => {
-  store.backend.takeChanges();
+  store.transactions.takeChangeNotes();
 };
 
 // -- Queries ----------------------------------------------------------------------

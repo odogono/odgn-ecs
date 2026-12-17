@@ -47,6 +47,8 @@ defmodule OdgnEcs.PortableBackend do
   @impl true
   def select(%{sqlite: s}, query, selected), do: SQLite.select(s, query, selected)
   @impl true
+  def peek_changes(%{sqlite: s}), do: SQLite.peek_changes(s)
+  @impl true
   def take_changes(%{sqlite: s}), do: SQLite.take_changes(s)
   @impl true
   def begin(%{sqlite: s}), do: SQLite.begin(s)
