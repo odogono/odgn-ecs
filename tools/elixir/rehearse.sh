@@ -69,12 +69,19 @@ else
       --private-key "$work/key.pem" >/dev/null)
   }
 
-  say "building odgn_ecs $version for Hex"
-  mkdir -p "$work/build"
-  git -C "$root" archive "$commit" impl/elixir/odgn_ecs | tar -x -C "$work/build"
-  (cd "$work/build/impl/elixir/odgn_ecs" &&
-    mix hex.build --output "$registry/tarballs/odgn_ecs-$version.tar" >/dev/null) ||
-    fail "Hex wouldn't build odgn_ecs"
+  for app in odgn_ecs odgn_ecs_sqlite; do
+    file="$app-$version.tar"
+    if [ -n "${REHEARSAL_HEX_DIR:-}" ]; then
+      cp "$REHEARSAL_HEX_DIR/$file" "$registry/tarballs/"
+    else
+      say "building $app $version for Hex"
+      mkdir -p "$work/build"
+      git -C "$root" archive "$commit" "impl/elixir/$app" | tar -x -C "$work/build"
+      (cd "$work/build/impl/elixir/$app" &&
+        ODGN_ECS_DEPS=release mix hex.build --output "$registry/tarballs/$file" >/dev/null) ||
+        fail "Hex wouldn't build $app"
+    fi
+  done
 
   build_registry
   cd "$work"
@@ -119,21 +126,32 @@ lock_has() { grep -q "$2" "$work/$1/mix.lock"; }
 say "installing odgn_ecs alone from Hex in a new project"
 consumer core '{:odgn_ecs, "~> '"$version"'"}' '
 alias OdgnEcs.{Column, Component}
-{:ok, w} = OdgnEcs.open(":memory:")
+{:ok, w} = OdgnEcs.open()
 {:ok, w} = OdgnEcs.define(w, %Component{name: "position", columns: [%Column{name: "x", type: :int}]})
 {:ok, w} = OdgnEdl.build(w, "entity a { position { x: 1 } }\nentity b { position { x: 5 } }")
 [{_, %{"position" => %{"x" => 1}}}] = OdgnEcs.select(w, ["position"], where: [{"position", "x", :<, 3}])
 {{:ok, %{world_time: 5}}, _} = OdgnEcsEngine.step(OdgnEcsEngine.new(w), [], at: 5)
 IO.puts("store, EDL and engine ok")'
 lock_has core '"odgn_ecs": {:hex, :odgn_ecs, "'"$version"'"' || fail "odgn_ecs did not come from Hex"
-for absent in north_talk odgn_ecs_talk odgn_ecs_engine odgn_edl; do
+for absent in exqlite odgn_ecs_sqlite north_talk odgn_ecs_talk odgn_ecs_engine odgn_edl; do
   lock_has core "\"$absent\"" && fail "odgn_ecs installed $absent"
 done
 
 say "installing odgn_ecs_talk from the v$version tag"
-consumer engine "{:odgn_ecs_talk, git: \"$adapter_git\", tag: \"v$version\", subdir: \"impl/elixir/odgn_ecs_talk\"}" '
+adapter="{:odgn_ecs_talk, git: \"$adapter_git\", tag: \"v$version\", subdir: \"impl/elixir/odgn_ecs_talk\"}"
+sqlite="{:odgn_ecs_sqlite, \"== $version\"}"
+consumer sqlite "$sqlite" '
+{:ok, w} = OdgnEcs.open("test.db")
+{:ok, id} = OdgnEcs.create(w)
+:ok = OdgnEcs.close(w)
+{:ok, w} = OdgnEcs.open("test.db")
+true = OdgnEcs.exists?(w, id)
+:ok = OdgnEcs.close(w)'
+lock_has sqlite '"north_talk"' && fail "SQLite installed NorthTalk"
+
+engine_test='
 alias OdgnEcsEngine.Delivery
-{:ok, w} = OdgnEcs.open(":memory:")
+{:ok, w} = OdgnEcs.open(System.get_env("SQLITE_PATH"))
 w = Enum.reduce(OdgnEcsTalk.components() ++ OdgnEdl.components(), w, fn c, w -> elem(OdgnEcs.define(w, c), 1) end)
 {:ok, w} = OdgnEdl.build(w, "atom bell {}\nentity tower: bell {}")
 {:ok, talk} = OdgnEcsTalk.start(w, capabilities: [&OdgnEcsTalk.Timers.capability/1])
@@ -147,7 +165,17 @@ engine = OdgnEcsEngine.new(w, talk, world_time: 0)
 tower = OdgnEdl.entity_named(w, "tower")
 {{:ok, _}, _} = OdgnEcsEngine.step(engine, [%Delivery{to: tower, message: "arm", args: [5]}], at: 1000)
 [_timer] = OdgnEcsEngine.Timers.all(w)
-IO.puts("engine ok")' 'deps_path: "vendor", '
+IO.puts("engine ok")'
+unset SQLITE_PATH
+consumer engine "$adapter" "$engine_test" 'deps_path: "vendor", '
+for absent in exqlite odgn_ecs_sqlite; do
+  lock_has engine "\"$absent\"" && fail "the memory adapter installed $absent"
+done
+SQLITE_PATH=:memory: consumer full "$sqlite, $adapter" "$engine_test"
+for project in sqlite full; do
+  lock_has "$project" '"odgn_ecs_sqlite": {:hex, :odgn_ecs_sqlite, "'"$version"'"' || fail "$project did not use SQLite from Hex"
+  lock_has "$project" '"odgn_ecs": {:hex, :odgn_ecs, "'"$version"'"' || fail "$project did not use the matching core"
+done
 
 talk_rev=$(sed -n 's/^ *"odgn_ecs_talk": {:git, "[^"]*", "\([0-9a-f]*\)".*/\1/p' "$work/engine/mix.lock")
 [ "$talk_rev" = "$commit" ] || fail "the adapter ($talk_rev) is not at $commit"

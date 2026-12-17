@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Builds the two TypeScript packages and packs each as npm would publish
+// Builds the three TypeScript packages and packs each as npm would publish
 // it: ESM in dist/, declarations beside it, and a manifest whose exports
 // point there and whose workspace dependencies name exact versions.
 //

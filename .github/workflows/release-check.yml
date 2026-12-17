@@ -1,6 +1,6 @@
 name: Release check
 
-# Rehearses the release of all four libraries, publishing nothing
+# Rehearses the release of all six libraries, publishing nothing
 # (docs/release.md): on a release tag as it is pushed, and by hand on any
 # branch or tag. Ordinary CI runs on Woodpecker (.woodpecker/).
 on:
