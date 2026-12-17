@@ -30,6 +30,7 @@ for dir in "$root"/impl/elixir/*/; do
         false = Code.ensure_loaded?(:mnesia)
       '
       mix run examples/mnesia_single_node.exs >/dev/null
+      mix run examples/mnesia_multi_node.exs >/dev/null
     fi
     if [ "$name" = "odgn_ecs_talk" ]; then
       MIX_ENV=prod mix compile --warnings-as-errors >/dev/null

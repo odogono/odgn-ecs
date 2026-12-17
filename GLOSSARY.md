@@ -38,6 +38,16 @@ _Avoid_: Owner, primary database
 The number identifying a **Writer**'s period of authority over a **World**. It advances each time that authority changes hands.
 _Avoid_: World time, World ID
 
+**Placement**
+
+The **Host**'s mapping from a **World ID** to the target serving that **World**'s active **Writer**. A Placement tells the Host where to send requests; it does not grant Writer authority.
+_Avoid_: shard, lease, Writer authority
+
+**Router**
+
+The **Host**-controlled lookup that resolves a **World ID** through its **Placement** and dispatches requests to that **World**'s **Writer**.
+_Avoid_: cluster registry, load balancer
+
 **Replica**
 
 A copy of a **World** kept up to date for recovery. Holding a Replica does not make a **Host** the **Writer**.
