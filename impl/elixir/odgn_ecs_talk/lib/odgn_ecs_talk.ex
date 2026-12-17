@@ -51,6 +51,7 @@ defmodule OdgnEcsTalk do
   alias OdgnEcsTalk.{MessagePath, Values}
 
   defstruct [
+    :owns_owner,
     :owner,
     :group,
     :world,
@@ -104,6 +105,7 @@ defmodule OdgnEcsTalk do
 
     talk = %__MODULE__{
       owner: owner,
+      owns_owner: is_nil(opts[:owner]),
       world: world,
       table: :ets.new(:odgn_ecs_talk, [:set, :public]),
       location: Keyword.get(opts, :location, {"location", "in"}),
@@ -148,8 +150,31 @@ defmodule OdgnEcsTalk do
       |> Map.merge(Keyword.get(opts, :grants, %{}))
 
     talk = %{talk | grants: grants}
-    for eid <- OdgnEcs.query(world), do: handle(talk, eid)
+
+    :ok =
+      OdgnEcs.on_entity_change(world, owner, talk.table, fn event, outer? ->
+        if :ets.info(talk.table, :owner) != :undefined, do: entity_change(talk, event, outer?)
+      end)
+
+    for eid <- OdgnEcs.query(world) do
+      remember(talk, eid)
+      handle(talk, eid)
+    end
+
     {:ok, talk}
+  end
+
+  @doc """
+  Detaches the Group from its World before rebuilding. Call from the process
+  that started the adapter. A supplied NorthTalk owner stays alive.
+  """
+  @spec close(t()) :: :ok
+  def close(%__MODULE__{} = talk) do
+    :ok = OdgnEcs.remove_entity_listener(talk.world, talk.table)
+    :ok = NorthTalk.close_group(talk.group)
+    :ets.delete(talk.table)
+    if talk.owns_owner, do: NorthTalk.close(talk.owner)
+    :ok
   end
 
   # -- Handles ----------------------------------------------------------------
@@ -157,24 +182,13 @@ defmodule OdgnEcsTalk do
   @doc "The Handle of an entity, made the first time it is asked for."
   @spec handle(t(), OdgnEcs.eid()) :: Object.t()
   def handle(%__MODULE__{} = talk, eid) do
-    current_gen =
-      case OdgnEcs.entity_generation(talk.world, eid) do
-        {:ok, gen} ->
-          gen
-
-        :error ->
-          raise ArgumentError,
-                "World generation state is unavailable; keep the World's opener alive or open a fresh World."
-      end
-
-    case :ets.lookup(talk.table, {:handle_gen, eid}) do
-      [{_, known_gen}] when known_gen != current_gen ->
-        raise ArgumentError,
-              "Entity #{eid} was replaced; rebuild the Script Group from committed state before dispatching to it."
-
-      _ ->
-        :ok
+    if OdgnEcs.entity_generation(talk.world, eid) == :error do
+      raise ArgumentError,
+            "World generation state is unavailable; keep the World's opener alive or open a fresh World."
     end
+
+    unless current_entity?(talk, eid),
+      do: raise(ArgumentError, "object gone: Entity #{eid} was replaced or deleted")
 
     case :ets.lookup(talk.table, {:handle, eid}) do
       [{_, obj}] ->
@@ -188,24 +202,23 @@ defmodule OdgnEcsTalk do
             parent: parent
           )
 
-        :ets.insert(talk.table, [{{:handle, eid}, obj}, {{:handle_gen, eid}, current_gen}])
+        :ets.insert(talk.table, {{:handle, eid}, obj})
         obj
     end
   end
 
-  defp current_entity?(talk, eid) do
+  defp current_entity?(talk, eid),
+    do: same_generation?(talk, eid) and OdgnEcs.exists?(talk.world, eid)
+
+  defp same_generation?(talk, eid) do
     case {:ets.lookup(talk.table, {:handle_gen, eid}), OdgnEcs.entity_generation(talk.world, eid)} do
-      {[{_, gen}], {:ok, gen}} -> OdgnEcs.exists?(talk.world, eid)
+      {[{_, gen}], {:ok, gen}} -> true
       _ -> false
     end
   end
 
   defp current_element_ids(talk, eid) do
-    if current_entity?(talk, eid) do
-      talk |> element_ids(eid) |> Enum.filter(&current_entity?(talk, &1))
-    else
-      []
-    end
+    talk |> element_ids(eid) |> Enum.filter(&:ets.member(talk.table, {:handle, &1}))
   end
 
   # A callback's Handle: only one already made, of the same entity (not a replacement)
@@ -216,17 +229,68 @@ defmodule OdgnEcsTalk do
     end
   end
 
-  @doc "Disposes of the Handle of an entity that has been deleted."
-  def drop_handle(%__MODULE__{} = talk, eid) do
-    case :ets.lookup(talk.table, {:handle, eid}) do
-      [{key, obj}] ->
-        :ets.delete(talk.table, key)
-        NorthTalk.dispose(talk.group, obj)
-
-      [] ->
-        :ok
-    end
+  # Remember first creation even if the Host never asks for a Handle.
+  defp remember(talk, eid) do
+    {:ok, gen} = OdgnEcs.entity_generation(talk.world, eid)
+    :ets.insert_new(talk.table, {{:handle_gen, eid}, gen})
   end
+
+  defp entity_change(talk, {:created, eid}, _), do: remember(talk, eid)
+
+  # Only a Handle can outlive a creation undone by this rollback.
+  defp entity_change(talk, {:restored, eid, previous}, _) do
+    key = {:handle_gen, eid}
+    first = :ets.lookup_element(talk.table, key, 2, nil)
+
+    if is_integer(first) and first > previous and not :ets.member(talk.table, {:handle, eid}),
+      do: :ets.delete(talk.table, key)
+  end
+
+  defp entity_change(talk, :commit, true), do: finish(talk)
+  defp entity_change(_talk, :commit, false), do: :ok
+
+  # Check cascades and restored generations after the backend operation.
+  defp entity_change(talk, event, outer?) when event in [:deleted, :rollback] do
+    present = MapSet.new(OdgnEcs.entities(talk.world))
+
+    for {{:handle, eid}, obj} <- :ets.match_object(talk.table, {{:handle, :_}, :_}) do
+      if MapSet.member?(present, eid) and same_generation?(talk, eid) do
+        if :ets.take(talk.table, {:held, eid}) != [] do
+          :ok = NorthTalk.release_target(talk.group, obj)
+          wake(talk)
+        end
+      else
+        if :ets.insert_new(talk.table, {{:held, eid}, obj}),
+          do: :ok = NorthTalk.hold_target(talk.group, obj)
+      end
+    end
+
+    if outer?, do: finish(talk)
+  end
+
+  defp finish(talk) do
+    for {{:held, eid}, obj} <- :ets.match_object(talk.table, {{:held, :_}, :_}) do
+      # Cancel first so retirement's owner Stop cannot discard pending replies.
+      :ok = NorthTalk.cancel_target(talk.group, obj)
+      :ok = NorthTalk.retire_target(talk.group, obj)
+      :ets.insert(talk.table, {{:handle_gen, eid}, :retired})
+      for key <- [:held, :handle, :entity_script], do: :ets.delete(talk.table, {key, eid})
+      wake(talk)
+    end
+
+    :ok
+  end
+
+  defp wake(talk) do
+    if :ets.match_object(talk.table, {{:delivery, :_}, :_}, 1) != :"$end_of_table",
+      do: :ets.insert(talk.table, {:wake, true})
+  end
+
+  def needs_pump?(talk), do: :ets.member(talk.table, :wake)
+
+  @doc "Deletion now retires Handles automatically at the outer transaction boundary."
+  @deprecated "The Store retires deleted Handles at commit"
+  def drop_handle(%__MODULE__{}, _eid), do: :ok
 
   # -- Scripts ----------------------------------------------------------------
 
@@ -353,8 +417,9 @@ defmodule OdgnEcsTalk do
   """
   @spec scripted?(t(), OdgnEcs.eid()) :: boolean()
   def scripted?(%__MODULE__{} = talk, eid) do
-    :ets.member(talk.table, {:entity_script, eid}) or
-      scripted_path(talk, OdgnEdl.entity_lineage(talk.world, eid)) != []
+    current_entity?(talk, eid) and
+      (:ets.member(talk.table, {:entity_script, eid}) or
+         scripted_path(talk, OdgnEdl.entity_lineage(talk.world, eid)) != [])
   end
 
   defp load_owned(talk, name, obj, source, opts) do
@@ -429,7 +494,8 @@ defmodule OdgnEcsTalk do
             object_for(talk, key |> String.split(" ") |> tl())
           )
 
-    for {{:handle, eid}, obj} <- :ets.match_object(talk.table, {{:handle, :_}, :_}) do
+    for {{:handle, eid}, obj} <- :ets.match_object(talk.table, {{:handle, :_}, :_}),
+        current_entity?(talk, eid) do
       parent = object_for(talk, scripted_path(talk, OdgnEdl.entity_lineage(talk.world, eid)))
       NorthTalk.set_parent(talk.group, obj, parent)
     end
@@ -493,6 +559,7 @@ defmodule OdgnEcsTalk do
 
   @doc "Pumps the Group once, with the Clock at `now` (a `DateTime`)."
   def pump(%__MODULE__{} = talk, now) do
+    :ets.delete(talk.table, :wake)
     # Exclusive manual pumping with Fuel Slices disabled; per-Run limits stay active
     with {:ok, %{reports: reports}} = result <-
            NorthTalk.pump(talk.group, now: now, fuel_slice: 0) do
@@ -514,7 +581,7 @@ defmodule OdgnEcsTalk do
     {:ok, pump} = pump(talk, now)
     more? = between.()
 
-    if pump.state == "sliced" or more?,
+    if pump.state == "sliced" or more? or needs_pump?(talk),
       do: pump_until_idle(talk, now, opts),
       else: {:ok, deadline(pump.next_deadline)}
   end
@@ -562,9 +629,18 @@ defmodule OdgnEcsTalk do
     do: {:vetoed, veto.reason}
 
   defp normalise({:ok, %NorthTalk.Verdict{verdict: :vetoed}}), do: {:vetoed, nil}
+
+  defp normalise({:ok, %NorthTalk.Verdict{undecided: entries}} = result) do
+    if Enum.any?(entries, &(&1.outcome == "cancelled")), do: cancelled(), else: {:failed, result}
+  end
+
+  defp normalise({:error, %NorthTalk.ScriptError{outcome: "cancelled"}}), do: cancelled()
   defp normalise({:error, %NorthTalk.ScriptError{outcome: "unhandled"}}), do: :passed
   defp normalise({:error, error}), do: {:failed, error}
   defp normalise(other), do: {:failed, other}
+
+  defp cancelled,
+    do: {:failed, %NorthTalk.ScriptError{outcome: "cancelled", error: %{"code" => "object gone"}}}
 
   @doc """
   Gives up on a Request or Decision still waiting, so the adapter holds
@@ -652,7 +728,10 @@ defmodule OdgnEcsTalk do
           {[args: [entity, "text", "any"], cost: 1, segment_bound: true, command: true],
            fn [thing, name, value], _ ->
              with {:ok, eid} <- live(talk, thing),
-                  :ok <- put(world, eid, name, Values.from_value(value)),
+                  :ok <- check_handles(talk, value),
+                  data = Values.from_value(value),
+                  :ok <- check_references(talk, name, data),
+                  :ok <- put(world, eid, name, data),
                   do: {:ok, nil}
            end},
         "remove" =>
@@ -717,8 +796,10 @@ defmodule OdgnEcsTalk do
              command: true
            ],
            fn [actor, text], _ ->
-             on_show.(Values.from_value(actor), text)
-             :noreply
+             with {:ok, eid} <- live(talk, actor) do
+               on_show.(eid, text)
+               :noreply
+             end
            end}
       },
       coordinator: fn _ -> talk.segment_coordinator end
@@ -740,11 +821,48 @@ defmodule OdgnEcsTalk do
   end
 
   defp live(talk, %Object{kind: @entity} = obj) do
-    eid = Values.from_value(obj)
+    require_current(talk, Values.from_value(obj))
+  end
 
+  @doc false
+  def require_current(talk, eid) do
     if current_entity?(talk, eid),
       do: {:ok, eid},
       else: {:error, %{code: "object gone", message: "Entity #{eid} is gone"}}
+  end
+
+  defp check_handles(talk, %Object{kind: @entity} = obj) do
+    with {:ok, _} <- live(talk, obj), do: :ok
+  end
+
+  defp check_handles(talk, %NorthTalk.Map{entries: entries}),
+    do: check_handles(talk, Map.new(entries))
+
+  defp check_handles(talk, map) when is_map(map) and not is_struct(map),
+    do: check_handles(talk, Map.values(map))
+
+  defp check_handles(talk, list) when is_list(list) do
+    Enum.reduce_while(list, :ok, fn value, _ ->
+      case check_handles(talk, value) do
+        :ok -> {:cont, :ok}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp check_handles(_, _), do: :ok
+
+  defp check_references(talk, name, data) do
+    with %Component{columns: columns} when is_map(data) <- OdgnEcs.component(talk.world, name) do
+      Enum.find_value(columns, :ok, fn column ->
+        eid = data[column.name]
+
+        if column.type == :eid and is_integer(eid) and not current_entity?(talk, eid),
+          do: require_current(talk, eid)
+      end)
+    else
+      _ -> :ok
+    end
   end
 
   defp put(world, eid, name, data) do
@@ -812,9 +930,12 @@ defmodule OdgnEcsTalk do
     )
   end
 
-  @doc "The entities whose Location is `eid`, in id order."
-  def element_ids(%__MODULE__{world: world, location: location}, eid),
-    do: elements(world, eid, location: location)
+  @doc "Entities whose Location is `eid`, in ID order, omitting gone Entities."
+  def element_ids(%__MODULE__{world: world, location: location} = talk, eid) do
+    if current_entity?(talk, eid),
+      do: Enum.filter(elements(world, eid, location: location), &current_entity?(talk, &1)),
+      else: []
+  end
 
   @doc """
   The Elements of `place`: the entities whose Location it is, in id order.
@@ -843,8 +964,9 @@ defmodule OdgnEcsTalk do
   end
 
   @doc "An Element's name, from the naming field, or `nil`."
-  def element_name(%__MODULE__{world: world, naming: {component, path}}, eid) do
-    case OdgnEcs.component(world, component) && OdgnEcs.get(world, eid, component) do
+  def element_name(%__MODULE__{world: world, naming: {component, path}} = talk, eid) do
+    case current_entity?(talk, eid) && OdgnEcs.component(world, component) &&
+           OdgnEcs.get(world, eid, component) do
       data when is_map(data) -> get_in(data, path)
       _ -> nil
     end

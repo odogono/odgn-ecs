@@ -6,6 +6,7 @@ import { join } from 'node:path';
 
 import { describe, expect, test } from 'bun:test';
 
+import { ScriptError } from '@northtalk/ts';
 import {
   DatabaseType,
   createDatabase,
@@ -23,7 +24,19 @@ import {
   timersOwnedBy
 } from '@odgn/ecs/engine';
 import type { StoreBackend } from '@odgn/ecs/experimental/store';
-import { armSystems, createEntity, deleteEntity, put } from '@odgn/ecs/store';
+import {
+  armSystems,
+  begin,
+  commit,
+  createEntity,
+  deleteEntity,
+  get,
+  put,
+  release,
+  rollback,
+  rollbackTo,
+  savepoint
+} from '@odgn/ecs/store';
 import { createWorld } from '@odgn/ecs/world';
 
 import {
@@ -144,7 +157,7 @@ describe('timers', () => {
 });
 
 describe('Waiting inputs', () => {
-  test('a restart takes those left waiting', async () => {
+  test('restart between deletion commit and the follow-up takes the abandoned input', async () => {
     const { store, talk, tower } = await setup();
     const engine = createEngine(store, talk);
     const result = await engine.step(step =>
@@ -155,6 +168,8 @@ describe('Waiting inputs', () => {
       )
     );
     expect(result.ok && result.output.result).toBe('waiting');
+    await engine.step(() => deleteEntity(store, tower));
+    expect(engine.nextDeadline()).toBe(engine.worldTime);
     expect(takeWaiting(store)).toEqual([{ actor: 7, input: 'x' }]);
     expect(takeWaiting(store)).toEqual([]);
   });
@@ -519,10 +534,206 @@ end read_id`
       expect(rFail.error).toEqual(new Error('abort creation'));
     }
 
+    begin(store);
+    rollback(store);
     const nextId = createEntity(store);
     expect(nextId).toBe(rolledBackId);
     expect(() => talk.handle(nextId)).toThrow(/was replaced/);
 
     await world.close();
+  });
+});
+
+describe('Receiver lifetimes', () => {
+  test('rollback frees a new ID if no Handle was taken', async () => {
+    const { store, talk } = await setup();
+    begin(store);
+    savepoint(store, 'inner');
+    const id = createEntity(store);
+    rollbackTo(store, 'inner');
+    expect(createEntity(store)).toBe(id);
+    rollback(store);
+    expect(createEntity(store)).toBe(id);
+    expect(talk.handle(id).native.eid).toBe(id);
+  });
+
+  test('binds a direct Script and IDs without Handles to their first creation', async () => {
+    const { chapel, store, talk } = await setup();
+    const original = talk.handle(chapel);
+    talk.loadServiceScript(
+      'probe',
+      `on forward old
+      send peek to old and wait
+      return it
+    end forward
+
+    on probe_old old
+      return the meta of old is nothing
+    end probe_old`
+    );
+    talk.loadEntityScript(
+      chapel,
+      `on peek
+      return the id of the props of the meta of me
+    end peek`
+    );
+    const peek = () => talk.request(chapel, 'peek', [], 0n);
+    expect(await talk.outcome(peek())).toEqual({
+      kind: 'replied',
+      value: toValue('chapel')
+    });
+    begin(store);
+    savepoint(store, 'inner');
+    deleteEntity(store, chapel);
+    expect(createEntity(store)).toBe(chapel);
+    release(store, 'inner');
+    talk.dropHandle(chapel);
+    expect(talk.isScripted(chapel)).toBe(false);
+    expect(peek).toThrow(/object gone/);
+    rollback(store);
+    expect(talk.handle(chapel)).toBe(original);
+    expect(await talk.outcome(peek())).toEqual({
+      kind: 'replied',
+      value: toValue('chapel')
+    });
+    deleteEntity(store, chapel);
+    expect(createEntity(store)).toBe(chapel);
+    put(store, chapel, 'meta', { props: { id: 'replacement' } });
+    talk.pump(0n);
+    expect(talk.isScripted(chapel)).toBe(false);
+    expect(peek).toThrow(/object gone/);
+    const read = talk.requestService(
+      'probe',
+      'probe_old',
+      [original.value],
+      0n
+    );
+    expect(await talk.outcome(read)).toEqual({
+      kind: 'replied',
+      value: toValue(true)
+    });
+    const stale = talk.requestService('probe', 'forward', [original.value], 0n);
+    talk.pumpUntilIdle(0n);
+    const failed = await talk.outcome(stale);
+    expect(
+      failed.kind === 'failed' &&
+        failed.error instanceof ScriptError &&
+        failed.error.data.get('error').get('code').asText()
+    ).toBe('object gone');
+    const unseen = createEntity(store);
+    begin(store);
+    deleteEntity(store, unseen);
+    commit(store);
+    expect(createEntity(store)).toBe(unseen);
+    expect(() => talk.handle(unseen)).toThrow(/object gone/);
+    const fresh = createEntity(store);
+    expect(talk.handle(fresh).native.eid).toBe(fresh);
+  });
+
+  test('holds a cascaded Request through nested rollback and releases it overdue', async () => {
+    const parent = defineComponent({
+      id: 'parent',
+      schema: { ref: s.entityId().onDelete('cascade') }
+    });
+    const world = await createWorld([parent, location]);
+    const { store } = world;
+    const root = createEntity(store);
+    const child = createEntity(store);
+    put(store, child, 'parent', { ref: root });
+    const talk = createEcsTalk(world);
+    talk.loadEntityScript(
+      child,
+      'on slow\n wait 2 s\n return "done"\nend slow'
+    );
+    const pending = talk.request(child, 'slow', [], 0n);
+    begin(store);
+    deleteEntity(store, root);
+    savepoint(store, 'inner');
+    rollbackTo(store, 'inner');
+    talk.pump(3_000_000n);
+    expect(await talk.outcome(pending)).toEqual({ kind: 'waiting' });
+    rollback(store);
+    talk.pump(3_000_000n);
+    expect(await talk.outcome(pending)).toEqual({
+      kind: 'replied',
+      value: toValue('done')
+    });
+    await world.close();
+  });
+
+  test('commit fails outstanding Requests and Decisions and leaves Services running', async () => {
+    const { chapel, store, talk } = await setup();
+    talk.loadEntityScript(chapel, BELL);
+    talk.loadServiceScript('service', BELL);
+    const service = talk.requestService('service', 'slow', [], 0n);
+    const request = talk.request(chapel, 'slow', [], 0n);
+    const decision = talk.decide(chapel, 'judge');
+    deleteEntity(store, chapel);
+    talk.pump(3_000_000n);
+    for (const pending of [request, decision]) {
+      expect(await talk.outcome(pending)).toMatchObject({
+        error: { code: 'object gone' },
+        kind: 'failed'
+      });
+    }
+    expect(await talk.outcome(service)).toEqual({
+      kind: 'replied',
+      value: toValue('done')
+    });
+  });
+
+  test('rejects stale nested Handles and numeric References while accepting numeric data', async () => {
+    const { chapel, store, talk, tower } = await setup();
+    talk.loadEntityScript(
+      tower,
+      `on link old
+      change me, "location", {in: old}
+    end link
+    on write_data old
+      change me, "meta", {props: {ids: [old]}}
+    end write_data`
+    );
+    const old = talk.handle(chapel).value;
+    begin(store);
+    deleteEntity(store, chapel);
+    expect(createEntity(store)).toBe(chapel);
+    for (const [name, arg] of [
+      ['link', old],
+      ['link', toValue(chapel)],
+      ['write_data', old]
+    ] as const) {
+      expect(
+        (await talk.outcome(talk.request(tower, name, [arg], 0n))).kind
+      ).toBe('failed');
+    }
+    expect(get(store, tower, 'location')).toBeUndefined();
+    expect(
+      (
+        await talk.outcome(
+          talk.request(tower, 'write_data', [toValue(chapel)], 0n)
+        )
+      ).kind
+    ).toBe('replied');
+    expect(get(store, tower, 'meta')).toEqual({ props: { ids: [chapel] } });
+    rollback(store);
+  });
+
+  test('a failed cancellation continuation stops the engine and leaves its Waiting row for restart', async () => {
+    const { chapel, store, talk } = await setup();
+    const engine = createEngine(store, talk);
+    await engine.step(step =>
+      step.ask(
+        { asks: 'request', message: 'slow', to: chapel },
+        { actor: chapel, input: 'slow' },
+        () => {
+          throw new Error('continuation failed');
+        }
+      )
+    );
+    await engine.step(() => deleteEntity(store, chapel));
+    expect(engine.nextDeadline()).toBe(0);
+    await expect(engine.advance(0)).rejects.toThrow(/continuation failed/);
+    await expect(engine.advance(1)).rejects.toThrow(/stopped/);
+    expect(takeWaiting(store)).toEqual([{ actor: chapel, input: 'slow' }]);
   });
 });

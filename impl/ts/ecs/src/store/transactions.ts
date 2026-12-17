@@ -10,6 +10,13 @@ type Checkpoint = {
 // Each participant has a stable capture function. It doubles as its key.
 type Capture = () => Checkpoint;
 
+type EntityObserver = {
+  committed(): void;
+  created(eid: Eid): void;
+  reconcile(outer: boolean): void;
+  restored(eid: Eid, previous: number): void;
+};
+
 class Transaction {
   readonly checkpoints = new Map<Capture, Checkpoint>();
   readonly generations = new Map<Eid, number>();
@@ -45,6 +52,8 @@ export class StoreTransactions {
   private readonly backend: StoreBackend;
   private readonly components: Map<string, Component>;
   private readonly eager = new Set<Capture>();
+  private readonly observers = new Set<WeakRef<EntityObserver>>();
+  private readonly owners = new WeakMap<object, EntityObserver>();
   private readonly generations = new Map<Eid, number>();
   private nextGeneration = 1;
   private readonly stack: Transaction[] = [];
@@ -72,6 +81,28 @@ export class StoreTransactions {
     }
   }
 
+  /** @internal Rebuilding a Script Group must not keep the old one alive. */
+  observeEntities(owner: object, observer: EntityObserver) {
+    this.owners.set(owner, observer);
+    this.observers.add(new WeakRef(observer));
+  }
+
+  private notify(change: (observer: EntityObserver) => void) {
+    for (const ref of this.observers) {
+      const observer = ref.deref();
+      if (observer) {
+        change(observer);
+      } else {
+        this.observers.delete(ref);
+      }
+    }
+  }
+
+  /** @internal Reconcile Receivers after a backend delete, including cascades. */
+  recordDeletion() {
+    this.notify(observer => observer.reconcile(this.stack.length === 0));
+  }
+
   generation(eid: Eid) {
     return this.generations.get(eid) ?? 0;
   }
@@ -83,6 +114,7 @@ export class StoreTransactions {
     }
     // Never give a rolled-back creation's token to a later Entity.
     this.generations.set(eid, this.nextGeneration++);
+    this.notify(observer => observer.created(eid));
   }
 
   private snapshot(name?: string, skip?: Capture) {
@@ -115,7 +147,14 @@ export class StoreTransactions {
 
   commit() {
     this.backend.commit();
-    this.stack.length = this.target();
+    this.finish(this.target());
+  }
+
+  private finish(index: number) {
+    this.stack.length = index;
+    if (index === 0) {
+      this.notify(observer => observer.committed());
+    }
   }
 
   release(name: string) {
@@ -130,7 +169,7 @@ export class StoreTransactions {
         parent.mergeFrom(this.stack[i]!);
       }
     }
-    this.stack.length = index;
+    this.finish(index);
   }
 
   rollback(name?: string) {
@@ -152,6 +191,7 @@ export class StoreTransactions {
         } else {
           this.generations.set(eid, previous);
         }
+        this.notify(observer => observer.restored(eid, previous));
       }
     }
 
@@ -166,6 +206,7 @@ export class StoreTransactions {
         checkpoint.restore();
       }
     }
+    this.notify(observer => observer.reconcile(this.stack.length === 0));
   }
 
   inSavepoint<T>(name: string, fn: () => T, skip?: Capture): T {

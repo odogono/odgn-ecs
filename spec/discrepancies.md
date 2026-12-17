@@ -166,6 +166,8 @@ Both are tolerances of format 1 ([storage](storage.md#format-1s-tolerances)): th
 
 ## Resolved
 
+**T1. A Request whose Segment destroys its own Receiver.** Fixed in [#63](https://github.com/odogono/odgn-ecs/pull/63). With reactor 0.41.0, the deleting Segment replies before held work is cancelled. The shared lifetime case checks the reply and the follow-up Step. See [NorthTalk #2572](https://github.com/odogono/odgn-talk/issues/2572).
+
 Fixed in [#5](https://github.com/odogono/odgn-ecs/issues/5), each with corpus cases or tests in both languages:
 
 - **A required Reference:**

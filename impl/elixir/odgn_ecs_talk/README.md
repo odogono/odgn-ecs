@@ -15,8 +15,11 @@ mix test
 
 The caller drives it: it Pumps with `pump/2` inside its own transaction, as Mua's World process does ([Hero World ADR 0015](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0015-the-world-process-drives-northtalk-and-commits-once-per-step.md)). The World must define `OdgnEcsTalk.components/0` before its Build.
 
+Before rebuilding, call `OdgnEcsTalk.close(talk)` from the process that started the adapter. This removes the World listener and closes the Group. The adapter stops only an owner it started itself.
+
 ## What Scripts get
 
+- **Entity lifetime:** the Group remembers the first creation of every ID, including Entities created after startup. Rolling back a creation frees its ID if no Handle was taken. Deletion holds queued and suspended work until rollback or commit. Rollback restores the same Handle and Script. Commit cancels outstanding work and makes the engine due now for Waiting inputs. Only a fresh Group can use a replacement. Rebuilding abandons all Waiting inputs, so revalidate external IDs before using them again.
 - **Handles:** each component is a read-only property of an entity: its data, or Nothing. Floats reach Scripts as Decimals, and maps as ordered maps. A reference field (an `:eid` column, such as `location.in`) holds the Handle of the entity it names, or Nothing if that entity has none, so `the in of the location of x is y` compares Handles. Elements are the entities whose Location (`location.in` by default) is the entity, in id order, named by `meta.props.id` by default.
 - **Message Path:** an unhandled message climbs the scripted atoms of the entity's Lineage, linearized: each base, rightmost first, then that base's own bases, with a shared ancestor after every atom built on it (`OdgnEcsTalk.MessagePath`). An atom that sits on several paths gets a Host Object for each, running a copy of its Script named `atom@path`.
 - **`world`:**

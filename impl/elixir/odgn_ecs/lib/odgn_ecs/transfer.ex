@@ -384,7 +384,7 @@ defmodule OdgnEcs.Transfer do
         # A Fork transformation may have changed the destination since the first check.
         with :ok <- assert_no_state(world),
              :ok <- b.set_world_id(s, target_id),
-             :ok <- restore_entities(b, s, snapshot.entities),
+             :ok <- restore_entities(world, snapshot.entities),
              {:ok, world} <- restore_components(world, snapshot.components, snapshot.data),
              :ok <- restore_edl(b, s, snapshot.edl),
              :ok <- restore_systems(b, s, snapshot.systems),
@@ -418,8 +418,8 @@ defmodule OdgnEcs.Transfer do
     end
   end
 
-  defp restore_entities(b, s, entities) do
-    Enum.each(entities, &b.ensure_entity(s, &1))
+  defp restore_entities(world, entities) do
+    Enum.each(entities, &OdgnEcs.restore_entity(world, &1))
     :ok
   end
 

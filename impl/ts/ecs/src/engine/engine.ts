@@ -170,7 +170,8 @@ const runInput = async <R, V>(step: Step<V>, input: Input<R, V>) => {
  *   back, and inputs already waiting carry on.
  * - `advance` moves World time on and runs, each as its own Step: the due
  *   timers, earliest first; one Step for the adapter if its deadline has
- *   come; then the due Systems, in the order given.
+ *   come or it needs a Pump after commit or rollback; then the due Systems,
+ *   in the order given.
  * - `nextDeadline` says when `advance` next has work.
  * - The `onStep` hook gets each Step's result.
  *
@@ -479,7 +480,7 @@ export const createEngine = <V = unknown>(
       }
       await step(s => fire(s, timer));
     }
-    if (deadline !== undefined && deadline <= ms) {
+    if (talk?.needsPump?.() || (deadline !== undefined && deadline <= ms)) {
       await step(() => undefined);
     }
     for (const system of dueSystems(store, systems, ms)) {
@@ -496,7 +497,7 @@ export const createEngine = <V = unknown>(
     const at = nextTimerAt(store);
     const times = [
       at === undefined ? undefined : Math.ceil((at - EPOCH_US) / 1000),
-      deadline,
+      talk?.needsPump?.() ? worldTime : deadline,
       nextDue(store, systems)
     ].filter(t => t !== undefined);
     return times.length === 0 ? undefined : Math.min(...times);

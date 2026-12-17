@@ -39,6 +39,7 @@ export type EngineAdapter<V> = {
     send: Send
   ): EnginePending<V>;
   deliver(eid: Eid, message: string, args: readonly V[], send?: Send): string;
+  needsPump?(): boolean;
   outcome(pending: EnginePending<V>): Promise<EngineOutcome<V>>;
   pumpUntilIdle(
     now: bigint,

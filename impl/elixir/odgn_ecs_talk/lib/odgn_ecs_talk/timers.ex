@@ -59,7 +59,7 @@ defmodule OdgnEcsTalk.Timers do
   defp owner(talk, call) do
     case OdgnEcsTalk.delivery(talk, call) do
       %{receiver: eid} when eid != nil ->
-        {:ok, eid}
+        OdgnEcsTalk.require_current(talk, eid)
 
       _ ->
         {:error, %{code: "invalid value", message: "A timer needs a Run delivered to an entity"}}

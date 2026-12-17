@@ -92,7 +92,9 @@ const isValue = (v: unknown): v is Value =>
   v !== null &&
   typeof (v as Value).asObject === 'function';
 
-const plain = (v: unknown): unknown => {
+type Resolve = (obj: HostObject<EntityNative>) => number;
+
+const plain = (v: unknown, resolve: Resolve): unknown => {
   if (isDecimal(v)) {
     return Number(v.toString());
   }
@@ -100,22 +102,27 @@ const plain = (v: unknown): unknown => {
     return Number(v);
   }
   if (isHandle(v)) {
-    return v.native.eid;
+    return resolve(v);
   }
   // a Handle inside a list or map stays a Value
   if (isValue(v)) {
     const o = v.asObject();
-    return isHandle(o) ? o.native.eid : v;
+    return isHandle(o) ? resolve(o) : v;
   }
   if (Array.isArray(v)) {
-    return v.map(plain);
+    return v.map(x => plain(x, resolve));
   }
   if (v && typeof v === 'object' && v.constructor === Object) {
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)]));
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [k, plain(x, resolve)])
+    );
   }
   return v;
 };
 
 /** A Script's Value as plain data for a component: a Handle becomes its id */
-export const fromScript = (v: Value): unknown =>
-  plain(fromValue(v, { maps: 'object', numbers: 'decimal' }));
+export const fromScript = (
+  v: Value,
+  resolve: Resolve = o => o.native.eid
+): unknown =>
+  plain(fromValue(v, { maps: 'object', numbers: 'decimal' }), resolve);

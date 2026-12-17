@@ -49,7 +49,7 @@ defmodule OdgnEcsEngine do
   `advance/2` keeps World time, then runs, each as its own Step:
 
   1. the timers due, earliest first, and oldest first at the same time;
-  2. one Step for the adapter if its deadline has arrived;
+  2. one Step for the adapter if its deadline has arrived or it needs a Pump after commit or rollback;
   3. the Systems due, in the order the Host gave them.
 
   ## Options for `new/2` and `new/3`
@@ -600,7 +600,15 @@ defmodule OdgnEcsEngine do
     end
   end
 
-  defp deadline(%{table: table}) do
+  defp deadline(%{talk: %adapter{} = talk} = engine) do
+    if function_exported?(adapter, :needs_pump?, 1) and adapter.needs_pump?(talk),
+      do: engine.world_time,
+      else: stored_deadline(engine)
+  end
+
+  defp deadline(engine), do: stored_deadline(engine)
+
+  defp stored_deadline(%{table: table}) do
     case :ets.lookup(table, :deadline) do
       [{_, at}] -> at
       [] -> nil

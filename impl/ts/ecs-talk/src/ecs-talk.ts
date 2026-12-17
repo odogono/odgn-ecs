@@ -30,6 +30,7 @@ import type { EngineOutcome, EnginePending } from '@odgn/ecs/engine';
 import {
   StoreError,
   deleteEntity,
+  entities,
   entityGeneration,
   exists,
   get,
@@ -148,10 +149,22 @@ const storeWrite = (fn: () => void) => {
 
 const fromReply = (value: Value): Outcome => ({ kind: 'replied', value });
 
+const gone = (eid: Eid) =>
+  new ScriptError(
+    'object gone',
+    `object gone: Entity ${eid} was replaced or deleted`
+  );
+const cancelled = (): Outcome => ({
+  error: new ScriptError('object gone', 'Receiver was deleted'),
+  kind: 'failed'
+});
+
 const fromRejection = (error: unknown): Outcome =>
-  error instanceof ScriptError && error.reason === 'unhandled'
-    ? { kind: 'passed' }
-    : { error, kind: 'failed' };
+  error instanceof ScriptError && error.reason === 'cancelled'
+    ? cancelled()
+    : error instanceof ScriptError && error.reason === 'unhandled'
+      ? { kind: 'passed' }
+      : { error, kind: 'failed' };
 
 const fromDecided = (decided: Decided): Outcome => {
   switch (decided.verdict) {
@@ -160,6 +173,9 @@ const fromDecided = (decided: Decided): Outcome => {
     case 'vetoed':
       return { kind: 'vetoed', reason: decided.vetoes[0]?.reason };
     default:
+      if (decided.undecided.some(u => u.outcome === 'cancelled')) {
+        return cancelled();
+      }
       return { error: decided, kind: 'failed' };
   }
 };
@@ -197,8 +213,8 @@ export const createEcsTalk = <TComponents extends Components>(
   const onShow = options.onShow ?? (() => {});
 
   const handles = new Map<Eid, HostObject<EntityNative>>();
-  /** Creation generation of each entity this Script Group has bound a Handle to */
-  const handleGenerations = new Map<Eid, number>();
+  /** First creation seen by this Group, even before a Handle is requested */
+  const generations = new Map<Eid, number | 'retired'>();
   const atomObjects = new Map<string, HostObject<AtomNative>>();
   const atomSources = new Map<
     string,
@@ -217,7 +233,7 @@ export const createEcsTalk = <TComponents extends Components>(
   // -- Handles --------------------------------------------------------------
 
   const isCurrent = (eid: Eid) => {
-    const gen = handleGenerations.get(eid);
+    const gen = generations.get(eid);
     return (
       gen !== undefined &&
       exists(store, eid) &&
@@ -231,26 +247,39 @@ export const createEcsTalk = <TComponents extends Components>(
     return obj && isCurrent(eid) ? obj : undefined;
   };
 
-  const live = (thing: HostObject<EntityNative>) => {
-    const { eid } = thing.native;
+  const requireCurrent = (eid: Eid) => {
     if (!isCurrent(eid)) {
-      throw new ScriptError('object gone', `Entity ${eid} is gone`);
+      throw gone(eid);
     }
     return eid;
   };
 
-  const write = (eid: Eid, name: string, data: Data) =>
+  const live = (thing: HostObject<EntityNative>) =>
+    requireCurrent(thing.native.eid);
+
+  const write = (eid: Eid, name: string, data: Data) => {
+    for (const column of store.components.get(name)?.columns ?? []) {
+      const value = data?.[column.name];
+      if (column.type === 'eid' && typeof value === 'number') {
+        requireCurrent(value);
+      }
+    }
     storeWrite(() => put(store, eid, name, data));
+  };
 
   // -- Elements -------------------------------------------------------------
 
-  /** The entities whose Location is `eid`, in id order */
+  /** Entities whose Location is `eid`, in ID order, omitting gone Entities */
   const elementIds = (eid: Eid): Eid[] =>
-    storeElements(store, eid, { location: [locationName, locationField] });
+    isCurrent(eid)
+      ? storeElements(store, eid, {
+          location: [locationName, locationField]
+        }).filter(isCurrent)
+      : [];
 
   /** An Element's name, from the naming field, or undefined */
   const elementName = (eid: Eid): unknown => {
-    if (!store.components.has(namingName)) {
+    if (!isCurrent(eid) || !store.components.has(namingName)) {
       return undefined;
     }
     let value: unknown = get(store, eid, namingName);
@@ -279,7 +308,7 @@ export const createEcsTalk = <TComponents extends Components>(
 
   /** Current Element IDs inside `eid` that belong to this Script Group (omits replaced containers/members) */
   const currentElementIds = (eid: Eid): Eid[] =>
-    isCurrent(eid) ? elementIds(eid).filter(isCurrent) : [];
+    elementIds(eid).filter(id => handles.has(id));
 
   const elementAt = (eid: Eid, index: number): Value => {
     const ids = currentElementIds(eid);
@@ -345,7 +374,7 @@ export const createEcsTalk = <TComponents extends Components>(
         command: true,
         cost: COST,
         do: (_call, thing, name, value) => {
-          write(live(thing), name, fromScript(value) as Data);
+          write(live(thing), name, fromScript(value, live) as Data);
           return nothing;
         },
         mode: 'immediate',
@@ -432,7 +461,7 @@ export const createEcsTalk = <TComponents extends Components>(
         args: [entity, shape.text],
         command: true,
         cost: COST,
-        fire: (_call, actor, line) => onShow(actor.native.eid, line),
+        fire: (_call, actor, line) => onShow(live(actor), line),
         mode: 'fire-and-forget',
         segmentBound: true
       }
@@ -518,13 +547,7 @@ export const createEcsTalk = <TComponents extends Components>(
 
   /** The Handle of an entity, made the first time it is asked for */
   const handle = (eid: Eid): HostObject<EntityNative> => {
-    const currentGen = entityGeneration(store, eid);
-    const knownGen = handleGenerations.get(eid);
-    if (knownGen !== undefined && knownGen !== currentGen) {
-      throw new Error(
-        `Entity ${eid} was replaced; rebuild the Script Group from committed state before dispatching to it.`
-      );
-    }
+    requireCurrent(eid);
     const existing = handles.get(eid);
     if (existing) {
       return existing;
@@ -536,18 +559,54 @@ export const createEcsTalk = <TComponents extends Components>(
       { parent: parentOfEntity(eid) }
     );
     handles.set(eid, obj);
-    handleGenerations.set(eid, currentGen);
     return obj;
   };
 
-  /** Disposes of the Handle of an entity that has been deleted */
-  const dropHandle = (eid: Eid) => {
-    const obj = handles.get(eid);
-    if (obj) {
+  // The Store has already restored generations when a rollback is observed.
+  // The held set therefore needs no separate savepoint stack.
+  const held = new Set<Eid>();
+  let wake = false;
+  const finish = () => {
+    for (const eid of held) {
+      const obj = handles.get(eid)!;
+      // Cancel first so retirement's owner Stop cannot discard pending replies.
+      group.cancelTarget(obj);
+      group.retireTarget(obj);
+      generations.set(eid, 'retired');
       handles.delete(eid);
-      group.dispose(obj);
+      entityScripts.delete(eid);
+      wake ||= deliveries.size > 0;
+    }
+    held.clear();
+  };
+  const reconcile = (outer: boolean) => {
+    // A backend delete may cascade to any number of other Receivers.
+    const present = new Set(entities(store));
+    for (const [eid, obj] of handles) {
+      if (
+        present.has(eid) &&
+        generations.get(eid) === entityGeneration(store, eid)
+      ) {
+        if (held.delete(eid)) {
+          group.releaseTarget(obj);
+          wake ||= deliveries.size > 0;
+        }
+      } else if (!held.has(eid)) {
+        group.holdTarget(obj);
+        held.add(eid);
+      }
+    }
+    if (outer) {
+      finish();
     }
   };
+  const remember = (eid: Eid) => {
+    if (!generations.has(eid)) {
+      generations.set(eid, entityGeneration(store, eid));
+    }
+  };
+  /** @deprecated The Store retires deleted Handles automatically at commit. */
+  const dropHandle = (_eid: Eid) => {};
 
   // Every path, after the set of scripted atoms changes
   const relink = () => {
@@ -558,7 +617,9 @@ export const createEcsTalk = <TComponents extends Components>(
       group.setParent(obj, objectFor(key.split(' ').slice(1)));
     }
     for (const [eid, obj] of handles) {
-      group.setParent(obj, parentOfEntity(eid));
+      if (isCurrent(eid)) {
+        group.setParent(obj, parentOfEntity(eid));
+      }
     }
   };
 
@@ -692,8 +753,9 @@ export const createEcsTalk = <TComponents extends Components>(
    * one, so that sending it a message can be answered
    */
   const isScripted = (eid: Eid) =>
-    entityScripts.has(eid) ||
-    scriptedPath(world.getEntityLineage(eid)).length > 0;
+    isCurrent(eid) &&
+    (entityScripts.has(eid) ||
+      scriptedPath(world.getEntityLineage(eid)).length > 0);
 
   /**
    * The name a Script's timers and the like are scoped by: the Script's own,
@@ -722,6 +784,7 @@ export const createEcsTalk = <TComponents extends Components>(
   /** Pumps the Group once, with the Clock at `now` (epoch microseconds) */
   const pump = (now: bigint): PumpResult => {
     // Exclusive manual pumping with Fuel Slices disabled; per-Run limits stay active
+    wake = false;
     const result = group.pump(now, { fuelSlice: 0 });
     forgetEnded(result.reports);
     return result;
@@ -740,7 +803,7 @@ export const createEcsTalk = <TComponents extends Components>(
     for (;;) {
       const result = pump(now);
       const more = between();
-      if (result.state !== 'sliced' && !more) {
+      if (result.state !== 'sliced' && !more && !wake) {
         return result.nextDeadline;
       }
     }
@@ -861,12 +924,14 @@ export const createEcsTalk = <TComponents extends Components>(
     loadEntityScript,
     loadScripts,
     loadServiceScript,
+    needsPump: () => wake,
     outcome,
     pump,
     pumpUntilIdle,
     putServiceScript,
     request,
     requestService,
+    requireCurrent,
     scriptName,
     segmentCoordinator,
     timerArgs,
@@ -877,7 +942,20 @@ export const createEcsTalk = <TComponents extends Components>(
     hostCapabilities.push(make(talk as EcsTalk));
   }
 
+  store.transactions.observeEntities(group, {
+    committed: finish,
+    created: remember,
+    reconcile,
+    restored(eid, previous) {
+      // Only a Handle can outlive a creation undone by this rollback.
+      const first = generations.get(eid);
+      if (typeof first === 'number' && first > previous && !handles.has(eid)) {
+        generations.delete(eid);
+      }
+    }
+  });
   for (const eid of query(store)) {
+    remember(eid);
     handle(eid);
   }
 

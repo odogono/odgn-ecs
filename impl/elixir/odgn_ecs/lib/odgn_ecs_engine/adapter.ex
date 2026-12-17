@@ -15,6 +15,8 @@ defmodule OdgnEcsEngine.Adapter do
   @callback pump_until_idle(struct(), DateTime.t(), keyword()) ::
               {:ok, DateTime.t() | nil} | {:error, term()}
   @callback outcome(term()) :: :waiting | :passed | {:replied | :vetoed | :failed, term()}
+  @callback needs_pump?(struct()) :: boolean()
+  @optional_callbacks needs_pump?: 1
   @callback abandon(term()) :: :ok
   @callback timer_args(String.t()) :: list()
 end
