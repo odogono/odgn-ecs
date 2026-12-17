@@ -42,7 +42,7 @@ defmodule OdgnEcs.Inspect do
           kind: :added | :changed | :removed,
           data: OdgnEcs.data() | nil
         }
-  @type schedule :: %{
+  @type inspected_schedule :: %{
           name: String.t(),
           every: pos_integer(),
           time_source: :caller | :engine,
@@ -161,27 +161,15 @@ defmodule OdgnEcs.Inspect do
     read(world, fn ->
       {offset, limit} = page(opts)
 
-      original =
-        case OdgnEcs.change_generations(world) do
-          {:ok, generations} -> generations
-          :error -> throw({__MODULE__, :unavailable})
-        end
-
-      world.backend.peek_changes(world.state)
-      |> Stream.map(&OdgnEcs.change_entry(world, &1))
-      |> Stream.reject(&is_nil/1)
-      |> Stream.drop(offset)
-      |> Enum.take(limit)
-      |> Enum.map(fn {id, name, kind, data} ->
-        entity =
-          if kind == :removed and Map.has_key?(original, id) do
-            identity(world, id, original[id])
-          else
-            identity(world, id)
+      case OdgnEcs.peek_changes(world, offset, limit) do
+        {:ok, entries} ->
+          for {{id, name, kind, data}, generation} <- entries do
+            Map.merge(identity(world, id, generation), %{component: name, kind: kind, data: data})
           end
 
-        Map.merge(entity, %{component: name, kind: kind, data: data})
-      end)
+        :error ->
+          throw({__MODULE__, :unavailable})
+      end
     end)
   end
 
@@ -197,7 +185,7 @@ defmodule OdgnEcs.Inspect do
   time can come from arming. Unseen Systems keep both times nil.
   """
   @spec schedules(OdgnEcs.t(), [OdgnEcs.System.t()], :engine | :caller, keyword()) ::
-          result([schedule()])
+          result([inspected_schedule()])
   def schedules(world, systems, time_source, opts \\ []) do
     read(world, fn ->
       {offset, limit} = page(opts)

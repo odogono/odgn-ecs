@@ -10,6 +10,26 @@
   ],
   "cases": [
     {
+      "name": "inspection and take order an Entity's changes by Component name",
+      "ops": [
+        ["inspect_lifetime", "a", "original"],
+        ["put", "a", "stats", { "hp": 8 }],
+        ["put", "a", "info", { "data": 1 }],
+        [
+          "inspect_changes",
+          {},
+          [
+            ["a", "info", "added", { "data": 1 }, "original"],
+            ["a", "stats", "changed", { "hp": 8 }, "original"]
+          ]
+        ]
+      ],
+      "expect": [
+        ["a", "info", "added", { "data": 1 }],
+        ["a", "stats", "changed", { "hp": 8 }]
+      ]
+    },
+    {
       "name": "repeated pages skip cancelled changes and preserve the Host's next take",
       "ops": [
         ["inspect_lifetime", "a", "a"],
@@ -70,6 +90,7 @@
         ["begin"],
         ["savepoint", "inner"],
         ["changes", [["item", "stats", "removed", null]]],
+        ["savepoint", "nested"],
         ["delete", "item"],
         ["import", "item", 42],
         ["release", "inner"],

@@ -607,7 +607,8 @@ export const memoryBackend = (
   const peekChanges = () => {
     ensureOpen();
     return Array.from(state.changeNotes.values(), note => ({ ...note })).sort(
-      (a, b) => a.eid - b.eid || compareCodePoints(a.name, b.name)
+      (a, b) =>
+        a.eid - b.eid || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
     );
   };
 

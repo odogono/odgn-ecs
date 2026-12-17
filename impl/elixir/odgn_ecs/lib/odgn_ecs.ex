@@ -516,7 +516,7 @@ defmodule OdgnEcs do
     :ok = backend.insert_entity(state, eid)
     last = :atomics.get(ids, 1)
     if eid > last, do: :atomics.put(ids, 1, eid)
-    bump_generation(cache, eid, eid <= last)
+    bump_generation(cache, eid, last)
     notify_entities(cache, {:created, eid})
   end
 
@@ -525,13 +525,12 @@ defmodule OdgnEcs do
   def entity_generation(%__MODULE__{cache: nil}, _eid), do: :error
 
   def entity_generation(%__MODULE__{cache: cache}, eid) do
-    case :ets.lookup(cache, {:gen, eid}) do
-      [{{:gen, ^eid}, g}] -> {:ok, g}
-      [] -> {:ok, 0}
-    end
+    {:ok, current_generation(cache, eid)}
   rescue
     ArgumentError -> :error
   end
+
+  defp current_generation(cache, eid), do: :ets.lookup_element(cache, {:gen, eid}, 2, 0)
 
   @doc """
   Deletes an entity and its components. Entities holding a `:cascade`
@@ -774,7 +773,42 @@ defmodule OdgnEcs do
   end
 
   @doc false
-  def change_entry(world, {eid, name, existed}) do
+  @spec peek_changes(t(), non_neg_integer(), non_neg_integer()) ::
+          {:ok, [{change(), non_neg_integer()}]} | :error
+  def peek_changes(
+        %__MODULE__{backend: backend, state: state, cache: cache} = world,
+        offset,
+        limit
+      ) do
+    backend.peek_changes(state)
+    |> Stream.map(&change_entry(world, &1))
+    |> Stream.reject(&is_nil/1)
+    |> Stream.drop(offset)
+    |> Enum.take(limit)
+    |> with_change_generations(cache)
+  end
+
+  defp with_change_generations(entries, cache) do
+    original = :ets.lookup_element(cache, :change_generations, 2, %{})
+
+    changes =
+      for {eid, _, kind, _} = entry <- entries do
+        generation =
+          case {kind, original} do
+            {:removed, %{^eid => previous}} -> previous
+            _ -> current_generation(cache, eid)
+          end
+
+        {entry, generation}
+      end
+
+    {:ok, changes}
+  rescue
+    # The opener exited while the page was being read.
+    ArgumentError -> :error
+  end
+
+  defp change_entry(world, {eid, name, existed}) do
     case get(world, eid, name) do
       nil when not existed -> nil
       nil -> {eid, name, :removed, nil}
@@ -791,10 +825,14 @@ defmodule OdgnEcs do
 
   # -- Transactions -----------------------------------------------------------
 
+  # A nil changes field means this frame has not touched the Change set
+  # baseline. An empty map is a saved baseline that rollback must restore.
+  @empty_generations %{entities: %{}, changes: nil}
+
   @doc "Starts a transaction."
   def begin(%__MODULE__{backend: backend, state: state, cache: cache}) do
     with :ok <- backend.begin(state) do
-      push_gen_frame(cache, {:tx, %{}})
+      push_gen_frame(cache, {:tx, @empty_generations})
       :ok
     end
   end
@@ -833,7 +871,7 @@ defmodule OdgnEcs do
   """
   def savepoint(%__MODULE__{backend: backend, state: state, cache: cache}, name) do
     with :ok <- backend.savepoint(state, name) do
-      push_gen_frame(cache, {:savepoint, name, %{}})
+      push_gen_frame(cache, {:savepoint, name, @empty_generations})
       :ok
     end
   end
@@ -946,20 +984,10 @@ defmodule OdgnEcs do
     ArgumentError -> :ok
   end
 
-  # Deleting an Entity leaves its generation intact. An explicit insertion
-  # can overwrite it before the next take. Save just those original generations
-  # and roll the map back with the other generation changes.
-  @doc false
-  def change_generations(%__MODULE__{cache: cache}) do
-    {:ok, :ets.lookup_element(cache, :change_generations, 2, %{})}
-  rescue
-    ArgumentError -> :error
-  end
-
   defp clear_change_generations(cache) do
     case :ets.lookup(cache, :change_generations) do
       [{_, saved}] ->
-        save_generation(cache, :change_generations, saved)
+        save_change_generations(cache, saved)
         :ets.delete(cache, :change_generations)
 
       [] ->
@@ -969,28 +997,38 @@ defmodule OdgnEcs do
     ArgumentError -> :ok
   end
 
-  defp save_generation(cache, key, prev) do
+  defp update_gen_frame(cache, update) do
     case get_gen_stack(cache) do
       [{:tx, saved} | rest] ->
-        put_gen_stack(cache, [{:tx, Map.put_new(saved, key, prev)} | rest])
+        put_gen_stack(cache, [{:tx, update.(saved)} | rest])
 
       [{:savepoint, name, saved} | rest] ->
-        put_gen_stack(cache, [{:savepoint, name, Map.put_new(saved, key, prev)} | rest])
+        put_gen_stack(cache, [{:savepoint, name, update.(saved)} | rest])
 
       [] ->
         :ok
     end
   end
 
-  defp bump_generation(nil, _eid, _reuse), do: :ok
+  defp save_change_generations(cache, original) do
+    update_gen_frame(cache, fn saved -> %{saved | changes: saved.changes || original} end)
+  end
 
-  defp bump_generation(cache, eid, reuse) do
-    prev = :ets.lookup_element(cache, {:gen, eid}, 2, 0)
-    save_generation(cache, eid, prev)
+  defp bump_generation(nil, _eid, _last_id), do: :ok
 
-    if reuse do
+  defp bump_generation(cache, eid, last_id) do
+    prev = current_generation(cache, eid)
+
+    update_gen_frame(cache, fn saved ->
+      %{saved | entities: Map.put_new(saved.entities, eid, prev)}
+    end)
+
+    # The allocation counter never decreases, even on rollback (ADR 0008).
+    # Only IDs at or below it can replace an Entity with a pending removal.
+    # Avoid copying the ETS map for fresh IDs during a bulk Restore.
+    if eid <= last_id do
       original = :ets.lookup_element(cache, :change_generations, 2, %{})
-      save_generation(cache, :change_generations, original)
+      save_change_generations(cache, original)
       :ets.insert(cache, {:change_generations, Map.put_new(original, eid, prev)})
     end
 
@@ -1020,22 +1058,19 @@ defmodule OdgnEcs do
   defp release_gen_frame(cache, name) do
     case Enum.split_while(get_gen_stack(cache), &(!match?({:savepoint, ^name, _}, &1))) do
       {inner, [{:savepoint, ^name, saved} | rest]} ->
-        # Process oldest-to-newest (released savepoint `saved` first, then
-        # inner frames oldest-to-newest) keeping the earliest saved value per eid.
-        frames_oldest_first = [saved | Enum.reverse(Enum.map(inner, &frame_saved/1))]
-
+        # Process oldest first. The earliest saved generation wins.
         merged_saved =
-          Enum.reduce(frames_oldest_first, %{}, fn m, acc ->
-            Map.merge(m, acc)
+          Enum.reduce(Enum.reverse(inner), saved, fn frame, older ->
+            merge_generations(older, frame_saved(frame))
           end)
 
         new_rest =
           case rest do
             [{:tx, enc} | tail] ->
-              [{:tx, Map.merge(merged_saved, enc)} | tail]
+              [{:tx, merge_generations(enc, merged_saved)} | tail]
 
             [{:savepoint, n, enc} | tail] ->
-              [{:savepoint, n, Map.merge(merged_saved, enc)} | tail]
+              [{:savepoint, n, merge_generations(enc, merged_saved)} | tail]
 
             [] ->
               []
@@ -1046,6 +1081,13 @@ defmodule OdgnEcs do
       _ ->
         :ok
     end
+  end
+
+  defp merge_generations(older, newer) do
+    %{
+      entities: Map.merge(newer.entities, older.entities),
+      changes: older.changes || newer.changes
+    }
   end
 
   defp rollback_gen_frame(nil), do: :ok
@@ -1079,20 +1121,21 @@ defmodule OdgnEcs do
   defp frame_saved({:savepoint, _, saved}), do: saved
 
   defp restore_gens(cache, frames) do
-    for frame <- frames, {key, prev} <- frame_saved(frame) do
-      case key do
-        :change_generations when map_size(prev) == 0 ->
-          :ets.delete(cache, :change_generations)
+    for frame <- frames do
+      saved = frame_saved(frame)
 
-        :change_generations ->
-          :ets.insert(cache, {:change_generations, prev})
+      case saved.changes do
+        nil -> :ok
+        changes when map_size(changes) == 0 -> :ets.delete(cache, :change_generations)
+        changes -> :ets.insert(cache, {:change_generations, changes})
+      end
 
-        eid ->
-          if prev == 0,
-            do: :ets.delete(cache, {:gen, eid}),
-            else: :ets.insert(cache, {{:gen, eid}, prev})
+      for {eid, prev} <- saved.entities do
+        if prev == 0,
+          do: :ets.delete(cache, {:gen, eid}),
+          else: :ets.insert(cache, {{:gen, eid}, prev})
 
-          notify_entities(cache, {:restored, eid, prev})
+        notify_entities(cache, {:restored, eid, prev})
       end
     end
 

@@ -110,7 +110,7 @@ const schedules = inspectSchedules(
 
 `inspectChanges` pages through the Store's next `takeChanges` in Entity ID then Component name order without consuming anything. Pending writes appear after flush. Each `InspectedChange` has `id`, `lifetime`, `component`, `kind` and `data`. A removal has null data and retains the original lifetime across ID reuse. Additions and changes identify the Entity holding the resulting Component.
 
-`inspectClocks` returns the stored `engineWorldTimeMs` and `frameTimeMs` separately. The engine's in-memory time may be ahead after a failed Step. The Frame clock can be fractional.
+`inspectClocks` returns an `InspectedClocks` value with separate stored `engineWorldTimeMs` and `frameTimeMs` fields. The engine's in-memory time may be ahead after a failed Step. The Frame clock can be fractional.
 
 Pass Store Systems in scheduling order, with `'engine'` for engine World milliseconds or `'caller'` for direct Systems in your own units. The Store saves only names and times. The optional fourth argument is a page. Each `InspectedSchedule` contains `name`, `every`, `timeSource`, `recordedAt` and `nextDue`. Arming sets a recorded time even before the first execution. Unseen Systems keep both times null until armed or run. Frame Systems have a separate in-memory schedule in each loop.
 

@@ -49,16 +49,18 @@ defmodule OdgnEcs.ConformanceTest do
     # Ops may define components and create entities, so each System op uses
     # the World and labels as they are now
     Enum.reduce(c["ops"], {world, ids}, fn
-      ["inspect_schedules", names, page, expected], {world, ids} = acc ->
+      ["inspect_schedules", names, source, page, expected], {world, ids} = acc ->
+        time_source = String.to_existing_atom(source)
+
         {:ok, entries} =
-          OdgnEcs.Inspect.schedules(world, named.(names), :caller, options(page, ids))
+          OdgnEcs.Inspect.schedules(world, named.(names), time_source, options(page, ids))
 
         assert entries ==
                  Enum.map(expected, fn [name, recorded_at, next_due] ->
                    %{
                      name: name,
                      every: systems[name].every,
-                     time_source: :caller,
+                     time_source: time_source,
                      recorded_at: recorded_at,
                      next_due: next_due
                    }

@@ -172,7 +172,7 @@ const install = (dir: string) => {
 
 const SCENARIO = `
 import * as ecs from '@odgn/ecs';
-import { inspectReferences, type ReferenceDirection } from '@odgn/ecs/inspect';
+import { inspectClocks, inspectReferences, type InspectedClocks, type ReferenceDirection } from '@odgn/ecs/inspect';
 import { defineComponent, s } from '@odgn/ecs/component';
 import { createWorld } from '@odgn/ecs/world';
 import { DatabaseType, registerSqliteBackend } from '@odgn/ecs-sqlite';
@@ -198,6 +198,10 @@ for (const direction of directions) {
 }
 const engine = createEngine(world.store, talk);
 const result = await engine.step([{ args: [toValue(5)], message: 'arm', to: tower }], { at: 1000 });
+const clocks = inspectClocks(world);
+if (clocks.status !== 'ok') throw new Error('clock inspection busy');
+const stored: InspectedClocks = clocks.value;
+if (stored.engineWorldTimeMs !== 1000 || stored.frameTimeMs !== 0) throw new Error('unexpected clocks');
 const timers = timersOf(world.store, 'bell');
 if (!result.ok || timers.length !== 1) throw new Error('the Step set no timer');
 if (typeof ecs.createWorld !== 'function') throw new Error('no createWorld at the root');

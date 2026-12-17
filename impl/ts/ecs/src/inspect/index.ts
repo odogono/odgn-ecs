@@ -3,6 +3,7 @@ import {
   components,
   entityGeneration,
   exists,
+  get,
   query,
   select,
   type ChangeSetEntry,
@@ -37,6 +38,11 @@ export type InspectedChange = {
   kind: ChangeSetEntry[2];
   /** The original Entity for a removal, the resulting Entity otherwise. */
   lifetime: string;
+};
+
+export type InspectedClocks = {
+  engineWorldTimeMs: number;
+  frameTimeMs: number;
 };
 
 export type InspectedSchedule = {
@@ -311,7 +317,7 @@ export const inspectChanges = <T extends Components>(
     const result: InspectedChange[] = [];
     let skipped = 0;
     for (const note of store.backend.peekChanges()) {
-      const entry = changeEntry(store, note);
+      const entry = changeEntry(store, note, get);
       if (!entry) {
         continue;
       }
@@ -340,7 +346,7 @@ export const inspectChanges = <T extends Components>(
 /** The stored engine World clock and the independent TypeScript Frame clock. */
 export const inspectClocks = <T extends Components>(
   source: Source<T>
-): Inspection<{ engineWorldTimeMs: number; frameTimeMs: number }> =>
+): Inspection<InspectedClocks> =>
   read(source, ({ store }) => ({
     engineWorldTimeMs: store.backend.engine.worldTime(),
     frameTimeMs: store.backend.frameTime()

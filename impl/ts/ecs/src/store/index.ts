@@ -22,7 +22,7 @@ import type {
   StoreOrder,
   StoreQuery
 } from './backend';
-import { changeEntry } from './changes';
+import { changeEntry, type ChangeSetEntry } from './changes';
 import {
   changes,
   defaultValue,
@@ -37,6 +37,7 @@ import { checkJsonValue } from './json';
 import { memoryBackend } from './memory';
 import { StoreTransactions } from './transactions';
 
+export type { ChangeSetEntry } from './changes';
 export * from './component';
 export { StoreError } from './error';
 export * from './format';
@@ -305,17 +306,6 @@ export const components = (store: Store, eid: Eid): Record<string, Data> =>
 // -- Change sets ------------------------------------------------------------------
 
 /**
- * A component that changed: `added` and `changed` carry its data now,
- * `removed` carries null.
- */
-export type ChangeSetEntry = [
-  eid: Eid,
-  name: string,
-  kind: 'added' | 'changed' | 'removed',
-  data: Data | null
-];
-
-/**
  * The components added, changed or removed since the change set was last
  * taken, in entity then component order, and starts a new one. Taking it
  * after a transaction commits gives that transaction's change set; see
@@ -330,7 +320,7 @@ export type ChangeSetEntry = [
 export const takeChanges = (store: Store): ChangeSetEntry[] => {
   const out: ChangeSetEntry[] = [];
   for (const note of store.transactions.takeChangeNotes()) {
-    const entry = changeEntry(store, note);
+    const entry = changeEntry(store, note, get);
     if (entry) {
       out.push(entry);
     }

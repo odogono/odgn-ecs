@@ -512,13 +512,14 @@ export const storeCases = (backend: CorpusBackend) => {
               const [kind, a, b, d] = op as [string, unknown, unknown, unknown];
               switch (kind) {
                 case 'inspect_schedules': {
+                  const timeSource = b as 'caller' | 'engine';
                   const result = inspectSchedules(
                     store,
                     named(a as string[]),
-                    'caller',
-                    b as Page
+                    timeSource,
+                    d as Page
                   );
-                  const expected = d as [
+                  const expected = op[4] as [
                     string,
                     number | null,
                     number | null
@@ -530,7 +531,7 @@ export const storeCases = (backend: CorpusBackend) => {
                       name,
                       nextDue,
                       recordedAt,
-                      timeSource: 'caller'
+                      timeSource
                     }))
                   });
                   break;

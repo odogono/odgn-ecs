@@ -100,7 +100,7 @@ Each file builds the World from `components` and `entities`, as the query cases 
 
 - **`["arm", names, now]`**: arms those Systems at `now`.
 - **`["due", names, now, expect]`**: the names of the Systems due at `now`, in the order given.
-- `["inspect_schedules", names, page, expected]` checks caller-time schedules in the supplied order. Each row is `[name, recorded_at, next_due]`, with both times `null` for an unseen System.
+- `["inspect_schedules", names, source, page, expected]` checks schedules in the supplied order and verifies that each result carries the supplied `caller` or `engine` time source. Each row is `[name, recorded_at, next_due]`, with both times `null` for an unseen System.
 - **`["next_due", names, expect]`**: when the first armed one is next due, or `null`.
 - **`["run", name, now, expect]`**: runs it at `now`. `expect` lists labels, or `[label, data]` with `select`.
 - Any store op, as in the store-op cases.
