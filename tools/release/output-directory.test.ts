@@ -306,6 +306,24 @@ test('staging, inside it and around it, are refused', () => {
   refuses(join(checkout, 'dist'), policy, join(checkout, 'dist'));
 });
 
+test('a protected path spelled in another case is refused, before it exists', () => {
+  const { checkout, policy, stage } = setup();
+  rmSync(stage, { recursive: true });
+  refuses(
+    join(checkout, 'dist/STAGE/sub'),
+    policy,
+    join(checkout, 'dist/STAGE/sub')
+  );
+  refuses(join(checkout, 'DIST'), policy, join(checkout, 'DIST'));
+});
+
+test('a destination through a file is refused', () => {
+  const { base, policy } = setup();
+  write(join(base, 'notes.txt'), 'my notes');
+  refuses(join(base, 'notes.txt/out'), policy, join(base, 'notes.txt/out'));
+  expect(readFileSync(join(base, 'notes.txt'), 'utf8')).toBe('my notes');
+});
+
 test('a protected path reached through a linked parent is refused', () => {
   const { base, policy } = setup();
   symlinkSync(base, join(base, 'alias'));
@@ -396,6 +414,18 @@ test('the packer refuses an empty destination', () => {
   // '' would resolve to the working directory, here the fixture
   const r = bun([PACK, ''], base);
   expect(r.status).not.toBe(0);
+  expect(r.stderr).toContain('new or empty directory');
+  expect(snapshot(base)).toEqual(before);
+});
+
+test('the packer refuses a destination through a file', () => {
+  const base = fixture();
+  write(join(base, 'notes.txt'), 'my notes');
+  const before = snapshot(base);
+
+  const r = bun([PACK, join(base, 'notes.txt/out')], base);
+  expect(r.status).not.toBe(0);
+  expect(r.stderr).toContain(join(base, 'notes.txt/out'));
   expect(r.stderr).toContain('new or empty directory');
   expect(snapshot(base)).toEqual(before);
 });

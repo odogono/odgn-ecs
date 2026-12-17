@@ -95,9 +95,15 @@ const canonical = (path: string): string => {
   }
 };
 
-/** Whether `path` is `dir` or inside it, by path segments */
+/**
+ * Whether `path` is `dir` or inside it, by path segments. A folder that
+ * doesn't exist yet keeps the spelling it was given, so the comparison
+ * ignores case and Unicode normalisation, as macOS's volumes usually do;
+ * elsewhere it refuses a little more than it must.
+ */
 const within = (path: string, dir: string) => {
-  const rel = relative(dir, path);
+  const fold = (p: string) => p.normalize('NFC').toLowerCase();
+  const rel = relative(fold(dir), fold(path));
   return (
     rel === '' ||
     (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
@@ -153,6 +159,25 @@ export const planOutput = (
   if (destination.trim() === '') {
     throw new OutputRefusal(destination, 'no output directory was given');
   }
+  try {
+    return inspect(destination, files, folders, policy);
+  } catch (error) {
+    // a path that can't be followed, such as one through a file (ENOTDIR),
+    // a loop of links (ELOOP) or a folder it may not read (EACCES)
+    const { code, path } = error as NodeJS.ErrnoException;
+    if (error instanceof OutputRefusal || !code) {
+      throw error;
+    }
+    throw new OutputRefusal(path ?? destination, `it can't be read (${code})`);
+  }
+};
+
+const inspect = (
+  destination: string,
+  files: ReadonlySet<string>,
+  folders: readonly string[],
+  policy: OutputPolicy
+): OutputPlan => {
   const root = resolve(destination);
   const real = canonical(root);
   if (real === parse(real).root) {
@@ -227,8 +252,9 @@ export const planOutput = (
 
 /**
  * Makes a planned output ready: creates its folders and removes the earlier
- * run's files, each checked again first. Throws, removing nothing, if one
- * has changed since the plan.
+ * run's files. Each file must still be a regular file, and each folder a
+ * folder, or it throws, removing nothing. It doesn't notice a file replaced
+ * by another regular file since the plan.
  */
 export const prepareOutput = ({ directories, replace, root }: OutputPlan) => {
   for (const path of replace) {
