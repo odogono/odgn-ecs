@@ -5,6 +5,76 @@ defmodule OdgnEcsSqlite.TransferTest do
 
   alias OdgnEcs.{Column, Component, Error, SQL}
 
+  defp schema(conn) do
+    SQL.all!(conn, "SELECT type, name, sql FROM main.sqlite_master ORDER BY type, name")
+  end
+
+  defp systems_table?(rows) do
+    Enum.any?(rows, &match?(["table", "ecs_systems", _], &1))
+  end
+
+  defp with_source(check) do
+    {:ok, src} = OdgnEcs.open(":memory:")
+
+    try do
+      conn = OdgnEcsSqlite.conn!(src)
+      [previous] = SQL.one!(conn, "PRAGMA query_only")
+
+      try do
+        check.(src, conn)
+      after
+        SQL.exec!(conn, "PRAGMA query_only=#{previous}")
+      end
+    after
+      OdgnEcs.close(src)
+    end
+  end
+
+  for mode <- [:normal, :query_only] do
+    test "empty schedule leaves the schema unchanged (#{mode})" do
+      with_source(fn src, conn ->
+        before = schema(conn)
+        refute systems_table?(before)
+        id = OdgnEcs.world_id(src)
+        if unquote(mode) == :query_only, do: SQL.exec!(conn, "PRAGMA query_only=ON")
+        assert {:ok, snap} = OdgnEcs.snapshot(src)
+        assert snap.systems == []
+        assert snap.world_id == id
+        assert schema(conn) == before
+        assert {:ok, ^snap} = OdgnEcs.snapshot(src)
+        assert schema(conn) == before
+        refute src.backend.in_transaction?(src.state)
+      end)
+    end
+  end
+
+  test "the first write creates a schedule readable in query-only mode" do
+    with_source(fn src, conn ->
+      assert {:ok, %{systems: []}} = OdgnEcs.snapshot(src)
+      :ok = OdgnEcs.record_system_run(src, "decay", 3000)
+      written = schema(conn)
+      assert systems_table?(written)
+      SQL.exec!(conn, "PRAGMA query_only=ON")
+      assert {:ok, snap} = OdgnEcs.snapshot(src)
+      assert snap.systems == [{"decay", 3000}]
+      assert {:ok, ^snap} = OdgnEcs.snapshot(src)
+      assert schema(conn) == written
+      refute src.backend.in_transaction?(src.state)
+    end)
+  end
+
+  test "rolling back the first write leaves no schedule table" do
+    with_source(fn src, conn ->
+      before = schema(conn)
+      :ok = OdgnEcs.begin(src)
+      :ok = OdgnEcs.record_system_run(src, "decay", 3000)
+      assert systems_table?(schema(conn))
+      :ok = OdgnEcs.rollback(src)
+      assert {:ok, %{systems: []}} = OdgnEcs.snapshot(src)
+      assert schema(conn) == before
+    end)
+  end
+
   test "round-trips SQLite -> memory (advance) -> SQLite disk file losslessly" do
     dir = Path.join(System.tmp_dir!(), "odgn-ecs-transfer-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
