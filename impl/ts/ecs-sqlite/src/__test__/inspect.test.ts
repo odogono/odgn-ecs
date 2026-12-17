@@ -13,11 +13,13 @@ import {
   put,
   takeChanges
 } from '@odgn/ecs/store';
+import { createWorld } from '@odgn/ecs/world';
 
 import {
   DatabaseType,
   createDatabase,
   openSqliteStore,
+  registerSqliteBackend,
   sqliteDb
 } from '../index';
 
@@ -45,5 +47,34 @@ test('inspection on a query-only connection leaves EDL storage uninitialised and
     expect(takeChanges(store)).toEqual([[id, 'tag', 'added', {}]]);
   } finally {
     closeStore(store);
+  }
+});
+
+test('a query-only connection reads live EDL names and Lineage', async () => {
+  registerSqliteBackend();
+  const world = await createWorld([], {
+    path: ':memory:',
+    type: DatabaseType.BUN
+  });
+  try {
+    world.executeEDL('atom door {}\nentity gate: door {}');
+    const id = world.getDefinitionNames().get('gate')!;
+    sqliteDb(world).exec('PRAGMA query_only=ON');
+    const page = inspectEntities(world);
+    if (page.status !== 'ok') {
+      throw new Error('unexpected busy inspection');
+    }
+    expect(page.value.map(entity => entity.id)).toEqual([id]);
+    expect(inspectEntity(world, id)).toMatchObject({
+      status: 'ok',
+      value: {
+        definitionName: 'gate',
+        id,
+        lifetime: page.value[0]!.lifetime,
+        lineage: ['door']
+      }
+    });
+  } finally {
+    await world.close();
   }
 });

@@ -785,14 +785,11 @@ export const createEcsTalk = <TComponents extends Components>(
   const pump = (now: bigint): PumpResult => {
     // Exclusive manual pumping with Fuel Slices disabled; per-Run limits stay active
     wake = false;
-    const leave = store.transactions.enterExecution();
-    try {
+    return store.transactions.duringExecution(() => {
       const result = group.pump(now, { fuelSlice: 0 });
       forgetEnded(result.reports);
       return result;
-    } finally {
-      leave();
-    }
+    });
   };
 
   /**

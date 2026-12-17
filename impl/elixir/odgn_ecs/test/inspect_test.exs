@@ -57,4 +57,47 @@ defmodule OdgnEcs.InspectTest do
       assert_raise ArgumentError, fn -> Inspection.definitions(world, limit: 1.5) end
     end)
   end
+
+  test "a killed System Task leaves no busy guard behind" do
+    OdgnEcs.Corpus.with_world("memory", fn world ->
+      host = self()
+
+      system = %OdgnEcs.System{
+        name: "wait",
+        every: 1,
+        run: fn _, _ ->
+          send(host, :running)
+          Process.sleep(:infinity)
+        end
+      }
+
+      task = Task.async(fn -> OdgnEcs.System.run(world, system, 1, nil) end)
+      assert_receive :running, 1_000
+      assert {:error, :busy} = Inspection.entities(world)
+      Task.shutdown(task, :brutal_kill)
+      assert {:ok, []} = Inspection.entities(world)
+    end)
+  end
+
+  test "a killed Step stays busy only until its open transaction ends" do
+    OdgnEcs.Corpus.with_world("memory", fn world ->
+      host = self()
+
+      task =
+        Task.async(fn ->
+          engine = OdgnEcsEngine.new(world)
+
+          OdgnEcsEngine.step(engine, fn _ ->
+            send(host, :in_step)
+            Process.sleep(:infinity)
+          end)
+        end)
+
+      assert_receive :in_step, 1_000
+      Task.shutdown(task, :brutal_kill)
+      assert {:error, :busy} = Inspection.entities(world)
+      :ok = OdgnEcs.rollback(world)
+      assert {:ok, []} = Inspection.entities(world)
+    end)
+  end
 end

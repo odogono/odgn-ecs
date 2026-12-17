@@ -79,7 +79,7 @@ Each case builds the World from `components` and `entities`, as the query cases 
   - `["inspect_entities", query, labels]` checks Entity identities in query order. Both lists accept `offset` and `limit`.
   - `["inspect_entity", label, components]` checks an Entity's Components, or `null` for an absent Entity.
   - `["inspect_lifetime", label, name]` checks that the Entity and query agree on identity. Equal names must have equal lifetime identifiers within a case, different names must have different identifiers.
-  - `["inspect_busy", label]` expects all three reads to return `busy`.
+  - `["inspect_busy", label]` expects all three reads to return `busy`, including list reads with invalid pages.
   - `["get", label, component, data]`: the entity's component, or `null` when it hasn't one.
   - `["eid", label, id]` checks the numeric Entity ID assigned to a label.
   - `["exists", label, true | false]`

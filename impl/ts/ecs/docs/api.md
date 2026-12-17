@@ -68,7 +68,7 @@ if (page.status === 'ok') {
 }
 ```
 
-Call between executions through the Writer. Each read returns `{ status: 'ok', value }` or `{ status: 'busy' }` during execution or an open transaction or savepoint. The two lists default to 100 entries starting at offset 0. Definitions sort by name. Entity queries use Store options and return `{ id, lifetime }` pairs. Compare the opaque lifetime identifier when following a selection across reads. It is local to the open Store.
+Call between executions through the Writer. Each read returns `{ status: 'ok', value }` or `{ status: 'busy' }` during execution or an open transaction or savepoint. The busy check runs before query and page validation. The two lists default to 100 entries starting at offset 0. Definitions sort by name. Entity queries use Store options and return `{ id, lifetime }` pairs. Compare the opaque lifetime identifier when following a selection across reads. It is local to the open Store.
 
 An absent Entity gives an OK result with `null`. A live Entity includes its identity, `definitionName`, `lineage` and detached `components`. Pass the World for pending writes or `world.store` for stored rows. With a World, `storedBeforePending` holds the previous stored values of pending Components. An addition has a null previous value, a removal has no current value, and an Entity marked for deletion is absent. Changing returned data never updates the World.
 

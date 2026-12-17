@@ -164,6 +164,8 @@ defmodule OdgnEcs.ConformanceTest do
     assert {:error, :busy} = OdgnEcs.Inspect.entity(world, Map.fetch!(ids, label))
     assert {:error, :busy} = OdgnEcs.Inspect.entities(world)
     assert {:error, :busy} = OdgnEcs.Inspect.definitions(world)
+    assert {:error, :busy} = OdgnEcs.Inspect.definitions(world, limit: -1)
+    assert {:error, :busy} = OdgnEcs.Inspect.entities(world, offset: -1)
     acc
   end
 

@@ -254,6 +254,8 @@ const runOp = (context: Awaited<ReturnType<typeof build>>, op: unknown[]) => {
       expect(inspectEntity(store, eid()).status).toBe('busy');
       expect(inspectEntities(store).status).toBe('busy');
       expect(inspectDefinitions(store).status).toBe('busy');
+      expect(inspectDefinitions(store, { limit: -1 }).status).toBe('busy');
+      expect(inspectEntities(store, { offset: -1 }).status).toBe('busy');
       break;
     case 'get':
       expect(get(store, eid(), b) ?? null).toEqual(resolve(c, ids) as never);

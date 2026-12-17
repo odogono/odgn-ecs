@@ -18,11 +18,17 @@ mix test
 
 ## Read-only inspection
 
-Through the active Writer, use `OdgnEcs.Inspect.definitions/2` for Component Definitions, `entities/2` for a page of matching identities and `entity/2` for detached data. Lists take `:offset` and `:limit` (defaults 0 and 100). Reads during execution, a transaction or a savepoint return `{:error, :busy}`. Mnesia authority errors propagate. An absent Entity gives `{:ok, nil}`.
+Through the active Writer, use `OdgnEcs.Inspect.definitions/2` for Component Definitions, `entities/2` for a page of matching identities and `entity/2` for detached data. Lists take `:offset` and `:limit` (defaults 0 and 100). Reads during execution, a transaction or a savepoint return `{:error, :busy}`. This check takes precedence over Mnesia Writer authority and argument validation. An absent Entity gives `{:ok, nil}`.
+
+Keep the process that opened the World alive. Losing its ETS tables makes inspection return `{:error, :unavailable}`. Reopen the World to start tracking lifetimes again. A killed System Task stops counting as busy, though any transaction it left open still needs to be ended.
+
+Use the qualified module name or alias it as `Inspection` to keep Elixir's `Inspect` protocol in scope.
 
 ```elixir
-{:ok, [selected | _]} = OdgnEcs.Inspect.entities(world, with: ["stats"], limit: 20)
-{:ok, entity} = OdgnEcs.Inspect.entity(world, selected.id)
+alias OdgnEcs.Inspect, as: Inspection
+
+{:ok, [selected | _]} = Inspection.entities(world, with: ["stats"], limit: 20)
+{:ok, entity} = Inspection.entity(world, selected.id)
 if entity && entity.lifetime == selected.lifetime, do: IO.inspect(entity.components)
 ```
 

@@ -23,7 +23,7 @@ defmodule OdgnEcs do
             components: %{},
             cache: nil,
             entity_ids: nil,
-            execution_depth: nil
+            executors: nil
 
   @type eid :: pos_integer()
   @type data :: %{String.t() => term()}
@@ -32,7 +32,7 @@ defmodule OdgnEcs do
           state: OdgnEcs.Store.state(),
           components: %{String.t() => Component.t()},
           entity_ids: :atomics.atomics_ref(),
-          execution_depth: :atomics.atomics_ref(),
+          executors: :ets.tid(),
           cache: :ets.tid() | nil
         }
 
@@ -137,7 +137,7 @@ defmodule OdgnEcs do
              components: components,
              cache: cache,
              entity_ids: entity_ids,
-             execution_depth: :atomics.new(1, [])
+             executors: :ets.new(:odgn_ecs_executors, [:set, :public])
            }}
         end
     end
@@ -153,28 +153,42 @@ defmodule OdgnEcs do
 
   @doc "Closes the World. Changes not yet committed are lost."
   @spec close(t()) :: :ok
-  def close(%__MODULE__{backend: backend, state: state, cache: cache}) do
-    if cache do
+  def close(%__MODULE__{} = world) do
+    for table <- [world.cache, world.executors] do
       try do
-        :ets.delete(cache)
+        :ets.delete(table)
       rescue
         ArgumentError -> :ok
       end
     end
 
-    backend.close(state)
+    world.backend.close(world.state)
   end
 
-  # Shared by copies of the World, including callbacks in NorthTalk Tasks.
+  # One entry per outermost call per process. A killed Task cannot run its
+  # after clause, so inspection ignores and removes dead executors.
   @doc false
-  def during_execution(%__MODULE__{execution_depth: depth}, fun) do
-    :atomics.add(depth, 1, 1)
+  def during_execution(%__MODULE__{executors: table}, fun) do
+    outer? = enter_execution(table)
 
     try do
       fun.()
     after
-      :atomics.sub(depth, 1, 1)
+      if outer?, do: leave_execution(table)
     end
+  end
+
+  # Losing the opener's tables disables inspection, never gameplay.
+  defp enter_execution(table) do
+    :ets.insert_new(table, {self()})
+  rescue
+    ArgumentError -> false
+  end
+
+  defp leave_execution(table) do
+    :ets.delete(table, self())
+  rescue
+    ArgumentError -> :ok
   end
 
   @doc "The World's stable UUID."

@@ -26,4 +26,42 @@ defmodule OdgnEcsSqlite.InspectTest do
       OdgnEcs.close(world)
     end
   end
+
+  test "a query-only connection reads live EDL names and Lineage" do
+    {:ok, world} = OdgnEcs.open(":memory:")
+
+    try do
+      {:ok, world, _} = OdgnEdl.load(world, "atom door {}\nentity gate: door {}")
+      id = OdgnEdl.entity_named(world, "gate")
+      SQL.exec!(OdgnEcsSqlite.conn!(world), "PRAGMA query_only=ON")
+      assert {:ok, [%{id: ^id, lifetime: token}]} = OdgnEcs.Inspect.entities(world)
+
+      assert {:ok, %{definition_name: "gate", lineage: ["door"], lifetime: ^token}} =
+               OdgnEcs.Inspect.entity(world, id)
+    after
+      OdgnEcs.close(world)
+    end
+  end
+
+  test "inspection fails safely after the opener exits and generations are lost" do
+    task =
+      Task.async(fn ->
+        {:ok, world} = OdgnEcs.open(":memory:")
+        {:ok, id} = OdgnEcs.create(world)
+        {world, id}
+      end)
+
+    ref = Process.monitor(task.pid)
+    {world, id} = Task.await(task)
+    assert_receive {:DOWN, ^ref, :process, _, _}
+
+    try do
+      assert OdgnEcs.exists?(world, id)
+      assert {:error, :unavailable} = OdgnEcs.Inspect.entity(world, id)
+      assert {:error, :unavailable} = OdgnEcs.Inspect.entities(world)
+      assert {:error, :unavailable} = OdgnEcs.Inspect.definitions(world)
+    after
+      OdgnEcs.close(world)
+    end
+  end
 end
