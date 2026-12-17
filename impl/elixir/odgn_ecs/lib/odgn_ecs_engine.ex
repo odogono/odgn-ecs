@@ -600,7 +600,15 @@ defmodule OdgnEcsEngine do
     end
   end
 
-  defp deadline(%{table: table}) do
+  defp deadline(%{talk: %adapter{} = talk} = engine) do
+    if function_exported?(adapter, :needs_pump?, 1) and adapter.needs_pump?(talk),
+      do: engine.world_time,
+      else: stored_deadline(engine)
+  end
+
+  defp deadline(engine), do: stored_deadline(engine)
+
+  defp stored_deadline(%{table: table}) do
     case :ets.lookup(table, :deadline) do
       [{_, at}] -> at
       [] -> nil

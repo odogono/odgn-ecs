@@ -46,7 +46,7 @@ const ownerOf = (talk: EcsTalk, call: Call<unknown>) => {
       'A timer needs a Run delivered to an entity'
     );
   }
-  return receiver;
+  return talk.requireCurrent(receiver);
 };
 
 /**

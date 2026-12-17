@@ -1,0 +1,238 @@
+{
+  "components": [
+    { "name": "mark", "columns": [{ "name": "n", "type": "int" }] }
+  ],
+  "edl": "atom loud {}\nentity bell: loud {}\nentity other: loud {}\n",
+  "scripts": [
+    {
+      "atom": "loud",
+      "source": "on slow\n  wait 2 s\n  return 42\nend slow\n\non retire\n  destroy the target\n  return 7\nend retire\n\non revert\n  destroy the target\n  repeat forever\n  end repeat\nend revert\n\non ring\n  show the target, \"ring\"\nend ring\n\non forward dest\n  send ring to dest\n  destroy the target\nend forward\n\non remove_then_link victim\n  destroy victim\n  change the target, \"location\", {in: victim}\nend remove_then_link\n\non remove_then_show victim\n  destroy victim\n  show victim, \"gone\"\nend remove_then_show\n\non remove_then_write victim\n  destroy victim\n  change the target, \"mark\", {n: 8}\nend remove_then_write\n\non stale_timer\n  destroy the target\n  tell timer to cancel \"stale\"\n  ask world to named \"other\"\n  show it, \"should not run\"\nend stale_timer\n\non delayed dest\n  send slow_ring to dest\nend delayed\n\non slow_ring\n  wait 1 s\n  show the target, \"late\"\nend slow_ring\n\non retire_and_mark survivor\n  destroy the target\n  change survivor, \"mark\", {n: 9}\nend retire_and_mark\n\non observe_old old\n  wait 1 s\n  return {missing: the mark of old is nothing, count: the number of elements of old}\nend observe_old"
+    }
+  ],
+  "cases": [
+    {
+      "name": "a self-deleting Segment commits and its Waiting input fails in the follow-up Step",
+      "steps": [
+        {
+          "step": {
+            "ask": { "to": "bell", "message": "slow", "asks": "request" }
+          },
+          "expect": { "result": "waiting", "next_deadline": 2000 }
+        },
+        {
+          "step": {
+            "ask": { "to": "bell", "message": "retire", "asks": "request" }
+          },
+          "expect": { "result": { "replied": 7 }, "next_deadline": 0 }
+        },
+        {
+          "advance": 0,
+          "expect": [{ "answered": "failed", "world_time": 0 }],
+          "next_deadline": null
+        },
+        { "advance": 2000, "expect": [] },
+        {
+          "step": { "deliver": [{ "to": "other", "message": "ring" }] },
+          "expect": { "output": [["other", "ring"]] }
+        }
+      ]
+    },
+    {
+      "name": "deletion blocks queued work for that Receiver while a shared atom handles another Receiver",
+      "steps": [
+        {
+          "step": {
+            "deliver": [
+              { "to": "bell", "message": "retire" },
+              { "to": "bell", "message": "ring" },
+              { "to": "other", "message": "ring" }
+            ]
+          },
+          "expect": { "output": [["other", "ring"]] }
+        }
+      ]
+    },
+    {
+      "name": "a fault rolls back self-deletion and releases the queued Delivery",
+      "steps": [
+        {
+          "step": {
+            "deliver": [
+              { "to": "bell", "message": "revert" },
+              { "to": "bell", "message": "ring" }
+            ]
+          },
+          "expect": { "output": [["bell", "ring"]] }
+        }
+      ]
+    },
+    {
+      "name": "a nested send to a survivor outlives its sender",
+      "steps": [
+        {
+          "step": {
+            "deliver": [
+              {
+                "to": "bell",
+                "message": "forward",
+                "args": [{ "$ref": "other" }]
+              }
+            ]
+          },
+          "expect": { "output": [["other", "ring"]] }
+        }
+      ]
+    },
+    {
+      "name": "a suspended nested send is cancelled by its actual Receiver",
+      "steps": [
+        {
+          "step": {
+            "deliver": [
+              {
+                "to": "bell",
+                "message": "delayed",
+                "args": [{ "$ref": "other" }]
+              }
+            ]
+          },
+          "expect": { "next_deadline": 1000 }
+        },
+        {
+          "step": {
+            "deliver": [{ "to": "other", "message": "retire", "args": [] }]
+          },
+          "expect": {}
+        },
+        { "advance": 0, "expect": [{ "output": [] }], "next_deadline": null },
+        { "advance": 1000, "expect": [] }
+      ]
+    },
+    {
+      "name": "remove_then_link rejects a gone Entity",
+      "steps": [
+        {
+          "step": {
+            "ask": {
+              "to": "bell",
+              "message": "remove_then_link",
+              "args": [{ "$ref": "other" }],
+              "asks": "request"
+            }
+          },
+          "expect": { "result": "failed", "output": [] }
+        }
+      ]
+    },
+    {
+      "name": "remove_then_show rejects a gone Entity",
+      "steps": [
+        {
+          "step": {
+            "ask": {
+              "to": "bell",
+              "message": "remove_then_show",
+              "args": [{ "$ref": "other" }],
+              "asks": "request"
+            }
+          },
+          "expect": { "result": "failed", "output": [] }
+        }
+      ]
+    },
+    {
+      "name": "stale_timer rejects a gone Entity",
+      "steps": [
+        {
+          "step": { "deliver": [{ "to": "bell", "message": "stale_timer" }] },
+          "expect": { "output": [] }
+        }
+      ]
+    },
+    {
+      "name": "a Segment may keep writing to a survivor after deleting another Entity",
+      "steps": [
+        {
+          "step": {
+            "deliver": [
+              {
+                "to": "bell",
+                "message": "remove_then_write",
+                "args": [{ "$ref": "other" }]
+              }
+            ]
+          },
+          "expect": { "world": { "bell": { "mark": { "n": 8 } } } }
+        }
+      ]
+    },
+    {
+      "name": "the deleting Segment can still write to a surviving Entity",
+      "steps": [
+        {
+          "step": {
+            "deliver": [
+              {
+                "to": "bell",
+                "message": "retire_and_mark",
+                "args": [{ "$ref": "other" }]
+              }
+            ]
+          },
+          "expect": { "world": { "other": { "mark": { "n": 9 } } } }
+        }
+      ]
+    },
+    {
+      "name": "Step rollback after Segment release restores the original Script and waiting Run",
+      "steps": [
+        {
+          "step": {
+            "ask": { "to": "bell", "message": "slow", "asks": "request" }
+          },
+          "expect": { "result": "waiting", "next_deadline": 2000 }
+        },
+        {
+          "step": { "fail": [{ "to": "bell", "message": "retire" }] },
+          "expect": { "error": true }
+        },
+        {
+          "step": { "deliver": [{ "to": "bell", "message": "ring" }] },
+          "expect": { "output": [["bell", "ring"]], "next_deadline": 2000 }
+        },
+        {
+          "advance": 2000,
+          "expect": [{ "answered": { "replied": 42 } }],
+          "next_deadline": null
+        }
+      ]
+    },
+    {
+      "name": "a surviving Run reads Nothing and no Elements through a captured retired Handle",
+      "steps": [
+        {
+          "step": {
+            "ask": {
+              "to": "other",
+              "message": "observe_old",
+              "asks": "request",
+              "args": [{ "$ref": "bell" }]
+            }
+          },
+          "expect": { "result": "waiting", "next_deadline": 1000 }
+        },
+        {
+          "step": { "deliver": [{ "to": "bell", "message": "retire" }] },
+          "expect": {}
+        },
+        {
+          "advance": 1000,
+          "expect": [
+            { "answered": { "replied": { "missing": true, "count": 0 } } }
+          ],
+          "next_deadline": null
+        }
+      ]
+    }
+  ]
+}

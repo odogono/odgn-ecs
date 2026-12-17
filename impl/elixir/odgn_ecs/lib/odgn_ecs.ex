@@ -436,6 +436,7 @@ defmodule OdgnEcs do
   def create(%__MODULE__{backend: backend, state: state, cache: cache}) do
     with {:ok, eid} <- backend.create(state) do
       bump_generation(cache, eid)
+      notify_entities(cache, {:created, eid})
       {:ok, eid}
     end
   end
@@ -465,6 +466,9 @@ defmodule OdgnEcs do
       {:error, %Error{kind: :referenced}} ->
         {:error,
          Error.new(:referenced, "Entity #{eid} can't be deleted: #{referrers(world, eid)}.")}
+
+      :ok ->
+        notify_entities(world.cache, :deleted)
 
       result ->
         result
@@ -715,6 +719,7 @@ defmodule OdgnEcs do
   def commit(%__MODULE__{backend: backend, state: state, cache: cache}) do
     with :ok <- backend.commit(state) do
       commit_gen_frame(cache)
+      notify_entities(cache, :commit)
       :ok
     end
   end
@@ -723,6 +728,7 @@ defmodule OdgnEcs do
   def rollback(%__MODULE__{backend: backend, state: state, cache: cache} = world) do
     with :ok <- backend.rollback(state) do
       rollback_gen_frame(cache)
+      notify_entities(cache, :rollback)
       refresh_definitions(world)
     end
   end
@@ -742,6 +748,7 @@ defmodule OdgnEcs do
   def release(%__MODULE__{backend: backend, state: state, cache: cache}, name) do
     with :ok <- backend.release(state, name) do
       release_gen_frame(cache, name)
+      notify_entities(cache, :commit)
       :ok
     end
   end
@@ -750,6 +757,7 @@ defmodule OdgnEcs do
   def rollback_to(%__MODULE__{backend: backend, state: state, cache: cache} = world, name) do
     with :ok <- backend.rollback_to(state, name) do
       rollback_gen_to(cache, name)
+      notify_entities(cache, :rollback)
       refresh_definitions(world)
     end
   end
@@ -785,6 +793,29 @@ defmodule OdgnEcs do
     :ok
   rescue
     ArgumentError -> :ok
+  end
+
+  @doc false
+  def on_entity_change(%__MODULE__{cache: cache}, owner, listener) do
+    listeners = Enum.filter(entity_listeners(cache), fn {pid, _} -> Process.alive?(pid) end)
+    :ets.insert(cache, {:entity_listeners, [{owner, listener} | listeners]})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp entity_listeners(cache) do
+    :ets.lookup_element(cache, :entity_listeners, 2, [])
+  rescue
+    ArgumentError -> []
+  end
+
+  defp notify_entities(cache, event) do
+    Enum.each(entity_listeners(cache), fn {owner, listener} ->
+      if Process.alive?(owner), do: listener.(event, get_gen_stack(cache) == [])
+    end)
+
+    :ok
   end
 
   defp get_gen_stack(cache) do
@@ -840,7 +871,7 @@ defmodule OdgnEcs do
   defp commit_gen_frame(cache) do
     case Enum.split_while(get_gen_stack(cache), fn f -> elem(f, 0) != :tx end) do
       {_, [{:tx, _} | rest]} -> put_gen_stack(cache, rest)
-      _ -> :ok
+      _ -> put_gen_stack(cache, [])
     end
   end
 
@@ -885,8 +916,9 @@ defmodule OdgnEcs do
         restore_gens(cache, inner ++ [{:tx, saved}])
         put_gen_stack(cache, rest)
 
-      _ ->
-        :ok
+      {frames, []} ->
+        restore_gens(cache, frames)
+        put_gen_stack(cache, [])
     end
   end
 

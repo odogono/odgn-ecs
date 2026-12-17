@@ -17,6 +17,7 @@ The caller drives it: it Pumps with `pump/2` inside its own transaction, as Mua'
 
 ## What Scripts get
 
+- **Entity lifetime:** the Group remembers the first creation of every ID, including Entities created after startup. Deletion holds queued and suspended work until rollback or commit. Rollback restores the same Handle and Script. Commit cancels outstanding work and makes the engine due now for Waiting inputs. Only a fresh Group can use a replacement. Rebuilding abandons all Waiting inputs, so revalidate external IDs before using them again.
 - **Handles:** each component is a read-only property of an entity: its data, or Nothing. Floats reach Scripts as Decimals, and maps as ordered maps. A reference field (an `:eid` column, such as `location.in`) holds the Handle of the entity it names, or Nothing if that entity has none, so `the in of the location of x is y` compares Handles. Elements are the entities whose Location (`location.in` by default) is the entity, in id order, named by `meta.props.id` by default.
 - **Message Path:** an unhandled message climbs the scripted atoms of the entity's Lineage, linearized: each base, rightmost first, then that base's own bases, with a shared ancestor after every atom built on it (`OdgnEcsTalk.MessagePath`). An atom that sits on several paths gets a Host Object for each, running a copy of its Script named `atom@path`.
 - **`world`:**

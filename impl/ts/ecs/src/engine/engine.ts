@@ -479,7 +479,7 @@ export const createEngine = <V = unknown>(
       }
       await step(s => fire(s, timer));
     }
-    if (deadline !== undefined && deadline <= ms) {
+    if (talk?.needsPump?.() || (deadline !== undefined && deadline <= ms)) {
       await step(() => undefined);
     }
     for (const system of dueSystems(store, systems, ms)) {
@@ -496,7 +496,7 @@ export const createEngine = <V = unknown>(
     const at = nextTimerAt(store);
     const times = [
       at === undefined ? undefined : Math.ceil((at - EPOCH_US) / 1000),
-      deadline,
+      talk?.needsPump?.() ? worldTime : deadline,
       nextDue(store, systems)
     ].filter(t => t !== undefined);
     return times.length === 0 ? undefined : Math.min(...times);

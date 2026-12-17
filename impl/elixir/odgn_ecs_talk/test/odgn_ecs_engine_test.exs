@@ -212,7 +212,7 @@ defmodule OdgnEcsEngineTest do
       assert OdgnEcsEngine.next_deadline(engine) == nil
     end
 
-    test "a restart takes those left waiting" do
+    test "restart between deletion commit and the follow-up takes the abandoned input" do
       engine = engine()
 
       {{:ok, _}, engine} =
@@ -225,6 +225,12 @@ defmodule OdgnEcsEngineTest do
           )
         end)
 
+      id = bell(engine)
+
+      {{:ok, _}, engine} =
+        OdgnEcsEngine.step(engine, fn step -> OdgnEcs.delete(step.world, id) end)
+
+      assert OdgnEcsEngine.next_deadline(engine) == engine.world_time
       assert Tables.take_waiting(engine.world) == [%{actor: nil, input: "x"}]
       assert Tables.take_waiting(engine.world) == []
     end
@@ -698,5 +704,177 @@ defmodule OdgnEcsEngineTest do
             "SELECT actor, input FROM ecs_engine_waiting ORDER BY id"
           ),
         do: %{actor: actor, input: input}
+  end
+
+  describe "Receiver lifetimes" do
+    @now ~U[2000-01-01 00:00:00Z]
+    test "a direct Script and IDs without Handles belong to the first creation" do
+      %{talk: talk, world: world} = e = engine()
+      id = bell(e)
+      original = OdgnEcsTalk.handle(talk, id)
+
+      :ok =
+        OdgnEcsTalk.load_service_script(talk, "probe", """
+        on forward old
+          send peek to old and wait
+          return it
+        end forward
+
+        on probe_old old
+          return the meta of old is nothing
+        end probe_old
+        """)
+
+      :ok =
+        OdgnEcsTalk.load_entity_script(
+          talk,
+          id,
+          "on peek\n return the id of the props of the meta of me\nend peek"
+        )
+
+      peek = fn ->
+        {:ok, p} = OdgnEcsTalk.request(talk, id, "peek", [], @now)
+        OdgnEcsTalk.outcome(p)
+      end
+
+      assert {:replied, "bell"} = peek.()
+      :ok = OdgnEcs.begin(world)
+      :ok = OdgnEcs.savepoint(world, "inner")
+      :ok = OdgnEcs.delete(world, id)
+      {:ok, ^id} = OdgnEcs.create(world)
+      :ok = OdgnEcs.release(world, "inner")
+      :ok = OdgnEcsTalk.drop_handle(talk, id)
+      refute OdgnEcsTalk.scripted?(talk, id)
+      assert_raise ArgumentError, ~r/object gone/, peek
+      :ok = OdgnEcs.rollback(world)
+      assert OdgnEcsTalk.handle(talk, id) == original
+      assert {:replied, "bell"} = peek.()
+      :ok = OdgnEcs.delete(world, id)
+      {:ok, ^id} = OdgnEcs.create(world)
+      :ok = OdgnEcs.put(world, id, "meta", %{"props" => %{"id" => "replacement"}})
+      {:ok, _} = OdgnEcsTalk.pump(talk, @now)
+      refute OdgnEcsTalk.scripted?(talk, id)
+      assert_raise ArgumentError, ~r/object gone/, peek
+      {:ok, read} = OdgnEcsTalk.request_service(talk, "probe", "probe_old", [original], @now)
+      assert {:replied, true} = OdgnEcsTalk.outcome(read)
+      {:ok, stale} = OdgnEcsTalk.request_service(talk, "probe", "forward", [original], @now)
+      {:ok, _} = OdgnEcsTalk.pump_until_idle(talk, @now)
+
+      assert {:failed, %NorthTalk.ScriptError{error: %{"code" => "object gone"}}} =
+               OdgnEcsTalk.outcome(stale)
+
+      {:ok, unseen} = OdgnEcs.create(world)
+      :ok = OdgnEcs.begin(world)
+      :ok = OdgnEcs.delete(world, unseen)
+      :ok = OdgnEcs.commit(world)
+      {:ok, ^unseen} = OdgnEcs.create(world)
+      assert_raise ArgumentError, ~r/object gone/, fn -> OdgnEcsTalk.handle(talk, unseen) end
+      {:ok, fresh} = OdgnEcs.create(world)
+      assert OdgnEcsTalk.handle(talk, fresh).id == to_string(fresh)
+    end
+
+    test "a cascade holds through inner rollback and releases an overdue Request" do
+      {:ok, w} = OdgnEcs.open()
+
+      {:ok, w} =
+        OdgnEcs.define(w, %Component{
+          name: "parent",
+          columns: [%Column{name: "ref", type: :eid, on_delete: :cascade, optional: false}]
+        })
+
+      {:ok, root} = OdgnEcs.create(w)
+      {:ok, child} = OdgnEcs.create(w)
+      :ok = OdgnEcs.put(w, child, "parent", %{"ref" => root})
+      {:ok, t} = OdgnEcsTalk.start(w)
+      :ok = OdgnEcsTalk.load_entity_script(t, child, "on slow\n wait 2 s\n return 42\nend slow")
+      {:ok, p} = OdgnEcsTalk.request(t, child, "slow", [], @now)
+      :ok = OdgnEcs.begin(w)
+      :ok = OdgnEcs.delete(w, root)
+      :ok = OdgnEcs.savepoint(w, "inner")
+      :ok = OdgnEcs.rollback_to(w, "inner")
+      {:ok, _} = OdgnEcsTalk.pump(t, DateTime.add(@now, 3))
+      assert :waiting = OdgnEcsTalk.outcome(p)
+      :ok = OdgnEcs.rollback(w)
+      {:ok, _} = OdgnEcsTalk.pump(t, DateTime.add(@now, 3))
+      assert {:replied, 42} = OdgnEcsTalk.outcome(p)
+    end
+
+    test "deletion fails outstanding Requests and Decisions and leaves Services running" do
+      %{talk: t, world: w} = e = engine()
+      id = bell(e)
+
+      :ok =
+        OdgnEcsTalk.load_service_script(t, "service", "on slow\n wait 2 s\n return 42\nend slow")
+
+      :ok = OdgnEcsTalk.load_entity_script(t, id, @loud)
+      {:ok, service} = OdgnEcsTalk.request_service(t, "service", "slow", [], @now)
+      {:ok, request} = OdgnEcsTalk.request(t, id, "slow", [], @now)
+      {:ok, decision} = OdgnEcsTalk.decide(t, id, "judge")
+      :ok = OdgnEcs.delete(w, id)
+      {:ok, _} = OdgnEcsTalk.pump(t, DateTime.add(@now, 3))
+
+      for p <- [request, decision] do
+        assert {:failed, %NorthTalk.ScriptError{error: %{"code" => "object gone"}}} =
+                 OdgnEcsTalk.outcome(p)
+      end
+
+      assert {:replied, 42} = OdgnEcsTalk.outcome(service)
+    end
+
+    test "rejects stale nested Handles and numeric References while accepting numeric data" do
+      %{talk: t, world: w} = e = engine()
+      id = bell(e)
+      hall = OdgnEdl.entity_named(w, "hall")
+      old = OdgnEcsTalk.handle(t, id)
+
+      :ok =
+        OdgnEcsTalk.load_entity_script(t, hall, """
+        on link old
+          change me, "location", {in: old}
+        end link
+        on write_data old
+          change me, "meta", {props: {ids: [old]}}
+        end write_data
+        """)
+
+      :ok = OdgnEcs.begin(w)
+      :ok = OdgnEcs.delete(w, id)
+      {:ok, ^id} = OdgnEcs.create(w)
+
+      for {msg, arg} <- [{"link", old}, {"link", id}, {"write_data", old}] do
+        {:ok, p} = OdgnEcsTalk.request(t, hall, msg, [arg], @now)
+        assert {:failed, _} = OdgnEcsTalk.outcome(p)
+      end
+
+      assert is_nil(OdgnEcs.get(w, hall, "location"))
+      {:ok, p} = OdgnEcsTalk.request(t, hall, "write_data", [id], @now)
+      assert {:replied, _} = OdgnEcsTalk.outcome(p)
+      assert %{"props" => %{"ids" => [^id]}} = OdgnEcs.get(w, hall, "meta")
+      :ok = OdgnEcs.rollback(w)
+    end
+
+    test "a failed cancellation continuation stops the engine and leaves its row for restart" do
+      e = engine()
+      id = bell(e)
+
+      {{:ok, _}, e} =
+        OdgnEcsEngine.step(e, fn step ->
+          OdgnEcsEngine.ask(
+            step,
+            %{to_bell(e, "slow") | asks: :request},
+            %{actor: id, input: "slow"},
+            fn _, _ -> raise "continuation failed" end
+          )
+        end)
+
+      {{:ok, _}, e} = OdgnEcsEngine.step(e, fn step -> OdgnEcs.delete(step.world, id) end)
+      assert OdgnEcsEngine.next_deadline(e) == 0
+
+      assert {:engine_stopped, %RuntimeError{message: "continuation failed"}} =
+               catch_exit(OdgnEcsEngine.advance(e, 0))
+
+      assert {:engine_stopped, _} = catch_exit(OdgnEcsEngine.advance(e, 1))
+      assert [%{actor: ^id, input: "slow"}] = Tables.take_waiting(e.world)
+    end
   end
 end

@@ -16,6 +16,7 @@ The caller drives it: it Pumps with `pump(now)` or `pumpUntilIdle(now)` inside i
 
 The same as from `odgn_ecs_talk`:
 
+- **Entity lifetime:** the Group remembers the first creation of every ID, including Entities created after startup. Deletion holds queued and suspended work until rollback or commit. Rollback restores the same Handle and Script. Commit cancels outstanding work and makes the engine due now for Waiting inputs. Only a fresh Group can use a replacement. Rebuilding abandons all Waiting inputs, so revalidate external IDs before using them again.
 - **Handles:** each component is a read-only property of an entity: its data, or Nothing. Floats reach Scripts as Decimals. A reference field (an `eid` column) holds the Handle of the entity it names, or Nothing. Elements are the entities whose Location (`location.in` by default) is the entity, in id order, named by `meta.props.id` by default.
 - **Message Path:** an unhandled message climbs the scripted atoms of the entity's Lineage, linearized (`linearize`). An atom on several paths gets a Host Object for each, running a copy of its Script named `atom@path`.
 - **`world`:** `change`, `remove`, `moveTo` and `destroy` are Segment-bound Host Commands, each Segment a Store savepoint. `destroy` deletes an entity and every component it has, refusing one that a `restrict` Reference names; its Handle stays, reading as gone, so a rollback finds it again. `show` calls the `onShow` option. `find`, `resolve` and `named` are lookups.

@@ -241,6 +241,7 @@ export const deleteEntity = (store: Store, eid: Eid) => {
     }
     throw error;
   }
+  store.transactions.recordDeletion();
 };
 
 /** What holds a `restrict` Reference to an entity, for an error message */
