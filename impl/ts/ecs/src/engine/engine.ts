@@ -43,6 +43,16 @@ export const instantUs = (ms: number) => EPOCH_US + ms * 1000;
 const clock = (ms: number) => BigInt(instantUs(ms));
 
 /**
+ * The first whole World millisecond at or after a NorthTalk instant, so a
+ * fractional deadline wakes when its Run can resume rather than just before
+ */
+const ceilWorldMs = (us: bigint) => {
+  const delta = us - BigInt(EPOCH_US);
+  const ms = delta / 1000n;
+  return Number(delta % 1000n > 0n ? ms + 1n : ms);
+};
+
+/**
  * One message handed to an entity's Message Path, or to a Service Script,
  * from outside Scripts, as `OdgnEcsEngine.Delivery`. `asks` is `deliver`
  * (the default), `request` or `decide`; a Service Script can only be asked.
@@ -243,10 +253,7 @@ export const createEngine = <V = unknown>(
 
   const pump = (now: number) => {
     const next = talk?.pumpUntilIdle(clock(now), { between });
-    deadline =
-      next === undefined
-        ? undefined
-        : Math.floor((Number(next) - EPOCH_US) / 1000);
+    deadline = next === undefined ? undefined : ceilWorldMs(next);
   };
 
   const handle = (now: number): Step<V> => {

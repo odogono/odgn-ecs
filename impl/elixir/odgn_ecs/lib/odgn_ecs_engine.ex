@@ -495,7 +495,12 @@ defmodule OdgnEcsEngine do
   def pump(%Step{talk: %adapter{} = talk, now: now} = step) do
     between = step.between || fn -> false end
     {:ok, next} = adapter.pump_until_idle(talk, instant(now), between: between)
-    :ets.insert(step.table, {:deadline, next && DateTime.diff(next, @epoch, :millisecond)})
+    # Round up: a fractional deadline can only resume at the next whole millisecond
+    :ets.insert(
+      step.table,
+      {:deadline, next && ceil_ms(DateTime.diff(next, @epoch, :microsecond))}
+    )
+
     :ok
   end
 
@@ -632,7 +637,10 @@ defmodule OdgnEcsEngine do
     |> Enum.min(fn -> nil end)
   end
 
-  defp ceil_ms(us), do: div(us + 999, 1000)
+  # Exact signed ceiling: `div/2` truncates toward zero, so only a positive
+  # remainder needs rounding up
+  defp ceil_ms(us) when rem(us, 1000) > 0, do: div(us, 1000) + 1
+  defp ceil_ms(us), do: div(us, 1000)
 
   @doc "World time `ms` as a DateTime for the adapter."
   def instant(ms), do: DateTime.add(@epoch, ms, :millisecond)
