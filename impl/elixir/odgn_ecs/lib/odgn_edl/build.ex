@@ -5,9 +5,7 @@ defmodule OdgnEdl.Build do
 
   alias OdgnEdl.{Error, Migrate, Record}
 
-  def run(%OdgnEcs{} = world, source, definitions, opts) do
-    world = Record.ensure(world)
-
+  def run(%OdgnEcs{} = world, result, opts) do
     if Record.built?(world) do
       {:error,
        Error.new(
@@ -16,7 +14,7 @@ defmodule OdgnEdl.Build do
        )}
     else
       with {:ok, world, _plan} <-
-             Migrate.run(world, source, definitions, Keyword.put(opts, :build, true)),
+             Migrate.run(world, result, Keyword.put(opts, :build, true)),
            do: {:ok, world}
     end
   end

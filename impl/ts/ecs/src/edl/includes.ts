@@ -54,12 +54,21 @@ export const readEDL = (edl: string, options: ReadOptions = {}): ReadEDL => {
         return [node];
       }
       const include = node.path ?? '';
-      const file = resolveInclude(include, from, roots);
-      if (seen.has(file)) {
-        return [];
+      let file: string;
+      let source: string;
+      try {
+        file = resolveInclude(include, from, roots);
+        if (seen.has(file)) {
+          return [];
+        }
+        seen.add(file);
+        source = read(readFile, file, include);
+      } catch (error) {
+        if (error instanceof EDLIncludeError) {
+          error.at('include', node.location!);
+        }
+        throw error;
       }
-      seen.add(file);
-      const source = read(readFile, file, include);
       sources.push(source);
       return expand(
         parse(source, file).map(n => anchorScript(n, file)),
@@ -67,7 +76,7 @@ export const readEDL = (edl: string, options: ReadOptions = {}): ReadEDL => {
       );
     });
 
-  const nodes = expand(parseNodes(edl), path);
+  const nodes = expand(parseNodes(edl, path), path);
   return { nodes, source: sources.join('\n') };
 };
 
@@ -119,7 +128,7 @@ const read = (
 
 const parse = (source: string, file: string): EDLNode[] => {
   try {
-    return parseNodes(source);
+    return parseNodes(source, file);
   } catch (error: unknown) {
     if (error instanceof EDLParseError) {
       throw new EDLParseError(`${file}: ${error.message}`, error.context);
@@ -133,7 +142,9 @@ const anchorScript = (node: EDLNode, file: string): EDLNode => {
   const script = node.components?.script;
   const src = script?.src;
   if (
-    (node.type !== 'atom' && node.type !== 'entity') ||
+    (node.type !== 'atom' &&
+      node.type !== 'entity' &&
+      node.type !== 'override') ||
     typeof src !== 'string' ||
     src.length === 0
   ) {

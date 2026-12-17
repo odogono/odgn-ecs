@@ -49,7 +49,7 @@ Syntax
 - Atom with bases: `atom Name: BaseA BaseB { ... }`
   - Multiple bases are space‑separated; rightmost wins on property conflicts.
 - Entity with bases: `entity Name: Base1 Base2 { ... }`
-  - Bases can be atoms or previously defined entities (forward refs supported).
+  - Only Atoms can be bases. Forward references are supported.
 - Identifiers or quoted strings are allowed for names in these positions.
 
 Resolution Rules
@@ -58,8 +58,7 @@ Resolution Rules
   - Rightmost base overrides earlier bases; explicit properties inside the
     derived atom/entity override inherited ones.
 - Circular inheritance is detected and reported as an error.
-- Unknown atom bases inside an `atom` definition are ignored. Unknown entity
-  references in an `entity` extends list are reported as errors.
+- An unknown base fails Composition with `unknown_atom`. Extending an Entity gives `invalid_extend`.
 
 Examples
 

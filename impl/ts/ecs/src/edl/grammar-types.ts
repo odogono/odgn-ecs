@@ -5,7 +5,7 @@ export type EDLDefinition = {
   components: Record<string, Record<string, unknown>>;
   extends?: string[];
   id: string | undefined;
-  type: 'atom' | 'entity';
+  type: 'atom' | 'entity' | 'override';
   /** The Definition name the entity had before a rename */
   was?: string;
 };
@@ -43,7 +43,8 @@ export class EDLReference {
 
   constructor(
     /** As written, with its `$` */
-    readonly path: string
+    readonly path: string,
+    readonly location?: EDLLocation
   ) {}
 
   /** As JSON, the text it was written as, as parse output held before */
@@ -61,3 +62,15 @@ export const isReference = (value: unknown): value is EDLReference =>
   typeof value === 'object' &&
   value !== null &&
   (value as Partial<Record<typeof REFERENCE, boolean>>)[REFERENCE] === true;
+
+export type EDLLocation = { column: number; line: number; source: string };
+export type EDLBlock = {
+  location: EDLLocation;
+  name: string;
+  properties: { location: EDLLocation; name: string; value: unknown }[];
+};
+export type EDLMetadata = {
+  bases: EDLLocation[];
+  blocks: EDLBlock[];
+  location: EDLLocation;
+};
