@@ -7,7 +7,7 @@ import {
 } from '../component';
 import type { ComponentInput } from '../component/types';
 import { executeEDL, type ExecuteOptions } from '../edl';
-import { composeEDL, type EDLComposition } from '../edl/compose';
+import { prepareEDL, type EDLComposition } from '../edl/compose';
 import { cdefFromEDL } from '../edl/helpers';
 import { edlRecord, type ScriptOwner } from '../edl/record';
 import {
@@ -759,10 +759,7 @@ export async function createWorld(
 ) {
   // Validate the entire source before opening or initialising a backend.
   if (!Array.isArray(componentDefs)) {
-    const composition =
-      typeof componentDefs === 'string'
-        ? composeEDL(componentDefs, options?.edl)
-        : componentDefs;
+    const composition = prepareEDL(componentDefs, options?.edl);
     const defs = composition.definitions.map(cdefFromEDL);
 
     const world = new World(options || {});

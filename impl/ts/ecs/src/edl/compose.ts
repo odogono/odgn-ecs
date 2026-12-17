@@ -18,6 +18,7 @@ export type EDLContribution = {
 type History = { history: EDLContribution[]; winner: EDLContribution };
 type Provenance = Record<string, Record<string, History>>;
 export type ComposedEntity = {
+  componentProvenance: Record<string, History>;
   components: ComponentData;
   extends: string[];
   location: EDLLocation;
@@ -72,8 +73,12 @@ export const checkDiagnostics = (errors: EDLError[]) => {
   );
 };
 
-type Layer = Pick<ComposedEntity, 'components' | 'provenance'>;
+type Layer = Pick<
+  ComposedEntity,
+  'components' | 'provenance' | 'componentProvenance'
+>;
 const layer = (): Layer => ({
+  componentProvenance: Object.create(null),
   components: Object.create(null),
   provenance: Object.create(null)
 });
@@ -81,10 +86,10 @@ const layer = (): Layer => ({
 // Keep source assignments separate from effective values (e.g. anchored Script paths).
 const contribution = (node: EDLNode, errors: EDLError[]): Layer => {
   const result = layer();
-  const blocks = new Map<string, EDLLocation>();
+  const kind = node.type as EDLContribution['kind'];
   for (const block of node.meta!.blocks) {
     const c = block.name;
-    const previous = blocks.get(c);
+    const previous = result.componentProvenance[c]?.winner.location;
     if (previous) {
       errors.push(
         new EDLError(`Repeated Component '${c}'`).at(
@@ -96,7 +101,16 @@ const contribution = (node: EDLNode, errors: EDLError[]): Layer => {
         )
       );
     }
-    blocks.set(c, block.location);
+    const blockOrigin = {
+      kind,
+      location: block.location,
+      name: node.id,
+      value: Object.fromEntries(block.properties.map(p => [p.name, p.value]))
+    };
+    result.componentProvenance[c] = {
+      history: [blockOrigin],
+      winner: blockOrigin
+    };
     const props: Record<string, History> = Object.create(null);
     for (const { location, name: p, value } of block.properties) {
       if (props[p]) {
@@ -111,7 +125,7 @@ const contribution = (node: EDLNode, errors: EDLError[]): Layer => {
         );
       }
       const winner = {
-        kind: node.type as EDLContribution['kind'],
+        kind,
         location,
         name: node.id,
         value
@@ -124,8 +138,17 @@ const contribution = (node: EDLNode, errors: EDLError[]): Layer => {
   return result;
 };
 
+const appendHistory = (prev: History | undefined, entry: History): History =>
+  prev
+    ? { history: [...prev.history, ...entry.history], winner: entry.winner }
+    : entry;
+
 const merge = (target: Layer, from: Layer, errors?: EDLError[]) => {
   for (const [c, props] of Object.entries(from.provenance)) {
+    target.componentProvenance[c] = appendHistory(
+      target.componentProvenance[c],
+      from.componentProvenance[c]!
+    );
     const dest = (target.provenance[c] ??= Object.create(null));
     target.components[c] = { ...target.components[c], ...from.components[c] };
     for (const [p, entry] of Object.entries(props)) {
@@ -147,9 +170,7 @@ const merge = (target: Layer, from: Layer, errors?: EDLError[]) => {
           )
         );
       }
-      dest[p] = prev
-        ? { history: [...prev.history, ...entry.history], winner: entry.winner }
-        : entry;
+      dest[p] = appendHistory(prev, entry);
     }
   }
 };
@@ -302,3 +323,8 @@ export const composeEDL = (
     path: options.path
   });
 };
+
+export const prepareEDL = (
+  edl: string | EDLComposition,
+  options?: ReadOptions
+): EDLComposition => (typeof edl === 'string' ? composeEDL(edl, options) : edl);

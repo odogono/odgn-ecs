@@ -53,7 +53,7 @@ type Expect = {
     component: string;
     entity: string;
     history: unknown[][];
-    property: string;
+    property?: string;
     value: unknown;
   }[];
   pruned_eids?: number[];
@@ -336,11 +336,18 @@ const runStep = (run: Run, step: Step) => {
       for (const probe of step.expect?.provenance ?? []) {
         const entity = result.entities.find(e => e.name === probe.entity)!;
         const { component, property } = probe;
-        const entry = entity.provenance[component]![property]!;
+        const entry =
+          property === undefined
+            ? entity.componentProvenance[component]!
+            : entity.provenance[component]![property]!;
         expect(entry.winner).toEqual(entry.history.at(-1)!);
-        expect(neutral(entity.components[component]![property])).toEqual(
-          probe.value
-        );
+        expect(
+          neutral(
+            property === undefined
+              ? entity.components[component]
+              : entity.components[component]![property]
+          )
+        ).toEqual(probe.value);
         expect(
           entry.history.map(a => [
             a.kind,

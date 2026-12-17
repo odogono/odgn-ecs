@@ -55,6 +55,7 @@ const edited = composeEDL(
 );
 const gate = edited.entities[0]!;
 console.log(gate.components.position?.x); // 15
+console.log(gate.componentProvenance.position?.winner.kind); // override
 console.log(gate.provenance.position?.x?.history.map(a => a.value)); // [10, 15]
 
 const world = await createWorld(baseline);
@@ -62,6 +63,8 @@ migrateEDL(world, edited);
 ```
 
 The same frozen result works with `world.executeEDL`. Applying it uses the inspected source hash and never rereads includes. Bare References stay symbolic until application. Use `isReference(value)` and `value.path` to follow an assignment through another Entity's Provenance.
+
+Use `componentProvenance` to trace the blocks that supplied a Component. Even an empty block such as `tag {}` records its location. It leaves inherited properties and their `provenance` intact.
 
 An Override can add Components or assign properties. Disjoint changes compose in any order. Two Overrides writing the same property conflict even for equal values. Replace lists and JSON values whole. A Script supplied by an Override belongs to the Entity and resolves relative to the supplying file.
 

@@ -172,7 +172,7 @@ A `parse`, `compose`, `build` or `migrate` step may have an `expect`. It checks 
   Where Composition collects several errors, the first one's kind counts.
 
 - **`diagnostics`** on a `compose` step checks the ordered list of `[kind, file, line, column, name, path, related]`. Absent names and paths are null. Related locations are `[file, line, column]` triples.
-- **`provenance`** on a `compose` step lists probes with `entity`, `component`, `property`, resolved `value` and `history`. Each contribution is `[kind, name, originalValue, file, line, column]`. The last must be the winner. Symbolic References use the parse case encoding.
+- **`provenance`** on a `compose` step lists probes with `entity`, `component`, resolved `value` and `history`. Supply `property` to check a single property. Omit it to check the composed Component and the history of its original blocks, including empty ones. Each contribution is `[kind, name, originalValue, file, line, column]`. The last must be the winner. Symbolic References use the parse case encoding.
 
 - **`world`**: every entity in the World, as `{label: {component: data}}`. An entity is labelled by:
   - its Definition name;

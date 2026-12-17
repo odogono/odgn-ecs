@@ -162,7 +162,7 @@ Combining **EDL** declarations and **Overrides** into one description of a **Wor
 _Avoid_: Build, Migration
 
 **Provenance**:
-The source history of a value in a **Composition**, including earlier assignments and the **References** that contributed to it.
+The source history of a **Component** or property in a **Composition**, including empty blocks, earlier assignments and the **References** that contributed to the value.
 _Avoid_: Lineage, Change set
 
 **Play state**:

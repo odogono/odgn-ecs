@@ -1,4 +1,3 @@
-import { parseEDL } from '.';
 import { hashComponentDefinition } from '../schema/component-hash';
 import type { CDef, CDefColumnInfo, CDefColumnType } from '../types';
 import type { EDLComponentDef } from './grammar-types';
@@ -67,8 +66,3 @@ export const cdefFromEDL = (d: EDLComponentDef) => {
     // tableName: d.tableName || `tbl_${toSnakeCase(d.id) || d.id}`
   } as CDef;
 };
-
-export const parseDefsFromEDL = (edl: string) =>
-  parseEDL(edl)
-    .filter((d): d is EDLComponentDef => d.type === 'component')
-    .map(cdefFromEDL);

@@ -1,7 +1,7 @@
 defmodule OdgnEdl.Composition do
   @moduledoc """
   An immutable EDL source snapshot. Each Entity has composed components with
-  symbolic bare References and per-property provenance (winner and history).
+  symbolic bare References and Provenance for Component blocks and properties.
   """
   alias OdgnEdl.{Atom, ComponentDef, Entity, Error, Override, References}
 
@@ -21,6 +21,7 @@ defmodule OdgnEdl.Composition do
     declarations = Enum.reject(nodes, &is_struct(&1, ComponentDef))
     {layers, errors} = Enum.map_reduce(declarations, [], &layer/2)
     {edits, subjects} = Enum.split_with(layers, &is_struct(&1, Override))
+    edits = Enum.reject(edits, &(&1.name == ""))
     {named, errors} = Enum.reduce(subjects, {%{}, errors}, &declare/2)
     renames = for %Entity{was: old} = e <- subjects, old != nil, into: %{}, do: {old, e}
 
@@ -28,9 +29,6 @@ defmodule OdgnEdl.Composition do
       Enum.reduce(edits, errors, fn edit, acc ->
         case named[edit.name] do
           %Entity{} ->
-            acc
-
-          _ when edit.name == "" ->
             acc
 
           other ->
@@ -123,14 +121,14 @@ defmodule OdgnEdl.Composition do
         ],
         else: errors
 
-    {history, _, errors} =
+    {history, blocks, errors} =
       Enum.reduce(node.meta.blocks, {%{}, %{}, errors}, fn [{c, where} | props],
-                                                           {history, seen, errors} ->
+                                                           {history, blocks, errors} ->
         errors =
-          if prev = seen[c],
+          if prev = blocks[c],
             do: [
               Error.at(:duplicate_component, "Repeated Component '#{c}'", where, node.name, [c], [
-                prev
+                prev.winner.location
               ])
               | errors
             ],
@@ -157,10 +155,14 @@ defmodule OdgnEdl.Composition do
             {Map.put(properties, p, %{winner: winner, history: [winner]}), errors}
           end)
 
-        {Map.put(history, c, properties), Map.put(seen, c, where), errors}
+        original = Map.new(properties, fn {p, entry} -> {p, entry.winner.value} end)
+        block = %{name: node.name, kind: kind, location: where, value: original}
+
+        {Map.put(history, c, properties), Map.put(blocks, c, %{winner: block, history: [block]}),
+         errors}
       end)
 
-    {%{node | provenance: history, own: node.components}, errors}
+    {%{node | provenance: history, component_provenance: blocks, own: node.components}, errors}
   end
 
   defp apply_edit(edit, {entity, errors}) do
@@ -188,7 +190,7 @@ defmodule OdgnEdl.Composition do
 
   defp inherit(node, named, state, active) do
     active = MapSet.put(active, node.name)
-    empty = %{components: %{}, provenance: %{}}
+    empty = %{components: %{}, provenance: %{}, component_provenance: %{}}
     bases = Enum.zip(node.extends, node.meta.bases)
 
     {inherited, {cache, errors}} =
@@ -231,9 +233,12 @@ defmodule OdgnEdl.Composition do
 
     history =
       Map.merge(base.provenance, extra.provenance, fn _, a, b ->
-        Map.merge(a, b, fn _, prev, entry -> %{entry | history: prev.history ++ entry.history} end)
+        Map.merge(a, b, &append_history/3)
       end)
 
-    %{base | components: values, provenance: history}
+    blocks = Map.merge(base.component_provenance, extra.component_provenance, &append_history/3)
+    %{base | components: values, provenance: history, component_provenance: blocks}
   end
+
+  defp append_history(_, prev, entry), do: %{entry | history: prev.history ++ entry.history}
 end

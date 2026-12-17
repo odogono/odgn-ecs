@@ -20,12 +20,15 @@ generated = "def position { x: int }\nentity gate { position { x: 10 } }"
 {:ok, edited} = OdgnEdl.compose(generated <> "\noverride gate { position { x: 15 } }")
 [gate] = edited.entities
 15 = gate.components["position"]["x"]
+:override = gate.component_provenance["position"].winner.kind
 [10, 15] = Enum.map(gate.provenance["position"]["x"].history, & &1.value)
 
 {:ok, world} = OdgnEcs.open()
 {:ok, world} = OdgnEdl.build(world, baseline)
 {:ok, world, _plan} = OdgnEdl.migrate(world, edited)
 ```
+
+Use `component_provenance` to trace the blocks that supplied a Component. Even an empty block such as `tag {}` records its location. It leaves inherited properties and their `provenance` intact.
 
 A named Entity can have several Overrides assigning distinct properties. Competing assignments conflict even for equal values. Provenance records the winner and all original assignments with locations. Follow `%OdgnEdl.Ref{}` values to inspect indirect changes. Bare References bind to Entity IDs during application.
 

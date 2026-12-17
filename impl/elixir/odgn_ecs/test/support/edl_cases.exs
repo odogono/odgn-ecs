@@ -76,8 +76,14 @@ defmodule OdgnEdl.CorpusTest do
             {:ok, result} ->
               for probe <- get_in(s, ["expect", "provenance"]) || [] do
                 entity = Enum.find(result.entities, &(&1.name == probe["entity"]))
-                path = [probe["component"], probe["property"]]
-                entry = get_in(entity.provenance, path)
+                component = probe["component"]
+
+                {entry, path} =
+                  case probe["property"] do
+                    nil -> {entity.component_provenance[component], [component]}
+                    property -> {entity.provenance[component][property], [component, property]}
+                  end
+
                 assert entry.winner == List.last(entry.history)
                 assert neutral(get_in(entity.components, path)) == probe["value"]
 

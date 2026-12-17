@@ -26,7 +26,8 @@ defmodule OdgnEdl.Error do
 
   def collect(errors) do
     key = fn e -> {e.source, e.line, e.column, e.kind} end
-    [first | _] = ordered = errors |> Enum.sort_by(key) |> Enum.uniq_by(key)
+    # Collectors prepend. Keep the first Entity to encounter an inherited error.
+    [first | _] = ordered = errors |> Enum.reverse() |> Enum.uniq_by(key) |> Enum.sort_by(key)
     {:error, %{first | diagnostics: ordered}}
   end
 

@@ -399,6 +399,84 @@
           }
         }
       ]
+    },
+    {
+      "name": "the first Entity to inherit a broken Reference identifies the shared diagnostic",
+      "steps": [
+        {
+          "compose": "atom a { p { x: $nope } } entity b : a {} entity c : a {}",
+          "expect": {
+            "error": "unknown_reference",
+            "diagnostics": [
+              ["unknown_reference", "main.edl", 1, 17, "b", ["p", "x"], []]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "empty names never bind an Override to an Entity",
+      "steps": [
+        {
+          "compose": "entity '' {} override '' { p { x: 1 } } override '' { p { x: 2 } }",
+          "expect": {
+            "error": "empty_name",
+            "diagnostics": [
+              ["empty_name", "main.edl", 1, 8, "", null, []],
+              ["empty_name", "main.edl", 1, 23, "", null, []],
+              ["empty_name", "main.edl", 1, 50, "", null, []]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "an empty Component block has its own origin and preserves inherited properties",
+      "steps": [
+        {
+          "compose": "atom base { position { x: 1 } }\nentity gate_42 : base {}\ninclude 'edits.edl'",
+          "expect": {
+            "provenance": [
+              {
+                "entity": "gate_42",
+                "component": "tag",
+                "value": {},
+                "history": [["override", "gate_42", {}, "edits.edl", 1, 20]]
+              },
+              {
+                "entity": "gate_42",
+                "component": "position",
+                "value": {
+                  "x": 1
+                },
+                "history": [
+                  [
+                    "atom",
+                    "base",
+                    {
+                      "x": 1
+                    },
+                    "main.edl",
+                    1,
+                    13
+                  ],
+                  ["override", "gate_42", {}, "edits.edl", 1, 27]
+                ]
+              },
+              {
+                "entity": "gate_42",
+                "component": "position",
+                "property": "x",
+                "value": 1,
+                "history": [["atom", "base", 1, "main.edl", 1, 24]]
+              }
+            ]
+          },
+          "files": {
+            "edits.edl": "override gate_42 { tag {} position {} }"
+          }
+        }
+      ]
     }
   ]
 }

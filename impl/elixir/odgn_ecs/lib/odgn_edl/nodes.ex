@@ -1,6 +1,12 @@
 defmodule OdgnEdl.Atom do
   @moduledoc "A named template of components that entities and other atoms extend."
-  defstruct name: nil, extends: [], components: %{}, meta: nil, own: %{}, provenance: %{}
+  defstruct name: nil,
+            extends: [],
+            components: %{},
+            meta: nil,
+            own: %{},
+            provenance: %{},
+            component_provenance: %{}
 
   @type t :: %__MODULE__{
           name: String.t(),
@@ -20,7 +26,8 @@ defmodule OdgnEdl.Entity do
             components: %{},
             meta: nil,
             own: %{},
-            provenance: %{}
+            provenance: %{},
+            component_provenance: %{}
 
   @type t :: %__MODULE__{
           name: String.t() | nil,
@@ -76,6 +83,12 @@ end
 
 defmodule OdgnEdl.Override do
   @moduledoc "An explicit change to one named Entity."
-  defstruct name: nil, components: %{}, meta: nil, own: %{}, provenance: %{}
+  defstruct name: nil,
+            components: %{},
+            meta: nil,
+            own: %{},
+            provenance: %{},
+            component_provenance: %{}
+
   @type t :: %__MODULE__{name: String.t(), components: OdgnEdl.components()}
 end
