@@ -28,6 +28,13 @@ defmodule OdgnEcs.Inspect do
           definition_name: String.t() | nil,
           lineage: [String.t()]
         }
+  @type inspected_reference :: %{
+          holder: identity(),
+          component: String.t(),
+          property: String.t(),
+          on_delete: :restrict | :cascade | :nullify,
+          target: identity()
+        }
   @type result(value) :: {:ok, value} | {:error, :busy | :unavailable | Error.t()}
 
   @doc "A page of Component Definitions in ascending name order."
@@ -68,6 +75,66 @@ defmodule OdgnEcs.Inspect do
         })
       end
     end)
+  end
+
+  @doc """
+  One hop through declared References, ordered by Component name, property
+  and holder ID. Supply the target ID for :incoming or the holder ID for
+  :outgoing. Each property contributes its own Reference.
+  """
+  @spec references(OdgnEcs.t(), OdgnEcs.eid(), :incoming | :outgoing, keyword()) ::
+          result([inspected_reference()])
+  def references(world, id, direction, opts \\ []) do
+    read(world, fn ->
+      {offset, limit} = page(opts)
+
+      unless is_integer(id) and id > 0 and id <= 9_007_199_254_740_991 do
+        raise ArgumentError, "Invalid Reference Entity ID"
+      end
+
+      unless direction in [:incoming, :outgoing] do
+        raise ArgumentError, "Invalid Reference direction"
+      end
+
+      columns =
+        for {component, definition} <- OdgnEcs.definitions(world),
+            %{type: :eid, name: property, on_delete: action} <- definition.columns do
+          {component, property, action}
+        end
+
+      columns
+      |> Enum.sort()
+      |> reference_rows(world, id, direction, offset + limit)
+      |> Stream.drop(offset)
+      |> Enum.take(limit)
+      |> Enum.map(fn {{component, property, action}, holder, target} ->
+        %{
+          component: component,
+          property: property,
+          on_delete: action,
+          holder: identity(world, holder),
+          target: identity(world, target)
+        }
+      end)
+    end)
+  end
+
+  # Query only matching holder IDs and stop at the column that fills the page.
+  defp reference_rows(columns, world, target, :incoming, count) do
+    Stream.flat_map(columns, fn {component, property, _} = column ->
+      world
+      |> OdgnEcs.query(where: [{component, property, target}], limit: count)
+      |> Stream.map(&{column, &1, target})
+    end)
+  end
+
+  defp reference_rows(columns, world, holder, :outgoing, _count) do
+    names = Enum.map(columns, &elem(&1, 0))
+
+    for {^holder, values} <- OdgnEcs.select(world, names, eids: [holder]),
+        {component, property, _} = column <- columns,
+        target = get_in(values, [component, property]),
+        do: {column, holder, target}
   end
 
   defp page(opts) do

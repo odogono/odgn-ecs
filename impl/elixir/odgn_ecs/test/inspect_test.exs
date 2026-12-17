@@ -55,6 +55,9 @@ defmodule OdgnEcs.InspectTest do
       assert {:ok, []} = check.()
       assert_raise ArgumentError, fn -> Inspection.entities(world, offset: -1) end
       assert_raise ArgumentError, fn -> Inspection.definitions(world, limit: 1.5) end
+      assert_raise ArgumentError, fn -> Inspection.references(world, 1, :incoming, limit: -1) end
+      assert_raise ArgumentError, fn -> Inspection.references(world, 0, :outgoing) end
+      assert_raise ArgumentError, fn -> Inspection.references(world, 1, :both) end
     end)
   end
 

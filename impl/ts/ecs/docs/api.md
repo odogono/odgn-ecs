@@ -68,9 +68,27 @@ if (page.status === 'ok') {
 }
 ```
 
-Call between executions through the Writer. Each read returns `{ status: 'ok', value }` or `{ status: 'busy' }` during execution or an open transaction or savepoint. The busy check runs before query and page validation. The two lists default to 100 entries starting at offset 0. Definitions sort by name. Entity queries use Store options and return `{ id, lifetime }` pairs. Compare the opaque lifetime identifier when following a selection across reads. It is local to the open Store.
+Call between executions through the Writer. Each read returns `{ status: 'ok', value }` or `{ status: 'busy' }` during execution or an open transaction or savepoint. The busy check runs before query and page validation. Lists default to 100 entries starting at offset 0. Definitions sort by name. Entity queries use Store options and return `{ id, lifetime }` pairs. Compare the opaque lifetime identifier when following a selection across reads. It is local to the open Store.
 
 An absent Entity gives an OK result with `null`. A live Entity includes its identity, `definitionName`, `lineage` and detached `components`. Pass the World for pending writes or `world.store` for stored rows. With a World, `storedBeforePending` holds the previous stored values of pending Components. An addition has a null previous value, a removal has no current value, and an Entity marked for deletion is absent. Changing returned data never updates the World.
+
+### Following References
+
+```ts
+import { inspectReferences } from '@odgn/ecs/inspect';
+
+const incoming = inspectReferences(world, roomId, 'incoming', { limit: 20 });
+if (incoming.status === 'ok') {
+  for (const ref of incoming.value) {
+    console.log(ref.holder, ref.component, ref.property, ref.onDelete);
+  }
+}
+const outgoing = inspectReferences(world, occupantId, 'outgoing');
+```
+
+Each `InspectedReference` follows one declared `eid` property. Both `holder` and `target` carry an ID and lifetime. Results sort by Component name, property name and holder ID before pagination. Two properties pointing to the same Entity give two entries.
+
+With a World, `componentPending` marks a pending write to the holder's Component. A pending Reference to an absent ID has `target.lifetime === null`. If the room is marked for deletion, existing References to it retain its lifetime and set `targetPendingDeletion` in both directions. You can still ask for incoming References by room ID. The deletion rule takes effect only on a successful flush. Pass `world.store` to compare stored References.
 
 ## Queries: `src/entity/index.ts`
 

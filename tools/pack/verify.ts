@@ -425,19 +425,26 @@ check(
 // Pure-memory browser bundle (main thread + Web Worker), zero SQLite
 const aloneSite = join(alone, 'site');
 const browserScript = `
-import { inspectEntities, inspectEntity } from '@odgn/ecs/inspect';
+import { inspectEntities, inspectEntity, inspectReferences } from '@odgn/ecs/inspect';
 import { defineComponent, s } from '@odgn/ecs/component';
 import { createWorld } from '@odgn/ecs/world';
-const position = defineComponent({ id: 'position', schema: { x: s.int() } });
+const position = defineComponent({ id: 'position', schema: { x: s.int(), anchor: s.entityId() } });
 export const runMemory = async () => {
   const world = await createWorld([position]);
-  const { id } = world.create({ position: { x: 7 } });
+  const anchor = world.create();
+  const { id } = world.create({ position: { x: 7, anchor: anchor.id } });
   const page = inspectEntities(world, { with: ['position'] });
   const hit = inspectEntity(world, id);
   if (page.status !== 'ok' || hit.status !== 'ok' ||
       hit.value?.lifetime !== page.value[0]?.lifetime ||
       hit.value?.components.position?.x !== 7) throw new Error('inspection failed');
+  const outgoing = inspectReferences(world, id, 'outgoing');
+  if (outgoing.status !== 'ok' || outgoing.value[0]?.target.id !== anchor.id ||
+      !outgoing.value[0].componentPending) throw new Error('pending Reference inspection failed');
   world.flush();
+  const incoming = inspectReferences(world, anchor.id, 'incoming');
+  if (incoming.status !== 'ok' || incoming.value[0]?.holder.lifetime !== hit.value.lifetime ||
+      incoming.value[0].componentPending) throw new Error('stored Reference inspection failed');
   const n = world.queryAll({ with: ['position'] }).length;
   let rejected = false;
   try {

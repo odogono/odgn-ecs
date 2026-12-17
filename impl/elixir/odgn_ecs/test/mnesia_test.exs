@@ -931,6 +931,10 @@ defmodule OdgnEcs.MnesiaTest do
     assert {:error, :busy} = OdgnEcs.Inspect.entity(world, hero)
     :ok = OdgnEcs.rollback(world)
     assert {:error, %Error{kind: :stale_writer}} = OdgnEcs.Inspect.entity(world, hero)
+
+    assert {:error, %Error{kind: :stale_writer}} =
+             OdgnEcs.Inspect.references(world, hero, :incoming, limit: -1)
+
     assert :ok = Mnesia.check_authority(world, verify_generation: false)
 
     :ok = OdgnEcs.close(world)

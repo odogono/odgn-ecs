@@ -17,6 +17,7 @@ import {
   inspectDefinitions,
   inspectEntities,
   inspectEntity,
+  inspectReferences,
   type Inspection
 } from '../index';
 
@@ -110,6 +111,12 @@ test('malformed pages raise an argument error', () => {
   onTestFinished(() => closeStore(store));
   expect(() => inspectEntities(store, { offset: -1 })).toThrow(TypeError);
   expect(() => inspectDefinitions(store, { limit: 1.5 })).toThrow(TypeError);
+  expect(() => inspectReferences(store, 1, 'incoming', { limit: -1 })).toThrow(
+    TypeError
+  );
+  expect(() => inspectReferences(store, 0, 'outgoing')).toThrow(TypeError);
+  // @ts-expect-error Runtime validation for untyped callers.
+  expect(() => inspectReferences(store, 1, 'both')).toThrow(TypeError);
 });
 
 test('a nested direct System and a throwing System release only their own guards', () => {

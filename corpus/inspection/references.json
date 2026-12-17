@@ -1,0 +1,159 @@
+{
+  "components": [
+    {
+      "name": "place",
+      "columns": [{ "name": "room", "type": "eid", "on_delete": "nullify" }]
+    },
+    {
+      "name": "links",
+      "columns": [
+        { "name": "to", "type": "eid" },
+        { "name": "owner", "type": "eid", "on_delete": "cascade" },
+        { "name": "count", "type": "int" },
+        { "name": "data", "type": "json" }
+      ]
+    }
+  ],
+  "entities": [
+    { "id": "room" },
+    {
+      "id": "a",
+      "components": {
+        "place": { "room": { "$ref": "room" } },
+        "links": {
+          "to": { "$ref": "room" },
+          "owner": { "$ref": "room" },
+          "count": { "$ref": "room" },
+          "data": { "to": { "$ref": "room" } }
+        }
+      }
+    },
+    { "id": "b", "components": { "links": { "owner": { "$ref": "room" } } } },
+    { "id": "c", "components": { "links": { "to": { "$ref": "c" } } } }
+  ],
+  "cases": [
+    {
+      "name": "only declared non-null References count, once per property in either direction",
+      "ops": [
+        [
+          "inspect_references",
+          "room",
+          "incoming",
+          {},
+          [
+            ["a", "links", "owner", "cascade", "room"],
+            ["b", "links", "owner", "cascade", "room"],
+            ["a", "links", "to", "restrict", "room"],
+            ["a", "place", "room", "nullify", "room"]
+          ]
+        ],
+        [
+          "inspect_references",
+          "a",
+          "outgoing",
+          {},
+          [
+            ["a", "links", "owner", "cascade", "room"],
+            ["a", "links", "to", "restrict", "room"],
+            ["a", "place", "room", "nullify", "room"]
+          ]
+        ],
+        [
+          "inspect_references",
+          "b",
+          "outgoing",
+          {},
+          [["b", "links", "owner", "cascade", "room"]]
+        ],
+        ["inspect_references", "room", "outgoing", {}, []],
+        [
+          "inspect_references",
+          "c",
+          "incoming",
+          {},
+          [["c", "links", "to", "restrict", "c"]]
+        ],
+        [
+          "inspect_references",
+          "c",
+          "outgoing",
+          {},
+          [["c", "links", "to", "restrict", "c"]]
+        ]
+      ],
+      "expect": []
+    },
+    {
+      "name": "pagination crosses property and Component boundaries in name then holder order",
+      "ops": [
+        [
+          "inspect_references",
+          "room",
+          "incoming",
+          { "offset": 1, "limit": 2 },
+          [
+            ["b", "links", "owner", "cascade", "room"],
+            ["a", "links", "to", "restrict", "room"]
+          ]
+        ],
+        [
+          "inspect_references",
+          "a",
+          "outgoing",
+          { "offset": 1, "limit": 2 },
+          [
+            ["a", "links", "to", "restrict", "room"],
+            ["a", "place", "room", "nullify", "room"]
+          ]
+        ],
+        ["inspect_references", "room", "incoming", { "limit": 0 }, []],
+        ["inspect_references", "room", "incoming", { "offset": 4 }, []]
+      ],
+      "expect": []
+    },
+    {
+      "name": "deletion and ID reuse leave no old links and reads preserve the Change set",
+      "ops": [
+        ["import", "item", 42],
+        ["put", "c", "place", { "room": { "$ref": "item" } }],
+        ["inspect_lifetime", "item", "original"],
+        [
+          "inspect_references",
+          "item",
+          "incoming",
+          {},
+          [["c", "place", "room", "nullify", "item"]]
+        ],
+        ["begin"],
+        ["delete", "item"],
+        ["inspect_busy", "item"],
+        ["rollback"],
+        [
+          "inspect_references",
+          "item",
+          "incoming",
+          {},
+          [["c", "place", "room", "nullify", "item"]]
+        ],
+        ["delete", "item"],
+        ["inspect_references", "item", "incoming", {}, []],
+        ["inspect_references", "item", "outgoing", {}, []],
+        ["import", "item", 42],
+        ["inspect_lifetime", "item", "replacement"],
+        ["inspect_references", "item", "incoming", {}, []],
+        ["put", "b", "place", { "room": { "$ref": "item" } }],
+        [
+          "inspect_references",
+          "item",
+          "incoming",
+          {},
+          [["b", "place", "room", "nullify", "item"]]
+        ]
+      ],
+      "expect": [
+        ["b", "place", "added", { "room": { "$ref": "item" } }],
+        ["c", "place", "added", { "room": null }]
+      ]
+    }
+  ]
+}

@@ -6,7 +6,9 @@ import { describe, expect, onTestFinished, test } from 'bun:test';
 import {
   inspectDefinitions,
   inspectEntities,
-  inspectEntity
+  inspectEntity,
+  inspectReferences,
+  type Page
 } from '../../inspect';
 import {
   armSystems,
@@ -46,6 +48,7 @@ import {
   type HostKey,
   type HostKeyType,
   type HostScanOptions,
+  type OnDelete,
   type Order,
   type QueryOptions,
   type System
@@ -250,7 +253,43 @@ const runOp = (context: Awaited<ReturnType<typeof build>>, op: unknown[]) => {
       }
       break;
     }
+    case 'inspect_references': {
+      const result = inspectReferences(
+        store,
+        eid(),
+        b as 'incoming' | 'outgoing',
+        c as Page
+      );
+      if (result.status !== 'ok') {
+        throw new Error('Expected Reference inspection to be available');
+      }
+      const expected = op[4] as [string, string, string, OnDelete, string][];
+      const endpoint = (label: string) => {
+        const id = ids.get(label)!;
+        const entity = inspectEntity(store, id);
+        if (entity.status !== 'ok' || !entity.value) {
+          throw new Error('Expected a live Reference endpoint');
+        }
+        return { id, lifetime: entity.value.lifetime };
+      };
+      expect(result.value).toEqual(
+        expected.map(([holder, component, property, onDelete, target]) => ({
+          component,
+          componentPending: false,
+          holder: endpoint(holder),
+          onDelete,
+          property,
+          target: endpoint(target),
+          targetPendingDeletion: false
+        }))
+      );
+      break;
+    }
     case 'inspect_busy':
+      expect(inspectReferences(store, eid(), 'incoming').status).toBe('busy');
+      expect(
+        inspectReferences(store, eid(), 'outgoing', { limit: -1 }).status
+      ).toBe('busy');
       expect(inspectEntity(store, eid()).status).toBe('busy');
       expect(inspectEntities(store).status).toBe('busy');
       expect(inspectDefinitions(store).status).toBe('busy');

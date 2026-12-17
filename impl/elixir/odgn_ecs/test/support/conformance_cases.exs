@@ -160,8 +160,42 @@ defmodule OdgnEcs.ConformanceTest do
     acc
   end
 
+  defp op(["inspect_references", label, direction, page, expected], {world, ids} = acc) do
+    id = Map.fetch!(ids, label)
+
+    {:ok, refs} =
+      OdgnEcs.Inspect.references(
+        world,
+        id,
+        String.to_existing_atom(direction),
+        options(page, ids)
+      )
+
+    endpoint = fn label ->
+      eid = Map.fetch!(ids, label)
+      {:ok, %{id: ^eid, lifetime: token}} = OdgnEcs.Inspect.entity(world, eid)
+      %{id: eid, lifetime: token}
+    end
+
+    assert refs ==
+             Enum.map(expected, fn [holder, component, property, action, target] ->
+               %{
+                 component: component,
+                 holder: endpoint.(holder),
+                 property: property,
+                 on_delete: String.to_existing_atom(action),
+                 target: endpoint.(target)
+               }
+             end)
+
+    acc
+  end
+
   defp op(["inspect_busy", label], {world, ids} = acc) do
-    assert {:error, :busy} = OdgnEcs.Inspect.entity(world, Map.fetch!(ids, label))
+    id = Map.fetch!(ids, label)
+    assert {:error, :busy} = OdgnEcs.Inspect.references(world, id, :incoming)
+    assert {:error, :busy} = OdgnEcs.Inspect.references(world, id, :outgoing, limit: -1)
+    assert {:error, :busy} = OdgnEcs.Inspect.entity(world, id)
     assert {:error, :busy} = OdgnEcs.Inspect.entities(world)
     assert {:error, :busy} = OdgnEcs.Inspect.definitions(world)
     assert {:error, :busy} = OdgnEcs.Inspect.definitions(world, limit: -1)
