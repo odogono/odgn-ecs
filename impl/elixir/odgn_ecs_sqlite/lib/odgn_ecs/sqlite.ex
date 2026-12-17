@@ -917,11 +917,13 @@ defmodule OdgnEcs.SQLite do
 
   @impl true
   def system_runs(%__MODULE__{conn: conn}) do
-    SQL.exec!(conn, @systems)
-
-    conn
-    |> SQL.all!("SELECT name, last_run FROM ecs_systems")
-    |> Map.new(fn [name, at] -> {name, at} end)
+    if table_exists?(conn, "ecs_systems") do
+      conn
+      |> SQL.all!("SELECT name, last_run FROM ecs_systems")
+      |> Map.new(fn [name, at] -> {name, at} end)
+    else
+      %{}
+    end
   end
 
   @impl true

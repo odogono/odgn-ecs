@@ -1430,7 +1430,9 @@ export const sqliteBackend = (
       currentWorldId = normalized;
     },
     systemRuns: () => {
-      db.exec(SYSTEMS_SCHEMA);
+      if (!tableExists('ecs_systems')) {
+        return new Map<string, number>();
+      }
       return new Map(
         all<{ last_run: number; name: string }>(
           db,

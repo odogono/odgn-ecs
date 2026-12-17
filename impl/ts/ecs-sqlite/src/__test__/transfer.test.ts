@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { transferCases } from '#ecs-test-support/transfer';
+import { Database as BunDatabase } from 'bun:sqlite';
 import { describe, expect, mock, test } from 'bun:test';
 
 import { createEngine, listReceipts, storedWorldTime } from '@odgn/ecs/engine';
@@ -28,6 +29,7 @@ import {
   type StoreError
 } from '@odgn/ecs/store';
 
+import { BunDatabaseWrapper } from '../db/bun';
 import {
   DatabaseType,
   createDatabase,
@@ -40,6 +42,78 @@ import { backends } from './support/backends';
 for (const backend of backends) {
   transferCases(backend);
 }
+
+const schema = (src: Store) =>
+  sqliteDb(src).query(
+    'SELECT type, name, sql FROM main.sqlite_master ORDER BY type, name'
+  ) as { name: string; sql: string | null; type: string }[];
+
+const hasSystemsTable = (rows: ReturnType<typeof schema>) =>
+  rows.some(row => row.type === 'table' && row.name === 'ecs_systems');
+
+const withSource = (check: (src: Store) => void) => {
+  const connection = new BunDatabase(':memory:');
+  const src = openSqliteStore(new BunDatabaseWrapper(connection));
+  try {
+    const db = sqliteDb(src);
+    const [previous] = db.query('PRAGMA query_only') as [
+      { query_only: number }
+    ];
+    try {
+      check(src);
+      expect(src.backend.inTransaction()).toBe(false);
+      expect(connection.inTransaction).toBe(false);
+    } finally {
+      db.exec(`PRAGMA query_only=${previous.query_only}`);
+    }
+  } finally {
+    closeStore(src);
+  }
+};
+
+describe('SQLite schedule capture', () => {
+  for (const mode of ['normal', 'query-only']) {
+    test(`empty schedule leaves the schema unchanged (${mode})`, () =>
+      withSource(src => {
+        const before = schema(src);
+        expect(hasSystemsTable(before)).toBe(false);
+        const id = worldId(src);
+        if (mode === 'query-only') {
+          sqliteDb(src).exec('PRAGMA query_only=ON');
+        }
+        const snap = snapshotWorld(src);
+        expect(snap.systems).toEqual([]);
+        expect(snap.worldId).toBe(id);
+        expect(schema(src)).toEqual(before);
+        expect(snapshotWorld(src)).toEqual(snap);
+        expect(schema(src)).toEqual(before);
+      }));
+  }
+
+  test('the first write creates a schedule readable in query-only mode', () =>
+    withSource(src => {
+      expect(snapshotWorld(src).systems).toEqual([]);
+      src.backend.recordSystemRun('decay', 3000);
+      const written = schema(src);
+      expect(hasSystemsTable(written)).toBe(true);
+      sqliteDb(src).exec('PRAGMA query_only=ON');
+      const snap = snapshotWorld(src);
+      expect(snap.systems).toEqual([['decay', 3000]]);
+      expect(snapshotWorld(src)).toEqual(snap);
+      expect(schema(src)).toEqual(written);
+    }));
+
+  test('rolling back the first write leaves no schedule table', () =>
+    withSource(src => {
+      const before = schema(src);
+      src.backend.begin();
+      src.backend.recordSystemRun('decay', 3000);
+      expect(hasSystemsTable(schema(src))).toBe(true);
+      src.backend.rollback();
+      expect(snapshotWorld(src).systems).toEqual([]);
+      expect(schema(src)).toEqual(before);
+    }));
+});
 
 describe('SQLite ↔ memory transfer and custom SQL table mappings', () => {
   for (const sql of [
