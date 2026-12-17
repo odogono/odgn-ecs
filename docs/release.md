@@ -82,11 +82,30 @@ The Git-released adapter lives only in the tag. Never move or delete a tag once 
 | 2026-12-14 | `e7/ci` at `88c1f0c` ([#7](https://github.com/odogono/odgn-ecs/issues/7)) | macOS arm64: Bun 1.4.5, npm 11.21.3, Elixir 1.20.5 | passed |
 | 2026-12-14 | `e7/ci` at `27d27f8` | the `odgn-ecs-ci:2026-12-14` image, Linux arm64 | passed. The npm tarballs' SHA-256 match the macOS run's. |
 | 2026-12-14 | `rename/odgn-scope` at `615102d`, the `@odgn` names | macOS arm64 | passed. `@odgn/ecs`, `@odgn/ecs-talk` and `@odgn/ecs-engine` are free on npm. |
-
-The release's own candidate is rehearsed again in [#8](https://github.com/odogono/odgn-ecs/issues/8).
 | 2026-12-15 | `v0.1.0` at `66bee85`, after publishing (`PUBLIC=1`) | macOS arm64: Bun 1.4.5, Elixir 1.20.5 | passed |
+| 2026-12-17 | `main` at `6f1e985`, the 0.3.0 candidate ([#32](https://github.com/odogono/odgn-ecs/issues/32)) | macOS arm64: Bun 1.4.5, npm 11.21.3, Elixir 1.20.5 | passed |
+| 2026-12-17 | `v0.3.0` at `6f1e985` | the Release check, Linux | passed. The npm tarballs' SHA-256 match the macOS run's. |
+
+The 0.1.0 candidate was rehearsed again in [#8](https://github.com/odogono/odgn-ecs/issues/8).
 
 ## Releases
+
+### 0.3.0 (2026-12-17)
+
+The tag `v0.3.0` is at [`6f1e985`](https://github.com/odogono/odgn-ecs/commit/6f1e9856521b2a6ed2d3912c2377f5977cd400b0), with its [GitHub release](https://github.com/odogono/odgn-ecs/releases/tag/v0.3.0). It pairs with NorthTalk `@northtalk/ts` 0.17.0 and `north_talk` 0.4.0 at `f72b44b7961784d4b4867d463a06ea22f8e6175e` (reactor 0.41.0), and stores Worlds in format 2. Read the [storage migration guide](storage-migration.md) before upgrading.
+
+| Library | From | Checked |
+| --- | --- | --- |
+| `@odgn/ecs` | npm, with provenance | SHA-256 `73e04686973283bdb05ef59b410a1f56bd6e2ef76b4628026ee2ffbed378b354`, the rehearsed tarball |
+| `@odgn/ecs-sqlite` | npm, with provenance, its first release | SHA-256 `62f90ecf229cf37298bc0c24bab8e4ec8d7719ac308883922b0dcf641ea60505` |
+| `@odgn/ecs-talk` | npm, with provenance | SHA-256 `7479a9208f269b7961ac633c5ad9bd147deff008d3c87b57c475dbee43a7fef5` |
+| `odgn_ecs` | Hex | checksum `3c4adf8b8049dfc5b3f2a32e0a52610d5f191a30dd0802224d5a17f775dccad8` |
+| `odgn_ecs_sqlite` | Hex, its first release | checksum `083d12403e7eacebfb8dfbb498174c7ab7b47ba14e2153b9d3977760e2ce6089` |
+| `odgn_ecs_talk` | Git, the tag, `subdir: "impl/elixir/odgn_ecs_talk"` | locked at `6f1e985` |
+
+`@odgn/ecs-engine`, `odgn_ecs_engine` and `odgn_edl` are now part of the core and were not released again.
+
+Publish's [`published` job](https://github.com/odogono/odgn-ecs/actions/runs/50099872266) checked everything from the public sources on Linux. On macOS arm64, the tarballs npm serves matched the same SHA-256 values and passed `bun tools/pack/verify.ts`. npm warned that tokens bypassing 2FA are being restricted ([gh.io/npm-gat-bypass2fa-deprecation](https://gh.io/npm-gat-bypass2fa-deprecation)). All three packages now exist on npm, so trusted publishing can replace `NPM_TOKEN`.
 
 ### 0.1.0 (2026-12-15)
 
