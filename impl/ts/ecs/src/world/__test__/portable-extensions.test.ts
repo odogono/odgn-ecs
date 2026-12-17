@@ -365,6 +365,20 @@ for (const backend of backends) {
       await world.close();
     });
 
+    test('paginates World queries after excluding pending removals', async () => {
+      const world = await createWorld([pos], await backend.worldOptions());
+      const first = world.create({ pos: { x: 1, y: 0 } });
+      world.create({ pos: { x: 2, y: 0 } });
+      const third = world.create({ pos: { x: 3, y: 0 } });
+      world.create({ pos: { x: 4, y: 0 } });
+      world.flush();
+
+      removeComponent(first, 'pos');
+      const page = world.queryAll({ limit: 1, offset: 1, with: ['pos'] });
+      expect(page.map(entity => entity.id)).toEqual([third.id]);
+      await world.close();
+    });
+
     test('discard restores a removed component and an explicit add replaces it', async () => {
       const world = await createWorld([pos], await backend.worldOptions());
       const entity = world.create({ pos: { x: 1, y: 2 } });
@@ -401,6 +415,8 @@ for (const backend of backends) {
           throw new Error('rollback remove');
         })
       ).toThrow('rollback remove');
+
+      expect(world.query({ with: ['pos'] })?.pos).toEqual({ x: 1, y: 2 });
 
       expect(p.x).toBe(1);
       expect(p.y).toBe(2);

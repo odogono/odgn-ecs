@@ -61,6 +61,7 @@ All of these were checked against the code:
 - **Assigning a component adds it; assigning `null` removes it.** `world.create` and query results are proxies that turn `e.tag = {…}` into `addComponent`. With `asProxy: false` a query returns plain objects, and such an assignment is lost.
 - **Adding a component the entity has replaces it whole.** `addComponent`, `addComponents` and assignment all do this: fields left out go back to their defaults and are not merged with the old value. `eid` is each component table's primary key, so an entity has at most one row per component.
 - **Queries see unflushed changes.** Entities are cached in `world.entityCache`, so a later query returns the pending value until the next flush. A removed component is already absent for `with`, `without` and `maybe`. The entity remains available.
+- **Raw SQL predicates see stored rows.** Until flush, a raw `where` such as `authenticated.eid IS NOT NULL` can still match an entity whose `authenticated` component was removed. The result omits the component and the removal stays pending. Use `with: ['authenticated']` to require it in the World.
 - **Queries leave out entities deleted but not yet flushed.** After `world.delete(e)`, `query`, `queryAll` and `queryIterator` skip `e`, with `limit` and `offset` counting only the rest, and `world.get` returns `null`. Discarding the Change Scope that deleted it brings it back.
 - The tracking lives in `component/helpers/make-tracked.ts`, and the dirty set is `world.dirtyEntities`.
 

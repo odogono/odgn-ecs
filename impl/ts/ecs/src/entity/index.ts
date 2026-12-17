@@ -146,6 +146,12 @@ const buildQuery = <T extends Components>(
 const fromStored = (type: string | undefined, value: unknown) =>
   type === 'datetime' && typeof value === 'string' ? new Date(value) : value;
 
+const isPendingRemoval = <T extends Components>(
+  world: World<T>,
+  eid: number,
+  name: string
+) => world.entityCache.get(eid)?.[name]?.data === null;
+
 export const mapRowToEntity = <T extends Components>(
   world: World<T>,
   [eid, components]: [number, Record<string, Record<string, unknown>>]
@@ -153,7 +159,7 @@ export const mapRowToEntity = <T extends Components>(
   const entity = { id: eid, world } as Entity<keyof Components>;
   for (const [name, stored] of Object.entries(components)) {
     // The stored row survives until flush. Loading it would undo the removal.
-    if (world.entityCache.get(eid)?.[name]?.data === null) {
+    if (isPendingRemoval(world, eid, name)) {
       continue;
     }
     const def = world.defs.get(name)!;
@@ -189,23 +195,21 @@ export const selectWorldEntities = <T extends Components>(
 ) => {
   const required = [...(opts.with ?? []), ...(opts.where ?? []).map(c => c[0])];
   const excluded = opts.without ?? [];
-  const removed = (eid: number, name: string) =>
-    world.entityCache.get(eid)?.[name]?.data === null;
 
   // Only relax Store filters for components with a pending removal.
-  const affected = new Set<string>();
+  const namesWithPendingRemoval = new Set<string>();
   const filters = [...required, ...excluded];
   if (filters.length) {
     for (const eid of world.dirtyEntities.keys()) {
       for (const name of filters) {
-        if (removed(eid, name)) {
-          affected.add(name);
+        if (isPendingRemoval(world, eid, name)) {
+          namesWithPendingRemoval.add(name);
         }
       }
     }
   }
   const pending = world.entitiesToDelete;
-  if (pending.size === 0 && affected.size === 0) {
+  if (pending.size === 0 && namesWithPendingRemoval.size === 0) {
     return selectRows(world.store, names, opts).map(row =>
       mapRowToEntity(world, row)
     );
@@ -213,16 +217,20 @@ export const selectWorldEntities = <T extends Components>(
 
   // A stored row can no longer disqualify an entity from a 'without'
   // query if that entity has removed it. Check those rows here instead.
-  const check = excluded.filter(name => affected.has(name));
+  const withoutToRecheck = excluded.filter(name =>
+    namesWithPendingRemoval.has(name)
+  );
   const { limit, offset = 0, ...rest } = opts;
-  const rows = selectRows(world.store, [...names, ...check], {
+  const rows = selectRows(world.store, [...names, ...withoutToRecheck], {
     ...rest,
-    without: excluded.filter(name => !affected.has(name))
+    without: excluded.filter(name => !namesWithPendingRemoval.has(name))
   }).filter(
     ([eid, components]) =>
       !pending.has(eid) &&
-      !required.some(name => removed(eid, name)) &&
-      !check.some(name => components[name] && !removed(eid, name))
+      !required.some(name => isPendingRemoval(world, eid, name)) &&
+      !withoutToRecheck.some(
+        name => components[name] && !isPendingRemoval(world, eid, name)
+      )
   );
   return rows
     .slice(offset, limit === undefined ? undefined : offset + limit)

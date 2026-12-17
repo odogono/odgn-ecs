@@ -51,6 +51,8 @@ export const makeTrackedComponent = <
       }
       Object.assign(tracked, fresh);
     }
+    // A stored row can confirm existence, but a read must leave a component
+    // re-added after removal marked as new (exists: false) until flush.
     if (!keepPending) {
       cached.exists = mode === 'read' ? cached.exists || exists : exists;
     }

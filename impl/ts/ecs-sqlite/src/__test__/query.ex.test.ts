@@ -56,6 +56,28 @@ entity {
 `;
 
 describe('Query Extended', () => {
+  test('a raw predicate can match a stored row without undoing its removal', async () => {
+    const world = await createWorld(edl, {
+      path: ':memory:',
+      type: DatabaseType.BUN
+    });
+    const first = queryEntitySql(world, { with: ['authenticated'] })!;
+    removeComponent(first, 'authenticated');
+
+    const read = () =>
+      queryEntitySql(world, {
+        entity: first,
+        maybe: ['authenticated'],
+        where: 'authenticated.eid IS NOT NULL'
+      });
+    const match = read();
+    expect(match?.id).toBe(first.id);
+    expect(match).not.toHaveProperty('authenticated');
+    world.flush();
+    expect(read()).toBeNull();
+    await world.close();
+  });
+
   test('filters pending removals before paginating SQL queries', async () => {
     const world = await createWorld(edl, {
       path: ':memory:',
