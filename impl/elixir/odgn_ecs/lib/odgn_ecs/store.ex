@@ -361,7 +361,14 @@ defmodule OdgnEcs.Store do
   @doc "Number of entries in `collection`."
   @callback host_count(state(), collection :: String.t(), host_key_type()) :: non_neg_integer()
 
-  # -- Optional custom SQL table inspection (SQLite backends only) ------------
+  # -- Optional Writer authority and custom SQL table callbacks ---------------
+
+  @doc """
+  Records a Host-supplied Writer generation during Restore (ADR 0004).
+  Backends that persist Writer generations fail with `:authority_required` if
+  the supplied generation is not strictly greater than any stored generation.
+  """
+  @callback set_writer_generation(state(), pos_integer()) :: :ok | {:error, Error.t()}
 
   @doc "Lists custom SQL table names outside the standard format 2 schema."
   @callback custom_tables(state()) :: [String.t()]
@@ -369,5 +376,5 @@ defmodule OdgnEcs.Store do
   @doc "Reads all rows from a custom SQL table as maps keyed by column name."
   @callback read_custom_table(state(), table :: String.t()) :: [map()]
 
-  @optional_callbacks [custom_tables: 1, read_custom_table: 2]
+  @optional_callbacks [set_writer_generation: 2, custom_tables: 1, read_custom_table: 2]
 end
