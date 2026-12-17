@@ -945,14 +945,14 @@ export const createEcsTalk = <TComponents extends Components>(
   store.transactions.observeEntities(group, {
     committed: finish,
     created: remember,
+    reconcile,
     restored(eid, previous) {
       // Only a Handle can outlive a creation undone by this rollback.
       const first = generations.get(eid);
       if (typeof first === 'number' && first > previous && !handles.has(eid)) {
         generations.delete(eid);
       }
-    },
-    reconcile
+    }
   });
   for (const eid of query(store)) {
     remember(eid);

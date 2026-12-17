@@ -13,8 +13,8 @@ type Capture = () => Checkpoint;
 type EntityObserver = {
   committed(): void;
   created(eid: Eid): void;
-  restored(eid: Eid, previous: number): void;
   reconcile(outer: boolean): void;
+  restored(eid: Eid, previous: number): void;
 };
 
 class Transaction {
