@@ -11,3 +11,4 @@ Architecture decisions about the libraries, numbered in order. Decisions made wh
 - [0007](0007-mnesia-stages-in-memory-and-persists-dirty-records.md): Mnesia stages in memory and persists dirty records
 - [0008](0008-allocate-entity-ids-for-the-open-store.md) explains why deleting an Entity or rolling back its creation spends its ID until the Store closes
 - [0009](0009-mnesia-replication-majority-and-explicit-failover.md): Mnesia replication requires majority and explicit Host failover
+- [0010](0010-keep-inspection-independent-of-gameplay.md) explains why inspection records System executions and committed changes independently of the Store's Change set
