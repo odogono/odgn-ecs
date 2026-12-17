@@ -337,6 +337,8 @@ export type StoreBackend = {
   inTransaction: () => boolean;
   /** The name a backend-specific error uses as its code, such as `sqlite` */
   readonly name: string;
+  /** Ordered Change set notes, leaving the next take intact */
+  peekChanges: () => ChangeNote[];
   /** Inspect state without creating tables or materialising a snapshot. */
   presentState: () => StatePresence;
   recordSystemRun: (name: string, at: number) => void;
@@ -360,9 +362,9 @@ export type StoreBackend = {
   setFrameTime: (time: number) => void;
   /** Updates the World's canonical UUID (used by Restore and Fork on an empty destination) */
   setWorldId: (worldId: string) => void;
-  /** The World time each System last ran, by name */
+  /** Each System's recorded time (arming or run), in its caller's units */
   systemRuns: () => Map<string, number>;
-  /** The Change set notes since this was last called, in entity then component order */
+  /** The same notes as peekChanges, starting a new Change set */
   takeChanges: () => ChangeNote[];
   /** The World's stable UUID */
   worldId: () => string;

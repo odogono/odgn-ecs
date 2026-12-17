@@ -149,6 +149,20 @@ A TypeScript World read uses pending Component values in both directions. Omit h
 
 When a target is marked for deletion, keep its identity and flag the pending deletion in both directions. Incoming reads can still find its holders by ID. Never predict a deletion's effect. A failed flush leaves the pending view intact. A successful flush exposes the resulting References. Reading the Store directly always uses stored rows.
 
+### Inspecting the Change set
+
+Read a page of the [Change set](#change-sets) the Host would take now. Resolve net changes before applying offset and limit, in Entity ID then Component name order. Reading any number of pages leaves the next take or discard unchanged. A TypeScript World read uses stored rows here. Pending edits enter the Change set on flush.
+
+Include the Entity ID, lifetime, Component name, kind and resulting data. For an addition or change, use the lifetime of the Entity holding the resulting Component. For a removal, use the lifetime at the start of the Change set, even if an import has since reused the ID. Taking or discarding the Change set resets this baseline. Rolling back a take or discard restores it.
+
+### Inspecting clocks and System schedules
+
+Read stored engine World time in milliseconds, defaulting to zero. TypeScript also returns the separate stored Frame time in milliseconds, including fractional values. The engine can hold a different time in memory after a failed Step.
+
+For [Store Systems](#systems), the Host supplies names and intervals in scheduling order and identifies their time source. Use `engine` for engine World milliseconds and `caller` for direct Systems in caller-defined units. Reject other sources with the language's argument error. The Store persists only names and times. It cannot infer the source or interval. TypeScript Frame Systems keep their schedules in the loop.
+
+Return a page in the supplied order. Include the name, interval, source, recorded time and next due time (recorded time plus interval). Arming alone records a time. An unseen System has two null times and remains unarmed. In SQLite an absent `ecs_systems` table means all Systems are unseen. These reads must work with query-only mode enabled on fresh and populated Worlds.
+
 ## Transactions
 
 Changes to World state take part in transactions, including Entities, Components, definitions and System schedules. The open Store’s Entity ID counter survives rollback. A transaction is opened by `begin` and ended by `commit` or `rollback`.
@@ -180,7 +194,7 @@ Work that is rolled back is not in the Change set. Taking the Change set inside 
 
 ## Systems
 
-The Store keeps, for each System, the World time when it last ran. Those records take part in transactions like any other state.
+The Store keeps each System’s latest arming or run time in the caller’s units. Those records take part in transactions like any other state.
 
 - **Arming** a System at `now` records it as having run at `now`, unless the World already has a record for it. So it first runs one interval later.
 - **Due**: the Systems among those given whose last run plus their interval is at or before `now`, in the order given. Asking arms any System not seen before.

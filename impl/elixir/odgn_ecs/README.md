@@ -41,6 +41,18 @@ Use `Inspection.references/4` to follow declared `eid` properties one hop at a t
 {:ok, outgoing} = Inspection.references(world, occupant_id, :outgoing)
 ```
 
+Read the current Change set and clocks and inspect the schedules of the Systems you supply.
+
+```elixir
+{:ok, changes} = Inspection.changes(world, limit: 20)
+{:ok, %{engine_world_time_ms: ms}} = Inspection.clocks(world)
+{:ok, schedules} = Inspection.schedules(world, systems, :caller, limit: 20)
+```
+
+`changes/2` pages through the next `OdgnEcs.take_changes/1` in Entity ID then Component name order without consuming it. Each entry has `id`, `lifetime`, `component`, `kind` and `data`. A removal has nil data and identifies the original Entity even after ID reuse. An addition or change identifies the Entity holding the resulting Component.
+
+`clocks/1` reads stored engine World time. The engine's in-memory time can differ after a failed Step. For `schedules/4`, pass `:engine` for engine World milliseconds or `:caller` for direct Systems in your own units. The Store saves only names and times. Each entry in the supplied order has `name`, `every`, `time_source`, `recorded_at` and `next_due`. Arming sets a recorded time even before the first execution. Unseen Systems keep both times nil until armed or run.
+
 ## How it works
 
 - **Storage** defaults to private memory. Use `OdgnEcs.open(backend: OdgnEcs.Mnesia)` for OTP-only persistence, replication and explicit failover, and `OdgnEcs.Router` to route Worlds across OTP nodes ([`MNESIA.md`](MNESIA.md)), or add `odgn_ecs_sqlite` and use `OdgnEcs.open("world.db")` for portable SQLite World files. Whoever holds a World is its only writer, as Mua's World process is in [Hero World ADR 0015](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0015-the-world-process-drives-northtalk-and-commits-once-per-step.md).

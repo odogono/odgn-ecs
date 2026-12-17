@@ -1,17 +1,24 @@
 import { expect, test } from 'bun:test';
 
+import { putWorldTime } from '@odgn/ecs/engine';
 import {
+  inspectChanges,
+  inspectClocks,
   inspectDefinitions,
   inspectEntities,
   inspectEntity,
-  inspectReferences
+  inspectReferences,
+  inspectSchedules
 } from '@odgn/ecs/inspect';
 import {
+  armSystems,
   closeStore,
   component,
   createEntity,
   define,
+  nextDue,
   put,
+  setFrameTime,
   takeChanges
 } from '@odgn/ecs/store';
 import { createWorld } from '@odgn/ecs/world';
@@ -23,6 +30,53 @@ import {
   registerSqliteBackend,
   sqliteDb
 } from '../index';
+
+test('fresh and populated clocks and schedules are query-only and never arm a System', async () => {
+  const store = openSqliteStore(
+    await createDatabase({ type: DatabaseType.BUN })
+  );
+  try {
+    const db = sqliteDb(store);
+    const system = { every: 10, name: 'pulse' };
+    const unseen = { every: 1, name: 'later' };
+    const schema = () =>
+      db.query('SELECT name FROM main.sqlite_master ORDER BY name');
+    for (const populated of [false, true]) {
+      if (populated) {
+        putWorldTime(store, 45);
+        setFrameTime(store, 12.5);
+        armSystems(store, [system], 7);
+      }
+      const before = schema();
+      db.exec('PRAGMA query_only=ON');
+      expect(inspectChanges(store)).toEqual({ status: 'ok', value: [] });
+      expect(inspectClocks(store)).toEqual({
+        status: 'ok',
+        value: {
+          engineWorldTimeMs: populated ? 45 : 0,
+          frameTimeMs: populated ? 12.5 : 0
+        }
+      });
+      expect(inspectSchedules(store, [system, unseen], 'caller')).toEqual({
+        status: 'ok',
+        value: [
+          {
+            ...system,
+            nextDue: populated ? 17 : null,
+            recordedAt: populated ? 7 : null,
+            timeSource: 'caller'
+          },
+          { ...unseen, nextDue: null, recordedAt: null, timeSource: 'caller' }
+        ]
+      });
+      expect(nextDue(store, [unseen])).toBeUndefined();
+      expect(schema()).toEqual(before);
+      db.exec('PRAGMA query_only=OFF');
+    }
+  } finally {
+    closeStore(store);
+  }
+});
 
 test('inspection on a query-only connection leaves EDL storage uninitialised and changes intact', async () => {
   const store = openSqliteStore(
@@ -37,6 +91,12 @@ test('inspection on a query-only connection leaves EDL storage uninitialised and
       db.query('SELECT name FROM main.sqlite_master ORDER BY name');
     const before = schema();
     db.exec('PRAGMA query_only=ON');
+    const changes = inspectChanges(store);
+    expect(changes).toMatchObject({
+      status: 'ok',
+      value: [{ component: 'tag', data: { to: id }, id, kind: 'added' }]
+    });
+    expect(inspectChanges(store)).toEqual(changes);
     expect(inspectDefinitions(store).status).toBe('ok');
     expect(inspectEntities(store).status).toBe('ok');
     expect(inspectEntity(store, id)).toMatchObject({

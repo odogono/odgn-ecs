@@ -3,15 +3,19 @@ import {
   components,
   entityGeneration,
   exists,
+  get,
   query,
   select,
+  type ChangeSetEntry,
   type Component,
   type Data,
   type Eid,
   type OnDelete,
   type QueryOptions,
-  type Store
+  type Store,
+  type System
 } from '../store';
+import { changeEntry } from '../store/changes';
 import { compareCodePoints } from '../store/query-eval';
 import type { Components } from '../types';
 import type { World } from '../world';
@@ -25,6 +29,29 @@ export type InspectedEntity = EntityIdentity & {
   lineage: string[];
   /** Only pending Components. A null previous value means a pending addition. */
   storedBeforePending: Record<string, Data | null>;
+};
+
+export type InspectedChange = {
+  component: string;
+  data: Data | null;
+  id: Eid;
+  kind: ChangeSetEntry[2];
+  /** The original Entity for a removal, the resulting Entity otherwise. */
+  lifetime: string;
+};
+
+export type InspectedClocks = {
+  engineWorldTimeMs: number;
+  frameTimeMs: number;
+};
+
+export type InspectedSchedule = {
+  every: number;
+  name: string;
+  nextDue: number | null;
+  /** Arming or run time, null for an unseen System. */
+  recordedAt: number | null;
+  timeSource: 'caller' | 'engine';
 };
 
 export type ReferenceDirection = 'incoming' | 'outgoing';
@@ -72,13 +99,17 @@ const page = ({ limit = 100, offset = 0 }: Page) => {
 // An open Store can start with existing Entities, all at generation zero.
 // Scope tokens to the opening, even when the World ID survives a Restore.
 const openings = new WeakMap<Store, string>();
-const identity = (store: Store, id: Eid): EntityIdentity => {
+const identity = (
+  store: Store,
+  id: Eid,
+  generation = entityGeneration(store, id)
+): EntityIdentity => {
   let opening = openings.get(store);
   if (opening === undefined) {
     opening = crypto.randomUUID();
     openings.set(store, opening);
   }
-  return { id, lifetime: `${opening}:${id}:${entityGeneration(store, id)}` };
+  return { id, lifetime: `${opening}:${id}:${generation}` };
 };
 
 /** Detached Component Definitions in ascending name order. */
@@ -271,4 +302,77 @@ export const inspectReferences = <T extends Components>(
       }
     }
     return result;
+  });
+
+/** Page through the Store's net changes, excluding pending World writes. */
+export const inspectChanges = <T extends Components>(
+  source: Source<T>,
+  options: Page = {}
+): Inspection<InspectedChange[]> =>
+  read(source, ({ store }) => {
+    const { limit, offset } = page(options);
+    if (!limit) {
+      return [];
+    }
+    const result: InspectedChange[] = [];
+    let skipped = 0;
+    for (const note of store.backend.peekChanges()) {
+      const entry = changeEntry(store, note, get);
+      if (!entry) {
+        continue;
+      }
+      if (skipped < offset) {
+        skipped++;
+        continue;
+      }
+      const [id, component, kind, data] = entry;
+      const generation =
+        kind === 'removed'
+          ? store.transactions.removalGeneration(id)
+          : entityGeneration(store, id);
+      result.push({
+        ...identity(store, id, generation),
+        component,
+        data,
+        kind
+      });
+      if (result.length === limit) {
+        break;
+      }
+    }
+    return result;
+  });
+
+/** The stored engine World clock and the independent TypeScript Frame clock. */
+export const inspectClocks = <T extends Components>(
+  source: Source<T>
+): Inspection<InspectedClocks> =>
+  read(source, ({ store }) => ({
+    engineWorldTimeMs: store.backend.engine.worldTime(),
+    frameTimeMs: store.backend.frameTime()
+  }));
+
+/** In Host order. The Store saves times by name, so the Host supplies their source and intervals. */
+export const inspectSchedules = <T extends Components>(
+  source: Source<T>,
+  systems: readonly Pick<System, 'name' | 'every'>[],
+  timeSource: InspectedSchedule['timeSource'],
+  options: Page = {}
+): Inspection<InspectedSchedule[]> =>
+  read(source, ({ store }) => {
+    const { limit, offset } = page(options);
+    if (timeSource !== 'caller' && timeSource !== 'engine') {
+      throw new TypeError('Invalid System time source');
+    }
+    const times = store.backend.systemRuns();
+    return systems.slice(offset, offset + limit).map(({ every, name }) => {
+      const recordedAt = times.get(name) ?? null;
+      return {
+        every,
+        name,
+        nextDue: recordedAt === null ? null : recordedAt + every,
+        recordedAt,
+        timeSource
+      };
+    });
   });

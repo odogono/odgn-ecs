@@ -13,7 +13,7 @@ Expose focused reads through `@odgn/ecs/inspect` and `OdgnEcs.Inspect`. Let a Ho
   - Commit the deletion first, then roll back the replacement in a separate transaction. Expect no Entity under that ID.
 - Follow incoming and outgoing References with their Component Definition and property. Exercise a pending deletion followed by a failed flush and a retry.
 - Read the current Change set without consuming it. Repeated inspection must leave the Host's next take unchanged.
-- Identify engine World time, Frame time and direct System time separately. Read System schedules using the [read-only schedule behaviour](https://github.com/odogono/odgn-ecs/issues/70). Check fresh and populated SQLite Worlds with query-only mode enabled. An unseen System must remain unarmed.
+- Identify engine World time, Frame time and direct System time separately. Read Store System schedules using the [read-only schedule behaviour](https://github.com/odogono/odgn-ecs/issues/70). Check fresh and populated SQLite Worlds with query-only mode enabled. An unseen System must remain unarmed. Stage 1 exposes the Frame clock. Each TypeScript loop keeps its own Frame System schedule in memory, outside the Store schedule API.
 
 Check that changing a returned nested value leaves the World and subsequent reads untouched. Expect `busy` during an asynchronous Step, a direct System, a Frame, a Pump, an explicit Host transaction and a standalone savepoint. Repeat the read after each finishes. Leave a pending TypeScript write in place to show it remains visible.
 

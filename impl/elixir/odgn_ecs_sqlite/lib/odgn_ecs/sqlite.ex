@@ -817,10 +817,16 @@ defmodule OdgnEcs.SQLite do
   # -- Change sets ------------------------------------------------------------
 
   @impl true
-  def take_changes(%__MODULE__{conn: conn}) do
+  def peek_changes(%__MODULE__{conn: conn}) do
     rows = SQL.all!(conn, "SELECT eid, name, existed FROM temp.ecs_changes ORDER BY eid, name")
-    SQL.exec!(conn, "DELETE FROM temp.ecs_changes")
     for [eid, name, existed] <- rows, do: {eid, name, existed == 1}
+  end
+
+  @impl true
+  def take_changes(%__MODULE__{conn: conn} = state) do
+    notes = peek_changes(state)
+    SQL.exec!(conn, "DELETE FROM temp.ecs_changes")
+    notes
   end
 
   # -- Transactions -----------------------------------------------------------

@@ -1279,6 +1279,18 @@ export const sqliteBackend = (
     );
   };
 
+  const peekChanges = (): ChangeNote[] => {
+    const rows = all<{ eid: Eid; existed: number; name: string }>(
+      db,
+      'SELECT eid, name, existed FROM temp.ecs_changes ORDER BY eid, name'
+    );
+    return rows.map(({ eid, existed, name }) => ({
+      eid: Number(eid),
+      existed: Boolean(existed),
+      name
+    }));
+  };
+
   return {
     begin: () => {
       txn('BEGIN IMMEDIATE');
@@ -1342,6 +1354,7 @@ export const sqliteBackend = (
     host,
     inTransaction: () => inExplicitTx || openSavepoints.length > 0,
     name: 'sqlite',
+    peekChanges,
     presentState: () => {
       const names = tableNames();
       const hasRows = (table: string, where = '1') =>
@@ -1440,17 +1453,10 @@ export const sqliteBackend = (
         ).map(({ last_run, name }) => [name, Number(last_run)])
       );
     },
-    takeChanges: (): ChangeNote[] => {
-      const rows = all<{ eid: Eid; existed: number; name: string }>(
-        db,
-        'SELECT eid, name, existed FROM temp.ecs_changes ORDER BY eid, name'
-      );
+    takeChanges: () => {
+      const notes = peekChanges();
       db.exec('DELETE FROM temp.ecs_changes');
-      return rows.map(({ eid, existed, name }) => ({
-        eid: Number(eid),
-        existed: Boolean(existed),
-        name
-      }));
+      return notes;
     },
     worldId: () => currentWorldId,
     write: (c, rows) => {

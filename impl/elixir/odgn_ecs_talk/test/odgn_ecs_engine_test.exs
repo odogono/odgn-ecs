@@ -281,6 +281,8 @@ defmodule OdgnEcsEngineTest do
     @impl true
     def select(%{sqlite: s}, q, sel), do: SQLite.select(s, q, sel)
     @impl true
+    def peek_changes(%{sqlite: s}), do: SQLite.peek_changes(s)
+    @impl true
     def take_changes(%{sqlite: s}), do: SQLite.take_changes(s)
     @impl true
     def system_runs(%{sqlite: s}), do: SQLite.system_runs(s)
