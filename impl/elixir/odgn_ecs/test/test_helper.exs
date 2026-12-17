@@ -163,18 +163,30 @@ defmodule OdgnEcs.PortableBackend do
   def host_count(%{inner: s}, c, kt), do: Memory.host_count(s, c, kt)
 end
 
+Code.require_file("support/mnesia_env.exs", __DIR__)
+
 defmodule OdgnEcs.CorpusBackends do
   @moduledoc false
   # The storage backends the core `odgn_ecs` package runs without SQLite.
   # `odgn_ecs_sqlite` runs the same corpus against `sqlite` and `portable`.
 
   @doc "The backends' names."
-  def names, do: ["memory", "portable"]
+  def names, do: ["memory", "portable", "mnesia"]
 
   @doc "Opens a fresh, empty World on the backend."
   def open("memory"), do: OdgnEcs.open()
   def open("portable"), do: OdgnEcs.open(backend: OdgnEcs.PortableBackend)
+  def open("mnesia"), do: OdgnEcs.open(backend: OdgnEcs.Mnesia)
+
+  @doc "Opens an empty destination World isolated from a simultaneously open source."
+  def open_destination("mnesia"),
+    do: OdgnEcs.open(backend: OdgnEcs.Mnesia, table: :odgn_ecs_mnesia_transfer_dest)
+
+  def open_destination(backend), do: open(backend)
 end
+
+OdgnEcs.MnesiaTestEnv.setup!("odgn_ecs_mnesia", extra_tables: [:odgn_ecs_mnesia_transfer_dest])
+ExUnit.after_suite(fn _ -> OdgnEcs.MnesiaTestEnv.cleanup!() end)
 
 Code.require_file("support/corpus.exs", __DIR__)
 ExUnit.start()

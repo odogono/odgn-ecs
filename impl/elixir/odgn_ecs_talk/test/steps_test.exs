@@ -7,7 +7,7 @@ defmodule OdgnEcsEngine.StepsTest do
   alias OdgnEcsEngine.Delivery
 
   for {file, label, spec} <- OdgnEcsEngine.Corpus.suite!("steps"),
-      backend <- [:sqlite, :memory, :portable] do
+      backend <- [:sqlite, :memory, :portable, :mnesia] do
     @external_resource file
 
     describe "#{backend} #{label}" do
@@ -86,6 +86,7 @@ defmodule OdgnEcsEngine.StepsTest do
         :sqlite -> OdgnEcs.open(":memory:")
         :memory -> OdgnEcs.open()
         :portable -> OdgnEcs.open(":memory:", backend: OdgnEcsTalk.PortableBackend)
+        :mnesia -> OdgnEcs.open(backend: OdgnEcs.Mnesia)
       end
 
     world =

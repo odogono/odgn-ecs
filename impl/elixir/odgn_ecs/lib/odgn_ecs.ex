@@ -10,7 +10,8 @@ defmodule OdgnEcs do
 
   The functions here check every operation, then hand it to the World's
   backend (`OdgnEcs.Store`), which holds its state. `OdgnEcs.Memory` is the
-  default when opening a World without a path; passing a path (including
+  default when opening a World without a path; passing `backend: OdgnEcs.Mnesia`
+  selects single-node Mnesia persistence; passing a path (including
   `":memory:"`) selects `OdgnEcs.SQLite`. Component and property names are
   strings.
   """
@@ -36,10 +37,11 @@ defmodule OdgnEcs do
 
   With no arguments (`open/0`) or an options keyword list (`open/1` with no
   path), opens a fresh private in-memory World backed by `OdgnEcs.Memory`
-  unless `backend:` names another `OdgnEcs.Store`. Passing a `path` string
-  (including `":memory:"`) selects `OdgnEcs.SQLite` unless `backend:` names
-  another `OdgnEcs.Store`. If the requested backend is unavailable, opening
-  fails with `:unavailable_backend` rather than falling back to memory.
+  unless `backend:` names another `OdgnEcs.Store` (such as `OdgnEcs.Mnesia`).
+  Passing a `path` string (including `":memory:"`) selects `OdgnEcs.SQLite`
+  unless `backend:` names another `OdgnEcs.Store`. If the requested backend is
+  unavailable, opening fails with `:unavailable_backend` rather than falling
+  back to memory.
 
   On SQLite, a file from a newer storage format is refused with a
   `:newer_format` error before anything is written to it. Otherwise the
@@ -92,6 +94,20 @@ defmodule OdgnEcs do
          Error.new(
            :unavailable_backend,
            "OdgnEcs.Memory does not accept a file path."
+         )}
+
+      backend == OdgnEcs.Mnesia and Keyword.has_key?(opts, :exclusive) ->
+        {:error,
+         Error.new(
+           :unavailable_backend,
+           "SQLite option :exclusive requires a path (or \":memory:\")."
+         )}
+
+      backend == OdgnEcs.Mnesia and is_binary(target) ->
+        {:error,
+         Error.new(
+           :unavailable_backend,
+           "OdgnEcs.Mnesia does not accept a file path."
          )}
 
       true ->
@@ -745,11 +761,21 @@ defmodule OdgnEcs do
   end
 
   @doc "Commits the transaction."
-  def commit(%__MODULE__{backend: backend, state: state, cache: cache}) do
-    with :ok <- backend.commit(state) do
-      commit_gen_frame(cache)
-      notify_entities(cache, :commit)
-      :ok
+  def commit(%__MODULE__{backend: backend, state: state, cache: cache} = world) do
+    case backend.commit(state) do
+      :ok ->
+        commit_gen_frame(cache)
+        notify_entities(cache, :commit)
+        :ok
+
+      {:error, _} = err ->
+        if not backend.in_transaction?(state) do
+          rollback_gen_frame(cache)
+          notify_entities(cache, :rollback)
+          refresh_definitions(world)
+        end
+
+        err
     end
   end
 
@@ -774,11 +800,21 @@ defmodule OdgnEcs do
   end
 
   @doc "Keeps the changes since the savepoint, and closes it."
-  def release(%__MODULE__{backend: backend, state: state, cache: cache}, name) do
-    with :ok <- backend.release(state, name) do
-      release_gen_frame(cache, name)
-      notify_entities(cache, :commit)
-      :ok
+  def release(%__MODULE__{backend: backend, state: state, cache: cache} = world, name) do
+    case backend.release(state, name) do
+      :ok ->
+        release_gen_frame(cache, name)
+        notify_entities(cache, :commit)
+        :ok
+
+      {:error, _} = err ->
+        if not backend.in_transaction?(state) do
+          rollback_gen_to(cache, name)
+          notify_entities(cache, :rollback)
+          refresh_definitions(world)
+        end
+
+        err
     end
   end
 

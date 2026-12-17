@@ -182,7 +182,7 @@ defmodule OdgnEcs.Transfer do
       with {:ok, world} <- resolve_destination(destination),
            :ok <- assert_empty_destination(world),
            {:ok, target_id} <- Format.normalise_world_id(snapshot.world_id),
-           {:ok, loaded} <- load_snapshot(snapshot, world, target_id) do
+           {:ok, loaded} <- load_snapshot(snapshot, world, target_id, generation) do
         {:ok, loaded,
          %{
            ignored_custom_tables: snapshot.ignored_custom_tables || [],
@@ -375,7 +375,8 @@ defmodule OdgnEcs.Transfer do
   defp load_snapshot(
          %Snapshot{} = snapshot,
          %OdgnEcs{backend: b, state: s} = world,
-         target_id
+         target_id,
+         generation \\ nil
        ) do
     with :ok <- validate_engine(snapshot.engine),
          :ok <- assert_idle(world),
@@ -384,6 +385,7 @@ defmodule OdgnEcs.Transfer do
         # A Fork transformation may have changed the destination since the first check.
         with :ok <- assert_no_state(world),
              :ok <- b.set_world_id(s, target_id),
+             :ok <- maybe_set_writer_generation(b, s, generation),
              :ok <- restore_entities(world, snapshot.entities),
              {:ok, world} <- restore_components(world, snapshot.components, snapshot.data),
              :ok <- restore_edl(b, s, snapshot.edl),
@@ -407,6 +409,16 @@ defmodule OdgnEcs.Transfer do
           _ = safe_rollback(world)
           reraise e, __STACKTRACE__
       end
+    end
+  end
+
+  defp maybe_set_writer_generation(_b, _s, nil), do: :ok
+
+  defp maybe_set_writer_generation(b, s, generation) do
+    if function_exported?(b, :set_writer_generation, 2) do
+      b.set_writer_generation(s, generation)
+    else
+      :ok
     end
   end
 

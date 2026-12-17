@@ -20,6 +20,17 @@ for dir in "$root"/impl/elixir/*/; do
     mix format --check-formatted
     mix compile --warnings-as-errors >/dev/null
     mix test
+    if [ "$name" = "odgn_ecs" ]; then
+      mix run -e '
+        false = Code.ensure_loaded?(:mnesia)
+        {:ok, w} = OdgnEcs.open()
+        {:ok, _} = OdgnEcs.create(w)
+        :ok = OdgnEcs.close(w)
+        {:error, %OdgnEcs.Error{kind: :unavailable_backend}} = OdgnEcs.open(backend: OdgnEcs.Mnesia)
+        false = Code.ensure_loaded?(:mnesia)
+      '
+      mix run examples/mnesia_single_node.exs >/dev/null
+    fi
     if [ "$name" = "odgn_ecs_talk" ]; then
       MIX_ENV=prod mix compile --warnings-as-errors >/dev/null
       MIX_ENV=prod mix run -e '

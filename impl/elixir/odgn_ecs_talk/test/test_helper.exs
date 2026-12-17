@@ -254,4 +254,8 @@ defmodule OdgnEcsTalk.PortableBackend do
   def host_count(%{mod: m, inner: s}, c, kt), do: m.host_count(s, c, kt)
 end
 
+Code.require_file("../../odgn_ecs/test/support/mnesia_env.exs", __DIR__)
+OdgnEcs.MnesiaTestEnv.setup!("odgn_ecs_talk_mnesia")
+ExUnit.after_suite(fn _ -> OdgnEcs.MnesiaTestEnv.cleanup!() end)
+
 ExUnit.start()
