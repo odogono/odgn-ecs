@@ -4,6 +4,7 @@ defmodule OdgnEcs.MnesiaReplicatedFailoverTest do
   @compile {:no_warn_undefined, :mnesia}
 
   alias OdgnEcs.{Error, Format, Router}
+  alias OdgnEcs.TestSupport.PeerCluster
 
   @peer_helper_source ~S"""
   defmodule OdgnEcs.TestReplicatedWriter do
@@ -16,6 +17,57 @@ defmodule OdgnEcs.MnesiaReplicatedFailoverTest do
       name: "wallet",
       columns: [%Column{name: "gold", type: :int, default: 0}]
     }
+
+    def start_inconsistent_watcher do
+      parent = self()
+
+      pid =
+        spawn(fn ->
+          {:ok, _} = :mnesia.subscribe(:system)
+          send(parent, {:subscribed, self()})
+          inconsistent_watcher_loop(nil, nil)
+        end)
+
+      receive do
+        {:subscribed, ^pid} -> pid
+      after
+        5_000 -> raise "Timed out subscribing to Mnesia system events"
+      end
+    end
+
+    def await_inconsistent_database(watcher_pid, timeout \\ 5_000) do
+      ref = make_ref()
+      send(watcher_pid, {:await, self(), ref})
+
+      receive do
+        {^ref, result} -> result
+      after
+        timeout -> {:error, :timeout}
+      end
+    end
+
+    defp inconsistent_watcher_loop(event, waiter) do
+      case {event, waiter} do
+        {{:ok, _, _} = ev, {pid, ref}} ->
+          send(pid, {ref, ev})
+          :ok
+
+        _ ->
+          receive do
+            {:mnesia_system_event, {:inconsistent_database, context, other_node}} ->
+              inconsistent_watcher_loop({:ok, context, other_node}, waiter)
+
+            {:await, pid, ref} ->
+              inconsistent_watcher_loop(event, {pid, ref})
+
+            _ ->
+              inconsistent_watcher_loop(event, waiter)
+          after
+            10_000 ->
+              :ok
+          end
+      end
+    end
 
     def start_link(opts) do
       name = Keyword.fetch!(opts, :name)
@@ -140,6 +192,54 @@ defmodule OdgnEcs.MnesiaReplicatedFailoverTest do
       {:reply, OdgnEcs.snapshot(w), state}
     end
 
+    def handle_call({:fund_step_and_drop_ack, eid, gold, kv_val, opts}, _from, state) do
+      {schedule_timer, opts} = Keyword.pop(opts, :schedule_timer)
+      {insert_waiting, opts} = Keyword.pop(opts, :insert_waiting)
+
+      {{:ok, _out}, _next_engine} =
+        OdgnEcsEngine.step(
+          state.engine,
+          fn step ->
+            target_eid =
+              if eid == :new do
+                {:ok, created} = OdgnEcs.create(step.world)
+                created
+              else
+                eid
+              end
+
+            :ok = OdgnEcs.put(step.world, target_eid, "wallet", %{"gold" => gold})
+            if kv_val != nil, do: :ok = OdgnEcs.host_put(step.world, "kv", "order", kv_val)
+
+            if schedule_timer do
+              {timer_name, fire_at_ms} = schedule_timer
+
+              :ok =
+                OdgnEcsEngine.Timers.schedule(step.world, %{
+                  owner: target_eid,
+                  script: "payout",
+                  name: timer_name,
+                  at: fire_at_ms * 1_000,
+                  message: "payout",
+                  args: "[]"
+                })
+            end
+
+            if insert_waiting do
+              _wid =
+                OdgnEcsEngine.Tables.insert_waiting(step.world, target_eid, insert_waiting)
+            end
+
+            {node(), target_eid}
+          end,
+          opts
+        )
+
+      # Commit has already landed across the majority; halt the node immediately
+      # before replying so the caller genuinely loses the acknowledgement.
+      :erlang.halt(0)
+    end
+
     def handle_call({:fund_step, eid, gold, kv_val, opts}, _from, state) do
       ran = :atomics.new(1, [])
       {schedule_timer, opts} = Keyword.pop(opts, :schedule_timer)
@@ -212,88 +312,23 @@ defmodule OdgnEcs.MnesiaReplicatedFailoverTest do
   @helper_mod helper_mod
   @helper_bin helper_bin
 
-  defp ensure_epmd! do
-    _ = :os.cmd(~c"epmd -daemon")
-    :ok
-  end
-
-  defp random_token do
-    :crypto.strong_rand_bytes(6) |> Base.url_encode64(padding: false) |> String.downcase()
-  end
-
-  defp random_cookie do
-    :crypto.strong_rand_bytes(16) |> Base.url_encode64(padding: false) |> String.to_charlist()
-  end
-
-  defp make_unique_dir!(prefix) do
-    dir = Path.join(System.tmp_dir!(), "#{prefix}_#{random_token()}")
-
-    case File.mkdir(dir) do
-      :ok -> dir
-      {:error, :eexist} -> make_unique_dir!(prefix)
-      {:error, reason} -> raise "Failed to create dir #{dir}: #{inspect(reason)}"
-    end
-  end
+  defp ensure_epmd!, do: PeerCluster.ensure_epmd!()
+  defp random_token, do: PeerCluster.random_token()
+  defp random_cookie, do: PeerCluster.random_cookie()
+  defp make_unique_dir!(prefix), do: PeerCluster.make_unique_dir!(prefix)
 
   defp start_peer!(name_atom, cookie_charlist) do
-    pa_args = Enum.flat_map(:code.get_path(), fn p -> [~c"-pa", p] end)
-
-    args =
-      [
-        ~c"-setcookie",
-        cookie_charlist,
-        ~c"-kernel",
-        ~c"inet_dist_use_interface",
-        ~c"{127,0,0,1}",
-        ~c"-kernel",
-        ~c"prevent_overlapping_partitions",
-        ~c"false"
-      ] ++
-        pa_args
-
-    {:ok, peer, node} =
-      :peer.start_link(%{
-        name: name_atom,
-        host: ~c"127.0.0.1",
-        longnames: true,
-        connection: :standard_io,
-        shutdown: :halt,
-        args: args
-      })
-
-    {:module, @helper_mod} =
-      :peer.call(peer, :code, :load_binary, [
-        @helper_mod,
-        ~c"test_replicated_writer.beam",
-        @helper_bin
-      ])
-
-    {:ok, _} = :peer.call(peer, Application, :ensure_all_started, [:odgn_ecs])
-    {peer, node}
+    PeerCluster.start_peer!(
+      name_atom,
+      cookie_charlist,
+      {@helper_mod, ~c"test_replicated_writer.beam", @helper_bin}
+    )
   end
 
-  defp stop_peer_safe(peer) do
-    try do
-      :peer.stop(peer)
-    catch
-      :exit, _ -> :ok
-    end
-  end
+  defp stop_peer_safe(peer), do: PeerCluster.stop_peer_safe(peer)
 
-  defp wait_for_node_down!(observer_peer, target_node, attempts \\ 200)
-
-  defp wait_for_node_down!(_observer_peer, target_node, 0) do
-    flunk("Timed out waiting for #{inspect(target_node)} to disconnect")
-  end
-
-  defp wait_for_node_down!(observer_peer, target_node, attempts) do
-    if target_node in :peer.call(observer_peer, Node, :list, []) do
-      Process.sleep(10)
-      wait_for_node_down!(observer_peer, target_node, attempts - 1)
-    else
-      :ok
-    end
-  end
+  defp wait_for_node_down!(observer_peer, target_node, attempts \\ 200),
+    do: PeerCluster.wait_for_node_down!(observer_peer, target_node, attempts)
 
   defp wait_for_active_replicas!(peer, table, expected_sorted, attempts \\ 200)
 
@@ -452,6 +487,27 @@ defmodule OdgnEcs.MnesiaReplicatedFailoverTest do
               quorum_size: 2,
               has_majority?: true
             }} = :peer.call(pb, OdgnEcs.Mnesia, :quorum_status, [:good_rep])
+
+    # delete_world/2 refuses replicated tables so a remote node cannot erase :meta
+    # and allow two Writers to reuse generation 1 concurrently.
+    world_id = Format.generate_world_id()
+
+    {:ok, _} =
+      :peer.call(pa, @helper_mod, :start_link, [
+        [name: :writer_del_a, table: :good_rep, world_id: world_id]
+      ])
+
+    assert {:error, %Error{kind: :mnesia, message: del_msg}} =
+             :peer.call(pb, OdgnEcs.Mnesia, :delete_world, [world_id, [table: :good_rep]])
+
+    assert del_msg =~ "retire_world"
+
+    # Writer A remains intact and able to commit
+    assert {:ok, %{result: {^na, 1}}} =
+             :peer.call(pa, GenServer, :call, [
+               :writer_del_a,
+               {:fund_step, :new, 55, "still-safe", [at: 100, idempotency_key: "del-guard"]}
+             ])
   end
 
   # -- Explicit failover after Writer loss / lost acknowledgement -------------
@@ -472,12 +528,13 @@ defmodule OdgnEcs.MnesiaReplicatedFailoverTest do
     router = Router.new(placements: %{world_id => {:writer_a, na}})
 
     # Writer A commits a Step carrying Host data, a durable timer, a Waiting input,
-    # and a Step receipt; immediately halt node_a to simulate Writer loss / lost ack.
-    assert {:ok, %{result: {^na, 1}, deduplicated: false, receipt: %{result: "charged-100"}}} =
+    # and a Step receipt, then halts node_a BEFORE replying so the gateway
+    # genuinely loses the acknowledgement (:writer_unreachable).
+    assert {:error, %Error{kind: :writer_unreachable}} =
              :peer.call(pgw, Router, :call, [
                router,
                world_id,
-               {:fund_step, :new, 100, "order-paid-1",
+               {:fund_step_and_drop_ack, :new, 100, "order-paid-1",
                 [
                   at: 100,
                   idempotency_key: "charge-1",
@@ -487,7 +544,6 @@ defmodule OdgnEcs.MnesiaReplicatedFailoverTest do
                 ]}
              ])
 
-    stop_peer_safe(pa)
     Agent.update(peers_agent, &Map.delete(&1, :a))
     wait_for_node_down!(pgw, na)
     wait_for_node_down!(pb, na)
@@ -644,9 +700,13 @@ defmodule OdgnEcs.MnesiaReplicatedFailoverTest do
              ])
 
     # Heal network partition (reconnect node_a to node_b and node_c) without resync yet:
-    # Mnesia keeps node_a out of active_replicas, so former Writer A STILL cannot serve or write.
+    # wait on Mnesia's real :inconsistent_database system event on node_a to prove
+    # Mnesia observed the reconnect, then assert former Writer A STILL cannot serve or write.
+    watcher = :peer.call(pa, @helper_mod, :start_inconsistent_watcher, [])
     reconnect_node_a!(cluster)
-    Process.sleep(150)
+
+    assert {:ok, :running_partitioned_network, _} =
+             :peer.call(pa, @helper_mod, :await_inconsistent_database, [watcher, 5_000])
 
     assert {:error, %Error{kind: :no_majority}} =
              :peer.call(pgw, Router, :call, [router, world_id, {:authoritative_get_wallet, 1, []}])
@@ -698,11 +758,12 @@ defmodule OdgnEcs.MnesiaReplicatedFailoverTest do
     assert {:ok, %{writer_generation: 3}} =
              :peer.call(pgw, Router, :call, [router_c, world_id, :info])
 
+    # Default check_authority/1 (no options) immediately catches the superseded Writer B
     assert {:error, %Error{kind: :stale_writer}} =
              :peer.call(pgw, Router, :call, [
                router_b,
                world_id,
-               {:authoritative_get_wallet, 1, [verify_generation: true]}
+               {:authoritative_get_wallet, 1, []}
              ])
 
     assert {:error, %Error{kind: :stale_writer}} =
@@ -778,8 +839,14 @@ defmodule OdgnEcs.MnesiaReplicatedFailoverTest do
                 [at: 200, idempotency_key: "post-backup-2", receipt_result: "ok-post"]}
              ])
 
-    # Host retires the World on node_c: advances generation floor to 3 and clears state rows
+    # Host retires the World on node_c: advances generation floor to 3, clears state rows,
+    # and marks the World retired so ordinary opens fail until restored.
     assert {:ok, 3} = :peer.call(pc, OdgnEcs.Mnesia, :retire_world, [world_id, [table: table]])
+
+    assert {:error, %Error{kind: :authority_required}} =
+             :peer.call(pc, OdgnEcs, :open, [
+               [backend: OdgnEcs.Mnesia, table: table, world_id: world_id]
+             ])
 
     # Generation 2 Writer B is immediately fenced with :stale_writer
     assert {:error, %Error{kind: :stale_writer}} =
@@ -839,11 +906,12 @@ defmodule OdgnEcs.MnesiaReplicatedFailoverTest do
                 [at: 350, idempotency_key: "after-restore-1"]}
              ])
 
+    # Default check_authority/1 (no options) immediately catches the superseded Writer B
     assert {:error, %Error{kind: :stale_writer}} =
              :peer.call(pgw, Router, :call, [
                router_b,
                world_id,
-               {:authoritative_get_wallet, 1, [verify_generation: true]}
+               {:authoritative_get_wallet, 1, []}
              ])
   end
 end

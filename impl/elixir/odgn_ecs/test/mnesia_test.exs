@@ -919,14 +919,14 @@ defmodule OdgnEcs.MnesiaTest do
     # Cannot retire while local Writer is open
     assert {:error, %Error{kind: :mnesia}} = Mnesia.retire_world(wid)
 
-    # Stale generation detected by check_authority(verify_generation: true)
+    # Stale generation detected by default check_authority/1 (verify_generation: true)
     {:atomic, :ok} =
       :mnesia.transaction(fn ->
         :mnesia.write({:odgn_ecs_mnesia, {wid, :meta}, %{format: 1, writer_generation: 2}})
       end)
 
-    assert {:error, %Error{kind: :stale_writer}} =
-             Mnesia.check_authority(world, verify_generation: true)
+    assert {:error, %Error{kind: :stale_writer}} = Mnesia.check_authority(world)
+    assert :ok = Mnesia.check_authority(world, verify_generation: false)
 
     :ok = OdgnEcs.close(world)
     assert {:error, %Error{kind: :mnesia}} = Mnesia.check_authority(world)
@@ -940,23 +940,57 @@ defmodule OdgnEcs.MnesiaTest do
     :ok = OdgnEcs.put(w3, hero, "wallet", %{"gold" => 999})
     :ok = OdgnEcs.close(w3)
 
-    # retire_world clears state rows while preserving generation floor (> 4 -> 5)
+    # retire_world refuses nonexistent World IDs without inventing metadata
+    missing_id = OdgnEcs.Format.generate_world_id()
+    assert {:error, %Error{kind: :mnesia}} = Mnesia.retire_world(missing_id)
+    assert {:ok, false} = Mnesia.world_exists?(missing_id)
+
+    # retire_world clears state rows, marks the World retired against open/1, and advances
+    # strictly past max(persisted_gen, min_generation)
     assert {:ok, 5} = Mnesia.retire_world(wid)
     assert {:ok, true} = Mnesia.world_exists?(wid)
 
-    # Restoring older snap1 with <= 5 fails with :authority_required; 6 succeeds
+    assert {:error, %Error{kind: :authority_required}} =
+             OdgnEcs.open(backend: Mnesia, world_id: wid)
+
+    # When an external ledger is ahead of persisted generation (5 vs 10), retire advances past 10 -> 11
+    assert {:ok, 11} = Mnesia.retire_world(wid, min_generation: 10)
+
+    # Restoring older snap1 with <= 11 fails with :authority_required; 12 succeeds and clears retired flag
     {:ok, dest} = OdgnEcs.open(backend: Mnesia)
 
     assert {:error, %Error{kind: :authority_required}} =
-             OdgnEcs.restore(snap1, dest, writer_generation: 5)
+             OdgnEcs.restore(snap1, dest, writer_generation: 10)
 
-    assert {:ok, restored, %{writer_generation: 6}} =
-             OdgnEcs.restore(snap1, dest, writer_generation: 6)
+    assert {:error, %Error{kind: :authority_required}} =
+             OdgnEcs.restore(snap1, dest, writer_generation: 11)
 
-    assert Mnesia.writer_generation(restored) == 6
+    assert {:ok, restored, %{writer_generation: 12}} =
+             OdgnEcs.restore(snap1, dest, writer_generation: 12)
+
+    assert Mnesia.writer_generation(restored) == 12
     assert OdgnEcs.get(restored, hero, "wallet") == %{"gold" => 40}
 
     :ok = OdgnEcs.close(restored)
+    :ok = Mnesia.delete_world(wid)
+
+    # Opening a new destination with an explicit min_generation floor refuses a lower Restore generation
+    {:ok, floored_dest} =
+      OdgnEcs.open(backend: Mnesia, world_id: snap1.world_id, min_generation: 20)
+
+    assert Mnesia.writer_generation(floored_dest) == 20
+
+    assert {:error, %Error{kind: :authority_required}} =
+             OdgnEcs.restore(snap1, floored_dest, writer_generation: 2)
+
+    assert {:error, %Error{kind: :authority_required}} =
+             OdgnEcs.restore(snap1, floored_dest, writer_generation: 20)
+
+    assert {:ok, floored_restored, %{writer_generation: 21}} =
+             OdgnEcs.restore(snap1, floored_dest, writer_generation: 21)
+
+    assert Mnesia.writer_generation(floored_restored) == 21
+    :ok = OdgnEcs.close(floored_restored)
     :ok = Mnesia.delete_world(wid)
   end
 

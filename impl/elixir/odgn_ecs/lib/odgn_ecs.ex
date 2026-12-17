@@ -11,7 +11,7 @@ defmodule OdgnEcs do
   The functions here check every operation, then hand it to the World's
   backend (`OdgnEcs.Store`), which holds its state. `OdgnEcs.Memory` is the
   default when opening a World without a path; passing `backend: OdgnEcs.Mnesia`
-  selects single-node Mnesia persistence; passing a path (including
+  selects single-node or replicated Mnesia persistence; passing a path (including
   `":memory:"`) selects `OdgnEcs.SQLite`. Component and property names are
   strings.
   """

@@ -164,6 +164,7 @@ defmodule OdgnEcs.PortableBackend do
 end
 
 Code.require_file("support/mnesia_env.exs", __DIR__)
+Code.require_file("support/peer_cluster.exs", __DIR__)
 
 defmodule OdgnEcs.CorpusBackends do
   @moduledoc false

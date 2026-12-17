@@ -90,13 +90,13 @@ defmodule OdgnEcs.Mnesia do
   end
 
   @doc """
-  Deletes all persisted Mnesia records for `world_id`.
+  Deletes all persisted Mnesia records for `world_id` on a single-node table.
 
-  Refuses with `:mnesia` if a Writer currently holds `world_id` in the target
-  table or if the target table has no local copy on `node()`, and with
-  `:no_majority` on a replicated table when strict majority is unavailable.
-  Use `retire_world/2` instead of `delete_world/2` before restoring an older
-  backup so prior Writer generations remain fenced.
+  Refuses with `:mnesia` if a local Writer currently holds `world_id`, if the
+  target table has no local copy on `node()`, or if the target table is
+  replicated across multiple nodes (deleting `:meta` on a replicated table
+  would erase the Writer generation floor and let another Writer reuse an old
+  generation; use `retire_world/2` instead).
 
   Options accept `:table` (default `:odgn_ecs_mnesia`) and `:timeout`.
   """
@@ -111,7 +111,7 @@ defmodule OdgnEcs.Mnesia do
       try do
         if table_exists?(table) do
           with :ok <- require_local_copy(table),
-               :ok <- verify_replicated_majority(table),
+               :ok <- require_single_node_for_delete(table, normalized_id),
                :ok <- wait_for_table(table, timeout) do
             case run_write_transaction(table, fn ->
                    keys =
@@ -146,21 +146,27 @@ defmodule OdgnEcs.Mnesia do
   end
 
   @doc """
-  Retires prior Writers for `world_id` and clears its state rows while
-  preserving `{world_id, :meta}` with an incremented `writer_generation` floor.
+  Retires prior Writers for an existing `world_id` and clears its state rows
+  while marking `{world_id, :meta}` retired with a strictly higher
+  `writer_generation` floor.
 
   Use this before calling `OdgnEcs.restore/3` with an older backup (ADR 0004):
   any active or reconnecting Writer from an earlier generation is fenced with
-  `:stale_writer`, and `OdgnEcs.restore/3` rejects any `:writer_generation`
-  less than or equal to the returned retired generation with
-  `:authority_required`.
+  `:stale_writer`, ordinary `OdgnEcs.open/1` calls on the retired World are
+  refused with `:authority_required` until the World is restored, and
+  `OdgnEcs.restore/3` rejects any `:writer_generation` less than or equal to
+  the returned retired generation with `:authority_required`.
+
+  Fails with `:mnesia` if `world_id` does not exist in `table` (preventing a
+  mistyped ID from silently creating a new World).
 
   Options:
 
     * `:table` - Mnesia table name atom (default `:odgn_ecs_mnesia`)
     * `:timeout` - milliseconds for `:mnesia.wait_for_tables/2` (default `5_000`)
-    * `:min_generation` - optional positive integer lower bound for the
-      retired generation floor
+    * `:min_generation` - optional positive integer naming the highest known
+      previously issued Writer generation (for example from an external
+      ledger); retirement advances strictly past `max(persisted_gen, min_generation)`
   """
   @spec retire_world(String.t(), keyword()) :: {:ok, pos_integer()} | {:error, Error.t()}
   def retire_world(world_id, opts \\ []) when is_list(opts) do
@@ -180,7 +186,7 @@ defmodule OdgnEcs.Mnesia do
                  current_gen =
                    case :mnesia.wread({table, {normalized_id, :meta}}) do
                      [] ->
-                       0
+                       :mnesia.abort({:world_not_found, normalized_id})
 
                      [
                        {^table, {^normalized_id, :meta},
@@ -202,7 +208,7 @@ defmodule OdgnEcs.Mnesia do
                        :mnesia.abort({:invalid_format, other})
                    end
 
-                 retired_gen = max(current_gen + 1, min_gen || 1)
+                 retired_gen = max(current_gen, min_gen || 0) + 1
 
                  keys =
                    :mnesia.select(table, [
@@ -216,7 +222,7 @@ defmodule OdgnEcs.Mnesia do
 
                  :mnesia.write(
                    {table, {normalized_id, :meta},
-                    %{format: @format_version, writer_generation: retired_gen}}
+                    %{format: @format_version, writer_generation: retired_gen, retired: true}}
                  )
 
                  {:ok, retired_gen}
@@ -281,17 +287,20 @@ defmodule OdgnEcs.Mnesia do
   end
 
   @doc """
-  Verifies that an open `OdgnEcs.Mnesia` Writer still holds quorum authority.
+  Verifies that an open `OdgnEcs.Mnesia` Writer still holds authoritative
+  ownership over its World.
 
-  By default performs a fast local check that the handle is open and valid and
-  that the table currently has a strict majority of configured replicas active
-  on `node()` (suitable for gating authoritative reads without hitting Mnesia
-  on every ECS query).
+  By default (`verify_generation: true`) checks that the handle is open and
+  valid, that the table currently has a strict majority of configured replicas
+  active on `node()`, and confirms the persisted `writer_generation` inside a
+  majority-checked Mnesia transaction — returning `:stale_writer` if another
+  Writer has taken over or `:no_majority` if quorum is lost.
 
-  Pass `verify_generation: true` to additionally confirm the persisted
-  `writer_generation` inside a majority-checked Mnesia transaction, returning
-  `:stale_writer` if another Writer has taken over or `:no_majority` if quorum
-  is lost.
+  Pass `verify_generation: false` for a fast local-only quorum check without a
+  Mnesia transaction (note that local `:active_replicas` reflects peer loss
+  only after Erlang detects disconnect, up to `net_ticktime`, and cannot detect
+  a superseded Writer on a healthy cluster). Use `quorum_status/1` for raw
+  quorum diagnostics.
   """
   @spec check_authority(OdgnEcs.t(), keyword()) :: :ok | {:error, Error.t()}
   def check_authority(world, opts \\ [])
@@ -303,7 +312,7 @@ defmodule OdgnEcs.Mnesia do
       when is_list(opts) do
     with :ok <- require_mnesia_running(),
          {:ok, verify_gen?} <-
-           validate_boolean(Keyword.get(opts, :verify_generation, false), :verify_generation),
+           validate_boolean(Keyword.get(opts, :verify_generation, true), :verify_generation),
          :ok <- require_open_and_valid_handle(mem.table),
          {:ok, status} <- quorum_status(table) do
       cond do
@@ -337,11 +346,14 @@ defmodule OdgnEcs.Mnesia do
   Prepares a minority/rejoining Replica to reload `table` from `master_nodes`
   on the next Host-controlled Mnesia or node restart (ADR 0009).
 
-  Refuses if any local `OdgnEcs.Mnesia` Writer is currently open on `table`, if
-  `table` has no local copy on `node()`, or if `master_nodes` is empty or
-  includes `node()`. Because `odgn_ecs` never stops or starts Mnesia itself
-  (ADR 0007), the Host calls `:mnesia.stop/0` + `:mnesia.start/0` (or restarts
-  the BEAM node) and then calls `complete_resync/2`.
+  Holds an exclusive per-table lock in `OdgnEcs.Mnesia.WriterLock` across the
+  call so concurrent local `open/2` calls cannot race with
+  `:mnesia.set_master_nodes/2`. Refuses if any local `OdgnEcs.Mnesia` Writer
+  is currently open on `table`, if `table` has no local copy on `node()`, or
+  if `master_nodes` is empty or includes `node()`. Because `odgn_ecs` never
+  stops or starts Mnesia itself (ADR 0007), the Host calls `:mnesia.stop/0` +
+  `:mnesia.start/0` (or restarts the BEAM node) and then calls
+  `complete_resync/2`.
   """
   @spec prepare_resync(atom(), [node()], keyword()) :: :ok | {:error, Error.t()}
   def prepare_resync(table, master_nodes, opts \\ []) when is_list(opts) do
@@ -351,10 +363,14 @@ defmodule OdgnEcs.Mnesia do
          {:ok, masters} <- validate_master_nodes(master_nodes),
          :ok <- require_table_exists(table),
          :ok <- require_local_copy(table),
-         :ok <- require_no_local_writers(table) do
-      case :mnesia.set_master_nodes(table, masters) do
-        :ok -> :ok
-        {:error, reason} -> {:error, mnesia_error("set_master_nodes #{inspect(table)}", reason)}
+         {:ok, table_lease} <- acquire_table_lock(table, self()) do
+      try do
+        case :mnesia.set_master_nodes(table, masters) do
+          :ok -> :ok
+          {:error, reason} -> {:error, mnesia_error("set_master_nodes #{inspect(table)}", reason)}
+        end
+      after
+        WriterLock.release_table_lock(table, table_lease)
       end
     end
   end
@@ -1294,8 +1310,15 @@ defmodule OdgnEcs.Mnesia do
 
   defp verify_writer_meta!(table, world_id, expected_gen) do
     case :mnesia.wread({table, {world_id, :meta}}) do
-      [{^table, {^world_id, :meta}, %{format: @format_version, writer_generation: ^expected_gen}}] ->
-        :ok
+      [
+        {^table, {^world_id, :meta},
+         %{format: @format_version, writer_generation: ^expected_gen} = meta}
+      ] ->
+        if Map.get(meta, :retired, false) do
+          :mnesia.abort({:stale_writer, expected_gen, expected_gen})
+        else
+          :ok
+        end
 
       [{^table, {^world_id, :meta}, %{format: format}}] when format != @format_version ->
         :mnesia.abort({:invalid_format, format})
@@ -1493,7 +1516,7 @@ defmodule OdgnEcs.Mnesia do
 
                {:new, next_gen}
 
-             [{^table, {^world_id, :meta}, %{format: format, writer_generation: gen}}]
+             [{^table, {^world_id, :meta}, %{format: format, writer_generation: gen} = meta}]
              when is_integer(format) and is_integer(gen) ->
                cond do
                  format < 1 or gen < 1 ->
@@ -1501,6 +1524,9 @@ defmodule OdgnEcs.Mnesia do
 
                  format > @format_version ->
                    :mnesia.abort({:newer_format, format})
+
+                 Map.get(meta, :retired, false) ->
+                   :mnesia.abort({:world_retired, world_id, gen})
 
                  min_gen != nil and min_gen <= gen ->
                    :mnesia.abort({:authority_required, gen, min_gen})
@@ -1526,7 +1552,7 @@ defmodule OdgnEcs.Mnesia do
            end
          end) do
       {:atomic, {:new, gen}} ->
-        {:ok, %Data{world_id: world_id}, gen, true, 0, 0}
+        {:ok, %Data{world_id: world_id}, gen, min_gen == nil, 0, 0}
 
       {:atomic, {:existing, gen, records}} ->
         {data, next_timer_id, next_waiting_id} = hydrate_data(world_id, records)
@@ -2060,16 +2086,35 @@ defmodule OdgnEcs.Mnesia do
     end
   end
 
-  defp require_no_local_writers(table) do
-    case WriterLock.active_for_table(table) do
-      [] ->
-        :ok
+  defp require_single_node_for_delete(table, world_id) do
+    if replicated_table?(table) do
+      {:error,
+       Error.new(
+         :mnesia,
+         "Cannot delete World '#{world_id}' from replicated Mnesia table #{inspect(table)} because deleting metadata erases the Writer generation floor; use OdgnEcs.Mnesia.retire_world/2 instead."
+       )}
+    else
+      :ok
+    end
+  end
 
-      active ->
+  defp acquire_table_lock(table, owner_pid) do
+    case WriterLock.acquire_table_lock(table, owner_pid) do
+      {:ok, lease} ->
+        {:ok, lease}
+
+      {:error, {:active_writers, active}} ->
         {:error,
          Error.new(
            :mnesia,
            "Cannot prepare resync for Mnesia table #{inspect(table)} while local Writer(s) are open: #{inspect(active)}. Close them first."
+         )}
+
+      {:error, {:table_locked, pid}} ->
+        {:error,
+         Error.new(
+           :mnesia,
+           "Mnesia table #{inspect(table)} is already locked for resync by #{inspect(pid)}."
          )}
     end
   end
@@ -2151,6 +2196,13 @@ defmodule OdgnEcs.Mnesia do
       {:ok, lease} ->
         {:ok, lease}
 
+      {:error, {:table_locked, pid}} ->
+        {:error,
+         Error.new(
+           :mnesia,
+           "Mnesia table #{inspect(table)} is currently locked for resync by #{inspect(pid)}."
+         )}
+
       {:error, pid} ->
         {:error,
          Error.new(
@@ -2202,6 +2254,17 @@ defmodule OdgnEcs.Mnesia do
 
   defp abort_to_error({:missing_meta, world_id}) do
     Error.new(:mnesia, "Persisted metadata for World '#{world_id}' is missing.")
+  end
+
+  defp abort_to_error({:world_not_found, world_id}) do
+    Error.new(:mnesia, "Mnesia World '#{world_id}' does not exist.")
+  end
+
+  defp abort_to_error({:world_retired, world_id, gen}) do
+    Error.new(
+      :authority_required,
+      "Mnesia World '#{world_id}' is retired at generation floor #{gen} and cannot be opened until restored with a fresh Writer generation."
+    )
   end
 
   defp abort_to_error(reason), do: mnesia_error("transaction", reason)

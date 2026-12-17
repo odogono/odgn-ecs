@@ -20,28 +20,42 @@ defmodule OdgnEcs.Mnesia.WriterLock do
     GenServer.call(__MODULE__, {:release, {table, world_id}, lease_ref})
   end
 
-  def active_for_table(table) do
-    GenServer.call(__MODULE__, {:active_for_table, table})
+  def acquire_table_lock(table, owner_pid \\ self()) do
+    GenServer.call(__MODULE__, {:acquire_table_lock, table, owner_pid})
+  end
+
+  def release_table_lock(table, lease_ref) do
+    GenServer.call(__MODULE__, {:release_table_lock, table, lease_ref})
   end
 
   @impl true
-  def init(:ok), do: {:ok, %{locks: %{}, monitors: %{}}}
+  def init(:ok), do: {:ok, %{locks: %{}, table_locks: %{}, monitors: %{}}}
 
   @impl true
-  def handle_call({:acquire, key, owner_pid}, _from, %{locks: locks, monitors: monitors} = state) do
-    case Map.fetch(locks, key) do
+  def handle_call(
+        {:acquire, {table, _world_id} = key, owner_pid},
+        _from,
+        %{locks: locks, table_locks: table_locks, monitors: monitors} = state
+      ) do
+    case Map.fetch(table_locks, table) do
       {:ok, %{owner: holder_pid}} ->
-        {:reply, {:error, holder_pid}, state}
+        {:reply, {:error, {:table_locked, holder_pid}}, state}
 
       :error ->
-        lease_ref = make_ref()
-        mon_ref = Process.monitor(owner_pid)
+        case Map.fetch(locks, key) do
+          {:ok, %{owner: holder_pid}} ->
+            {:reply, {:error, holder_pid}, state}
 
-        next_locks =
-          Map.put(locks, key, %{owner: owner_pid, monitor: mon_ref, lease: lease_ref})
+          :error ->
+            lease_ref = make_ref()
+            mon_ref = Process.monitor(owner_pid)
 
-        next_monitors = Map.put(monitors, mon_ref, key)
-        {:reply, {:ok, lease_ref}, %{state | locks: next_locks, monitors: next_monitors}}
+            next_locks =
+              Map.put(locks, key, %{owner: owner_pid, monitor: mon_ref, lease: lease_ref})
+
+            next_monitors = Map.put(monitors, mon_ref, {:world, key})
+            {:reply, {:ok, lease_ref}, %{state | locks: next_locks, monitors: next_monitors}}
+        end
     end
   end
 
@@ -58,26 +72,73 @@ defmodule OdgnEcs.Mnesia.WriterLock do
     end
   end
 
-  def handle_call({:active_for_table, table}, _from, %{locks: locks} = state) do
-    active =
+  def handle_call(
+        {:acquire_table_lock, table, owner_pid},
+        _from,
+        %{locks: locks, table_locks: table_locks, monitors: monitors} = state
+      ) do
+    active_worlds =
       for {{^table, world_id}, %{owner: owner}} <- locks do
         {world_id, owner}
       end
 
-    {:reply, active, state}
+    cond do
+      Map.has_key?(table_locks, table) ->
+        {:reply, {:error, {:table_locked, table_locks[table].owner}}, state}
+
+      active_worlds != [] ->
+        {:reply, {:error, {:active_writers, active_worlds}}, state}
+
+      true ->
+        lease_ref = make_ref()
+        mon_ref = Process.monitor(owner_pid)
+
+        next_table_locks =
+          Map.put(table_locks, table, %{owner: owner_pid, monitor: mon_ref, lease: lease_ref})
+
+        next_monitors = Map.put(monitors, mon_ref, {:table, table})
+
+        {:reply, {:ok, lease_ref},
+         %{state | table_locks: next_table_locks, monitors: next_monitors}}
+    end
+  end
+
+  def handle_call(
+        {:release_table_lock, table, lease_ref},
+        _from,
+        %{table_locks: table_locks, monitors: monitors} = state
+      ) do
+    case Map.fetch(table_locks, table) do
+      {:ok, %{lease: ^lease_ref, monitor: mon_ref}} ->
+        Process.demonitor(mon_ref, [:flush])
+
+        {:reply, :ok,
+         %{
+           state
+           | table_locks: Map.delete(table_locks, table),
+             monitors: Map.delete(monitors, mon_ref)
+         }}
+
+      _ ->
+        {:reply, :ok, state}
+    end
   end
 
   @impl true
   def handle_info(
         {:DOWN, mon_ref, :process, _pid, _reason},
-        %{locks: locks, monitors: monitors} = state
+        %{locks: locks, table_locks: table_locks, monitors: monitors} = state
       ) do
     case Map.pop(monitors, mon_ref) do
       {nil, _} ->
         {:noreply, state}
 
-      {key, next_monitors} ->
+      {{:world, key}, next_monitors} ->
         {:noreply, %{state | locks: Map.delete(locks, key), monitors: next_monitors}}
+
+      {{:table, table}, next_monitors} ->
+        {:noreply,
+         %{state | table_locks: Map.delete(table_locks, table), monitors: next_monitors}}
     end
   end
 end
