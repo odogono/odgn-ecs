@@ -1,5 +1,5 @@
 import { defineComponent, s, type InferComponentType } from '../component';
-import { get as getFromStore, type Condition } from '../store';
+import type { Condition } from '../store';
 import type { Components, EntityWithComponents } from '../types';
 import type { World } from '../world';
 
@@ -55,20 +55,6 @@ const compileMatcher = (pattern: string): ((value: string) => boolean) => {
   return value => re.test(asciiLower(value));
 };
 
-const storedEventType = (
-  world: EventWorld,
-  eid: number,
-  fallback: string
-): string => {
-  if (!world.dirtyEntities.get(eid)?.has('event')) {
-    return fallback;
-  }
-  return (
-    (getFromStore(world.store, eid, 'event')?.type as string | undefined) ??
-    fallback
-  );
-};
-
 const queryEvents = (
   world: EventWorld,
   type: string | string[],
@@ -109,10 +95,7 @@ const queryEvents = (
   }
 
   const matchers = types.map(compileMatcher);
-  return results.filter(e => {
-    const storedType = storedEventType(world, e.id, e.event.type);
-    return matchers.some(match => match(storedType));
-  });
+  return results.filter(e => matchers.some(match => match(e.event.type)));
 };
 
 /** Events of `type` whose time has come, earliest first */
