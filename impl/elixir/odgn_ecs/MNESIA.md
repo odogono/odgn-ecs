@@ -1,6 +1,6 @@
 # Mnesia storage (`OdgnEcs.Mnesia`)
 
-`odgn_ecs` includes a single-node Mnesia storage backend (`OdgnEcs.Mnesia`) so an Elixir Host can persist Worlds with Erlang/OTP alone ([ADR 0004](../../../docs/adr/0004-separate-worlds-from-storage-backends.md), [ADR 0007](../../../docs/adr/0007-mnesia-stages-in-memory-and-persists-dirty-records.md)).
+`odgn_ecs` includes a single-node and replicated Mnesia storage backend (`OdgnEcs.Mnesia`) so an Elixir Host can persist and replicate Worlds with Erlang/OTP alone ([ADR 0004](../../../docs/adr/0004-separate-worlds-from-storage-backends.md), [ADR 0007](../../../docs/adr/0007-mnesia-stages-in-memory-and-persists-dirty-records.md), [ADR 0009](../../../docs/adr/0009-mnesia-replication-majority-and-explicit-failover.md)).
 
 Ordinary `OdgnEcs.open/0` memory Worlds remain independent of Mnesia: `odgn_ecs` does not add `:mnesia` to `extra_applications` and never configures, initializes, starts, or stops Mnesia.
 
@@ -60,7 +60,7 @@ world_id = OdgnEcs.world_id(world)
 
 - **World ID isolation:** multiple Worlds share a table cleanly, isolated by **World ID**. Overlapping Entity IDs, Component Definitions, Host collections, timers, and Idempotency keys never mix.
 - **Single Writer:** `OdgnEcs.Application` supervises a local lock server (`OdgnEcs.Mnesia.WriterLock`, independent of Mnesia) so only one Writer can open a given `{table, world_id}` at a time. A second concurrent open fails with `:mnesia`. Calling `OdgnEcs.close/1` (even from another process handed the World handle) or exiting the owning process releases the Writer lock automatically.
-- **Writer generation:** each World persists a layout format marker and a `writer_generation` (starting at `1`, incrementing on reopen, and checked atomically inside every `:mnesia.transaction/1` commit). Read the active generation with `OdgnEcs.Mnesia.writer_generation/1`.
+- **Writer generation:** each World persists a layout format marker and a `writer_generation` (starting at `1`, incrementing on reopen, and checked atomically inside every Mnesia commit; stale Writers fail with `%OdgnEcs.Error{kind: :stale_writer}`). Read the active generation with `OdgnEcs.Mnesia.writer_generation/1`.
 - **Retries and rollbacks:** mutations are staged in an ETS working copy and flushed as dirty granular records inside `:mnesia.transaction/1` on commit, so Mnesia transaction restarts never re-run Steps, Systems, Scripts, or Host callbacks ([ADR 0006](../../../docs/adr/0006-retry-storage-without-repeating-a-step.md)). If a commit aborts, the working copy reverts to the last committed snapshot and `OdgnEcsEngine` marks itself stopped.
 - **Crash durability:** on `:disc_copies` tables, `OdgnEcs.Mnesia` calls `:mnesia.sync_log/0` on commit, open, and delete so committed Steps, Step receipts, and Writer generations survive immediate hard node stops without waiting for Mnesia's delayed-write log flush. If `sync_log` fails after Mnesia has already committed a transaction, the handle keeps its working copy aligned with Mnesia's committed state, invalidates itself against further writes, and returns the error so the Host or `OdgnEcsEngine` stops and reopens from committed state.
 - **Restart behaviour:** committed Entities, Components, Definitions, EDL history, World time, System schedules, timers (surviving timers retain their IDs, and newly scheduled timers advance monotonically within an open session), Host collections, Step receipts, and Waiting inputs survive disk-backed restarts. Uncommitted transactions and temporary Change sets are discarded; Waiting inputs are reported abandoned once by `OdgnEcsEngine.Tables.take_waiting/1`.
@@ -112,14 +112,128 @@ mix run examples/mnesia_multi_node.exs
 
 It boots a gateway node and two independent World nodes on loopback `127.0.0.1`, runs Steps with overlapping Entity IDs and Idempotency keys, and stops and restarts each node independently from disk while the other keeps serving Steps.
 
+## Replicating a World and explicit failover
+
+A single World can be replicated across an odd number of OTP nodes (typically 3) so it survives Writer loss while protecting committed state ([ADR 0004](../../../docs/adr/0004-separate-worlds-from-storage-backends.md#distribution), [ADR 0009](../../../docs/adr/0009-mnesia-replication-majority-and-explicit-failover.md)). Initial Replicas exist for recovery; route authoritative reads and writes through the active **Writer**. Automatic promotion and live migration are out of scope.
+
+### Creating a replicated table
+
+Give each replicated World (or replication group) a dedicated table name with an odd replica list (e.g. 3 nodes). `OdgnEcs.Mnesia.ensure_tables/1` enables Mnesia's `majority: true` check automatically whenever `length(replicas) > 1`, and refuses `majority: false` or any existing multi-replica table lacking `majority: true`:
+
+```elixir
+# 1. Host connects nodes, sets :mnesia :dir per node, creates the shared schema, and starts Mnesia on each node:
+:ok = :mnesia.create_schema([node_a, node_b, node_c])
+# (start Mnesia on node_a, node_b, node_c)
+
+# 2. Ensure the replicated table with majority: true enforced:
+:ok = OdgnEcs.Mnesia.ensure_tables(table: :world_alpha, replicas: [node_a, node_b, node_c])
+```
+
+- Commits on multi-replica tables flush through `:mnesia.sync_transaction/1` (waiting for every active Replica in the majority) and call `:mnesia.sync_log/0` locally on `:disc_copies`.
+- If a node loses strict majority (for example during a `[A] | [B, C]` partition), Mnesia aborts writes and opens with `%OdgnEcs.Error{kind: :no_majority}`, and `OdgnEcsEngine` marks itself stopped ([ADR 0006](../../../docs/adr/0006-retry-storage-without-repeating-a-step.md)).
+
+### Authoritative reads and quorum checks
+
+Because `OdgnEcs.Mnesia` serves in-Step reads from its local ETS working copy (ADR 0007), gate authoritative reads in your Writer process with `OdgnEcs.Mnesia.check_authority/2`:
+
+```elixir
+# Fast local quorum check before answering an authoritative read:
+with :ok <- OdgnEcs.Mnesia.check_authority(world) do
+  {:ok, OdgnEcs.get(world, eid, "wallet")}
+end
+
+# Stronger linearizable check verifying writer_generation across the majority:
+:ok = OdgnEcs.Mnesia.check_authority(world, verify_generation: true)
+```
+
+- `check_authority/1` returns `{:error, %OdgnEcs.Error{kind: :no_majority}}` as soon as the node loses quorum, so an isolated Writer stops serving authoritative reads immediately.
+- `check_authority(world, verify_generation: true)` additionally returns `{:error, %OdgnEcs.Error{kind: :stale_writer}}` if another Writer has already taken over.
+- Inspect raw replica counts and quorum state at any time with `OdgnEcs.Mnesia.quorum_status/1`.
+
+### Explicit failover and promotion
+
+When the current Writer fails or is isolated in a minority:
+
+1. **Confirm majority** on the candidate Replica with `OdgnEcs.Mnesia.quorum_status(table)` (`has_majority?: true`).
+2. **Promote explicitly** on the majority Replica by opening the World (optionally passing `min_generation:` to assert a generation floor; a stale floor fails with `:authority_required`):
+   ```elixir
+   {:ok, world} = OdgnEcs.open(backend: OdgnEcs.Mnesia, table: :world_alpha, world_id: world_id)
+   ```
+   Opening atomically increments `writer_generation` across the majority and hydrates the last committed state. Any competing Writer holding an older generation fails its next commit with `:stale_writer`.
+3. **Handle restart semantics** on the promoted Writer:
+   - Call `OdgnEcsEngine.Tables.take_waiting(world)` once to collect and abandon any Waiting inputs that were in flight when the previous Writer stopped.
+   - Durable timers, Host collections, System schedules, and Step receipts survive intact.
+   - Clients whose Step lost its acknowledgement before failover can safely retry with the same Idempotency key; the promoted Writer returns the stored Step receipt without re-running application code.
+4. **Update Placement** in `OdgnEcs.Router`:
+   ```elixir
+   {:ok, router} = OdgnEcs.Router.place(router, world_id, {NewWriter, node_b}, replace: true)
+   ```
+
+### Partition recovery (rejoining a minority Replica)
+
+When a partitioned node reconnects (`Node.connect/1`), Mnesia emits `{:inconsistent_database, :running_partitioned_network, node}` and keeps the former minority node out of `active_replicas` — the isolated former Writer still fails with `:no_majority` and cannot overwrite the majority.
+
+To rejoin the minority node cleanly as a Replica (keeping Mnesia lifecycle under Host control per ADR 0007):
+
+```elixir
+# On the rejoining minority node (node_a):
+# 1. Stop and close any old local Writer on the table.
+:ok = OdgnEcs.close(old_world)
+
+# 2. Record the surviving majority nodes as masters (refuses if any local Writer is still open):
+:ok = OdgnEcs.Mnesia.prepare_resync(:world_alpha, [node_b, node_c])
+
+# 3. Restart Mnesia (or the BEAM node) under Host control:
+:stopped = :mnesia.stop()
+:ok = :mnesia.start()
+
+# 4. Wait for reload from the majority, confirm quorum, and clear the one-shot master override:
+{:ok, status} = OdgnEcs.Mnesia.complete_resync(:world_alpha)
+```
+
+If `complete_resync/2` is called before Mnesia has rejoined the majority, it returns `{:error, %OdgnEcs.Error{kind: :no_majority}}` and leaves `master_nodes` intact so the Host can retry after restarting Mnesia.
+
+### Restoring an older backup after a newer Writer served
+
+Never use `OdgnEcs.Mnesia.delete_world/2` before restoring an older backup — deleting `{world_id, :meta}` erases the high-water `writer_generation` floor and would allow a restored backup (for example generation `4`) to reuse a generation (`5`) already held by a later Writer.
+
+Instead, follow this recovery procedure ([ADR 0004](../../../docs/adr/0004-separate-worlds-from-storage-backends.md#restoring-an-older-backup)):
+
+1. **Retire prior Writers and preserve the generation floor** on the majority side:
+   ```elixir
+   {:ok, retired_gen} = OdgnEcs.Mnesia.retire_world(world_id, table: :world_alpha)
+   ```
+   `retire_world/2` atomically advances `writer_generation` past the current persisted generation (and any optional `:min_generation` from an external ledger) and clears all World state rows while keeping `{world_id, :meta}`. Any active or reconnecting prior Writer immediately fails with `:stale_writer`.
+2. **Reconcile external effects before resuming writes.** Only Step receipts present inside the backup survive a Restore; any Step committed *after* the backup has no receipt in the restored World. If a post-backup Step charged a payment provider, emitted a webhook, or updated an external system, reconcile or void those external effects (using an independent durable transaction ledger where needed) before retrying affected inputs.
+3. **Restore with a strictly fresh Writer generation** (`> retired_gen`):
+   ```elixir
+   {:ok, dest} = OdgnEcs.open(backend: OdgnEcs.Mnesia, table: :world_alpha)
+   {:ok, restored, %{writer_generation: fresh_gen}} =
+     OdgnEcs.restore(backup_snapshot, dest, writer_generation: retired_gen + 1)
+   ```
+   Supplying any generation `<= retired_gen` fails atomically with `:authority_required`.
+4. **Update Placement** in `OdgnEcs.Router` and resume serving.
+
+### Runnable replicated failover example
+
+Run the 3-node replicated cluster, partition, failover, and recovery example from `impl/elixir/odgn_ecs`:
+
+```sh
+mix run examples/mnesia_replicated_failover.exs
+```
+
 ## Helpers and SQLite interchange
 
-`OdgnEcs.Mnesia` provides five Host helpers without wrapping `:mnesia.create_schema/1` or `:mnesia.start/0`:
+`OdgnEcs.Mnesia` provides Host helpers without wrapping `:mnesia.create_schema/1`, `:mnesia.start/0`, or `:mnesia.stop/0`:
 
-- `OdgnEcs.Mnesia.ensure_tables/0,1` (`:table`, `:storage`, `:timeout`)
+- `OdgnEcs.Mnesia.ensure_tables/0,1` (`:table`, `:storage`, `:replicas`, `:majority`, `:timeout`)
+- `OdgnEcs.Mnesia.quorum_status/0,1`
+- `OdgnEcs.Mnesia.check_authority/1,2` (`:verify_generation`)
 - `OdgnEcs.Mnesia.world_exists?/1,2`
 - `OdgnEcs.Mnesia.list_worlds/0,1`
+- `OdgnEcs.Mnesia.retire_world/1,2` (`:table`, `:timeout`, `:min_generation`) — fences prior Writers and clears state while preserving the `writer_generation` floor for `Restore`
 - `OdgnEcs.Mnesia.delete_world/1,2` (refuses while a Writer is active or when the table has no local copy on `node()`)
+- `OdgnEcs.Mnesia.prepare_resync/2,3` and `OdgnEcs.Mnesia.complete_resync/1,2`
 - `OdgnEcs.Mnesia.writer_generation/1`
 
 Worlds move losslessly between Mnesia, memory, and optional SQLite World files (`odgn_ecs_sqlite`) via `OdgnEcs.snapshot/2`, `OdgnEcs.restore/3` (requiring a fresh `:writer_generation`), and `OdgnEcs.fork/3`.

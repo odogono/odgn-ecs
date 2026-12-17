@@ -20,6 +20,10 @@ defmodule OdgnEcs.Mnesia.WriterLock do
     GenServer.call(__MODULE__, {:release, {table, world_id}, lease_ref})
   end
 
+  def active_for_table(table) do
+    GenServer.call(__MODULE__, {:active_for_table, table})
+  end
+
   @impl true
   def init(:ok), do: {:ok, %{locks: %{}, monitors: %{}}}
 
@@ -52,6 +56,15 @@ defmodule OdgnEcs.Mnesia.WriterLock do
       _ ->
         {:reply, :ok, state}
     end
+  end
+
+  def handle_call({:active_for_table, table}, _from, %{locks: locks} = state) do
+    active =
+      for {{^table, world_id}, %{owner: owner}} <- locks do
+        {world_id, owner}
+      end
+
+    {:reply, active, state}
   end
 
   @impl true
