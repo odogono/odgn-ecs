@@ -573,7 +573,36 @@ check(
   `@odgn/ecs-talk runs on memory alone without SQLite: ${talkMem.out.trim()}`
 );
 
-for (const dir of [unpacked, full, alone, talkOnly]) {
+// -- 8. Persistent SQLite without NorthTalk -----------------------------------
+const sqliteOnly = consumer(['@odgn/ecs', '@odgn/ecs-sqlite']);
+install(sqliteOnly);
+check(
+  !existsSync(join(sqliteOnly, 'node_modules/@northtalk')),
+  'SQLite installs without NorthTalk'
+);
+await Bun.write(
+  join(sqliteOnly, 'sqlite.mjs'),
+  `
+import { createWorld } from '@odgn/ecs/world';
+import { createEntity, exists } from '@odgn/ecs/store';
+import { DatabaseType, registerSqliteBackend } from '@odgn/ecs-sqlite';
+registerSqliteBackend();
+const options = { path: 'test.db', type: DatabaseType.BUN };
+const first = await createWorld([], options);
+const id = createEntity(first.store);
+await first.close();
+const second = await createWorld([], options);
+if (!exists(second.store, id)) throw new Error('missing Entity after reopen');
+await second.close();
+`
+);
+const sqliteRun = sh(['bun', 'sqlite.mjs'], sqliteOnly);
+check(
+  sqliteRun.ok,
+  `SQLite reopens a file without NorthTalk: ${sqliteRun.out.trim()}`
+);
+
+for (const dir of [unpacked, full, alone, talkOnly, sqliteOnly]) {
   rmSync(dir, { force: true, recursive: true });
 }
 console.log(failed ? 'packages: FAILED' : 'packages: all checks passed');

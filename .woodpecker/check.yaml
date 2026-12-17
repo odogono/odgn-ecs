@@ -24,4 +24,5 @@ steps:
     commands:
       - bun install --frozen-lockfile
       - bun run check
+      - bun run release:check
       - bun run check:northtalk

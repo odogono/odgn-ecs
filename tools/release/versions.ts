@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-// Checks that the four libraries are released as one: the two npm
-// packages and the two Mix projects name the same version, and, for a
+// Checks that the six libraries are released as one: the three npm
+// packages and the three Mix projects name the same version, and, for a
 // release, that the tag and the changelog name it too (docs/release.md).
 //
 //   bun tools/release/versions.ts                    the versions agree
