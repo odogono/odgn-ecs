@@ -114,6 +114,43 @@ const schedules = inspectSchedules(
 
 Pass Store Systems in scheduling order, with `'engine'` for engine World milliseconds or `'caller'` for direct Systems in your own units. The Store saves only names and times. The optional fourth argument is a page. Each `InspectedSchedule` contains `name`, `every`, `timeSource`, `recordedAt` and `nextDue`. Arming sets a recorded time even before the first execution. Unseen Systems keep both times null until armed or run. Frame Systems have a separate in-memory schedule in each loop.
 
+### Recording committed changes
+
+A browser Host can follow a Reference without knowing the Component names. Here the Host already has pending edits to flush. The same imports work in a Worker.
+
+```ts
+import {
+  inspectEntities,
+  inspectEntity,
+  inspectReferences,
+  startRecording
+} from '@odgn/ecs/inspect';
+
+const started = startRecording(world, { maxRecords: 50, maxBytes: 65536 });
+if (started.status === 'ok') {
+  const history = started.value;
+  try {
+    const page = inspectEntities(world, { limit: 1 });
+    const first = page.status === 'ok' && page.value[0];
+    if (first) {
+      const links = inspectReferences(world, first.id, 'outgoing');
+      const link = links.status === 'ok' && links.value[0];
+      if (link) console.log(inspectEntity(world, link.target.id));
+    }
+    world.flush();
+    console.log(history.read({ after: 0, limit: 10 }));
+  } finally {
+    history.detach();
+  }
+}
+```
+
+`startRecording(worldOrStore, options?)` returns `Inspection<Recording>` with the usual busy check. Each recorder starts empty and collects the net Component changes of each committed transaction or standalone write. Pending edits wait for flush. Taking or discarding the Store's Change set leaves the history intact.
+
+`RecordingOptions` defaults to `{ maxRecords: 1000, maxBytes: 1048576, previous: false }`. The byte limit covers UTF-8 JSON for retained Component data. Set it to zero for summaries. Each `RecordedChange` includes `sequence`, `commit`, `type: 'change'` and the fields of an inspected change. Enable `previous` for the original lifetime and data, or null on addition. Check `omitted` for `'data'` or `'previous'` when a value did not fit. Lifetimes remain available.
+
+`read()` returns a detached `RecordingPage` with up to 100 records by default. Pass the last record's `sequence` as `after` to continue. A cursor below `evicted` means records were lost. `latest` and `bytes` report the latest sequence and retained payload size across all pages. A recorder stays `active` until detached, the Store closes or Restore or Fork replaces its World. An internal capture error leaves it `failed` with `error: 'capture_failed'`. You can still read the retained records in either case.
+
 ## Queries: `src/entity/index.ts`
 
 `QueryOptions`: `with`, `without`, `maybe` (included only when present), `where`, `orderBy`, `limit`, `offset`, `entity`, `asProxy`.

@@ -435,7 +435,7 @@ check(
 // Pure-memory browser bundle (main thread + Web Worker), zero SQLite
 const aloneSite = join(alone, 'site');
 const browserScript = `
-import { inspectChanges, inspectClocks, inspectEntities, inspectEntity, inspectReferences, inspectSchedules } from '@odgn/ecs/inspect';
+import { inspectChanges, inspectClocks, inspectEntities, inspectEntity, inspectReferences, inspectSchedules, startRecording } from '@odgn/ecs/inspect';
 import { defineComponent, s } from '@odgn/ecs/component';
 import { createWorld } from '@odgn/ecs/world';
 const position = defineComponent({ id: 'position', schema: { x: s.int(), anchor: s.entityId() } });
@@ -451,7 +451,13 @@ export const runMemory = async () => {
   const outgoing = inspectReferences(world, id, 'outgoing');
   if (outgoing.status !== 'ok' || outgoing.value[0]?.target.id !== anchor.id ||
       !outgoing.value[0].componentPending) throw new Error('pending Reference inspection failed');
+  const started = startRecording(world, { maxRecords: 2, maxBytes: 128 });
+  if (started.status !== 'ok') throw new Error('recording busy');
   world.flush();
+  started.value.detach();
+  const history = started.value.read({ after: 0 });
+  if (history.status !== 'detached' || history.records[0]?.lifetime !== hit.value.lifetime ||
+      history.records[0]?.data?.x !== 7) throw new Error('Recording failed');
   const changes = inspectChanges(world);
   const clocks = inspectClocks(world);
   const schedule = inspectSchedules(world, [{ name: 'pulse', every: 10 }], 'caller');

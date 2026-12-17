@@ -11,7 +11,9 @@ import {
   inspectEntity,
   inspectReferences,
   inspectSchedules,
+  startRecording,
   type Page,
+  type Recording,
   type ReferenceDirection
 } from '../../inspect';
 import {
@@ -135,7 +137,12 @@ const build = async (backend: CorpusBackend, spec: Omit<Spec, 'cases'>) => {
       );
     }
   }
-  return { ids, lifetimes: new Map<string, string>(), store };
+  return {
+    ids,
+    lifetimes: new Map<string, string>(),
+    recordings: new Map<string, Recording>(),
+    store
+  };
 };
 
 const options = (q: Record<string, unknown>, ids: Ids): QueryOptions => ({
@@ -307,7 +314,66 @@ const runOp = (context: Awaited<ReturnType<typeof build>>, op: unknown[]) => {
       );
       break;
     }
+    case 'start_recording': {
+      const opts = op[2] as {
+        max_bytes?: number;
+        max_records?: number;
+        previous?: boolean;
+      };
+      const result = startRecording(store, {
+        maxBytes: opts.max_bytes,
+        maxRecords: opts.max_records,
+        previous: opts.previous
+      });
+      if (result.status !== 'ok') {
+        throw new Error('Unexpected busy recorder');
+      }
+      context.recordings.set(a, result.value);
+      break;
+    }
+    case 'detach':
+      context.recordings.get(a)!.detach();
+      break;
+    case 'recording': {
+      const page = context.recordings
+        .get(a)!
+        .read(op[2] as { after?: number; limit?: number });
+      const expected = op[3] as {
+        evicted: number;
+        latest: number;
+        records: Record<string, unknown>[];
+        status: string;
+      };
+      const records = expected.records.map(
+        ({ id, lifetime, previous, ...rest }) => ({
+          ...(resolve(rest, ids) as Record<string, unknown>),
+          id: ids.get(id as string),
+          lifetime: lifetimes.get(lifetime as string),
+          type: 'change',
+          ...(!previous
+            ? previous === null
+              ? { previous: null }
+              : {}
+            : {
+                previous: {
+                  ...(resolve(previous, ids) as Record<string, unknown>),
+                  lifetime: lifetimes.get(
+                    (previous as { lifetime: string }).lifetime
+                  )
+                }
+              })
+        })
+      );
+      expect(page).toEqual({
+        ...expected,
+        bytes: page.bytes,
+        error: null,
+        records
+      } as never);
+      break;
+    }
     case 'inspect_busy':
+      expect(startRecording(store, { maxRecords: 0 }).status).toBe('busy');
       expect(inspectChanges(store, { offset: -1 }).status).toBe('busy');
       expect(inspectClocks(store).status).toBe('busy');
       expect(inspectSchedules(store, [], 'caller', { limit: -1 }).status).toBe(

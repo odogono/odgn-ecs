@@ -38,7 +38,12 @@ defmodule OdgnEcsTalkTest do
 
     talk =
       talk(world,
-        on_show: fn _, _ -> send(host, {:inspection, OdgnEcs.Inspect.entities(world)}) end
+        on_show: fn _, _ ->
+          send(
+            host,
+            {:inspection, OdgnEcs.Inspect.entities(world), OdgnEcs.Inspect.start_recording(world)}
+          )
+        end
       )
 
     hero = id(world, "hero")
@@ -51,7 +56,7 @@ defmodule OdgnEcsTalkTest do
       """)
 
     ask(talk, hero, "probe")
-    assert_received {:inspection, {:error, :busy}}
+    assert_received {:inspection, {:error, :busy}, {:error, :busy}}
     assert {:ok, _} = OdgnEcs.Inspect.entities(world)
     OdgnEcsTalk.close(talk)
     OdgnEcs.close(world)

@@ -19,10 +19,18 @@ import { changeEntry } from '../store/changes';
 import { compareCodePoints } from '../store/query-eval';
 import type { Components } from '../types';
 import type { World } from '../world';
+import { identity, type EntityIdentity } from './identity';
+import { attach, type Recording, type RecordingOptions } from './recording';
 
 export type Inspection<T> = { status: 'busy' } | { status: 'ok'; value: T };
 export type Page = { limit?: number; offset?: number };
-export type EntityIdentity = { id: Eid; lifetime: string };
+export type { EntityIdentity } from './identity';
+export type {
+  Recording,
+  RecordingOptions,
+  RecordedChange,
+  RecordingPage
+} from './recording';
 export type InspectedEntity = EntityIdentity & {
   components: Record<string, Data>;
   definitionName: string | null;
@@ -96,21 +104,11 @@ const page = ({ limit = 100, offset = 0 }: Page) => {
   return { limit, offset };
 };
 
-// An open Store can start with existing Entities, all at generation zero.
-// Scope tokens to the opening, even when the World ID survives a Restore.
-const openings = new WeakMap<Store, string>();
-const identity = (
-  store: Store,
-  id: Eid,
-  generation = entityGeneration(store, id)
-): EntityIdentity => {
-  let opening = openings.get(store);
-  if (opening === undefined) {
-    opening = crypto.randomUUID();
-    openings.set(store, opening);
-  }
-  return { id, lifetime: `${opening}:${id}:${generation}` };
-};
+/** Start an independent history of committed Component changes. */
+export const startRecording = <T extends Components>(
+  source: Source<T>,
+  options: RecordingOptions = {}
+): Inspection<Recording> => read(source, ({ store }) => attach(store, options));
 
 /** Detached Component Definitions in ascending name order. */
 export const inspectDefinitions = <T extends Components>(

@@ -6,6 +6,7 @@ import {
   storedWorldTime,
   takeWaiting
 } from '../../engine';
+import { startRecording } from '../../inspect';
 import {
   begin,
   closeStore,
@@ -234,6 +235,10 @@ const runCase = async (backend: CorpusBackend, c: TransferCase) => {
         createEntity(dest);
       }
 
+      const started = startRecording(dest);
+      if (started.status !== 'ok') {
+        throw new Error('unexpected busy destination');
+      }
       const execute = () => {
         const snap = snapshotWorld(source);
         if (c.mode === 'restore') {
@@ -266,11 +271,19 @@ const runCase = async (backend: CorpusBackend, c: TransferCase) => {
           code = (error as StoreError).code;
         }
         expect(code).toBe(c.expect_error);
+        expect(started.value.read()).toMatchObject({
+          records: [],
+          status: 'active'
+        });
         expect(snapshotWorld(dest)).toEqual(before);
         return;
       }
 
       const out = execute();
+      expect(started.value.read()).toMatchObject({
+        records: [],
+        status: 'detached'
+      });
       const target = out.kind === 'restore' ? out.res.store : out.store;
       const exp = c.expect!;
 

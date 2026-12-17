@@ -51,6 +51,12 @@ defmodule OdgnEcs.Inspect do
         }
   @type result(value) :: {:ok, value} | {:error, :busy | :unavailable | Error.t()}
 
+  @doc "Start an independent history of committed Component changes."
+  @spec start_recording(OdgnEcs.t(), keyword()) :: result(OdgnEcs.Recording.t())
+  def start_recording(world, opts \\ []) do
+    read(world, fn -> OdgnEcs.Recording.attach(world, opts) end)
+  end
+
   @doc "A page of Component Definitions in ascending name order."
   @spec definitions(OdgnEcs.t(), keyword()) :: result([Component.t()])
   def definitions(world, opts \\ []) do
@@ -265,7 +271,8 @@ defmodule OdgnEcs.Inspect do
     end
   end
 
-  defp identity(world, id, generation) do
+  @doc false
+  def identity(world, id, generation) do
     token = :crypto.hash(:sha256, :erlang.term_to_binary({world.cache, id, generation}))
     %{id: id, lifetime: Base.url_encode64(token, padding: false)}
   end

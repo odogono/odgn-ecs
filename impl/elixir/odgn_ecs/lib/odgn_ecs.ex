@@ -16,7 +16,7 @@ defmodule OdgnEcs do
   strings.
   """
 
-  alias OdgnEcs.{Component, Error, Format}
+  alias OdgnEcs.{Component, Error, Format, Recording}
 
   defstruct backend: nil,
             state: nil,
@@ -154,6 +154,8 @@ defmodule OdgnEcs do
   @doc "Closes the World. Changes not yet committed are lost."
   @spec close(t()) :: :ok
   def close(%__MODULE__{} = world) do
+    Recording.boundary(world, :close)
+
     for table <- [world.cache, world.executors] do
       try do
         :ets.delete(table)
@@ -540,12 +542,15 @@ defmodule OdgnEcs do
   """
   @spec delete(t(), eid()) :: :ok | {:error, Error.t()}
   def delete(%__MODULE__{backend: backend, state: state} = world, eid) do
+    batches = Recording.prepare(world, {:delete, eid})
+
     case backend.delete(state, eid) do
       {:error, %Error{kind: :referenced}} ->
         {:error,
          Error.new(:referenced, "Entity #{eid} can't be deleted: #{referrers(world, eid)}.")}
 
       :ok ->
+        Recording.complete(world, batches)
         notify_entities(world.cache, :deleted)
 
       result ->
@@ -577,10 +582,10 @@ defmodule OdgnEcs do
   Properties missing from `data` take their defaults.
   """
   @spec put(t(), eid(), String.t(), data()) :: :ok | {:error, Error.t()}
-  def put(%__MODULE__{backend: backend, state: state} = world, eid, name, data) do
+  def put(%__MODULE__{} = world, eid, name, data) do
     with {:ok, c} <- fetch_component(world, name),
          {:ok, values} <- Component.check(c, data) do
-      backend.write(state, c, [{eid, values}])
+      write_rows(world, c, [{eid, values}])
     end
   end
 
@@ -590,11 +595,16 @@ defmodule OdgnEcs do
   that row as `put/4`'s would.
   """
   @spec put_many(t(), String.t(), [{eid(), data()}]) :: :ok | {:error, Error.t()}
-  def put_many(%__MODULE__{backend: backend, state: state} = world, name, rows) do
+  def put_many(%__MODULE__{} = world, name, rows) do
     with {:ok, c} <- fetch_component(world, name),
          {:ok, checked} <- check_rows(c, rows) do
-      backend.write(state, c, checked)
+      write_rows(world, c, checked)
     end
+  end
+
+  defp write_rows(world, c, rows) do
+    batches = Recording.prepare(world, {:write, c, rows})
+    with :ok <- world.backend.write(world.state, c, rows), do: Recording.complete(world, batches)
   end
 
   defp check_rows(c, rows) do
@@ -613,7 +623,10 @@ defmodule OdgnEcs do
   @doc "Takes a component from an entity."
   @spec remove(t(), eid(), String.t()) :: :ok | {:error, Error.t()}
   def remove(%__MODULE__{backend: backend, state: state} = world, eid, name) do
-    with {:ok, c} <- fetch_component(world, name), do: backend.remove(state, c, eid)
+    with {:ok, c} <- fetch_component(world, name),
+         batches = Recording.prepare(world, {:remove, eid, name}),
+         :ok <- backend.remove(state, c, eid),
+         do: Recording.complete(world, batches)
   end
 
   @doc "An entity's component, or `nil` if it has none by that name."
@@ -830,9 +843,15 @@ defmodule OdgnEcs do
   @empty_generations %{entities: %{}, changes: nil}
 
   @doc "Starts a transaction."
-  def begin(%__MODULE__{backend: backend, state: state, cache: cache}) do
+  def begin(world), do: begin_transaction(world, :transaction)
+
+  @doc false
+  def begin_replacement(world), do: begin_transaction(world, :replacement)
+
+  defp begin_transaction(%__MODULE__{backend: backend, state: state, cache: cache} = world, kind) do
     with :ok <- backend.begin(state) do
       push_gen_frame(cache, {:tx, @empty_generations})
+      Recording.boundary(world, {:open, kind})
       :ok
     end
   end
@@ -841,12 +860,14 @@ defmodule OdgnEcs do
   def commit(%__MODULE__{backend: backend, state: state, cache: cache} = world) do
     case backend.commit(state) do
       :ok ->
+        Recording.boundary(world, {:commit, :transaction})
         commit_gen_frame(cache)
         notify_entities(cache, :commit)
         :ok
 
       {:error, _} = err ->
         if not backend.in_transaction?(state) do
+          Recording.boundary(world, {:rollback, :transaction})
           rollback_gen_frame(cache)
           notify_entities(cache, :rollback)
           refresh_definitions(world)
@@ -854,11 +875,16 @@ defmodule OdgnEcs do
 
         err
     end
+  catch
+    kind, reason ->
+      Recording.boundary(world, :unconfirmed)
+      :erlang.raise(kind, reason, __STACKTRACE__)
   end
 
   @doc "Rolls back the transaction."
   def rollback(%__MODULE__{backend: backend, state: state, cache: cache} = world) do
     with :ok <- backend.rollback(state) do
+      Recording.boundary(world, {:rollback, :transaction})
       rollback_gen_frame(cache)
       notify_entities(cache, :rollback)
       refresh_definitions(world)
@@ -869,9 +895,10 @@ defmodule OdgnEcs do
   Opens a savepoint. Outside a transaction, a savepoint starts one, and
   releasing it commits.
   """
-  def savepoint(%__MODULE__{backend: backend, state: state, cache: cache}, name) do
+  def savepoint(%__MODULE__{backend: backend, state: state, cache: cache} = world, name) do
     with :ok <- backend.savepoint(state, name) do
       push_gen_frame(cache, {:savepoint, name, @empty_generations})
+      Recording.boundary(world, {:open, {:savepoint, name}})
       :ok
     end
   end
@@ -880,12 +907,14 @@ defmodule OdgnEcs do
   def release(%__MODULE__{backend: backend, state: state, cache: cache} = world, name) do
     case backend.release(state, name) do
       :ok ->
+        Recording.boundary(world, {:commit, {:savepoint, name}})
         release_gen_frame(cache, name)
         notify_entities(cache, :commit)
         :ok
 
       {:error, _} = err ->
         if not backend.in_transaction?(state) do
+          Recording.boundary(world, {:rollback, {:savepoint, name}})
           rollback_gen_to(cache, name)
           notify_entities(cache, :rollback)
           refresh_definitions(world)
@@ -893,11 +922,16 @@ defmodule OdgnEcs do
 
         err
     end
+  catch
+    kind, reason ->
+      Recording.boundary(world, :unconfirmed)
+      :erlang.raise(kind, reason, __STACKTRACE__)
   end
 
   @doc "Undoes the changes since the savepoint, and closes it."
   def rollback_to(%__MODULE__{backend: backend, state: state, cache: cache} = world, name) do
     with :ok <- backend.rollback_to(state, name) do
+      Recording.boundary(world, {:rollback, {:savepoint, name}})
       rollback_gen_to(cache, name)
       notify_entities(cache, :rollback)
       refresh_definitions(world)

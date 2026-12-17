@@ -1,3 +1,4 @@
+import type { RecordingGroup } from '../inspect/recording';
 import type { Eid, StoreBackend } from './backend';
 import type { Component } from './component';
 
@@ -56,6 +57,8 @@ export class StoreTransactions {
   private readonly owners = new WeakMap<object, EntityObserver>();
   private readonly generations = new Map<Eid, number>();
   private readonly stack: Transaction[] = [];
+  /** Only allocated while a Host has a recorder attached. */
+  recorders?: RecordingGroup;
   private nextGeneration = 1;
   private executionDepth = 0;
 
@@ -188,16 +191,18 @@ export class StoreTransactions {
     return tx;
   }
 
-  begin() {
+  begin(kind: 'transaction' | 'replacement' = 'transaction') {
     const tx = this.snapshot();
     this.backend.begin();
     this.stack.push(tx);
+    this.recorders?.open(kind === 'replacement');
   }
 
   savepoint(name: string, skip?: Capture) {
     const tx = this.snapshot(name, skip);
     this.backend.savepoint(name);
     this.stack.push(tx);
+    this.recorders?.open();
   }
 
   /** Without an explicit begin, the outermost savepoint starts the transaction. */
@@ -207,11 +212,17 @@ export class StoreTransactions {
   }
 
   commit() {
-    this.backend.commit();
+    try {
+      this.backend.commit();
+    } catch (error) {
+      this.recorders?.unconfirmed();
+      throw error;
+    }
     this.finish(this.target());
   }
 
   private finish(index: number) {
+    this.recorders?.finish(this.stack.length - index);
     this.stack.length = index;
     if (index === 0) {
       this.notify(observer => observer.committed());
@@ -219,7 +230,12 @@ export class StoreTransactions {
   }
 
   release(name: string) {
-    this.backend.release(name);
+    try {
+      this.backend.release(name);
+    } catch (error) {
+      this.recorders?.unconfirmed();
+      throw error;
+    }
     const index = this.target(name);
     if (index < 0) {
       return;
@@ -240,6 +256,7 @@ export class StoreTransactions {
       this.backend.rollbackTo(name);
     }
     const index = this.target(name);
+    this.recorders?.rollback(this.stack.length - index);
     const target = this.stack[index];
     if (target) {
       for (let i = index + 1; i < this.stack.length; i++) {

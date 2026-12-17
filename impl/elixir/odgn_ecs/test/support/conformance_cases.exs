@@ -227,7 +227,46 @@ defmodule OdgnEcs.ConformanceTest do
     acc
   end
 
+  defp op(["start_recording", name, opts], {world, ids}) do
+    {:ok, handle} = OdgnEcs.Inspect.start_recording(world, recording_opts(opts))
+    {world, Map.put(ids, {:recording, name}, handle)}
+  end
+
+  defp op(["detach", name], {_, ids} = acc) do
+    :ok = OdgnEcs.Recording.detach(Map.fetch!(ids, {:recording, name}))
+    acc
+  end
+
+  defp op(["recording", name, opts, expected], {_, ids} = acc) do
+    handle = Map.fetch!(ids, {:recording, name})
+    page = OdgnEcs.Recording.read(handle, recording_opts(opts))
+
+    expected =
+      update_in(expected["records"], fn records ->
+        Enum.map(records, fn row ->
+          row =
+            row
+            |> resolve(ids)
+            |> Map.put("type", "change")
+            |> Map.update!("id", &Map.fetch!(ids, &1))
+            |> Map.update!("lifetime", &Map.fetch!(ids, {:lifetime, &1}))
+
+          if row["previous"] do
+            update_in(row["previous"]["lifetime"], &Map.fetch!(ids, {:lifetime, &1}))
+          else
+            row
+          end
+        end)
+      end)
+
+    assert page |> JSON.encode!() |> JSON.decode!() ==
+             Map.merge(%{"error" => nil, "bytes" => page.bytes}, expected)
+
+    acc
+  end
+
   defp op(["inspect_busy", label], {world, ids} = acc) do
+    assert {:error, :busy} = OdgnEcs.Inspect.start_recording(world, max_records: 0)
     assert {:error, :busy} = OdgnEcs.Inspect.changes(world, offset: -1)
     assert {:error, :busy} = OdgnEcs.Inspect.clocks(world)
     assert {:error, :busy} = OdgnEcs.Inspect.schedules(world, [], :caller, limit: -1)
@@ -437,6 +476,9 @@ defmodule OdgnEcs.ConformanceTest do
   defp resolve(map, ids) when is_map(map), do: Map.new(map, fn {k, v} -> {k, resolve(v, ids)} end)
   defp resolve(list, ids) when is_list(list), do: Enum.map(list, &resolve(&1, ids))
   defp resolve(v, _ids), do: v
+
+  defp recording_opts(opts),
+    do: Enum.map(opts, fn {key, value} -> {String.to_existing_atom(key), value} end)
 
   defp options(query, ids) do
     Enum.flat_map(query, fn

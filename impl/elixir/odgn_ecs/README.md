@@ -53,6 +53,32 @@ Read the current Change set and clocks and inspect the schedules of the Systems 
 
 `clocks/1` reads stored engine World time. The engine's in-memory time can differ after a failed Step. For `schedules/4`, pass `:engine` for engine World milliseconds or `:caller` for direct Systems in your own units. The Store saves only names and times. Each entry in the supplied order has `name`, `every`, `time_source`, `recorded_at` and `next_due`. Arming sets a recorded time even before the first execution. Unseen Systems keep both times nil until armed or run.
 
+### Recording committed changes
+
+Attach through the Writer between executions. Each Recording starts empty and collects the net Component changes of each committed transaction or standalone write, independently of the Host's Change set. Attachment uses the same busy and authority checks as inspection.
+
+```elixir
+alias OdgnEcs.Recording
+
+{:ok, history} = Inspection.start_recording(world, max_records: 50, max_bytes: 65_536, previous: true)
+try do
+  # Run the Host's usual writes or Steps here.
+  page = Recording.read(history, after: 0, limit: 10)
+  IO.inspect(page.records)
+  :ok = Recording.detach(history)
+  cursor = if page.records == [], do: 0, else: List.last(page.records).sequence
+  IO.inspect(Recording.read(history, after: cursor))
+after
+  Recording.dispose(history)
+end
+```
+
+The defaults are 1,000 records, 1,048,576 payload bytes and `previous: false`. Each change carries a `sequence`, a `commit` number and the inspected change fields. Enable `:previous` to capture the original lifetime and data, or nil on addition. The byte limit covers UTF-8 JSON for retained Component data. Check `:omitted` for `:data` or `:previous` when a value did not fit. Zero bytes keeps summaries with lifetimes.
+
+Read up to 100 records by default. Pass the last record's `:sequence` as `:after` to continue. A cursor below `page.evicted` means records were lost. `page.latest` is the highest sequence issued and `page.bytes` counts retained payload across all pages.
+
+Keep the attaching process alive and serialise access through the Writer. Its ETS table remains readable after manual detach, World closure or successful Restore or Fork into the World. A capture fault stops just that recorder with `status: :failed` and `error: :capture_failed`. Call `Recording.dispose/1` in the attaching process to release the history, or let that process exit.
+
 ## How it works
 
 - **Storage** defaults to private memory. Use `OdgnEcs.open(backend: OdgnEcs.Mnesia)` for OTP-only persistence, replication and explicit failover, and `OdgnEcs.Router` to route Worlds across OTP nodes ([`MNESIA.md`](MNESIA.md)), or add `odgn_ecs_sqlite` and use `OdgnEcs.open("world.db")` for portable SQLite World files. Whoever holds a World is its only writer, as Mua's World process is in [Hero World ADR 0015](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0015-the-world-process-drives-northtalk-and-commits-once-per-step.md).
