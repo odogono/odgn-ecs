@@ -1,6 +1,6 @@
 # odgn_ecs
 
-An entity-component store in SQLite, in Elixir. Mix builds and tests it without Bun, and it depends on neither Phoenix nor Mua ([Hero World ADR 0009](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0009-mua-runs-entirely-on-elixir-with-edl-and-northtalk.md)). The package includes [`OdgnEdl`](EDL.md) for building and migrating Worlds and [`OdgnEcsEngine`](ENGINE.md) for Steps, Systems and timers. Only Script Deliveries need the separate `odgn_ecs_talk` adapter.
+An entity-component store in Elixir with private memory and optional SQLite. Mix builds and tests it without Bun, and it depends on neither Phoenix nor Mua ([Hero World ADR 0009](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0009-mua-runs-entirely-on-elixir-with-edl-and-northtalk.md)). The package includes [`OdgnEdl`](EDL.md) for building and migrating Worlds and [`OdgnEcsEngine`](ENGINE.md) for Steps, Systems and timers. Only Script Deliveries need the separate `odgn_ecs_talk` adapter.
 
 ```sh
 mix deps.get
@@ -8,7 +8,7 @@ mix test
 ```
 
 ```elixir
-{:ok, world} = OdgnEcs.open("world.db")
+{:ok, world} = OdgnEcs.open()
 {:ok, world} = OdgnEcs.define(world, %OdgnEcs.Component{name: "stats", columns: [%OdgnEcs.Column{name: "hp", type: :int}]})
 {:ok, eid} = OdgnEcs.create(world)
 :ok = OdgnEcs.put(world, eid, "stats", %{"hp" => 10})
@@ -18,16 +18,16 @@ mix test
 
 ## How it works
 
-- **No process:** a World is a struct over one SQLite connection. Whoever holds it is its only writer, as Mua's World process is in [Hero World ADR 0015](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0015-the-world-process-drives-northtalk-and-commits-once-per-step.md).
-- **The file names its format:** opening a World marks the file with its storage format, `PRAGMA user_version = 1`, in the same transaction that makes its tables. A file from a newer format is a `:newer_format` error, and is left unchanged. `OdgnEcs.storage_format/1` reads a file's format without writing to it, so a Host can back the file up first ([storage](../../../spec/storage.md#the-format)).
+- **Storage** defaults to private memory. Add `odgn_ecs_sqlite` and use `OdgnEcs.open("world.db")` for persistence. Whoever holds it is its only writer, as Mua's World process is in [Hero World ADR 0015](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0015-the-world-process-drives-northtalk-and-commits-once-per-step.md).
+- **The file names its format:** opening a writable SQLite World upgrades and marks the file with its storage format, `PRAGMA user_version = 2`, in the same transaction that makes its tables. A file from a newer format is a `:newer_format` error, and is left unchanged. `OdgnEcs.storage_format/1` reads a file's format without writing to it, so a Host can back the file up first ([storage](../../../spec/storage.md#the-format)).
 - **No implicit transactions:** apart from opening, callers decide where changes commit, with `begin`, `commit`, `rollback`, `savepoint`, `release`, `rollback_to` and `in_savepoint`.
-- **Change sets:** `take_changes/1` returns the components added, changed or removed since it was last called, with their data, and starts a new set. Called after a commit, it gives that transaction's change set. Temporary triggers on the connection record changes, so cascades are included and rolled-back changes are not, and nothing is added to the World file. There is no persistent change log.
-- **One table per component:** each component has one typed column per property, so SQL enforces types and `unique` columns.
+- **Change sets:** `take_changes/1` returns the components added, changed or removed since it was last called, with their data, and starts a new set. Called after a commit, it gives that transaction's change set. On SQLite, temporary triggers on the connection record changes, so cascades are included and rolled-back changes are not, and nothing is added to the World file. There is no persistent change log.
+- **On SQLite, one table per component:** each component has one typed column per property, so SQL enforces types and `unique` columns.
 - **Values are checked when they are put:** properties left out take their defaults, and unknown properties, wrong types and missing required values are errors. Putting a component replaces it whole. `put_many/3` puts one component on many entities, many rows to a statement, all or nothing.
-- **Queries are one statement:** `query/2` finds entities by components (`with`), conditions (`where`, with `==`, `!=`, `<`, `<=`, `>`, `>=` and `in`), `eids`, `order_by` and `limit`. `select/3` takes the same options and reads the named components' data with each result, so callers needn't `get` each entity in turn. The operators are a closed set: a query that needs more is a sign the store is missing something.
+- **Queries:** `query/2` finds entities by components (`with`), conditions (`where`, with `==`, `!=`, `<`, `<=`, `>`, `>=` and `in`), `eids`, `order_by` and `limit`. `select/3` takes the same options and reads the named components' data with each result, so callers needn't `get` each entity in turn. The operators are a closed set: a query that needs more is a sign the store is missing something.
 - **References and chosen columns are indexed:** an `:eid` column, which holds another entity, always has an index, as does a column with `index: true`. Defining a component makes sure its indexes exist, so an existing World gains them when it next starts.
 - **Text can compare ignoring case:** a column with `case_insensitive: true` matches and clashes (for `unique`) ignoring ASCII case.
-- **References are kept whole:** an `:eid` column has a foreign key, so it can only hold an entity that exists. Its `on_delete` says what deleting that entity does: `:restrict` (the default) refuses with a `:referenced` error naming what refers to it, `:nullify` empties the column, and `:cascade` deletes the holding entity too. A table made before References had keys is rebuilt with them when its component is next defined, unless it holds a Reference to a missing entity, which is a `:dangling_reference` error.
+- **References are kept whole:** an `:eid` column acts as a foreign key, so it can only hold an entity that exists. Its `on_delete` says what deleting that entity does: `:restrict` (the default) refuses with a `:referenced` error naming what refers to it, `:nullify` empties the column, and `:cascade` deletes the holding entity too. A table made before References had keys is rebuilt with them when its component is next defined, unless it holds a Reference to a missing entity, which is a `:dangling_reference` error.
 - **Systems run when the caller says:** an `OdgnEcs.System` is a name, an interval, a query and a run function ([Hero World ADR 0018](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0018-odgn-ecs-is-a-store-with-systems-and-the-step-lives-above-it.md)). The store keeps no clock: the caller passes the time to `System.arm/3` when the World starts, asks which are `due/3`, and runs each with `run/4` inside its own transaction. When each last ran is kept in the World, so Systems pause while it is down.
 - **The conformance suite** in [`corpus/`](../../../corpus) is shared with the TypeScript ECS ([Hero World ADR 0019](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0019-the-typescript-ecs-is-kept-at-parity-for-the-browser.md)); `test/conformance_test.exs` runs it.
 - **Definitions are stored in the World:** a reopened World knows its components.

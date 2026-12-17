@@ -1,10 +1,10 @@
 # ODGN ECS
 
-An entity-component store on SQLite, in TypeScript and Elixir. A World written by one implementation opens in the other.
+An entity-component store with private memory and optional SQLite, in TypeScript and Elixir. A World written by one implementation opens in the other.
 
 Use as much of it as you need:
 
-- **The store:** entities, Component Definitions, queries, transactions, change sets and Systems, on Bun's SQLite, sqlite-wasm in the browser, or Elixir with `exqlite`.
+- **The store:** entities, Component Definitions, queries, transactions, change sets and Systems, in memory, on Bun's SQLite, sqlite-wasm in the browser, or Elixir with `exqlite`.
 - **EDL:** describe a World in text, Build it, and Migrate it when the text changes, keeping what play has done.
 - **Scripting:** a [NorthTalk](https://github.com/odogono/odgn-talk) Host Adapter, so atoms and entities can have Scripts.
 - **The engine:** Steps, Deliveries, World time, durable timers and Waiting inputs, driven by your Host's clock.
@@ -14,11 +14,12 @@ Use as much of it as you need:
 | Part | TypeScript | Elixir |
 | --- | --- | --- |
 | Store, EDL and engine | [`@odgn/ecs`](impl/ts/ecs) | [`odgn_ecs`](impl/elixir/odgn_ecs) |
+| Optional SQLite | [`@odgn/ecs-sqlite`](impl/ts/ecs-sqlite) | [`odgn_ecs_sqlite`](impl/elixir/odgn_ecs_sqlite) |
 | Optional NorthTalk adapter | [`@odgn/ecs-talk`](impl/ts/ecs-talk) | [`odgn_ecs_talk`](impl/elixir/odgn_ecs_talk) |
 
 The core runs Steps, Systems and Host timers on its own. Add the adapter when Scripts need to receive Deliveries.
 
-This layout is in the checkout. For the published 0.1.0 packages see the [release record](docs/release.md#010-2026-12-15). The [migration guide](docs/adr/0003-package-the-store-edl-and-engine-together.md) lists the import and dependency changes.
+See [the 0.3.0 storage migration guide](docs/storage-migration.md) before opening existing files. This layout is in the checkout. For the published 0.1.0 packages see the [release record](docs/release.md#010-2026-12-15). The [migration guide](docs/adr/0003-package-the-store-edl-and-engine-together.md) lists the import and dependency changes.
 
 ## Quick start: the store alone
 
@@ -33,7 +34,7 @@ const position = defineComponent({
   schema: { x: s.int(), y: s.int() }
 });
 
-const world = await createWorld([position], { path: 'world.db' });
+const world = await createWorld([position]);
 world.create({ position: { x: 1, y: 2 } });
 world.create({ position: { x: 5, y: 0 } });
 world.flush();
@@ -49,7 +50,7 @@ The API, and how changes and `flush` behave, are in [`impl/ts/ecs/docs/api.md`](
 ```elixir
 alias OdgnEcs.{Column, Component}
 
-{:ok, world} = OdgnEcs.open("world.db")
+{:ok, world} = OdgnEcs.open()
 
 {:ok, world} =
   OdgnEcs.define(world, %Component{
@@ -66,14 +67,14 @@ OdgnEcs.select(world, ["position"], where: [{"position", "x", :<, 3}])
 
 To try this checkout, run `bun run pack` and install the core tarball from `dist/packages/`. In Elixir use `{:odgn_ecs, path: ".../impl/elixir/odgn_ecs"}`. See [the Mix projects](impl/elixir/README.md) for adapter setup.
 
-Each TypeScript package is ESM with declarations, for Bun and for browser bundlers. A browser bundle needs sqlite-wasm's two files beside it ([`impl/ts/ecs`](impl/ts/ecs/README.md#databases)).
+Each TypeScript package is ESM with declarations, for Bun and for browser bundlers. Only a SQLite browser bundle needs sqlite-wasm's two files beside it ([`impl/ts/ecs`](impl/ts/ecs/README.md#databases)).
 
 ## The repository
 
 | Path | What |
 | --- | --- |
 | [`impl/ts/`](impl/ts) | the TypeScript packages, in a Bun workspace |
-| [`impl/elixir/`](impl/elixir) | the two Mix projects, each buildable with Mix alone |
+| [`impl/elixir/`](impl/elixir) | the three Mix projects, each buildable with Mix alone |
 | [`impl/go/`](impl/README.md) | reserved for a future Go implementation |
 | [`spec/`](spec) | the written rules every implementation follows |
 | [`corpus/`](corpus) | the language-neutral cases every implementation runs |

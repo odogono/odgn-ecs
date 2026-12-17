@@ -25,7 +25,7 @@ const stats = defineComponent({
 
 ## World: `src/world/index.ts`
 
-- `await createWorld([defs], options?)`, or `await createWorld(edlSource)`, which reads the component defs from the EDL and loads its entities. With no `path`, `backend`, or SQLite options, it opens a fresh private in-memory World (`memoryBackend`). Passing a `path` (including `':memory:'`) or SQLite options selects SQLite (`DatabaseType` is `bun | wasm`, defaulting to `bun` in `src/db/index.ts`).
+- `await createWorld([defs], options?)`, or `await createWorld(edlSource)`, which reads the component defs from the EDL and loads its entities. With no `path`, `backend`, or SQLite options, it opens a fresh private in-memory World (`memoryBackend`). Passing a `path` (including `':memory:'`) or SQLite options selects SQLite after `registerSqliteBackend()` from `@odgn/ecs-sqlite` (choose `DatabaseType.BUN` or `DatabaseType.WASM`).
 - `world.create(components?)` returns a proxied entity.
 - `world.get(id)` returns `{ id, world }` with no components loaded, or `null`, also for an entity deleted but not yet flushed.
 - `world.delete(entity)` marks the entity for deletion when the world is next flushed.
@@ -33,8 +33,8 @@ const stats = defineComponent({
 - `world.flush()` writes the pending changes and deletions in one transaction. If the flush fails, correct the pending writes and retry. Rolling back an enclosing savepoint still restores the earlier pending state, even for a Host savepoint named `ecs_flush`.
 - `world.executeEDL(source, { path })`: see `docs/EDL.md`. `migrateEDL(world, source, { dryRun, prune })` brings a built world up to date with a changed EDL (`docs/EDL.md`, Migrating a world).
 - Lineage and Scripts: `getEntityLineage(eid)`, `getAtomLineage(name)` and `getScriptOwners()`.
-- `saveWorld` / `loadWorld` and `world.saveToJSON` / `loadFromJSON` persist a world.
-- Opening a World file marks it with the storage format, `STORAGE_FORMAT` (1), and refuses one from a newer format with a `StoreError` whose code is `newer_format`, leaving the file unchanged. `storageFormat(db)` from `@odgn/ecs/store` reads a file's format without writing to it, so a Host can back the file up first ([storage](../../../../spec/storage.md#the-format)).
+- `saveWorld` / `loadWorld` from `@odgn/ecs-sqlite` and `world.saveToJSON` / `loadFromJSON` persist a world.
+- Opening a World file marks it with the storage format, `STORAGE_FORMAT` (2), and refuses one from a newer format with a `StoreError` whose code is `newer_format`, leaving the file unchanged. `storageFormat(db)` from `@odgn/ecs-sqlite` reads a file's format without writing to it, so a Host can back the file up first ([storage](../../../../spec/storage.md#the-format)).
 - Redefining a component the World file already has changes its table in place when the change is compatible (adding an optional column or one with a default, dropping one, making one optional, changing a default or index). Anything else, such as changing a column's type or adding a required column with no default, throws a `StoreError` with code `incompatible_change`.
 - World time: `world.time`, moved on by `world.advanceTime(delta)`. It is kept with the World. Events fall due by it, never by the wall clock.
 
@@ -46,10 +46,10 @@ The World is stored in the layout `odgn_ecs` uses, so a World file opens in eith
 
 ## Queries: `src/entity/index.ts`
 
-`QueryOptions`: `with`, `without`, `maybe` (included only when present), `where`, `args`, `orderBy`, `limit`, `offset`, `entity`, `asProxy`.
+`QueryOptions`: `with`, `without`, `maybe` (included only when present), `where`, `orderBy`, `limit`, `offset`, `entity`, `asProxy`.
 
 - `where` is a list of conditions, as in `odgn_ecs`: `[component, property, value]` for equality (`null` matches a missing value), or `[component, property, op, value]` with `op` one of `==`, `!=`, `<`, `<=`, `>`, `>=` and `in` (with a list). A condition implies its component.
-- `where` may instead be raw SQL in which each component is joined under its own name: `'location.in = ?1'` with `args: [roomId]`. A dotted path into a `json` column (`meta.props.id`) becomes a JSON lookup.
+- Only `queryEntitiesSql` and `queryEntitySql` from `@odgn/ecs-sqlite` accept a World `where` written as raw SQL in which each component is joined under its own name: `'location.in = ?1'` with `args: [roomId]`. A dotted path into a `json` column (`meta.props.id`) becomes a JSON lookup.
 - `orderBy`: `[[component, property, 'desc'?], …]`. Entity id breaks ties, and is the order without it.
 - `with` narrows the result type: `query({ with: ['stats'] })!.stats` is typed.
 

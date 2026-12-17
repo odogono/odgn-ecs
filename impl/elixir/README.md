@@ -20,13 +20,13 @@ For in-memory Worlds only, omit `odgn_ecs_sqlite`. For a World without Scripts, 
 
 ## Releases
 
-The [0.1.0 release](../../docs/release.md#010-2026-12-15) used separate packages. Starting with the next release, install the core from Hex and optionally add the adapter from the matching Git tag, with `subdir: "impl/elixir/odgn_ecs_talk"`. The adapter uses Git until [NorthTalk is on Hex](https://github.com/odogono/odgn-talk/issues/1983).
+The [0.1.0 release](../../docs/release.md#010-2026-12-15) used separate packages. Starting with the next release, install the core and optional SQLite package from Hex and optionally add the adapter from the matching Git tag, with `subdir: "impl/elixir/odgn_ecs_talk"`. The adapter uses Git until [NorthTalk is on Hex](https://github.com/odogono/odgn-talk/issues/1983).
 
 The adapter uses its sibling core by path in this workspace and resolves it from Hex for consumers or when `ODGN_ECS_DEPS=release` is set. `bun run check:northtalk` verifies that the adapter's Git pin matches the TypeScript adapter's NorthTalk release.
 
 ## Rehearsing a release
 
-Run `sh tools/elixir/rehearse.sh` from the repository root after committing. It builds the core from HEAD and serves it from a temporary signed Hex registry. A clean consumer builds a World from EDL and runs a Step without NorthTalk. A second consumer installs the adapter from a local Git mirror, resolves the core from Hex and runs a Script that sets a durable timer.
+Run `sh tools/elixir/rehearse.sh` from the repository root after committing. It builds the core and SQLite packages from HEAD and serves them from a temporary signed Hex registry. A clean consumer builds a World from EDL and runs a Step without NorthTalk. Separate consumers reopen a SQLite file and run the adapter on each backend. Each adapter consumer installs the adapter from a local Git mirror, resolves the core from Hex and runs a Script that sets a durable timer.
 
 The rehearsal needs Mix, Git, OpenSSL, network access for NorthTalk and the dependencies in your Hex cache from `mix deps.get`.
 

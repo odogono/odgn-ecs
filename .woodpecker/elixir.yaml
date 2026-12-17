@@ -33,6 +33,10 @@ steps:
     <<: *mix
     directory: impl/elixir/odgn_ecs
 
+  - name: odgn-ecs-sqlite
+    <<: *mix
+    directory: impl/elixir/odgn_ecs_sqlite
+
   - name: odgn-ecs-talk
     <<: *mix
     directory: impl/elixir/odgn_ecs_talk
