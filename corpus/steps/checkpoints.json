@@ -1,0 +1,141 @@
+{
+  "components": [
+    {
+      "name": "stats",
+      "columns": [{ "name": "gold", "type": "int", "default": 0 }]
+    }
+  ],
+  "edl": "entity hero { stats { gold: 10 } }\n",
+  "scripts": [],
+  "cases": [
+    {
+      "name": "saved prompt with buffered answer and second waiting Run resumes once without repeating pre-prompt effects",
+      "world_access": "none",
+      "scripts": [
+        {
+          "script": "actor_a",
+          "source": "on start who\n  tell port to record \"a:before\"\n  tell port to credit who, 10\n  ask port to prompt \"promptA\" and wait\n  put it into reply\n  tell port to record \"a:after:\" & reply\nend start\n"
+        },
+        {
+          "script": "actor_b",
+          "source": "on start\n  tell port to record \"b:before\"\n  ask port to prompt \"promptB\" and wait\n  put it into reply\n  tell port to record \"b:after:\" & reply\nend start\n"
+        }
+      ],
+      "steps": [
+        {
+          "batch": [
+            {
+              "script": "actor_a",
+              "message": "start",
+              "args": [{ "$ref": "hero" }]
+            },
+            { "script": "actor_b", "message": "start" }
+          ],
+          "expect": {
+            "log": ["a:before", "b:before"],
+            "world": { "hero": { "stats": { "gold": 20 } } }
+          }
+        },
+        {
+          "save": "cp1"
+        },
+        {
+          "restore": "cp1",
+          "expect": {
+            "pending": ["promptA", "promptB"]
+          }
+        },
+        {
+          "pump": 0,
+          "expect": { "error": true }
+        },
+        {
+          "settle": [
+            { "tag": "promptA", "answer": "yes" },
+            { "tag": "promptB", "adopt": true }
+          ]
+        },
+        {
+          "pump": 0,
+          "expect": {
+            "log": ["a:after:yes"],
+            "world": { "hero": { "stats": { "gold": 20 } } }
+          }
+        },
+        {
+          "answer_adopted": { "tag": "promptB", "answer": "go" }
+        },
+        {
+          "pump": 0,
+          "expect": {
+            "log": ["b:after:go"],
+            "world": { "hero": { "stats": { "gold": 20 } } }
+          }
+        }
+      ]
+    },
+    {
+      "name": "incompatible edit to active Script is refused while idle Script edit reloads and runs new code",
+      "world_access": "none",
+      "scripts": [
+        {
+          "script": "active_script",
+          "source": "on runPrompt\n  tell port to record \"active:start\"\n  ask port to prompt \"p1\" and wait\n  put it into reply\n  tell port to record \"active:\" & reply\nend runPrompt\n"
+        },
+        {
+          "script": "idle_script",
+          "source": "on greet\n  tell port to record \"idle:v1\"\nend greet\n"
+        }
+      ],
+      "steps": [
+        {
+          "batch": [{ "script": "active_script", "message": "runPrompt" }],
+          "expect": {
+            "log": ["active:start"]
+          }
+        },
+        {
+          "save": "cp1"
+        },
+        {
+          "restore": "cp1",
+          "on_mismatch": "reload changed",
+          "allow_loss": false,
+          "scripts": {
+            "active_script": "on runPrompt\n  tell port to record \"active:v2\"\nend runPrompt\n"
+          },
+          "expect": { "error": true }
+        },
+        {
+          "restore": "cp1",
+          "on_mismatch": "reject",
+          "scripts": {
+            "idle_script": "on greet\n  tell port to record \"idle:v2\"\nend greet\n"
+          },
+          "expect": { "error": true }
+        },
+        {
+          "restore": "cp1",
+          "on_mismatch": "reload changed",
+          "allow_loss": false,
+          "scripts": {
+            "idle_script": "on greet\n  tell port to record \"idle:v2\"\nend greet\n"
+          },
+          "expect": {
+            "pending": ["p1"],
+            "reloaded": ["idle_script"]
+          }
+        },
+        {
+          "settle": [{ "tag": "p1", "answer": "done" }]
+        },
+        {
+          "batch": [{ "script": "idle_script", "message": "greet" }],
+          "expect": {
+            "log": ["active:done", "idle:v2"]
+          }
+        }
+      ]
+    }
+  ]
+}

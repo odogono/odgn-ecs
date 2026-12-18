@@ -6,7 +6,13 @@ import { join } from 'node:path';
 
 import { describe, expect, test } from 'bun:test';
 
-import { defineCapability, fromValue, shape, type Value } from '@northtalk/ts';
+import {
+  defineCapability,
+  fromValue,
+  shape,
+  type Call,
+  type Value
+} from '@northtalk/ts';
 import { DatabaseType, createDatabase, sqliteBackend } from '@odgn/ecs-sqlite';
 import { defineComponent, s } from '@odgn/ecs/component';
 import {
@@ -44,12 +50,16 @@ import {
   createEcsTalk,
   location,
   outcome,
+  restoreEcsTalk,
   timerCapability,
   toValue,
   type BatchDelivery,
   type EcsTalk,
+  type EcsTalkCheckpoint,
   type Outcome,
   type Pending,
+  type PendingCall,
+  type RestoreEcsTalkOptions,
   type WorldAccess
 } from '../index';
 
@@ -156,6 +166,7 @@ const written = (o: Outcome) => {
  * SQLite.
  */
 const portable = (inner: StoreBackend): StoreBackend => ({
+  advanceEntityIdFloor: minId => inner.advanceEntityIdFloor(minId),
   begin: () => inner.begin(),
   close: () => inner.close(),
   commit: () => inner.commit(),
@@ -330,6 +341,13 @@ const build = async (
           mode: 'fire-and-forget',
           segmentBound: true
         },
+        prompt: {
+          args: [shape.text],
+          cost: { fuel: 1 },
+          mode: 'suspending',
+          result: shape.text,
+          start: () => {}
+        },
         queueFollowup: {
           args: [shape.text],
           cost: { fuel: 1 },
@@ -397,7 +415,31 @@ const build = async (
   });
   // Every System is armed at World time 0
   armSystems(store, spec.systems ?? [], 0);
-  return { engine, followups, id, steps, store, takeLog, takeOutput, talk };
+  const restoreOpts = (extra: RestoreEcsTalkOptions = {}) => ({
+    capabilities: [timerCapability(store), portCapability],
+    limits: { fuelPerRun: 5000 },
+    onShow,
+    worldAccess: caseConfig.worldAccess ?? 'full',
+    ...extra
+  });
+  const checkpoints = new Map<string, EcsTalkCheckpoint>();
+  const pendingByTag = new Map<string, PendingCall>();
+  const adoptedByTag = new Map<string, Call<unknown>>();
+  return {
+    adoptedByTag,
+    checkpoints,
+    engine,
+    followups,
+    id,
+    pendingByTag,
+    restoreOpts,
+    steps,
+    store,
+    takeLog,
+    takeOutput,
+    talk,
+    world
+  };
 };
 
 type Built = Awaited<ReturnType<typeof build>>;
@@ -726,6 +768,127 @@ for (const kind of ['sqlite', 'memory', 'portable'] as const) {
                 expect(
                   nextDeadline === undefined ? null : ceilWorldMs(nextDeadline)
                 ).toEqual(exp.next_deadline as number | null);
+              }
+              for (const [label, components] of Object.entries(
+                (exp.world as Record<string, Json>) ?? {}
+              )) {
+                for (const [name, data] of Object.entries(components)) {
+                  expect([
+                    label,
+                    name,
+                    get(built.store, built.id(label), name) ?? null
+                  ]).toEqual([label, name, data] as never);
+                }
+              }
+            } else if ('save' in s) {
+              const name = s.save as string;
+              const exp = (s.expect as Json | undefined) ?? {};
+              let failed: unknown;
+              try {
+                built.checkpoints.set(name, built.talk!.save());
+              } catch (error) {
+                failed = error;
+              }
+              if (exp.error) {
+                expect(failed, 'save should have failed').toBeDefined();
+              } else {
+                expect(failed, `save failed: ${String(failed)}`).toBe(
+                  undefined
+                );
+              }
+            } else if ('restore' in s) {
+              const name = s.restore as string;
+              const exp = (s.expect as Json | undefined) ?? {};
+              const cp = built.checkpoints.get(name)!;
+              let failed: unknown;
+              let restored: ReturnType<typeof restoreEcsTalk> | undefined;
+              try {
+                restored = restoreEcsTalk(
+                  built.world,
+                  cp,
+                  built.restoreOpts({
+                    ...(s.on_mismatch !== undefined
+                      ? {
+                          onMismatch:
+                            s.on_mismatch as RestoreEcsTalkOptions['onMismatch']
+                        }
+                      : {}),
+                    ...(s.allow_loss !== undefined
+                      ? { allowLoss: s.allow_loss as boolean }
+                      : {}),
+                    ...(s.keep_mailbox !== undefined
+                      ? { keepMailbox: s.keep_mailbox as boolean }
+                      : {}),
+                    ...(s.scripts !== undefined
+                      ? { scripts: s.scripts as Record<string, string> }
+                      : {})
+                  })
+                );
+              } catch (error) {
+                failed = error;
+              }
+              if (exp.error) {
+                expect(failed, 'restore should have failed').toBeDefined();
+              } else {
+                expect(failed, `restore failed: ${String(failed)}`).toBe(
+                  undefined
+                );
+                built.talk = restored!.talk;
+                built.pendingByTag.clear();
+                built.adoptedByTag.clear();
+                const tags: string[] = [];
+                for (const p of restored!.pending) {
+                  const tag = String(fromValue(p.args[0]!));
+                  built.pendingByTag.set(tag, p);
+                  tags.push(tag);
+                }
+                if ('pending' in exp) {
+                  expect(tags).toEqual(exp.pending as string[]);
+                }
+                if ('reloaded' in exp) {
+                  expect(restored!.reloaded).toEqual(exp.reloaded as string[]);
+                }
+              }
+            } else if ('settle' in s) {
+              for (const entry of s.settle as Json[]) {
+                const tag = entry.tag as string;
+                const pending = built.pendingByTag.get(tag)!;
+                if (entry.adopt) {
+                  const call = built.talk!.settle(pending.id, { adopt: true });
+                  if (call) {
+                    built.adoptedByTag.set(tag, call);
+                  }
+                } else {
+                  built.talk!.settle(pending.id, {
+                    answer: toValue(entry.answer)
+                  });
+                }
+              }
+            } else if ('answer_adopted' in s) {
+              const entry = s.answer_adopted as Json;
+              const call = built.adoptedByTag.get(entry.tag as string)!;
+              call.answer(toValue(entry.answer));
+            } else if ('pump' in s) {
+              const exp = (s.expect as Json | undefined) ?? {};
+              const at = s.pump as number;
+              let failed: unknown;
+              begin(built.store);
+              try {
+                built.talk!.pumpUntilIdle(BigInt(instantUs(at)));
+                commit(built.store);
+              } catch (error) {
+                rollback(built.store);
+                failed = error;
+              }
+              if (exp.error) {
+                expect(failed, 'pump should have failed').toBeDefined();
+              } else {
+                expect(failed, `pump failed: ${String(failed)}`).toBe(
+                  undefined
+                );
+              }
+              if ('log' in exp) {
+                expect(built.takeLog()).toEqual(exp.log as string[]);
               }
               for (const [label, components] of Object.entries(
                 (exp.world as Record<string, Json>) ?? {}

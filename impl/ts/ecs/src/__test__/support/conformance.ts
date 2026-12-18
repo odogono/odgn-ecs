@@ -18,6 +18,7 @@ import {
   type ReferenceDirection
 } from '../../inspect';
 import {
+  advanceEntityIdFloor,
   armSystems,
   begin,
   closeStore,
@@ -173,6 +174,9 @@ const runOp = (context: Awaited<ReturnType<typeof build>>, op: unknown[]) => {
     case 'import':
       ensureEntity(store, op[2] as number);
       ids.set(a, op[2] as number);
+      break;
+    case 'advance_entity_id_floor':
+      advanceEntityIdFloor(store, op[1] as number);
       break;
     case 'eid':
       expect(eid()).toBe(op[2] as number);

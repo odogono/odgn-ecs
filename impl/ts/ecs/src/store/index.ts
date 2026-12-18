@@ -201,6 +201,21 @@ export const createEntity = (store: Store): Eid => {
 export const entityGeneration = (store: Store, eid: Eid): number =>
   store.transactions.generation(eid);
 
+/**
+ * Raises the open Store's automatic Entity ID allocation counter to at least
+ * `minId` without creating an Entity or recording a Change set entry. Never
+ * lowers the counter and survives transaction and savepoint rollback.
+ */
+export const advanceEntityIdFloor = (store: Store, minId: Eid): void => {
+  if (!Number.isSafeInteger(minId) || minId < 0) {
+    throw new StoreError(
+      'invalid_value',
+      `Entity ID floor must be a non-negative safe integer, got ${String(minId)}.`
+    );
+  }
+  store.backend.advanceEntityIdFloor(minId);
+};
+
 /** @internal Preserves an explicit ID on import, Restore or Fork and raises the allocation counter if needed */
 export const ensureEntity = (store: Store, eid: Eid): void => {
   if (!Number.isSafeInteger(eid) || eid < 1) {

@@ -5,13 +5,21 @@ import { StoreError } from './error';
 export const entityAllocation = (
   largestLiveId: Eid,
   insert: (eid: Eid) => void
-): Pick<StoreBackend, 'createEntity' | 'insertEntity'> => {
+): Pick<
+  StoreBackend,
+  'advanceEntityIdFloor' | 'createEntity' | 'insertEntity'
+> => {
   let last = largestLiveId;
   const insertEntity = (eid: Eid) => {
     insert(eid);
     last = Math.max(last, eid);
   };
   return {
+    advanceEntityIdFloor: (minId: Eid) => {
+      if (minId > last) {
+        last = minId;
+      }
+    },
     createEntity: () => {
       if (last >= Number.MAX_SAFE_INTEGER) {
         throw new StoreError('invalid_value', 'Entity ID range exhausted.');

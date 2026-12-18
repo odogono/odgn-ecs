@@ -1,0 +1,54 @@
+{
+  "components": [],
+  "entities": [],
+  "cases": [
+    {
+      "name": "advancing the floor skips retired IDs without creating entities or lowering the counter",
+      "ops": [
+        ["advance_entity_id_floor", 0],
+        ["advance_entity_id_floor", 10],
+        ["entities", []],
+        ["changes", []],
+        ["advance_entity_id_floor", 4],
+        ["create", "first"],
+        ["eid", "first", 11],
+        ["advance_entity_id_floor", 11],
+        ["create", "second"],
+        ["eid", "second", 12],
+        ["entities", ["first", "second"]]
+      ]
+    },
+    {
+      "name": "advancing the floor survives savepoint and transaction rollback",
+      "ops": [
+        ["begin"],
+        ["savepoint", "inner"],
+        ["advance_entity_id_floor", 50],
+        ["rollback_to", "inner"],
+        ["advance_entity_id_floor", 75],
+        ["rollback"],
+        ["entities", []],
+        ["changes", []],
+        ["create", "after_rollback"],
+        ["eid", "after_rollback", 76]
+      ]
+    },
+    {
+      "name": "invalid floor values fail cleanly and max safe integer exhausts automatic creation",
+      "ops": [
+        ["fails", "invalid_value", ["advance_entity_id_floor", -1]],
+        ["fails", "invalid_value", ["advance_entity_id_floor", 1.5]],
+        [
+          "fails",
+          "invalid_value",
+          ["advance_entity_id_floor", 9007199254740992]
+        ],
+        ["create", "first"],
+        ["eid", "first", 1],
+        ["advance_entity_id_floor", 9007199254740991],
+        ["fails", "invalid_value", ["create", "overflow"]],
+        ["entities", ["first"]]
+      ]
+    }
+  ]
+}

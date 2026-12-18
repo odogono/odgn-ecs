@@ -290,6 +290,8 @@ export type StatePresence = {
 };
 
 export type StoreBackend = {
+  /** Raises the open Store's Entity ID allocation floor to at least `minId`, outside rollback. */
+  advanceEntityIdFloor: (minId: Eid) => void;
   begin: () => void;
   close: () => void;
   commit: () => void;

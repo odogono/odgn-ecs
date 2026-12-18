@@ -197,6 +197,124 @@ defmodule OdgnEcsEngine.StepsTest do
     engine
   end
 
+  defp run_step(%{"save" => name} = s, engine, _ctx) do
+    expect = s["expect"] || %{}
+
+    case OdgnEcsTalk.save(engine.talk) do
+      {:ok, cp} ->
+        refute expect["error"], "save should have failed"
+        Process.put({:checkpoint, name}, cp)
+
+      {:error, err} ->
+        assert expect["error"] == true, "save failed: #{inspect(err)}"
+    end
+
+    engine
+  end
+
+  defp run_step(%{"restore" => name} = s, engine, ctx) do
+    expect = s["expect"] || %{}
+    cp = Process.get({:checkpoint, name})
+
+    extra =
+      []
+      |> maybe_put(:mismatch, parse_mismatch(s["on_mismatch"]))
+      |> maybe_put(:allow_loss, s["allow_loss"])
+      |> maybe_put(:keep_mailbox, s["keep_mailbox"])
+      |> maybe_put(:scripts, s["scripts"])
+
+    case OdgnEcsTalk.restore(engine.world, cp, ctx.restore_opts.(extra)) do
+      {:error, err} ->
+        assert expect["error"] == true, "restore failed: #{inspect(err)}"
+        engine
+
+      {:ok, restored} ->
+        refute expect["error"], "restore should have failed"
+        OdgnEcsTalk.close(engine.talk)
+
+        tags =
+          for p <- restored.pending do
+            tag = Values.from_value(hd(p.args))
+            Process.put({:pending_tag, tag}, p)
+            tag
+          end
+
+        if Map.has_key?(expect, "pending") do
+          assert tags == expect["pending"], "pending"
+        end
+
+        if Map.has_key?(expect, "reloaded") do
+          assert restored.reloaded == expect["reloaded"], "reloaded"
+        end
+
+        %{engine | talk: restored.talk}
+    end
+  end
+
+  defp run_step(%{"settle" => entries}, engine, _ctx) do
+    for entry <- entries do
+      tag = entry["tag"]
+      pending = Process.get({:pending_tag, tag})
+
+      if entry["adopt"] do
+        ref = make_ref()
+        :ok = OdgnEcsTalk.settle(engine.talk, pending.call, {:adopt, ref})
+        Process.put({:adopted_tag, tag}, ref)
+      else
+        :ok =
+          OdgnEcsTalk.settle(
+            engine.talk,
+            pending.call,
+            {:answer, Values.to_value(entry["answer"])}
+          )
+      end
+    end
+
+    engine
+  end
+
+  defp run_step(%{"answer_adopted" => %{"tag" => tag, "answer" => answer}}, engine, _ctx) do
+    ref = Process.get({:adopted_tag, tag})
+    :ok = NorthTalk.answer(engine.talk.owner, ref, Values.to_value(answer))
+    engine
+  end
+
+  defp run_step(%{"pump" => at} = s, engine, ctx) do
+    expect = s["expect"] || %{}
+    now = DateTime.add(@epoch, at, :millisecond)
+    :ok = OdgnEcs.begin(engine.world)
+
+    outcome =
+      case OdgnEcsTalk.pump_until_idle(engine.talk, now) do
+        {:ok, _} = ok ->
+          :ok = OdgnEcs.commit(engine.world)
+          ok
+
+        {:error, _} = err ->
+          :ok = OdgnEcs.rollback(engine.world)
+          err
+      end
+
+    case outcome do
+      {:error, err} ->
+        assert expect["error"] == true, "pump failed: #{inspect(err)}"
+
+      {:ok, _} ->
+        refute expect["error"], "pump should have failed"
+    end
+
+    if Map.has_key?(expect, "log") do
+      assert ctx.take_log.() == expect["log"], "log"
+    end
+
+    for {label, components} <- expect["world"] || %{}, {name, data} <- components do
+      assert OdgnEcs.get(engine.world, id(engine.world, label), name) == data,
+             "#{label}'s #{name}"
+    end
+
+    engine
+  end
+
   defp run_step(%{"prune_receipts" => raw} = s, engine, _ctx) do
     opts =
       Enum.flat_map(raw, fn
@@ -318,6 +436,11 @@ defmodule OdgnEcsEngine.StepsTest do
              fn [msg], _ ->
                Agent.update(followups, &[msg | &1])
                :noreply
+             end},
+          "prompt" =>
+            {[args: ["text"], result: "text", cost: 1, mode: :suspending],
+             fn [_tag], _ ->
+               {:defer, make_ref()}
              end}
         },
         coordinator: fn _ -> talk.segment_coordinator end
@@ -342,12 +465,38 @@ defmodule OdgnEcsEngine.StepsTest do
         end
       )
 
-    {engine, %{followups: followups, take_log: take_log, take_shown: take_shown}}
+    restore_opts = fn extra ->
+      Keyword.merge(
+        [
+          on_show: on_show,
+          world_access: world_access,
+          limits: [fuel_per_run: 5_000],
+          capabilities: [&OdgnEcsTalk.Timers.capability/1, port_capability]
+        ],
+        extra
+      )
+    end
+
+    {engine,
+     %{
+       followups: followups,
+       restore_opts: restore_opts,
+       take_log: take_log,
+       take_shown: take_shown
+     }}
   end
 
   defp parse_world_access("full"), do: :full
   defp parse_world_access("read-only"), do: :read_only
   defp parse_world_access("none"), do: :none
+
+  defp maybe_put(opts, _key, nil), do: opts
+  defp maybe_put(opts, key, val), do: Keyword.put(opts, key, val)
+
+  defp parse_mismatch(nil), do: nil
+  defp parse_mismatch("reject"), do: :reject
+  defp parse_mismatch("reload changed"), do: :reload_changed
+  defp parse_mismatch("variables only"), do: :variables_only
 
   defp start_adapter(_world, nil, _on_show, _world_access, _port), do: nil
 

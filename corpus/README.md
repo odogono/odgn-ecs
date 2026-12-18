@@ -65,6 +65,7 @@ Each case builds the World from `components` and `entities`, as the query cases 
 - **`ops`**, which change the World:
   - `["create", label]`
   - `["import", label, id]` inserts an Entity with the supplied numeric ID.
+  - `["advance_entity_id_floor", min_id]` raises the open Store's automatic Entity ID allocation floor to at least `min_id`.
   - `["define", component]`, with a component as in `components`. It defines a new component or redefines one.
   - `["put", label, component, data]`
   - `["put_many", component, [[label, data], …]]`
