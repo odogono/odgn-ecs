@@ -1,10 +1,10 @@
 {
-  "components": [],
+  "components": [{ "name": "mark", "columns": [{ "name": "n", "type": "int" }] }],
   "edl": "atom door {}\nentity front: door {}\nentity back: door {}",
   "scripts": [
     {
       "atom": "door",
-      "source": "on forward dest\n  send ring to dest\nend forward\non ring\n  wait 100 ms\n  show the target, \"rang\"\nend ring"
+      "source": "on forward dest\n  send ring to dest\nend forward\non ring\n  wait 100 ms\n  change the target, \"mark\", {n: 1}\n  show the target, \"rang\"\nend ring"
     },
     {
       "service": "bell",
@@ -17,7 +17,7 @@
       "steps": [
         {
           "step": { "deliver": [{ "to": "front", "message": "forward", "args": [{ "$ref": "back" }] }] },
-          "expect": { "next_deadline": 100, "output": [] }
+          "expect": { "next_deadline": 100, "output": [], "changes": [], "world_time": 0 }
         },
         {
           "inspect": {
@@ -26,11 +26,34 @@
           }
         },
         {
+          "at": 10,
           "step": { "fail": [{ "to": "front", "message": "ring" }] },
           "expect": { "error": true, "next_deadline": 100 }
         },
         { "inspect": { "runs": [["door/r2", "door", "suspended", "back", null]] } },
-        { "advance": 100, "expect": [{ "output": [["back", "rang"]] }], "next_deadline": null },
+        {
+          "at": 10,
+          "step": { "deliver": [{ "to": "front", "message": "ring" }] },
+          "expect": { "world_time": 10, "output": [], "changes": [], "next_deadline": 100 }
+        },
+        {
+          "advance": 100,
+          "expect": [{
+            "world_time": 100,
+            "output": [["back", "rang"]],
+            "changes": [["back", "mark", "added", { "n": 1 }]]
+          }],
+          "next_deadline": 110
+        },
+        {
+          "advance": 110,
+          "expect": [{
+            "world_time": 110,
+            "output": [["front", "rang"]],
+            "changes": [["front", "mark", "added", { "n": 1 }]]
+          }],
+          "next_deadline": null
+        },
         { "inspect": { "runs": [] } }
       ]
     },

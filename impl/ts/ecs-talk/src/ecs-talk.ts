@@ -28,13 +28,8 @@ import {
 } from '@northtalk/ts';
 import { defineComponent, s } from '@odgn/ecs/component';
 import type { EngineOutcome, EnginePending } from '@odgn/ecs/engine';
-import {
-  identityAtGeneration,
-  inspectionPage,
-  type EntityIdentity,
-  type Inspection,
-  type Page
-} from '@odgn/ecs/inspect';
+import type { EntityIdentity, Inspection, Page } from '@odgn/ecs/inspect';
+import { identity, page } from '@odgn/ecs/internal/inspect';
 import {
   StoreError,
   deleteEntity,
@@ -800,11 +795,7 @@ export const createEcsTalk = <TComponents extends Components>(
     if (gen === undefined || (typeof gen === 'number' && !handles.has(id))) {
       return null;
     }
-    return identityAtGeneration(
-      store,
-      id,
-      typeof gen === 'number' ? gen : gen.retired
-    );
+    return identity(store, id, typeof gen === 'number' ? gen : gen.retired);
   };
 
   /** Scripts loaded through this adapter, including distinct Message Path copies. */
@@ -812,7 +803,7 @@ export const createEcsTalk = <TComponents extends Components>(
     if (store.transactions.busy) {
       return { status: 'busy' };
     }
-    const { limit, offset } = inspectionPage(options);
+    const { limit, offset } = page(options);
     const owners = new Map<string, Eid | NamedOwner>();
     for (const name of atomObjects.keys()) {
       owners.set(name, { kind: 'atom', name });
@@ -831,13 +822,14 @@ export const createEcsTalk = <TComponents extends Components>(
       status: 'ok',
       value: scripts.map(script => {
         const owner = owners.get(script)!;
-        return {
-          owner:
-            typeof owner === 'number'
-              ? { kind: 'entity', ...handleIdentity(owner)! }
-              : owner,
-          script
-        };
+        if (typeof owner !== 'number') {
+          return { owner, script };
+        }
+        const entity = handleIdentity(owner);
+        if (!entity) {
+          throw new Error(`Missing Handle for Script ${script}`);
+        }
+        return { owner: { kind: 'entity', ...entity }, script };
       })
     };
   };
@@ -847,7 +839,7 @@ export const createEcsTalk = <TComponents extends Components>(
     if (store.transactions.busy) {
       return { status: 'busy' };
     }
-    const { limit, offset } = inspectionPage(options);
+    const { limit, offset } = page(options);
     const runs = group.liveRuns().slice(offset, offset + limit);
     return {
       status: 'ok',

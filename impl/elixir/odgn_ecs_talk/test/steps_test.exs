@@ -15,6 +15,21 @@ defmodule OdgnEcsEngine.StepsTest do
         test c["name"] do
           run_case(unquote(Macro.escape(spec)), unquote(Macro.escape(c)), unquote(backend))
         end
+
+        if Enum.any?(c["steps"], &Map.has_key?(&1, "inspect")) do
+          control =
+            Map.update!(c, "steps", fn steps ->
+              Enum.reject(steps, &Map.has_key?(&1, "inspect"))
+            end)
+
+          test c["name"] <> " (without inspection)" do
+            run_case(
+              unquote(Macro.escape(spec)),
+              unquote(Macro.escape(control)),
+              unquote(backend)
+            )
+          end
+        end
       end
     end
   end

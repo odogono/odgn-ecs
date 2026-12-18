@@ -573,8 +573,12 @@ defmodule OdgnEcsTalk do
         |> Enum.map(fn {script, owner} ->
           owner =
             case owner do
-              {:entity, id} -> Map.put(handle_identity(talk, id), :kind, :entity)
-              {kind, name} -> %{kind: kind, name: name}
+              {:entity, id} ->
+                entity = handle_identity(talk, id) || raise "Missing Handle for Script #{script}"
+                Map.put(entity, :kind, :entity)
+
+              {kind, name} ->
+                %{kind: kind, name: name}
             end
 
           %{script: script, owner: owner}
@@ -606,7 +610,14 @@ defmodule OdgnEcsTalk do
         _ -> nil
       end
 
-    Map.merge(run, %{receiver: receiver(talk, run.target), service: service})
+    %{
+      id: run.id,
+      script: run.script,
+      status: run.status,
+      target: run.target,
+      receiver: receiver(talk, run.target),
+      service: service
+    }
   end
 
   defp receiver(talk, {@entity, key}) do

@@ -133,7 +133,7 @@ World time starts at 0, in milliseconds. A case's `steps` run in order. The entr
 
 A Delivery is `{"to": label, "message": ..., "args"?: [...], "asks"?: "deliver" | "request" | "decide"}`. For a Service Request or Decision, use `{"service": name}` in place of the `to` label. In `args`, `{"$ref": label}` is that entity's Handle.
 
-**`{"inspect": {"scripts"?: [...], "runs"?: [...]}}`** checks the adapter between Steps without driving it. Each loaded Script row is `[script, owner_kind, owner_name_or_entity_label]`. Each Active Run row is `[id, script, status, receiver_label_or_null, service_name_or_null]`. The runner repeats the Run read and checks the complete result stays equal. See [the nested send and Service cases](steps/active-runs.json).
+**`{"inspect": {"scripts"?: [...], "runs"?: [...]}}`** checks the adapter between Steps without driving it. Each loaded Script row is `[script, owner_kind, owner_name_or_entity_label]`. Each Active Run row is `[id, script, status, receiver_label_or_null, service_name_or_null]`. The runner repeats the Run read and checks the complete result stays equal. It also replays the case with all inspection reads omitted, checking the same Step results, deadlines and output order. See [the nested send and Service cases](steps/active-runs.json).
 
 **`{"prune_receipts": {"keys"?: [...], "before_world_time"?: ms}, "expect"?: count}`** prunes committed Step receipts and checks the count removed.
 

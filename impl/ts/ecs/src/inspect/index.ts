@@ -20,6 +20,7 @@ import { compareCodePoints } from '../store/query-eval';
 import type { Components } from '../types';
 import type { World } from '../world';
 import { identity, type EntityIdentity } from './identity';
+import { page, type Page } from './internal';
 import {
   attach,
   type RecordedChange,
@@ -29,7 +30,7 @@ import {
 } from './recording';
 
 export type Inspection<T> = { status: 'busy' } | { status: 'ok'; value: T };
-export type Page = { limit?: number; offset?: number };
+export type { Page } from './internal';
 export type { EntityIdentity } from './identity';
 export type {
   Recording,
@@ -100,29 +101,6 @@ const read = <T extends Components, R>(
     ? { status: 'busy' }
     : { status: 'ok', value: inspect(view) };
 };
-
-const page = ({ limit = 100, offset = 0 }: Page) => {
-  if (
-    !Number.isSafeInteger(offset) ||
-    offset < 0 ||
-    !Number.isSafeInteger(limit) ||
-    limit < 0 ||
-    !Number.isSafeInteger(offset + limit)
-  ) {
-    throw new TypeError('Invalid inspection offset or limit');
-  }
-  return { limit, offset };
-};
-
-/** @internal Shared with optional adapters after their busy check. */
-export { page as inspectionPage };
-
-/** @internal Identify a Handle by its original generation, even after retirement. */
-export const identityAtGeneration = (
-  store: Store,
-  id: Eid,
-  generation: number
-) => identity(store, id, generation);
 
 /** Record committed changes and, with `systems: true`, System executions. */
 export function startRecording<T extends Components>(

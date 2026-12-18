@@ -522,7 +522,13 @@ const executionRow = (entry: RecordingEntry): unknown[] => {
 for (const kind of ['sqlite', 'memory', 'portable'] as const) {
   for (const [file, spec] of suite<Spec>('steps')) {
     describe(`${kind} steps/${file}`, () => {
-      for (const c of spec.cases) {
+      const cases = spec.cases.flatMap(c => {
+        const steps = c.steps.filter(s => !('inspect' in s));
+        return steps.length === c.steps.length
+          ? [c]
+          : [c, { ...c, name: c.name + ' (without inspection)', steps }];
+      });
+      for (const c of cases) {
         test(c.name, async () => {
           const built = await build(spec, kind, c.fail_first_output);
           const recording =

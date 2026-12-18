@@ -70,6 +70,8 @@ defmodule OdgnEcsTalkTest do
     assert_received {:inspection, {:error, :busy}, {:error, :busy}}
     assert {:ok, _} = OdgnEcs.Inspect.entities(world)
     OdgnEcsTalk.close(talk)
+    assert {:error, :unavailable} = OdgnEcsTalk.inspect_scripts(talk)
+    assert {:error, :unavailable} = OdgnEcsTalk.inspect_active_runs(talk)
     OdgnEcs.close(world)
   end
 
@@ -174,9 +176,11 @@ defmodule OdgnEcsTalkTest do
       waiting = OdgnEcsTalk.outcome(pending)
       {:ok, pump} = OdgnEcsTalk.pump(talk, now(100))
       reply = OdgnEcsTalk.outcome(pending)
+      # The Elixir binding exposes the Group save as bytes.
+      saved = NorthTalk.save!(talk.group)
       OdgnEcsTalk.close(talk)
       OdgnEcs.close(world)
-      {deadline, waiting, pump, reply}
+      {deadline, waiting, pump, reply, saved}
     end
 
     assert replay.(true) == replay.(false)
