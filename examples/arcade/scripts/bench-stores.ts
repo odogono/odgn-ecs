@@ -4,8 +4,9 @@ import { cpus, release } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { chromium } from 'playwright';
+import { chromium, type Page } from 'playwright';
 
+import { compareBuilds, type Mode } from '../src/inspection-bench';
 import {
   FRAMES,
   SEED,
@@ -18,22 +19,14 @@ import {
   type Selection,
   type Trial
 } from '../src/store-bench';
+import { buildRevision, bundleWorker, revision } from './bench-build';
 
 // Use the same SQLite WASM distribution and Worker isolation as the game.
 // Playwright fulfils the requests locally, without a listening server.
-const browserRuns = async (pairs: number) => {
-  const build = await Bun.build({
-    entrypoints: [join(import.meta.dir, 'bench-worker.ts')],
-    external: ['bun:sqlite', 'node:fs'],
-    format: 'esm',
-    target: 'browser'
-  });
-  if (!build.success) {
-    throw new AggregateError(
-      build.logs,
-      'Could not bundle the benchmark Worker'
-    );
-  }
+const inBrowser = async <T>(
+  scripts: Map<string, string>,
+  measure: (page: Page) => Promise<T>
+) => {
   const dist = dirname(
     Bun.resolveSync('@sqlite.org/sqlite-wasm', import.meta.dir)
   );
@@ -52,9 +45,9 @@ const browserRuns = async (pairs: number) => {
           contentType: 'text/html',
           headers
         });
-      } else if (path === '/bench-worker.js') {
+      } else if (scripts.has(path)) {
         await route.fulfill({
-          body: await build.outputs[0]!.text(),
+          body: scripts.get(path)!,
           contentType: 'text/javascript',
           headers
         });
@@ -68,22 +61,8 @@ const browserRuns = async (pairs: number) => {
       }
     });
     await page.goto('https://arcade.test/');
-    const worker = await page.evaluateHandle(
-      () => new Worker('/bench-worker.js', { type: 'module' })
-    );
-    const run = (trial: Trial) =>
-      worker.evaluate(
-        (w, data) =>
-          new Promise<Result>((resolve, reject) => {
-            w.onmessage = ({ data: reply }) =>
-              reply.error ? reject(new Error(reply.error)) : resolve(reply);
-            w.onerror = event => reject(new Error(event.message));
-            w.postMessage(data);
-          }),
-        trial
-      );
     return {
-      results: await compare('wasm', pairs, run, selection),
+      results: await measure(page),
       runtime: 'Chromium',
       version: browser.version()
     };
@@ -92,15 +71,77 @@ const browserRuns = async (pairs: number) => {
   }
 };
 
+const browserRuns = async (pairs: number) =>
+  inBrowser(
+    new Map([['/bench-worker.js', await bundleWorker()]]),
+    async page => {
+      const worker = await page.evaluateHandle(
+        () => new Worker('/bench-worker.js', { type: 'module' })
+      );
+      const run = (trial: Trial) =>
+        worker.evaluate(
+          (w, data) =>
+            new Promise<Result>((resolve, reject) => {
+              w.onmessage = ({ data: reply }) =>
+                reply.error ? reject(new Error(reply.error)) : resolve(reply);
+              w.onerror = event => reject(new Error(event.message));
+              w.postMessage(data);
+            }),
+          trial
+        );
+      return compare('wasm', pairs, run, selection);
+    }
+  );
+
+const inspectionRuns = async (baseline: string, candidate: string) => {
+  const scripts = new Map([
+    ['/baseline.js', await buildRevision(baseline)],
+    ['/disabled.js', await buildRevision(candidate)],
+    ['/recording.js', await buildRevision(candidate, true)]
+  ]);
+  const report = await inBrowser(scripts, page => {
+    const run = (mode: Mode, trial: Trial) => {
+      console.error(`${trial.workload} · ${trial.backend} · ${mode}`);
+      // Each trial pays for its own JIT warm-up, including both appearances
+      // of the disabled candidate in the two independent comparisons.
+      return page.evaluate(
+        ({ mode, trial }) =>
+          new Promise<Result>((resolve, reject) => {
+            const worker = new Worker(`/${mode}.js`, { type: 'module' });
+            worker.onmessage = ({ data }) => {
+              worker.terminate();
+              if (data.error) {
+                reject(new Error(data.error));
+              } else {
+                resolve(data);
+              }
+            };
+            worker.onerror = event => {
+              worker.terminate();
+              reject(new Error(event.message));
+            };
+            worker.postMessage(trial);
+          }),
+        { mode, trial }
+      );
+    };
+    return compareBuilds(pairs, run, selection);
+  });
+  return { baseline, candidate, ...report };
+};
+
 const { values } = parseArgs({
   options: {
+    candidate: { type: 'string' },
+    compare: { type: 'string' },
     debris: { type: 'boolean' },
     json: { type: 'boolean' },
     pairs: { default: '4', type: 'string' },
-    runtime: { default: 'both', type: 'string' },
+    runtime: { type: 'string' },
     swarm: { type: 'string' }
   }
 });
+const runtime = values.runtime ?? (values.compare ? 'browser' : 'both');
 const pairs = Number(values.pairs);
 const swarmSize = values.swarm === undefined ? undefined : Number(values.swarm);
 if (
@@ -109,10 +150,12 @@ if (
   (values.debris && swarmSize !== undefined) ||
   (swarmSize !== undefined &&
     (!Number.isSafeInteger(swarmSize) || swarmSize < 1 || swarmSize > 5000)) ||
-  !['bun', 'browser', 'both'].includes(values.runtime)
+  !['bun', 'browser', 'both'].includes(runtime) ||
+  (values.candidate !== undefined && !values.compare) ||
+  (values.compare !== undefined && (!values.compare || runtime !== 'browser'))
 ) {
   throw new Error(
-    'Usage: bun run bench:stores [--runtime bun|browser|both] [--pairs N] [--swarm 1-5000 | --debris] [--json]'
+    'Usage: bun run bench:stores [--runtime bun|browser|both] [--compare BASE [--candidate REF]] [--pairs N] [--swarm 1-5000 | --debris] [--json]'
   );
 }
 const selection: Selection =
@@ -122,7 +165,7 @@ const selection: Selection =
       ? { kind: 'debris' }
       : { kind: 'default' };
 const runs = [];
-if (values.runtime !== 'browser') {
+if (runtime !== 'browser') {
   console.error(`Running ${pairs} pairs per workload in Bun…`);
   runs.push({
     results: await compare('bun', pairs, replay, selection),
@@ -130,7 +173,14 @@ if (values.runtime !== 'browser') {
     version: Bun.version
   });
 }
-if (values.runtime !== 'bun') {
+if (values.compare) {
+  runs.push(
+    await inspectionRuns(
+      revision(values.compare),
+      revision(values.candidate ?? 'HEAD')
+    )
+  );
+} else if (runtime !== 'bun') {
   console.error(`Running ${pairs} pairs per workload in Chromium…`);
   runs.push(await browserRuns(pairs));
 }
@@ -160,10 +210,33 @@ if (values.json) {
   console.log(
     `${machine.cpu} · ${machine.os} ${machine.release} ${machine.arch} · seed ${SEED} · ${pairs} pairs · ${WARMUP} warm-up + ${FRAMES} timed frames`
   );
-  console.log(
-    'Median across runs in ms. Step includes flush. Total includes step and snapshot.'
-  );
-  for (const { results, runtime, version } of runs) {
+  if (!values.compare) {
+    console.log(
+      'Median across runs in ms. Step includes flush. Total includes step and snapshot.'
+    );
+  }
+  for (const run of runs) {
+    if ('baseline' in run) {
+      console.log(
+        `Chromium ${run.version} · replays matched\nBaseline ${run.baseline}\nCandidate ${run.candidate}`
+      );
+      console.log('Median paired change in p50 simulation + snapshot time');
+      for (const {
+        backend,
+        from,
+        percent,
+        sustained,
+        to,
+        workload
+      } of run.results) {
+        const flag = to === 'disabled' && sustained ? ' · investigate' : '';
+        console.log(
+          `${workload} ${backend} · ${from} → ${to} · ${percent.toFixed(2)}%${flag}`
+        );
+      }
+      continue;
+    }
+    const { results, runtime, version } = run;
     console.log(
       `\n${runtime} ${version} · SQLite ${results.find(r => r.sqliteVersion)!.sqliteVersion} · replays matched`
     );
