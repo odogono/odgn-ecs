@@ -92,6 +92,11 @@ _Avoid_: Handle, Definition name
 The period from an **Entity**'s creation until its deletion commits or its creation rolls back. A replacement with the same **Entity ID** has a distinct lifetime.
 _Avoid_: Entity ID, Writer generation
 
+**Allocation floor**
+
+The minimum **Entity ID** counter held by an open **Store**, so future automatic creations allocate strictly higher IDs without creating Entities or changing the **World file** format.
+_Avoid_: high-water mark, ID ceiling
+
 **Component Definition**:
 The named schema for one kind of component. Its name is its identity.
 _Avoid_: cdef, CDef, def (outside EDL syntax), component type
@@ -318,3 +323,13 @@ _Avoid_: execution budget, reaction budget, event budget
 
 A suspending **Host** **Capability** call in progress, which the **Host** must settle before resuming a restored **Script Group**.
 _Avoid_: Waiting input, queued message
+
+**Group snapshot**
+
+The opaque bytes NorthTalk produces when saving a **Script Group**'s Scripts, variables, **Active Runs**, **Pending calls** and Host Object references.
+_Avoid_: World file, World snapshot
+
+**Adapter checkpoint**
+
+A versioned payload pairing a **Group snapshot** with the NorthTalk adapter's own metadata (**World ID**, **Entity lifetime** bindings and retirements, **Allocation floor**, and loaded Script metadata) so a **Host** can restore a **Script Group** independently of the **World file** format.
+_Avoid_: World snapshot, save file

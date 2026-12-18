@@ -202,92 +202,108 @@ defmodule OdgnEcsTalk do
   end
 
   @doc """
-  Captures a versioned adapter checkpoint pairing NorthTalk's Group bytes
-  with World identity, `#71` Entity-lifetime state and Script metadata.
+  Latches the adapter stopped, refusing further Pumps, settles and saves.
+  """
+  @spec stop(t(), term()) :: :ok
+  def stop(%__MODULE__{} = talk, reason \\ "stopped") do
+    :ets.insert_new(talk.table, {:stopped, reason})
+    :ok
+  end
+
+  @doc "Whether the adapter has been latched stopped."
+  @spec stopped?(t()) :: boolean()
+  def stopped?(%__MODULE__{} = talk), do: stopped_reason(talk) != nil
+
+  @doc """
+  Captures a versioned Adapter checkpoint pairing NorthTalk's Group snapshot
+  with World ID, Entity lifetime state, Allocation floor and Script metadata.
   Refuses while stopped, inside a Pump or active Segment, or while
   uncommitted Entity deletions exist.
   """
   @spec save(t()) :: {:ok, map()} | {:error, term()}
   def save(%__MODULE__{} = talk) do
-    cond do
-      stopped_reason(talk) != nil ->
-        {:error, {:stopped, stopped_reason(talk)}}
+    with :ok <- check_not_stopped(talk) do
+      cond do
+        :ets.lookup_element(talk.table, :in_pump, 2, 0) > 0 ->
+          {:error, :pump_in_progress}
 
-      :ets.lookup_element(talk.table, :in_pump, 2, 0) > 0 ->
-        {:error, :pump_in_progress}
+        :ets.lookup_element(talk.table, :active_segments, 2, 0) > 0 ->
+          {:error, :segment_active}
 
-      :ets.lookup_element(talk.table, :active_segments, 2, 0) > 0 ->
-        {:error, :segment_active}
+        :ets.match_object(talk.table, {{:held, :_}, :_}, 1) != :"$end_of_table" ->
+          {:error, :uncommitted_deletions}
 
-      :ets.match_object(talk.table, {{:held, :_}, :_}, 1) != :"$end_of_table" ->
-        {:error, :uncommitted_deletions}
+        true ->
+          do_save(talk)
+      end
+    end
+  end
 
-      true ->
-        in_tx = talk.world.backend.in_transaction?(talk.world.state)
-        base_floor = :ets.lookup_element(talk.table, :allocation_floor, 2, 0)
+  defp do_save(talk) do
+    in_tx = talk.world.backend.in_transaction?(talk.world.state)
+    base_floor = :ets.lookup_element(talk.table, :allocation_floor, 2, 0)
 
-        live_floor =
-          talk.world
-          |> OdgnEcs.entities()
-          |> Enum.reduce(base_floor, &max/2)
+    live_floor =
+      talk.world
+      |> OdgnEcs.entities()
+      |> Enum.reduce(base_floor, &max/2)
 
-        case classify_entities(talk, in_tx, live_floor) do
-          {:error, _} = err ->
-            err
+    case classify_entities(talk, in_tx, live_floor) do
+      {:error, _} = err ->
+        err
 
-          {:ok, bound, retired, floor} ->
-            with {:ok, bytes} <- NorthTalk.save(talk.group) do
-              handles =
-                for {{:handle, eid}, %Object{id: object_id}} <-
-                      :ets.match_object(talk.table, {{:handle, :_}, :_}),
-                    current_entity?(talk, eid),
-                    into: %{} do
-                  {eid, object_id}
-                end
-
-              atoms =
-                for [name] <- :ets.match(talk.table, {{:atom, :"$1"}, :_}), do: name
-
-              services =
-                for [name] <- :ets.match(talk.table, {{:service, :"$1"}, :_}), do: name
-
-              positions =
-                for {{:position, key}, %Object{id: id}} <-
-                      :ets.match_object(talk.table, {{:position, :_}, :_}),
-                    into: %{} do
-                  atom =
-                    case String.split(id, " (", parts: 2) do
-                      [a, _] -> a
-                      _ -> id
-                    end
-
-                  {key, atom}
-                end
-
-              scripts =
-                for {{:script_meta, name}, meta} <-
-                      :ets.match_object(talk.table, {{:script_meta, :_}, :_}),
-                    :ets.member(talk.table, {:script, name}),
-                    into: %{} do
-                  {name, meta}
-                end
-
-              {:ok,
-               %{
-                 version: 1,
-                 world_id: OdgnEcs.world_id(talk.world),
-                 group: bytes,
-                 bound_entities: Enum.sort(bound),
-                 retired_entities: Enum.sort(retired),
-                 allocation_floor: floor,
-                 handles: handles,
-                 atoms: Enum.sort(atoms),
-                 services: Enum.sort(services),
-                 positions: positions,
-                 scripts: scripts,
-                 sources: :embedded
-               }}
+      {:ok, bound, retired, floor} ->
+        with {:ok, bytes} <- NorthTalk.save(talk.group) do
+          handles =
+            for {{:handle, eid}, %Object{id: object_id}} <-
+                  :ets.match_object(talk.table, {{:handle, :_}, :_}),
+                current_entity?(talk, eid),
+                into: %{} do
+              {eid, object_id}
             end
+
+          atoms =
+            for [name] <- :ets.match(talk.table, {{:atom, :"$1"}, :_}), do: name
+
+          services =
+            for [name] <- :ets.match(talk.table, {{:service, :"$1"}, :_}), do: name
+
+          positions =
+            for {{:position, key}, %Object{id: id}} <-
+                  :ets.match_object(talk.table, {{:position, :_}, :_}),
+                into: %{} do
+              atom =
+                case String.split(id, " (", parts: 2) do
+                  [a, _] -> a
+                  _ -> id
+                end
+
+              {key, atom}
+            end
+
+          scripts =
+            for {{:script_meta, name}, meta} <-
+                  :ets.match_object(talk.table, {{:script_meta, :_}, :_}),
+                :ets.member(talk.table, {:script, name}),
+                into: %{} do
+              {name, meta}
+            end
+
+          {:ok,
+           %{
+             version: 1,
+             world_id: OdgnEcs.world_id(talk.world),
+             group: bytes,
+             bound_entities: Enum.sort(bound),
+             retired_entities: Enum.sort(retired),
+             allocation_floor: floor,
+             handles: handles,
+             atoms: Enum.sort(atoms),
+             services: Enum.sort(services),
+             positions: positions,
+             scripts: scripts,
+             sources: :embedded
+           }}
         end
     end
   end
@@ -323,23 +339,19 @@ defmodule OdgnEcsTalk do
   """
   @spec settle(t(), String.t(), term()) :: :ok | {:ok, term()} | {:error, term()}
   def settle(%__MODULE__{} = talk, call_id, settlement) when is_binary(call_id) do
-    case stopped_reason(talk) do
-      nil ->
-        case NorthTalk.settle(talk.group, call_id, settlement) do
-          :ok ->
-            :ets.delete(talk.table, {:unsettled_pending, call_id})
-            :ok
+    with :ok <- check_not_stopped(talk) do
+      case NorthTalk.settle(talk.group, call_id, settlement) do
+        :ok ->
+          :ets.delete(talk.table, {:unsettled_pending, call_id})
+          :ok
 
-          {:ok, _} = ok ->
-            :ets.delete(talk.table, {:unsettled_pending, call_id})
-            ok
+        {:ok, _} = ok ->
+          :ets.delete(talk.table, {:unsettled_pending, call_id})
+          ok
 
-          {:error, _} = err ->
-            err
-        end
-
-      reason ->
-        {:error, {:stopped, reason}}
+        {:error, _} = err ->
+          err
+      end
     end
   end
 
@@ -724,7 +736,12 @@ defmodule OdgnEcsTalk do
                 end
               end
 
-              for pending <- restored.pending do
+              reloaded_by_candidate = MapSet.new(Map.keys(updated_identities))
+
+              remaining_pending =
+                Enum.reject(restored.pending, &MapSet.member?(reloaded_by_candidate, &1.script))
+
+              for pending <- remaining_pending do
                 :ets.insert(table, {{:unsettled_pending, pending.call}, true})
               end
 
@@ -746,7 +763,7 @@ defmodule OdgnEcsTalk do
               {:ok,
                %{
                  talk: talk,
-                 pending: restored.pending,
+                 pending: remaining_pending,
                  reloaded: reloaded,
                  disposed: restored.disposed,
                  discarded_runs: restored.discarded_runs,
@@ -823,8 +840,9 @@ defmodule OdgnEcsTalk do
             {:ok, reload_reports} ->
               dropped? =
                 Enum.any?(reload_reports, fn report ->
-                  report["outcome"] in ["dropped", "discarded", "cancelled"] or
-                    report["kind"] == "discarded"
+                  report["kind"] == "run discarded" or
+                    (is_list(report["droppedMessages"]) and report["droppedMessages"] != []) or
+                    report["outcome"] in ["dropped", "discarded", "cancelled"]
                 end)
 
               if not allow_loss and dropped? do
@@ -851,6 +869,21 @@ defmodule OdgnEcsTalk do
 
   defp stopped_reason(talk) do
     :ets.lookup_element(talk.table, :stopped, 2, nil)
+  end
+
+  defp check_not_stopped(talk) do
+    case stopped_reason(talk) do
+      nil -> :ok
+      reason -> {:error, {:stopped, reason}}
+    end
+  end
+
+  defp record_script_meta(talk, name, owner, source, atom_copy \\ nil) do
+    :ets.insert(
+      talk.table,
+      {{:script_meta, name},
+       %{owner: owner, atom_copy: atom_copy, source_identity: source_identity(source)}}
+    )
   end
 
   defp note_floor(talk, eid) when is_integer(eid) do
@@ -1067,12 +1100,8 @@ defmodule OdgnEcsTalk do
 
         case load_owned(talk, atom, obj, source, opts) do
           :ok ->
-            :ets.insert(talk.table, [
-              {{:source, atom}, {source, opts}},
-              {{:script_meta, atom},
-               %{owner: {:atom, atom}, atom_copy: nil, source_identity: source_identity(source)}}
-            ])
-
+            :ets.insert(talk.table, {{:source, atom}, {source, opts}})
+            record_script_meta(talk, atom, {:atom, atom}, source)
             relink(talk)
 
           error ->
@@ -1088,12 +1117,8 @@ defmodule OdgnEcsTalk do
     name = "entity:#{eid}"
 
     with :ok <- load_owned(talk, name, handle(talk, eid), source, opts) do
-      :ets.insert(talk.table, [
-        {{:entity_script, eid}, name},
-        {{:script_meta, name},
-         %{owner: {:entity, eid}, atom_copy: nil, source_identity: source_identity(source)}}
-      ])
-
+      :ets.insert(talk.table, {{:entity_script, eid}, name})
+      record_script_meta(talk, name, {:entity, eid}, source)
       :ok
     end
   end
@@ -1121,12 +1146,8 @@ defmodule OdgnEcsTalk do
             %Object{kind: kind, id: oid} -> {:custom, kind, oid}
           end
 
-        :ets.insert(talk.table, [
-          {{:script, name}, true},
-          {{:script_meta, name},
-           %{owner: owner_meta, atom_copy: nil, source_identity: source_identity(source)}}
-        ])
-
+        :ets.insert(talk.table, {{:script, name}, true})
+        record_script_meta(talk, name, owner_meta, source)
         bump_revision(talk)
 
       {:error, _} = error ->
@@ -1145,15 +1166,7 @@ defmodule OdgnEcsTalk do
 
       case NorthTalk.reload(talk.group, id, source, variables: :reset) do
         {:ok, reports} ->
-          :ets.insert(talk.table, {
-            {:script_meta, id},
-            %{
-              owner: {:service, service},
-              atom_copy: nil,
-              source_identity: source_identity(source)
-            }
-          })
-
+          record_script_meta(talk, id, {:service, service}, source)
           bump_revision(talk)
           observe_reports(talk, reports)
 
@@ -1185,12 +1198,8 @@ defmodule OdgnEcsTalk do
         end
 
       with :ok <- load_owned(talk, id, obj, source, opts) do
-        :ets.insert(talk.table, [
-          {{:service, service}, obj},
-          {{:script_meta, id},
-           %{owner: {:service, service}, atom_copy: nil, source_identity: source_identity(source)}}
-        ])
-
+        :ets.insert(talk.table, {{:service, service}, obj})
+        record_script_meta(talk, id, {:service, service}, source)
         :ok
       end
     end
@@ -1337,13 +1346,8 @@ defmodule OdgnEcsTalk do
           script = "#{atom}@#{key}"
           :ok = load_owned(talk, script, obj, source, opts)
 
-          :ets.insert(talk.table, [
-            {{:position, key}, obj},
-            {{:copy, script}, atom},
-            {{:script_meta, script},
-             %{owner: {:atom, atom}, atom_copy: atom, source_identity: source_identity(source)}}
-          ])
-
+          :ets.insert(talk.table, [{{:position, key}, obj}, {{:copy, script}, atom}])
+          record_script_meta(talk, script, {:atom, atom}, source, atom)
           obj
       end
     end
@@ -1663,18 +1667,15 @@ defmodule OdgnEcsTalk do
   end
 
   defp check_can_pump(talk) do
-    cond do
-      stopped_reason(talk) != nil ->
-        {:error, {:stopped, stopped_reason(talk)}}
-
-      :ets.match_object(talk.table, {{:unsettled_pending, :_}, :_}, 1) != :"$end_of_table" ->
+    with :ok <- check_not_stopped(talk) do
+      if :ets.match_object(talk.table, {{:unsettled_pending, :_}, :_}, 1) != :"$end_of_table" do
         unsettled =
           for [id] <- :ets.match(talk.table, {{:unsettled_pending, :"$1"}, :_}), do: id
 
         {:error, {:unsettled_pending_calls, Enum.sort(unsettled)}}
-
-      true ->
+      else
         :ok
+      end
     end
   end
 

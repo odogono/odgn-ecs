@@ -430,4 +430,157 @@ defmodule OdgnEcsTalk.CheckpointsTest do
     OdgnEcsTalk.close(restored2.talk)
     OdgnEcs.close(world)
   end
+
+  test "latched stopped adapter refuses save, settle, and pump" do
+    world = open_world()
+
+    prompt_cap = fn _talk ->
+      Capability.from_functions("io", %{
+        "prompt" =>
+          {[args: ["text"], result: "text", cost: 1, mode: :suspending],
+           fn [_], _ -> {:defer, make_ref()} end}
+      })
+    end
+
+    {:ok, talk1} = OdgnEcsTalk.start(world, capabilities: [prompt_cap], world_access: :none)
+
+    :ok =
+      OdgnEcsTalk.load_script(
+        talk1,
+        "waiter",
+        """
+        on go
+          ask io to prompt "p1" and wait
+        end go
+        """
+      )
+
+    :ok = OdgnEcs.begin(world)
+    {:ok, _} = OdgnEcsTalk.deliver_script(talk1, "waiter", "go")
+    {:ok, _} = OdgnEcsTalk.pump_until_idle(talk1, @t0)
+    :ok = OdgnEcs.commit(world)
+
+    {:ok, cp} = OdgnEcsTalk.save(talk1)
+    refute OdgnEcsTalk.stopped?(talk1)
+    :ok = OdgnEcsTalk.stop(talk1, :budget_exhausted)
+    assert OdgnEcsTalk.stopped?(talk1)
+    assert {:error, {:stopped, :budget_exhausted}} = OdgnEcsTalk.save(talk1)
+    assert {:error, {:stopped, :budget_exhausted}} = OdgnEcsTalk.pump(talk1, @t0)
+
+    {:ok, restored} =
+      OdgnEcsTalk.restore(world, cp, capabilities: [prompt_cap], world_access: :none)
+
+    [pending] = restored.pending
+    :ok = OdgnEcsTalk.stop(restored.talk, :fault)
+
+    assert {:error, {:stopped, :fault}} =
+             OdgnEcsTalk.settle(restored.talk, pending.call, {:answer, "ok"})
+
+    assert {:error, {:stopped, :fault}} = OdgnEcsTalk.save(restored.talk)
+
+    OdgnEcsTalk.close(talk1)
+    OdgnEcsTalk.close(restored.talk)
+    OdgnEcs.close(world)
+  end
+
+  test "changed Script with queued mailbox message refuses under :allow_loss false and preserves mailbox when :keep_mailbox + :allow_loss are true" do
+    world = open_world()
+    {:ok, logged} = Agent.start_link(fn -> [] end)
+
+    prompt_cap = fn _talk ->
+      Capability.from_functions("io", %{
+        "prompt" =>
+          {[args: ["text"], result: "text", cost: 1, mode: :suspending],
+           fn [_], _ -> {:defer, make_ref()} end}
+      })
+    end
+
+    log_cap = fn _talk ->
+      Capability.from_functions("log", %{
+        "add" =>
+          {[args: ["text"], cost: 1, mode: :fire_and_forget],
+           fn [msg], _ ->
+             Agent.update(logged, &(&1 ++ [msg]))
+             :noreply
+           end}
+      })
+    end
+
+    {:ok, talk1} =
+      OdgnEcsTalk.start(world, capabilities: [prompt_cap, log_cap], world_access: :none)
+
+    :ok =
+      OdgnEcsTalk.load_script(
+        talk1,
+        "queued",
+        """
+        on block
+          ask io to prompt "hold" and wait
+        end block
+
+        on ping
+          tell log to add "v1"
+        end ping
+        """
+      )
+
+    :ok = OdgnEcs.begin(world)
+    {:ok, _} = OdgnEcsTalk.deliver_script(talk1, "queued", "block")
+    {:ok, _} = OdgnEcsTalk.pump_until_idle(talk1, @t0)
+    :ok = OdgnEcs.commit(world)
+    {:ok, _} = OdgnEcsTalk.deliver_script(talk1, "queued", "ping")
+
+    {:ok, cp} = OdgnEcsTalk.save(talk1)
+
+    v2 = """
+    on block
+      ask io to prompt "hold" and wait
+    end block
+
+    on ping
+      tell log to add "v2"
+    end ping
+    """
+
+    # keep_mailbox: false + allow_loss: false -> refused
+    assert {:error, {:script_active_work, "queued"}} =
+             OdgnEcsTalk.restore(world, cp,
+               allow_loss: false,
+               capabilities: [prompt_cap, log_cap],
+               keep_mailbox: false,
+               mismatch: :reload_changed,
+               scripts: %{"queued" => v2},
+               world_access: :none
+             )
+
+    # Unknown candidate Script refused
+    assert {:error, {:unknown_script, "missing"}} =
+             OdgnEcsTalk.restore(world, cp,
+               capabilities: [prompt_cap, log_cap],
+               mismatch: :reload_changed,
+               scripts: %{"missing" => v2},
+               world_access: :none
+             )
+
+    # keep_mailbox: true + allow_loss: true -> reloads `queued` and delivers the kept mailbox message to v2
+    {:ok, restored} =
+      OdgnEcsTalk.restore(world, cp,
+        allow_loss: true,
+        capabilities: [prompt_cap, log_cap],
+        keep_mailbox: true,
+        mismatch: :reload_changed,
+        scripts: %{"queued" => v2},
+        world_access: :none
+      )
+
+    assert restored.reloaded == ["queued"]
+    :ok = OdgnEcs.begin(world)
+    {:ok, _} = OdgnEcsTalk.pump_until_idle(restored.talk, @t0)
+    :ok = OdgnEcs.commit(world)
+    assert Agent.get(logged, & &1) == ["v2"]
+
+    OdgnEcsTalk.close(talk1)
+    OdgnEcsTalk.close(restored.talk)
+    OdgnEcs.close(world)
+  end
 end

@@ -402,6 +402,19 @@ const buildEcsTalk = <TComponents extends Components>(
     }
   };
 
+  const recordScriptMeta = (
+    name: string,
+    owner: CheckpointScriptMeta['owner'],
+    source: string,
+    atomCopy?: string
+  ) => {
+    scriptMeta.set(name, {
+      ...(atomCopy !== undefined ? { atomCopy } : {}),
+      owner,
+      sourceIdentity: codeIdentity('script', name, source)
+    });
+  };
+
   const atomLineage = (atom: string) => world.getAtomLineage(atom);
 
   // -- Handles --------------------------------------------------------------
@@ -733,11 +746,7 @@ const buildEcsTalk = <TComponents extends Components>(
     loadOwned(script, obj, loaded.source, loaded.options);
     positions.set(key, obj);
     copies.set(script, atom);
-    scriptMeta.set(script, {
-      atomCopy: atom,
-      owner: { kind: 'atom', name: atom },
-      sourceIdentity: codeIdentity('script', script, loaded.source)
-    });
+    recordScriptMeta(script, { kind: 'atom', name: atom }, loaded.source, atom);
     return obj;
   };
 
@@ -890,10 +899,7 @@ const buildEcsTalk = <TComponents extends Components>(
       throw error;
     }
     atomSources.set(atom, { options: scriptOptions, source });
-    scriptMeta.set(atom, {
-      owner: { kind: 'atom', name: atom },
-      sourceIdentity: codeIdentity('script', atom, source)
-    });
+    recordScriptMeta(atom, { kind: 'atom', name: atom }, source);
     relink();
   };
 
@@ -906,10 +912,7 @@ const buildEcsTalk = <TComponents extends Components>(
     const name = `entity:${eid}`;
     loadOwned(name, handle(eid), source, scriptOptions);
     entityScripts.set(eid, name);
-    scriptMeta.set(name, {
-      owner: { kind: 'entity', savedEid: eid },
-      sourceIdentity: codeIdentity('script', name, source)
-    });
+    recordScriptMeta(name, { kind: 'entity', savedEid: eid }, source);
   };
 
   /**
@@ -933,10 +936,7 @@ const buildEcsTalk = <TComponents extends Components>(
       group.object(atomKind, id, { atom: service });
     loadOwned(id, obj, source, scriptOptions);
     services.set(service, obj);
-    scriptMeta.set(id, {
-      owner: { kind: 'service', name: service },
-      sourceIdentity: codeIdentity('script', id, source)
-    });
+    recordScriptMeta(id, { kind: 'service', name: service }, source);
   };
 
   const isEntityObject = (obj: HostObject): obj is HostObject<EntityNative> =>
@@ -962,19 +962,19 @@ const buildEcsTalk = <TComponents extends Components>(
       ...(owner !== undefined ? { owner } : {}),
       source
     });
-    scriptMeta.set(name, {
-      owner:
-        owner === undefined
-          ? { kind: 'none' }
-          : isEntityObject(owner)
-            ? { kind: 'entity', savedEid: owner.native.eid }
-            : {
-                kind: 'custom',
-                objectId: owner.id,
-                objectKind: owner.kind.name
-              },
-      sourceIdentity: codeIdentity('script', name, source)
-    });
+    recordScriptMeta(
+      name,
+      owner === undefined
+        ? { kind: 'none' }
+        : isEntityObject(owner)
+          ? { kind: 'entity', savedEid: owner.native.eid }
+          : {
+              kind: 'custom',
+              objectId: owner.id,
+              objectKind: owner.kind.name
+            },
+      source
+    );
     reloadRevision++;
   };
 
@@ -993,10 +993,7 @@ const buildEcsTalk = <TComponents extends Components>(
     }
     const id = `service:${service}`;
     observeReports(group.script(id)!.reload(source, 'reset variables'));
-    scriptMeta.set(id, {
-      owner: { kind: 'service', name: service },
-      sourceIdentity: codeIdentity('script', id, source)
-    });
+    recordScriptMeta(id, { kind: 'service', name: service }, source);
     reloadRevision++;
   };
 
@@ -1198,10 +1195,23 @@ const buildEcsTalk = <TComponents extends Components>(
     }
   };
 
-  const assertCanPump = () => {
+  const assertNotStopped = (operation: string) => {
     if (latchedStopReason !== undefined) {
-      throw new Error(`Adapter is stopped: ${latchedStopReason}`);
+      throw new Error(
+        `Cannot ${operation}: adapter is stopped (${latchedStopReason})`
+      );
     }
+  };
+
+  /** Latches the adapter stopped, refusing further Pumps, settles and saves */
+  const stop = (reason = 'stopped') => {
+    if (latchedStopReason === undefined) {
+      latchedStopReason = reason;
+    }
+  };
+
+  const assertCanPump = () => {
+    assertNotStopped('pump');
     if (unsettledPending.size > 0) {
       throw new Error(
         `Cannot pump while ${unsettledPending.size} restored pending call(s) remain unsettled: ${[...unsettledPending].join(', ')}`
@@ -1211,22 +1221,18 @@ const buildEcsTalk = <TComponents extends Components>(
 
   /** Settles a restored Pending call before the adapter's first Pump */
   const settle = (callId: string, settlement: Settlement) => {
-    if (latchedStopReason !== undefined) {
-      throw new Error(`Adapter is stopped: ${latchedStopReason}`);
-    }
+    assertNotStopped('settle');
     const call = group.settle(callId, settlement);
     unsettledPending.delete(callId);
     return call;
   };
 
   /**
-   * Captures a versioned adapter checkpoint pairing NorthTalk's Group bytes
-   * with World identity, `#71` Entity-lifetime state and Script metadata.
+   * Captures a versioned Adapter checkpoint pairing NorthTalk's Group snapshot
+   * with World ID, Entity lifetime state, Allocation floor and Script metadata.
    */
   const save = (saveOptions: SaveCheckpointOptions = {}): EcsTalkCheckpoint => {
-    if (latchedStopReason !== undefined) {
-      throw new Error(`Cannot save: adapter is stopped (${latchedStopReason})`);
-    }
+    assertNotStopped('save');
     if (inPump > 0) {
       throw new Error('Cannot save while a Pump is in progress');
     }
@@ -1599,6 +1605,9 @@ const buildEcsTalk = <TComponents extends Components>(
     inspectActiveRuns,
     inspectScripts,
     isScripted,
+    get isStopped() {
+      return latchedStopReason !== undefined;
+    },
     loadAtomScript,
     loadEntityScript,
     loadScript,
@@ -1620,6 +1629,7 @@ const buildEcsTalk = <TComponents extends Components>(
     scriptName,
     segmentCoordinator,
     settle,
+    stop,
     timerArgs,
     worldAccess,
     worldCapability
@@ -1753,6 +1763,22 @@ const buildEcsTalk = <TComponents extends Components>(
     savedPositionObjectIds.set(`${atom} (${key})`, atom);
   }
 
+  // Re-register any Host-supplied custom ObjectKinds so NorthTalk's restore
+  // binds saved custom Host Objects to the caller's exact kind definitions.
+  for (const kind of restoreOptions.objectKinds ?? []) {
+    if (kind.name === ENTITY_KIND || kind.name === ATOM_KIND) {
+      throw new RangeError(
+        `Cannot override built-in Object Kind '${kind.name}' via objectKinds`
+      );
+    }
+    defineObjectKind({
+      ...(kind.elements ? { elements: kind.elements } : {}),
+      name: kind.name,
+      parentKinds: [...kind.parentKinds],
+      props: Object.fromEntries(kind.props)
+    });
+  }
+
   const defaultGrants: Record<string, Grant<unknown>> = grants(undefined);
   const restored = restoreGroup(checkpoint.group, {
     grants: (_script, name) => defaultGrants[name],
@@ -1807,6 +1833,7 @@ const buildEcsTalk = <TComponents extends Components>(
   // Validate and apply candidate replacement sources on embedded restores
   const reports = [...restored.result.reports];
   const reloaded = [...restored.result.reloaded];
+  const reloadedByCandidate = new Set<string>();
   const updatedIdentities = new Map<string, string>();
   if (restoreOptions.scripts) {
     const inspection = restored.group.inspect();
@@ -1814,13 +1841,13 @@ const buildEcsTalk = <TComponents extends Components>(
     const toReload: { identity: string; name: string; source: string }[] = [];
 
     for (const [name, newSource] of Object.entries(restoreOptions.scripts)) {
+      const meta = checkpoint.scripts[name];
       const scriptHandle = restored.group.script(name);
-      if (!scriptHandle) {
+      if (!meta || !scriptHandle) {
         throw new Error(`Cannot reload unknown Script ${name}`);
       }
-      const meta = checkpoint.scripts[name];
       const newIdentity = codeIdentity('script', name, newSource);
-      if (meta && meta.sourceIdentity === newIdentity) {
+      if (meta.sourceIdentity === newIdentity) {
         continue;
       }
       if (onMismatch === 'reject') {
@@ -1851,6 +1878,7 @@ const buildEcsTalk = <TComponents extends Components>(
         .script(entry.name)!
         .reload(entry.source, 'carry variables', { keepMailbox });
       reports.push(...reloadReports);
+      reloadedByCandidate.add(entry.name);
       if (!reloaded.includes(entry.name)) {
         reloaded.push(entry.name);
       }
@@ -1960,7 +1988,10 @@ const buildEcsTalk = <TComponents extends Components>(
     }
   }
 
-  for (const pending of restored.result.pending) {
+  const remainingPending = restored.result.pending.filter(
+    p => !reloadedByCandidate.has(p.script)
+  );
+  for (const pending of remainingPending) {
     unsettledPending.add(pending.id);
   }
 
@@ -1977,6 +2008,7 @@ const buildEcsTalk = <TComponents extends Components>(
   return {
     result: {
       ...restored.result,
+      pending: remainingPending,
       reloaded,
       reports
     },

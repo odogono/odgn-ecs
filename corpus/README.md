@@ -120,7 +120,7 @@ Cases for the [engine](../spec/engine.md). Each file builds one World, fresh for
 
 - **`components`**: Component Definitions, as above. The adapter suites also define `location`.
 - **`edl`**: EDL source, built into the World. Entities are named by their Definition name, which is their label in the case.
-- **`scripts`** is `null` to start the engine without an adapter. Otherwise each is `{"atom": name, "source": ...}`, `{"entity": label, ...}`, `{"service": name, ...}` or `{"script": name, ...}` (an ownerless Script loaded via `loadScript` / `load_script`). A case may override `scripts` and set `world_access` (`"full"`, `"read-only"` or `"none"`). Scripts get the configured `world` Grant (default `"full"`), `clock`, `timer` and a Segment-bound `port` Capability (`record(text)`, `credit(entity, amount)` and `queueFollowup(message)`), with 5000 fuel per Run.
+- **`scripts`** is `null` to start the engine without an adapter. Otherwise each is `{"atom": name, "source": ...}`, `{"entity": label, ...}`, `{"service": name, ...}` or `{"script": name, ...}` (an ownerless Script loaded via `loadScript` / `load_script`). A case may override `scripts` and set `world_access` (`"full"`, `"read-only"` or `"none"`). Scripts get the configured `world` Grant (default `"full"`), `clock`, `timer` and a `port` Capability (`record(text)` and `credit(entity, amount)` Segment-bound, `queueFollowup(message)` fire-and-forget, and `prompt(tag)` suspending), with 5000 fuel per Run.
 - **`systems`** (optional): each has a `name`, an interval `every`, a `query` (`with` only), and `deliver`, the message it delivers to each entity it selects ([Hero World ADR 0020](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0020-systems-schedule-and-scripts-decide.md)). Every System is armed at World time 0.
 
 World time starts at 0, in milliseconds. A case's `steps` run in order. The entries below describe actions and checks.
@@ -141,6 +141,16 @@ A Delivery is `{"to": label, "message": ..., "args"?: [...], "asks"?: "deliver" 
 **`{"load_script": {"script": name, "source": ...}, "expect": {"error"?: true}}`** loads an ownerless Script into the running adapter and checks whether loading succeeds or fails.
 
 **`{"batch": [...], "at"?: ms, "expect": {...}}`** runs `deliverBatch` / `deliver_batch` synchronously inside a Store transaction at `at` (default `0`), passing a `between` hook that drains any follow-up broadcasts queued by `port.queueFollowup`. Each batch item is `{"to": label, ...}`, `{"service": name, ...}`, `{"script": name, ...}` or `{"broadcast": true, ...}` with `message` and optional `args`. `expect` may check `error`, `log` (ordered `port.record` texts), `output`, `world` and `next_deadline`.
+
+**`{"save": name, "expect"?: {"error"?: true}}`** captures an Adapter checkpoint from the active adapter under `name`.
+
+**`{"restore": name, "on_mismatch"?: "reject" | "reload changed" | "variables only", "allow_loss"?: bool, "keep_mailbox"?: bool, "scripts"?: {script: source}, "expect"?: {"error"?: true, "pending"?: [tag, ...], "reloaded"?: [script, ...]}}`** restores the named Adapter checkpoint into a fresh adapter (leaving the active adapter intact on refusal). `pending` checks the ordered `port.prompt` tags of restored Pending calls, and `reloaded` checks the reloaded Script names.
+
+**`{"settle": [{"tag": tag, "answer"?: value, "adopt"?: true}, ...]}`** settles restored Pending calls matched by their `port.prompt` tag.
+
+**`{"answer_adopted": {"tag": tag, "answer": value}}`** answers a previously adopted Pending call.
+
+**`{"pump": ms, "expect"?: {"error"?: true, "log"?: [...], "world"?: {...}}}`** runs `pumpUntilIdle` / `pump_until_idle` inside a Store transaction at `ms` and checks `error`, `log` and `world`.
 
 **`{"advance": ms, "expect": [...], "next_deadline"?: ms | null}`** moves World time to `ms`. `expect` lists, in order, what each Step that `advance` ran should give. At one World time those are the due timers, earliest first, then NorthTalk's deadline, then the due Systems.
 

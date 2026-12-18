@@ -545,4 +545,129 @@ end version
     expect(fromValue(await req.result)).toBe('v2');
     closeStore(world.store);
   });
+
+  test('latched stopped adapter refuses save, settle, and pump', async () => {
+    const world = await createWorld([location, tag]);
+    const talk1 = createEcsTalk(world, {
+      capabilities: [promptCap],
+      worldAccess: 'none'
+    });
+    talk1.loadScript(
+      'waiter',
+      `on go
+  ask io to prompt "p1" and wait
+end go
+`
+    );
+    begin(world.store);
+    talk1.deliverScript('waiter', 'go');
+    talk1.pumpUntilIdle(T0);
+    commit(world.store);
+
+    const cp = talk1.save();
+    expect(talk1.isStopped).toBe(false);
+    talk1.stop('budget_exhausted');
+    expect(talk1.isStopped).toBe(true);
+    expect(() => talk1.save()).toThrow(/stopped/i);
+    expect(() => talk1.pump(T0)).toThrow(/stopped/i);
+
+    const restored = restoreEcsTalk(world, cp, {
+      capabilities: [promptCap],
+      worldAccess: 'none'
+    });
+    restored.talk.stop('fault');
+    expect(() =>
+      restored.talk.settle(restored.pending[0]!.id, { answer: toValue('ok') })
+    ).toThrow(/stopped/i);
+    expect(() => restored.talk.save()).toThrow(/stopped/i);
+
+    closeStore(world.store);
+  });
+
+  test('changed Script with queued mailbox message refuses under allowLoss false and preserves mailbox when keepMailbox + allowLoss are true', async () => {
+    const world = await createWorld([location, tag]);
+    const logged: string[] = [];
+    const logCap = () =>
+      defineCapability('log', {
+        add: {
+          args: [shape.text],
+          cost: { fuel: 1 },
+          fire: (_call, msg) => {
+            logged.push(msg);
+          },
+          mode: 'fire-and-forget'
+        }
+      });
+
+    const talk1 = createEcsTalk(world, {
+      capabilities: [promptCap, logCap],
+      worldAccess: 'none'
+    });
+    talk1.loadScript(
+      'queued',
+      `on block
+  ask io to prompt "hold" and wait
+end block
+
+on ping
+  tell log to add "v1"
+end ping
+`
+    );
+    // Start a suspending Run, then queue `ping` so it stays pending at save time
+    begin(world.store);
+    talk1.deliverScript('queued', 'block');
+    talk1.pumpUntilIdle(T0);
+    commit(world.store);
+    talk1.deliverScript('queued', 'ping');
+    const cp = talk1.save();
+
+    const v2 = `on block
+  ask io to prompt "hold" and wait
+end block
+
+on ping
+  tell log to add "v2"
+end ping
+`;
+    // keepMailbox: false + allowLoss: false -> refused
+    expect(() =>
+      restoreEcsTalk(world, cp, {
+        allowLoss: false,
+        capabilities: [promptCap, logCap],
+        keepMailbox: false,
+        onMismatch: 'reload changed',
+        scripts: { queued: v2 },
+        worldAccess: 'none'
+      })
+    ).toThrow(/allowloss/i);
+
+    // Unknown candidate Script refused
+    expect(() =>
+      restoreEcsTalk(world, cp, {
+        capabilities: [promptCap, logCap],
+        onMismatch: 'reload changed',
+        scripts: { missing: v2 },
+        worldAccess: 'none'
+      })
+    ).toThrow(/unknown script/i);
+
+    // keepMailbox: true + allowLoss: true -> reloads `queued` and delivers the kept mailbox message to v2
+    const restored = restoreEcsTalk(world, cp, {
+      allowLoss: true,
+      capabilities: [promptCap, logCap],
+      keepMailbox: true,
+      onMismatch: 'reload changed',
+      scripts: { queued: v2 },
+      worldAccess: 'none'
+    });
+    expect(restored.reloaded).toEqual(['queued']);
+    // Note: the suspended call on `queued` was abandoned by reload, so no pending call blocks pump
+    begin(world.store);
+    restored.talk.pumpUntilIdle(T0);
+    commit(world.store);
+    expect(logged).toEqual(['v2']);
+
+    closeStore(world.store);
+  });
 });
