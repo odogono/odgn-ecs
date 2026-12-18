@@ -48,7 +48,7 @@ defmodule OdgnEcsTalk do
 
   alias NorthTalk.{Capability, Object, ObjectKind}
   alias OdgnEcs.{Column, Component}
-  alias OdgnEcsTalk.{MessagePath, Values}
+  alias OdgnEcsTalk.{MessagePath, RunBudgetError, Values}
 
   defstruct [
     :owns_owner,
@@ -70,6 +70,7 @@ defmodule OdgnEcsTalk do
   @entity "entity"
   @atom "atom"
   @world_read_ops ["find", "named", "resolve"]
+  @max_safe_int 9_007_199_254_740_991
 
   @type world_access :: :full | :read_only | :none
   @type t :: %__MODULE__{}
@@ -202,7 +203,317 @@ defmodule OdgnEcsTalk do
   end
 
   @doc """
-  Latches the adapter stopped, refusing further Pumps, settles and saves.
+  Executes `fun` under a shared Run budget (`:fuel` and/or `:host_sends`).
+  All Pumps and Host sends (including re-entrant Capability sends) share this
+  budget, and any Run fault or budget exhaustion unwinds preempted Segments,
+  latches the adapter stopped, and returns `{:error, %OdgnEcsTalk.RunBudgetError{}}`.
+  """
+  @spec with_budget(t(), keyword() | map(), (-> result)) :: result | {:error, term()}
+        when result: var
+  def with_budget(%__MODULE__{} = talk, limits, fun) when is_function(fun, 0) do
+    with :ok <- check_not_stopped(talk) do
+      budget = new_budget!(limits)
+      stack = current_budget_stack(talk)
+      :ets.insert(talk.table, {:budget_stack, [budget | stack]})
+
+      try do
+        fun.()
+      after
+        case current_budget_stack(talk) do
+          [_ | rest] -> :ets.insert(talk.table, {:budget_stack, rest})
+          [] -> :ok
+        end
+      end
+    end
+  end
+
+  defp new_budget!(limits) when is_list(limits) or is_map(limits) do
+    map = Enum.into(limits, %{})
+    fuel = Map.get(map, :fuel)
+    host_sends = Map.get(map, :host_sends)
+
+    if fuel != nil and not (is_integer(fuel) and fuel >= 1 and fuel <= @max_safe_int) do
+      raise ArgumentError,
+            "Invalid Run budget :fuel limit: #{inspect(fuel)} (must be a positive safe integer)"
+    end
+
+    if host_sends != nil and
+         not (is_integer(host_sends) and host_sends >= 0 and host_sends <= @max_safe_int) do
+      raise ArgumentError,
+            "Invalid Run budget :host_sends limit: #{inspect(host_sends)} (must be a non-negative safe integer)"
+    end
+
+    %{
+      fuel: fuel,
+      fuel_used: 0,
+      host_sends: host_sends,
+      host_sends_used: 0,
+      last_message: nil,
+      pending_fault: nil,
+      recent_sends: [],
+      roots: MapSet.new(),
+      scripts_ran: []
+    }
+  end
+
+  defp current_budget_stack(talk) do
+    :ets.lookup_element(talk.table, :budget_stack, 2, [])
+  end
+
+  defp budget_fuel_cap(stack) do
+    Enum.reduce(stack, nil, fn b, acc ->
+      case b.fuel do
+        nil -> acc
+        limit -> min_cap(acc, limit - b.fuel_used)
+      end
+    end)
+  end
+
+  defp min_cap(nil, rem), do: rem
+  defp min_cap(acc, rem), do: min(acc, rem)
+
+  defp record_budget_fuel(talk, used) do
+    updated = Enum.map(current_budget_stack(talk), &%{&1 | fuel_used: &1.fuel_used + used})
+    :ets.insert(talk.table, {:budget_stack, updated})
+    updated
+  end
+
+  defp record_budget_root(talk, id) do
+    case current_budget_stack(talk) do
+      [] ->
+        :ok
+
+      stack ->
+        updated = Enum.map(stack, &%{&1 | roots: MapSet.put(&1.roots, id)})
+        :ets.insert(talk.table, {:budget_stack, updated})
+        :ok
+    end
+  end
+
+  defp record_budget_scripts(talk, reports) do
+    scripts =
+      for %{"script" => s} <- reports, is_binary(s), do: s
+
+    if scripts == [] do
+      current_budget_stack(talk)
+    else
+      updated =
+        Enum.map(current_budget_stack(talk), fn b ->
+          merged =
+            Enum.reduce(scripts, b.scripts_ran, fn s, acc ->
+              if s in acc, do: acc, else: acc ++ [s]
+            end)
+
+          %{b | scripts_ran: merged}
+        end)
+
+      :ets.insert(talk.table, {:budget_stack, updated})
+      updated
+    end
+  end
+
+  defp collect_report_roots(talk, reports) do
+    for report <- reports do
+      for key <- ["rootDelivery", "delivery", "broadcast"] do
+        case report[key] do
+          id when is_binary(id) -> record_budget_root(talk, id)
+          _ -> :ok
+        end
+      end
+    end
+
+    :ok
+  end
+
+  defp delivery_message(talk, id) when is_binary(id) do
+    :ets.lookup_element(talk.table, {:delivery_message, id}, 2, nil)
+  end
+
+  defp delivery_message(_talk, _id), do: nil
+
+  defp make_budget_error(talk, budget, reason, extra) do
+    delivery = Keyword.get(extra, :delivery)
+
+    msg_name =
+      Keyword.get(extra, :message_name) ||
+        delivery_message(talk, delivery) ||
+        budget.last_message
+
+    RunBudgetError.new(
+      Keyword.merge(
+        [
+          reason: reason,
+          message_name: msg_name,
+          scripts_ran: budget.scripts_ran,
+          recent_sends: budget.recent_sends,
+          fuel_used: budget.fuel_used
+        ],
+        Keyword.put(extra, :message_name, msg_name)
+      )
+    )
+  end
+
+  defp charge_host_sends(talk, count, labels, last_message) do
+    case current_budget_stack(talk) do
+      [] ->
+        :ok
+
+      [top | _] = stack ->
+        exceeded =
+          Enum.find(stack, fn b ->
+            b.host_sends != nil and b.host_sends_used + count > b.host_sends
+          end)
+
+        if exceeded do
+          detail =
+            "host_sends limit #{exceeded.host_sends} exceeded (#{exceeded.host_sends_used} + #{count})"
+
+          pending = {:budget_host_sends_exhausted, detail, last_message}
+          updated = [%{top | pending_fault: pending} | tl(stack)]
+          :ets.insert(talk.table, {:budget_stack, updated})
+
+          err =
+            make_budget_error(talk, top, :budget_host_sends_exhausted,
+              message_name: last_message,
+              detail: detail
+            )
+
+          stop(talk, err.reason)
+          {:error, err}
+        else
+          updated =
+            Enum.map(stack, fn b ->
+              %{
+                b
+                | host_sends_used: b.host_sends_used + count,
+                  last_message: last_message || b.last_message,
+                  recent_sends: b.recent_sends ++ labels
+              }
+            end)
+
+          :ets.insert(talk.table, {:budget_stack, updated})
+          :ok
+        end
+    end
+  end
+
+  defp observe_reports_safe(talk, reports) do
+    forget_ended(talk, reports)
+
+    if is_function(talk.on_report, 1) do
+      Enum.reduce(reports, :ok, fn report, acc ->
+        try do
+          talk.on_report.(report)
+          acc
+        rescue
+          e ->
+            if acc == :ok, do: {:raised, e, __STACKTRACE__}, else: acc
+        end
+      end)
+    else
+      :ok
+    end
+  end
+
+  defp unwind_budget_segments(talk, budget) do
+    if :ets.lookup_element(talk.table, :active_segments, 2, 0) > 0 do
+      live_deliveries =
+        for [id] <- :ets.match(talk.table, {{:delivery, :"$1"}, :_}), do: id
+
+      ids =
+        budget.roots
+        |> MapSet.union(MapSet.new(live_deliveries))
+        |> MapSet.to_list()
+
+      if ids != [] do
+        case NorthTalk.cancel_causal_work(talk.group, ids) do
+          {:ok, %{reports: reports}} ->
+            _ = observe_reports_safe(talk, reports)
+
+            for id <- ids do
+              :ets.delete(talk.table, {:delivery, id})
+              :ets.delete(talk.table, {:delivery_message, id})
+            end
+
+            :ok
+
+          {:error, _} ->
+            :ok
+        end
+      else
+        :ok
+      end
+    else
+      :ok
+    end
+  end
+
+  defp inspect_budget_fault(talk, budget, reports) do
+    Enum.find_value(reports, fn
+      %{"kind" => "run end", "outcome" => "errored"} = r ->
+        msg_name = delivery_message(talk, r["delivery"]) || r["handler"]
+
+        make_budget_error(talk, budget, :errored,
+          script: r["script"],
+          delivery: r["delivery"],
+          message_name: msg_name,
+          detail: get_in(r, ["error", "message"]) || get_in(r, ["error", "code"])
+        )
+
+      %{"kind" => "run end", "outcome" => "limit fault"} = r ->
+        msg_name = delivery_message(talk, r["delivery"]) || r["handler"]
+
+        make_budget_error(talk, budget, :limit_fault,
+          script: r["script"],
+          delivery: r["delivery"],
+          message_name: msg_name,
+          detail: r["limit"]
+        )
+
+      %{"kind" => "run end", "outcome" => "effect failed"} = r ->
+        msg_name = delivery_message(talk, r["delivery"]) || r["handler"]
+
+        make_budget_error(talk, budget, :effect_failed,
+          script: r["script"],
+          delivery: r["delivery"],
+          message_name: msg_name,
+          detail: get_in(r, ["effect", "detail"])
+        )
+
+      %{"kind" => "run end", "outcome" => "dropped"} = r ->
+        msg_name = delivery_message(talk, r["delivery"]) || r["handler"]
+
+        make_budget_error(talk, budget, :dropped,
+          script: r["script"],
+          delivery: r["delivery"],
+          message_name: msg_name
+        )
+
+      %{"kind" => "effect failure"} = r ->
+        make_budget_error(talk, budget, :effect_failed,
+          script: r["script"],
+          detail: r["detail"]
+        )
+
+      %{"kind" => "host error"} = r ->
+        make_budget_error(talk, budget, :host_error,
+          delivery: r["delivery"],
+          detail: r["detail"] || r["code"]
+        )
+
+      %{"kind" => "stop", "reason" => reason} = r when reason != "reload" ->
+        make_budget_error(talk, budget, :stop,
+          script: r["script"],
+          detail: reason
+        )
+
+      _ ->
+        nil
+    end)
+  end
+
+  @doc """
+  Latches the adapter stopped, refusing further Host sends, Pumps, settles and saves.
   """
   @spec stop(t(), term()) :: :ok
   def stop(%__MODULE__{} = talk, reason \\ "stopped") do
@@ -1496,44 +1807,58 @@ defmodule OdgnEcsTalk do
   `:host`, a term `delivery/2` gives the Delivery's Capability calls.
   """
   def deliver(%__MODULE__{} = talk, eid, message, args \\ [], opts \\ []) do
-    with {:ok, id} <- NorthTalk.deliver(talk.group, handle(talk, eid), message, args) do
-      note(talk, id, entry(eid, opts))
+    with :ok <- check_not_stopped(talk),
+         obj = handle(talk, eid),
+         :ok <- charge_host_sends(talk, 1, ["entity:#{eid}:#{message}"], message),
+         {:ok, id} <- NorthTalk.deliver(talk.group, obj, message, args) do
+      note(talk, id, entry(eid, opts), message)
       {:ok, id}
     end
   end
 
   @doc "Broadcasts a message to every listening Script in the Group."
   def broadcast(%__MODULE__{} = talk, message, args \\ [], opts \\ []) do
-    with {:ok, id} <- NorthTalk.broadcast(talk.group, message, args) do
-      note(talk, id, entry(nil, opts))
+    with :ok <- check_not_stopped(talk),
+         :ok <- charge_host_sends(talk, 1, ["broadcast:#{message}"], message),
+         {:ok, id} <- NorthTalk.broadcast(talk.group, message, args) do
+      note(talk, id, entry(nil, opts), message)
       {:ok, id}
     end
   end
 
   @doc "Delivers a message to a Service Script without waiting for a reply."
   def deliver_service(%__MODULE__{} = talk, service, message, args \\ [], opts \\ []) do
-    with {:ok, id} <- NorthTalk.deliver(talk.group, service_object!(talk, service), message, args) do
-      note(talk, id, entry(nil, opts))
+    with :ok <- check_not_stopped(talk),
+         obj = service_object!(talk, service),
+         :ok <- charge_host_sends(talk, 1, ["service:#{service}:#{message}"], message),
+         {:ok, id} <- NorthTalk.deliver(talk.group, obj, message, args) do
+      note(talk, id, entry(nil, opts), message)
       {:ok, id}
     end
   end
 
   @doc "Delivers a message directly to a named Script."
   def deliver_script(%__MODULE__{} = talk, script, message, args \\ [], opts \\ []) do
-    script_exists!(talk, script)
-
-    with {:ok, id} <- NorthTalk.deliver(talk.group, {:script, script}, message, args) do
-      note(talk, id, entry(nil, opts))
+    with :ok <- check_not_stopped(talk),
+         :ok <-
+           (
+             script_exists!(talk, script)
+             :ok
+           ),
+         :ok <- charge_host_sends(talk, 1, ["script:#{script}:#{message}"], message),
+         {:ok, id} <- NorthTalk.deliver(talk.group, {:script, script}, message, args) do
+      note(talk, id, entry(nil, opts), message)
       {:ok, id}
     end
   end
 
   @doc "Delivers a message to a Host Object (such as a custom Host Object or Handle)."
   def deliver_to(%__MODULE__{} = talk, %Object{} = target, message, args \\ [], opts \\ []) do
-    receiver = check_target_receiver!(talk, target)
-
-    with {:ok, id} <- NorthTalk.deliver(talk.group, target, message, args) do
-      note(talk, id, entry(receiver, opts))
+    with :ok <- check_not_stopped(talk),
+         receiver = check_target_receiver!(talk, target),
+         :ok <- charge_host_sends(talk, 1, ["#{target.kind}:#{target.id}:#{message}"], message),
+         {:ok, id} <- NorthTalk.deliver(talk.group, target, message, args) do
+      note(talk, id, entry(receiver, opts), message)
       {:ok, id}
     end
   end
@@ -1541,20 +1866,40 @@ defmodule OdgnEcsTalk do
   @doc """
   Validates every target in `items` before enqueueing any item, enqueues all
   Host sends in caller order, and Pumps synchronously until idle.
-  Options: `:between`, as in `pump_until_idle/3`.
+  Options: `:between`, as in `pump_until_idle/3`, and `:budget`, a Run budget
+  map or keyword list (`:fuel`, `:host_sends`).
   """
   def deliver_batch(%__MODULE__{} = talk, items, now, opts \\ []) when is_list(items) do
+    case Keyword.pop(opts, :budget) do
+      {nil, rest_opts} ->
+        do_deliver_batch(talk, items, now, rest_opts)
+
+      {budget, rest_opts} ->
+        with_budget(talk, budget, fn -> do_deliver_batch(talk, items, now, rest_opts) end)
+    end
+  end
+
+  defp do_deliver_batch(talk, items, now, opts) do
     with :ok <- check_can_pump(talk) do
       resolved = Enum.map(items, &resolve_batch_item!(talk, &1))
+      labels = Enum.map(resolved, &elem(&1, 0))
+      last_message = if resolved == [], do: nil, else: elem(List.last(resolved), 1)
 
-      ids =
-        for op <- resolved do
-          {:ok, id} = enqueue_batch_item(talk, op)
-          id
+      charge_result =
+        if resolved == [],
+          do: :ok,
+          else: charge_host_sends(talk, length(resolved), labels, last_message)
+
+      with :ok <- charge_result do
+        ids =
+          for {_label, _msg, op} <- resolved do
+            {:ok, id} = enqueue_batch_item(talk, op)
+            id
+          end
+
+        with {:ok, next_deadline} <- pump_until_idle(talk, now, opts) do
+          {:ok, %{ids: ids, next_deadline: next_deadline}}
         end
-
-      with {:ok, next_deadline} <- pump_until_idle(talk, now, opts) do
-        {:ok, %{ids: ids, next_deadline: next_deadline}}
       end
     end
   end
@@ -1566,23 +1911,30 @@ defmodule OdgnEcsTalk do
 
     cond do
       Map.get(item, :broadcast) == true ->
-        {:broadcast, message, args, send_opts}
+        {"broadcast:#{message}", message, {:broadcast, message, args, send_opts}}
 
       Map.has_key?(item, :to) ->
         eid = item.to
-        {:object, handle(talk, eid), eid, message, args, send_opts}
+
+        {"entity:#{eid}:#{message}", message,
+         {:object, handle(talk, eid), eid, message, args, send_opts}}
 
       Map.has_key?(item, :service) ->
-        {:object, service_object!(talk, item.service), nil, message, args, send_opts}
+        {"service:#{item.service}:#{message}", message,
+         {:object, service_object!(talk, item.service), nil, message, args, send_opts}}
 
       Map.has_key?(item, :script) ->
         script_exists!(talk, item.script)
-        {:script, item.script, message, args, send_opts}
+
+        {"script:#{item.script}:#{message}", message,
+         {:script, item.script, message, args, send_opts}}
 
       Map.has_key?(item, :target) ->
         %Object{} = target = item.target
         receiver = check_target_receiver!(talk, target)
-        {:object, target, receiver, message, args, send_opts}
+
+        {"#{target.kind}:#{target.id}:#{message}", message,
+         {:object, target, receiver, message, args, send_opts}}
 
       true ->
         raise ArgumentError, "Invalid batch delivery item: #{inspect(item)}"
@@ -1590,19 +1942,22 @@ defmodule OdgnEcsTalk do
   end
 
   defp enqueue_batch_item(talk, {:broadcast, message, args, send_opts}) do
-    broadcast(talk, message, args, send_opts)
+    with {:ok, id} <- NorthTalk.broadcast(talk.group, message, args) do
+      note(talk, id, entry(nil, send_opts), message)
+      {:ok, id}
+    end
   end
 
   defp enqueue_batch_item(talk, {:script, script, message, args, send_opts}) do
     with {:ok, id} <- NorthTalk.deliver(talk.group, {:script, script}, message, args) do
-      note(talk, id, entry(nil, send_opts))
+      note(talk, id, entry(nil, send_opts), message)
       {:ok, id}
     end
   end
 
   defp enqueue_batch_item(talk, {:object, target, receiver, message, args, send_opts}) do
     with {:ok, id} <- NorthTalk.deliver(talk.group, target, message, args) do
-      note(talk, id, entry(receiver, send_opts))
+      note(talk, id, entry(receiver, send_opts), message)
       {:ok, id}
     end
   end
@@ -1640,8 +1995,11 @@ defmodule OdgnEcsTalk do
   Takes `deliver/5`'s options.
   """
   def decide(%__MODULE__{} = talk, eid, message, args \\ [], opts \\ []) do
-    with {:ok, pending} <- NorthTalk.decide(talk.group, handle(talk, eid), message, args) do
-      note(talk, pending.delivery, entry(eid, opts))
+    with :ok <- check_not_stopped(talk),
+         obj = handle(talk, eid),
+         :ok <- charge_host_sends(talk, 1, ["decide:entity:#{eid}:#{message}"], message),
+         {:ok, pending} <- NorthTalk.decide(talk.group, obj, message, args) do
+      note(talk, pending.delivery, entry(eid, opts), message)
       {:ok, pending}
     end
   end
@@ -1652,9 +2010,11 @@ defmodule OdgnEcsTalk do
 
   @doc "A Decision asked of a Service Script. Takes `deliver/5`'s options."
   def decide_service(%__MODULE__{} = talk, service, message, args \\ [], opts \\ []) do
-    with {:ok, pending} <-
-           NorthTalk.decide(talk.group, service_object!(talk, service), message, args) do
-      note(talk, pending.delivery, entry(nil, opts))
+    with :ok <- check_not_stopped(talk),
+         obj = service_object!(talk, service),
+         :ok <- charge_host_sends(talk, 1, ["decide:service:#{service}:#{message}"], message),
+         {:ok, pending} <- NorthTalk.decide(talk.group, obj, message, args) do
+      note(talk, pending.delivery, entry(nil, opts), message)
       {:ok, pending}
     end
   end
@@ -1682,20 +2042,94 @@ defmodule OdgnEcsTalk do
   @doc "Pumps the Group once, with the Clock at `now` (a `DateTime`)."
   def pump(%__MODULE__{} = talk, now) do
     with :ok <- check_can_pump(talk) do
-      OdgnEcs.during_execution(talk.world, fn -> guarded_pump(talk, now) end)
+      stack = current_budget_stack(talk)
+      budgeted? = stack != []
+      fuel_cap = if budgeted?, do: budget_fuel_cap(stack), else: nil
+
+      if budgeted? and fuel_cap != nil and fuel_cap <= 0 do
+        [top | _] = stack
+
+        err =
+          make_budget_error(talk, top, :budget_fuel_exhausted,
+            detail: "fuel budget #{top.fuel} exhausted"
+          )
+
+        stop(talk, err.reason)
+        {:error, err}
+      else
+        OdgnEcs.during_execution(talk.world, fn ->
+          guarded_pump(talk, now, fuel_cap, budgeted?)
+        end)
+      end
     end
   end
 
-  defp guarded_pump(talk, now) do
+  defp finalize_budgeted_pump(talk, pumped) do
+    _ = record_budget_fuel(talk, Map.get(pumped, :fuel_used, 0))
+    :ok = collect_report_roots(talk, pumped.reports)
+    [top | rest] = record_budget_scripts(talk, pumped.reports)
+    # Inspect faults BEFORE observe_reports_safe/forget_ended clears delivery_message entries
+    fault = inspect_budget_fault(talk, top, pumped.reports)
+    observer_status = observe_reports_safe(talk, pumped.reports)
+
+    cond do
+      top.pending_fault != nil ->
+        {reason, detail, message_name} = top.pending_fault
+        :ets.insert(talk.table, {:budget_stack, [%{top | pending_fault: nil} | rest]})
+        unwind_budget_segments(talk, top)
+
+        err =
+          make_budget_error(talk, top, reason,
+            detail: detail,
+            message_name: message_name
+          )
+
+        stop(talk, err.reason)
+        {:error, err}
+
+      pumped.state == "sliced" ->
+        unwind_budget_segments(talk, top)
+
+        err =
+          fault ||
+            make_budget_error(talk, top, :budget_fuel_exhausted,
+              detail: "fuel budget #{top.fuel} exhausted"
+            )
+
+        stop(talk, err.reason)
+        {:error, err}
+
+      fault != nil ->
+        unwind_budget_segments(talk, top)
+        stop(talk, fault.reason)
+        {:error, fault}
+
+      true ->
+        case observer_status do
+          :ok -> {:ok, pumped}
+          {:raised, e, stacktrace} -> reraise(e, stacktrace)
+        end
+    end
+  end
+
+  defp guarded_pump(talk, now, fuel_cap, budgeted?) do
     :ets.delete(talk.table, :wake)
     :ets.update_counter(talk.table, :in_pump, {2, 1}, {:in_pump, 0})
 
+    pump_opts =
+      if fuel_cap != nil,
+        do: [now: now, fuel_slice: 0, fuel_cap: fuel_cap],
+        else: [now: now, fuel_slice: 0]
+
     try do
       # Exclusive manual pumping with Fuel Slices disabled; per-Run limits stay active
-      with {:ok, %{reports: reports}} = result <-
-             NorthTalk.pump(talk.group, now: now, fuel_slice: 0) do
-        observe_reports(talk, reports)
-        result
+      with {:ok, %{reports: reports} = pumped} = result <- NorthTalk.pump(talk.group, pump_opts) do
+        if budgeted? do
+          finalize_budgeted_pump(talk, pumped)
+        else
+          observe_reports(talk, reports)
+          result
+        end
       end
     after
       :ets.update_counter(talk.table, :in_pump, {2, -1}, {:in_pump, 0})
@@ -1834,7 +2268,12 @@ defmodule OdgnEcsTalk do
       case NorthTalk.cancel_causal_work(group, roots) do
         {:ok, %{reports: reports, next_deadline: next}} ->
           observe_reports(talk, reports)
-          for id <- roots, do: :ets.delete(table, {:delivery, id})
+
+          for id <- roots do
+            :ets.delete(table, {:delivery, id})
+            :ets.delete(table, {:delivery_message, id})
+          end
+
           {:ok, deadline(next)}
 
         {:error, _} = err ->
@@ -1845,8 +2284,13 @@ defmodule OdgnEcsTalk do
 
   defp entry(eid, opts), do: %{receiver: eid, host: opts[:host]}
 
-  defp note(talk, id, entry) do
-    :ets.insert(talk.table, {{:delivery, id}, entry})
+  defp note(talk, id, entry, message) do
+    :ets.insert(talk.table, [{{:delivery, id}, entry}, {{:delivery_message, id}, message}])
+
+    if :ets.lookup_element(talk.table, :in_pump, 2, 0) > 0,
+      do: :ets.insert(talk.table, {:wake, true})
+
+    record_budget_root(talk, id)
 
     case :ets.lookup(talk.table, :step_roots) do
       [{:step_roots, roots}] ->
@@ -1860,10 +2304,14 @@ defmodule OdgnEcsTalk do
   # The Request is noted before its first Pump, so its Run can find it
   defp send_request(talk, obj, entry, message, args, now) do
     with :ok <- check_can_pump(talk),
+         :ok <- charge_host_sends(talk, 1, ["request:#{obj.kind}:#{obj.id}:#{message}"], message),
          {:ok, pending} <- NorthTalk.send_request(talk.group, obj, message, args) do
-      note(talk, pending.delivery, entry)
-      _ = pump(talk, now)
-      {:ok, pending}
+      note(talk, pending.delivery, entry, message)
+
+      case pump(talk, now) do
+        {:ok, _} -> {:ok, pending}
+        {:error, _} = err -> err
+      end
     end
   end
 
@@ -1883,6 +2331,7 @@ defmodule OdgnEcsTalk do
       for %{"kind" => "causal work", "rootDelivery" => id} = report <- reports,
           Map.get(report, "liveRuns", 0) == 0 and Map.get(report, "queuedMessages", 0) == 0 do
         :ets.delete(talk.table, {:delivery, id})
+        :ets.delete(talk.table, {:delivery_message, id})
         id
       end
 
@@ -2035,8 +2484,8 @@ defmodule OdgnEcsTalk do
       end
 
     if result == :ok do
-      delta = if phase == :begin, do: 1, else: -1
-      :ets.update_counter(table, :active_segments, {2, delta, 0, 0}, {:active_segments, 0})
+      update_op = if phase == :begin, do: {2, 1}, else: {2, -1, 0, 0}
+      :ets.update_counter(table, :active_segments, update_op, {:active_segments, 0})
       :ok
     else
       {:failed, inspect(result)}
