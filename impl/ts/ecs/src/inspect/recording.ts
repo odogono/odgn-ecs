@@ -8,7 +8,7 @@ import {
   type Store
 } from '../store';
 import { checkJsonValue } from '../store/json';
-import { colEqual } from '../store/query-eval';
+import { colEqual, compareCodePoints } from '../store/query-eval';
 import { identity, type EntityIdentity } from './identity';
 
 export type RecordingOptions = {
@@ -31,6 +31,7 @@ export type RecordedChange = EntityIdentity & {
 export type RecordingPage = {
   bytes: number;
   error: 'capture_failed' | null;
+  errorKind?: string;
   evicted: number;
   latest: number;
   records: RecordedChange[];
@@ -42,12 +43,19 @@ export type Recording = {
   read(options?: { after?: number; limit?: number }): RecordingPage;
 };
 
-type Touch = { before: Data | undefined; id: Eid; name: string };
-type Note = Omit<Touch, 'before'> & { lifetime?: string; previous?: Data };
-const order = (a: Note, b: Note) =>
-  a.id - b.id || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-type Frame = { bytes: number; notes: Map<string, Note>; replacement: boolean };
-const frame = (replacement = false): Frame => ({
+type OriginalRow = { before: Data | undefined; id: Eid; name: string };
+type PendingChange = Omit<OriginalRow, 'before'> & {
+  lifetime?: string;
+  previous?: Data;
+};
+const order = (a: PendingChange, b: PendingChange) =>
+  a.id - b.id || compareCodePoints(a.name, b.name);
+type PendingChanges = {
+  bytes: number;
+  notes: Map<string, PendingChange>;
+  replacement: boolean;
+};
+const newPending = (replacement = false): PendingChanges => ({
   bytes: 0,
   notes: new Map(),
   replacement
@@ -59,34 +67,86 @@ const size = (data: Data) => {
 };
 const valid = (n: number) => Number.isSafeInteger(n) && n >= 0;
 
+// Do not invoke getters or proxy traps to describe a thrown value. On older
+// runtimes without the native brand check, keep just the value's type.
+const errorKind = (error: unknown): string => {
+  if (!Error.isError?.(error)) {
+    return typeof error;
+  }
+  const proto = Object.getPrototypeOf(error);
+  return (
+    [TypeError, RangeError, SyntaxError].find(kind => kind.prototype === proto)
+      ?.name ?? 'Error'
+  );
+};
+
 // A recorder owns no Store reference after detachment. Its retained records
 // are keyed by sequence so eviction and cursor reads need no array shifts.
-class Session {
-  private owner?: RecordingGroup;
+class Recorder {
+  private unsubscribe?: () => void;
   private readonly options: Required<RecordingOptions>;
   private readonly history = new Map<
     number,
     { bytes: number; record: RecordedChange }
   >();
-  private readonly frames: Frame[] = [];
+  private readonly pending: PendingChanges[] = [];
   private status: RecordingPage['status'] = 'active';
+  private errorKind?: string;
   private latest = 0;
   private evicted = 0;
   private bytes = 0;
   private commits = 0;
 
-  constructor(owner: RecordingGroup, options: Required<RecordingOptions>) {
-    this.owner = owner;
+  constructor(store: Store, options: Required<RecordingOptions>) {
     this.options = options;
+    this.unsubscribe = store.transactions.observeChanges({
+      deletion: id => this.stage(store, deletions(store, id)),
+      detach: () => this.stop('detached'),
+      fail: error => this.fail(error),
+      finish: count => this.finish(store, count),
+      open: replacement => this.pending.push(newPending(replacement)),
+      removal: (id, name) => {
+        if (this.replacing) {
+          return;
+        }
+        const before = get(store, id, name);
+        return this.stage(store, before ? [{ before, id, name }] : []);
+      },
+      rollback: (count = this.pending.length) => {
+        if (count) {
+          this.pending.splice(-count);
+        }
+      },
+      write: (component, rows) => {
+        if (this.replacing) {
+          return;
+        }
+        const originals = prepareWrites(store, component, rows);
+        return () => this.accept(store, [this.prepare(store, originals())]);
+      }
+    });
   }
 
-  stop(status: 'detached' | 'failed') {
-    if (this.owner) {
-      this.owner.remove(this);
-      this.owner = undefined;
-      this.frames.length = 0;
+  private stage(store: Store, originals: Iterable<OriginalRow>) {
+    if (this.replacing) {
+      return;
+    }
+    const batch = this.prepare(store, originals);
+    return () => this.accept(store, [batch]);
+  }
+
+  private stop(status: 'detached' | 'failed') {
+    if (this.unsubscribe) {
+      this.unsubscribe();
+      this.unsubscribe = undefined;
+      this.pending.length = 0;
       this.status = status;
     }
+  }
+
+  private fail(error: unknown) {
+    this.stop('failed');
+    this.errorKind = errorKind(error);
   }
 
   handle(): Recording {
@@ -107,6 +167,7 @@ class Session {
         return {
           bytes: this.bytes,
           error: this.status === 'failed' ? 'capture_failed' : null,
+          ...(this.errorKind && { errorKind: this.errorKind }),
           evicted: this.evicted,
           latest: this.latest,
           records,
@@ -116,16 +177,11 @@ class Session {
     };
   }
 
-  open(replacement: boolean) {
-    this.frames.push(frame(replacement));
-  }
-
-  rollback(count = this.frames.length) {
-    this.frames.splice(-count);
-  }
-
-  finish(store: Store, count: number) {
-    const closed = this.frames.splice(-count);
+  private finish(store: Store, count: number) {
+    if (!count || !this.pending.length) {
+      return;
+    }
+    const closed = this.pending.splice(-count);
     if (closed[0]!.replacement) {
       this.stop('detached');
       return;
@@ -133,8 +189,8 @@ class Session {
     this.accept(store, closed);
   }
 
-  accept(store: Store, batches: Frame[]) {
-    const parent = this.frames.at(-1);
+  private accept(store: Store, batches: PendingChanges[]) {
+    const parent = this.pending.at(-1);
     const target = parent ?? batches.shift()!;
     for (const child of batches) {
       for (const [key, note] of child.notes) {
@@ -147,22 +203,22 @@ class Session {
     }
   }
 
-  get replacing() {
-    return this.frames[0]?.replacement;
+  private get replacing() {
+    return this.pending[0]?.replacement;
   }
 
   // Only successful operations install notes. An ancestor's first touch
   // already covers all inner writes.
-  prepare(store: Store, touches: Iterable<Touch>) {
-    const batch = frame();
+  private prepare(store: Store, touches: Iterable<OriginalRow>) {
+    const batch = newPending();
     const available =
-      this.options.maxBytes - this.frames.reduce((n, f) => n + f.bytes, 0);
+      this.options.maxBytes - this.pending.reduce((n, f) => n + f.bytes, 0);
     for (const { before, id, name } of touches) {
       const key = id + ':' + name;
-      if (batch.notes.has(key) || this.frames.some(f => f.notes.has(key))) {
+      if (batch.notes.has(key) || this.pending.some(f => f.notes.has(key))) {
         continue;
       }
-      const note: Note = { id, name };
+      const note: PendingChange = { id, name };
       if (before !== undefined) {
         note.lifetime = identity(store, id).lifetime;
         if (this.options.previous) {
@@ -178,7 +234,7 @@ class Session {
     return batch;
   }
 
-  private publish(store: Store, batch: Frame) {
+  private publish(store: Store, batch: PendingChanges) {
     const sorted = [...batch.notes.values()].sort(order);
     let commit = 0;
     for (const { id, lifetime, name, previous } of sorted) {
@@ -231,7 +287,7 @@ class Session {
   }
 }
 
-type Rows = readonly (readonly [Eid, unknown[]])[];
+type Rows = readonly (readonly [Eid, readonly unknown[]])[];
 
 // Only repeated IDs have intermediate values that cannot be read back.
 // Never call a Host getter to reconstruct such a value.
@@ -252,7 +308,7 @@ const checkPlainInput = (value: unknown): void => {
 const prepareWrites = (store: Store, c: Component, rows: Rows) => {
   const originals = new Map<
     Eid,
-    { before?: Data; changed: boolean; last: unknown[] }
+    { before?: Data; changed: boolean; last: readonly unknown[] }
   >();
   for (const [id, values] of rows) {
     const row = originals.get(id);
@@ -267,7 +323,7 @@ const prepareWrites = (store: Store, c: Component, rows: Rows) => {
       row.last = values;
     }
   }
-  return function* (): Iterable<Touch> {
+  return function* (): Iterable<OriginalRow> {
     for (const [id, { before, changed }] of originals) {
       if (before && !changed) {
         const after = get(store, id, c.name)!;
@@ -286,9 +342,9 @@ const prepareWrites = (store: Store, c: Component, rows: Rows) => {
 
 // Before a deletion, follow just the affected Reference edges. The backend
 // decides whether the operation succeeds and supplies the final values.
-const deletions = function* (store: Store, id: Eid): Iterable<Touch> {
+const deletions = function* (store: Store, id: Eid): Iterable<OriginalRow> {
   const deleted = new Set([id]);
-  const affected = new Map<string, Note>();
+  const affected = new Map<string, PendingChange>();
   for (const target of deleted) {
     for (const name of Object.keys(components(store, target))) {
       affected.set(target + ':' + name, { id: target, name });
@@ -316,95 +372,6 @@ const deletions = function* (store: Store, id: Eid): Iterable<Touch> {
   }
 };
 
-/** @internal Fan out only to internal sessions, never Host callbacks. */
-export class RecordingGroup {
-  private readonly sessions = new Set<Session>();
-  constructor(private readonly store: Store) {}
-
-  add(options: Required<RecordingOptions>) {
-    const session = new Session(this, options);
-    this.sessions.add(session);
-    return session.handle();
-  }
-
-  remove(session: Session) {
-    this.sessions.delete(session);
-    if (!this.sessions.size) {
-      this.store.transactions.recorders = undefined;
-    }
-  }
-
-  private each(run: (session: Session) => void) {
-    for (const session of this.sessions) {
-      try {
-        run(session);
-      } catch {
-        session.stop('failed');
-      }
-    }
-  }
-
-  private prepare(capture: (s: Session) => Frame | (() => Frame)) {
-    const batches = new Map<Session, Frame | (() => Frame)>();
-    this.each(s => {
-      if (!s.replacing) {
-        batches.set(s, capture(s));
-      }
-    });
-    return () =>
-      this.each(s => {
-        const batch = batches.get(s);
-        if (batch) {
-          s.accept(this.store, [typeof batch === 'function' ? batch() : batch]);
-        }
-      });
-  }
-
-  write(c: Component, rows: Rows) {
-    return this.prepare(s => {
-      const touches = prepareWrites(this.store, c, rows);
-      return () => s.prepare(this.store, touches());
-    });
-  }
-
-  deletion(id: Eid) {
-    return this.prepare(s => s.prepare(this.store, deletions(this.store, id)));
-  }
-
-  removal(id: Eid, name: string) {
-    return this.prepare(s => {
-      const before = get(this.store, id, name);
-      return s.prepare(this.store, before ? [{ before, id, name }] : []);
-    });
-  }
-
-  open(replacement = false) {
-    this.each(s => s.open(replacement));
-  }
-
-  // A backend can finish a commit and then lose its acknowledgement.
-  // Keep notes only if the Host can still retry or roll back the transaction.
-  unconfirmed() {
-    this.each(s => {
-      if (!this.store.backend.inTransaction()) {
-        s.rollback();
-      }
-    });
-  }
-
-  rollback(count: number) {
-    this.each(s => s.rollback(count));
-  }
-
-  finish(count: number) {
-    this.each(s => s.finish(this.store, count));
-  }
-
-  detach() {
-    this.each(s => s.stop('detached'));
-  }
-}
-
 export const attach = (
   store: Store,
   {
@@ -421,6 +388,5 @@ export const attach = (
   ) {
     throw new TypeError('Invalid Recording options');
   }
-  const group = (store.transactions.recorders ??= new RecordingGroup(store));
-  return group.add({ maxBytes, maxRecords, previous });
+  return new Recorder(store, { maxBytes, maxRecords, previous }).handle();
 };

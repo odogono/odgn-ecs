@@ -24,6 +24,7 @@ defmodule OdgnEcs.Recording do
           required(:omitted) => [:data | :previous]
         }
   @type page :: %{
+          optional(:error_kind) => String.t(),
           status: :active | :detached | :failed,
           error: nil | :capture_failed,
           latest: non_neg_integer(),
@@ -78,7 +79,9 @@ defmodule OdgnEcs.Recording do
     first = max(cursor, s.evicted) + 1
     last = min(s.latest, first + limit - 1)
     records = for seq <- first..last//1, do: :ets.lookup_element(table, seq, 2)
-    Map.take(s, [:status, :error, :latest, :evicted, :bytes]) |> Map.put(:records, records)
+
+    Map.take(s, [:status, :error, :error_kind, :latest, :evicted, :bytes])
+    |> Map.put(:records, records)
   end
 
   @doc "Stop collecting. Retained records remain readable."
@@ -102,13 +105,13 @@ defmodule OdgnEcs.Recording do
   defp state(handle), do: :ets.lookup_element(handle.table, :state, 2)
   defp save(handle, state), do: :ets.insert(handle.table, {:state, state})
 
-  defp stop(handle, status) do
+  defp stop(handle, status, diagnostic \\ %{}) do
     try do
       s = state(handle)
 
       if s.status == :active do
         error = if status == :failed, do: :capture_failed
-        save(handle, %{s | status: status, error: error, frames: []})
+        save(handle, Map.merge(%{s | status: status, error: error, frames: []}, diagnostic))
       end
     rescue
       ArgumentError -> :ok
@@ -128,10 +131,18 @@ defmodule OdgnEcs.Recording do
       _ -> nil
     end
   catch
-    _, _ ->
-      stop(handle, :failed)
+    kind, reason ->
+      stop(handle, :failed, %{error_kind: error_kind(kind, reason)})
       nil
   end
+
+  # Never retain an arbitrary reason or invoke a Host exception formatter.
+  defp error_kind(:error, %{__exception__: true, __struct__: mod}) when is_atom(mod),
+    do: Atom.to_string(mod)
+
+  defp error_kind(:error, :badarith), do: "ArithmeticError"
+  defp error_kind(:error, :badarg), do: "ArgumentError"
+  defp error_kind(kind, _), do: Atom.to_string(kind)
 
   @doc false
   def boundary(world, event) do
@@ -153,6 +164,9 @@ defmodule OdgnEcs.Recording do
   defp boundary(_, handle, s, {:open, name}) do
     save(handle, %{s | frames: [frame(name) | s.frames]})
   end
+
+  # Memory accepts a commit without an open transaction.
+  defp boundary(_, _, %{frames: []}, {action, _}) when action in [:commit, :rollback], do: :ok
 
   defp boundary(world, handle, s, {action, name}) do
     {inner, [target | rest]} =

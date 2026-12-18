@@ -78,6 +78,7 @@ Found by running both implementations side by side for [#5](https://github.com/o
 - **TypeScript:** writes `2`.
 - **Where it shows:** in `json` and `array` properties, in `edl_value`, and in a definition's `default`.
 - **Effect:** readers take the two as the same number. A definition whose default is such a float is rewritten, unchanged in meaning, whenever the other language defines it.
+- **Recordings:** a float property with value 2 costs 7 bytes as `{"v":2}` in TypeScript and 9 as `{"v":2.0}` in Elixir. At an 8-byte limit Elixir omits the value while TypeScript retains it. The [Recording rule](store.md#recording-committed-component-changes) measures each runtime's compact JSON, so identical byte limits can also evict different records.
 - **Intended:** compare as numbers, as `edl_value` now does. Writing one form is a format question for [ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md).
 
 **S4. Key order in `edl_value`.**

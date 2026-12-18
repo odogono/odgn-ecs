@@ -1,4 +1,4 @@
-import type { Eid, Store } from '../store';
+import { entityGeneration, type Eid, type Store } from '../store';
 
 export type EntityIdentity = { id: Eid; lifetime: string };
 
@@ -8,7 +8,7 @@ const openings = new WeakMap<Store, string>();
 export const identity = (
   store: Store,
   id: Eid,
-  generation = store.transactions.generation(id)
+  generation = entityGeneration(store, id)
 ): EntityIdentity => {
   let opening = openings.get(store);
   if (opening === undefined) {

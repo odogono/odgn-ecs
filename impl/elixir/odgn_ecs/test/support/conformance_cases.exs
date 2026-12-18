@@ -260,7 +260,7 @@ defmodule OdgnEcs.ConformanceTest do
       end)
 
     assert page |> JSON.encode!() |> JSON.decode!() ==
-             Map.merge(%{"error" => nil, "bytes" => page.bytes}, expected)
+             Map.put(expected, "error", nil)
 
     acc
   end

@@ -113,10 +113,10 @@ export const openStore = (
   };
 };
 
-/** Closes the World's backend */
+/** Detaches recorders before closing the World's backend */
 export const closeStore = (store: Store) => {
+  store.transactions.detachRecorders();
   store.backend.close();
-  store.transactions.recorders?.detach();
 };
 
 /** The World's stable UUID */
@@ -234,7 +234,7 @@ export const entities = (store: Store): Eid[] => store.backend.entities();
  * with a `referenced` error and changes nothing.
  */
 export const deleteEntity = (store: Store, eid: Eid) => {
-  const recorded = store.transactions.recorders?.deletion(eid);
+  const recorded = store.transactions.prepareDeletion(eid);
   try {
     store.backend.deleteEntity(eid);
   } catch (error) {
@@ -280,7 +280,7 @@ const writeRows = (
   c: Component,
   rows: readonly (readonly [Eid, unknown[]])[]
 ) => {
-  const recorded = store.transactions.recorders?.write(c, rows);
+  const recorded = store.transactions.prepareWrite(c, rows);
   store.backend.write(c, rows);
   recorded?.();
 };
@@ -309,7 +309,7 @@ export const putMany = (
 /** Takes a component from an entity */
 export const remove = (store: Store, eid: Eid, name: string) => {
   const c = fetchComponent(store, name);
-  const recorded = store.transactions.recorders?.removal(eid, name);
+  const recorded = store.transactions.prepareRemoval(eid, name);
   store.backend.remove(c, eid);
   recorded?.();
 };

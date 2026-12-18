@@ -77,7 +77,7 @@ The defaults are 1,000 records, 1,048,576 payload bytes and `previous: false`. E
 
 Read up to 100 records by default. Pass the last record's `:sequence` as `:after` to continue. A cursor below `page.evicted` means records were lost. `page.latest` is the highest sequence issued and `page.bytes` counts retained payload across all pages.
 
-Keep the attaching process alive and serialise access through the Writer. Its ETS table remains readable after manual detach, World closure or successful Restore or Fork into the World. A capture fault stops just that recorder with `status: :failed` and `error: :capture_failed`. Call `Recording.dispose/1` in the attaching process to release the history, or let that process exit.
+Keep the attaching process alive and serialise access through the Writer. Its ETS table remains readable after manual detach, World closure or successful Restore or Fork into the World. A capture fault stops just that recorder with `status: :failed` and `error: :capture_failed`. The failed page retains a short `:error_kind` diagnostic such as `"ArithmeticError"`. Call `Recording.dispose/1` in the attaching process to release the history, or let that process exit.
 
 ## How it works
 

@@ -339,6 +339,7 @@ const runOp = (context: Awaited<ReturnType<typeof build>>, op: unknown[]) => {
         .get(a)!
         .read(op[2] as { after?: number; limit?: number });
       const expected = op[3] as {
+        bytes: number;
         evicted: number;
         latest: number;
         records: Record<string, unknown>[];
@@ -366,7 +367,6 @@ const runOp = (context: Awaited<ReturnType<typeof build>>, op: unknown[]) => {
       );
       expect(page).toEqual({
         ...expected,
-        bytes: page.bytes,
         error: null,
         records
       } as never);

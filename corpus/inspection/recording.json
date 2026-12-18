@@ -33,6 +33,7 @@
             "status": "active",
             "latest": 1,
             "evicted": 0,
+            "bytes": 17,
             "records": [
               {
                 "sequence": 1,
@@ -60,6 +61,7 @@
             "status": "detached",
             "latest": 1,
             "evicted": 0,
+            "bytes": 17,
             "records": [
               {
                 "sequence": 1,
@@ -83,6 +85,7 @@
             "status": "active",
             "latest": 4,
             "evicted": 0,
+            "bytes": 25,
             "records": [
               {
                 "sequence": 1,
@@ -144,14 +147,26 @@
           "recording",
           "r",
           {},
-          { "status": "active", "latest": 0, "evicted": 0, "records": [] }
+          {
+            "status": "active",
+            "latest": 0,
+            "evicted": 0,
+            "bytes": 0,
+            "records": []
+          }
         ],
         ["rollback"],
         [
           "recording",
           "r",
           {},
-          { "status": "active", "latest": 0, "evicted": 0, "records": [] }
+          {
+            "status": "active",
+            "latest": 0,
+            "evicted": 0,
+            "bytes": 0,
+            "records": []
+          }
         ],
         ["begin"],
         ["put", "a", "hp", { "v": 3 }],
@@ -180,6 +195,7 @@
             "status": "active",
             "latest": 3,
             "evicted": 0,
+            "bytes": 21,
             "records": [
               {
                 "sequence": 1,
@@ -222,6 +238,7 @@
             "status": "active",
             "latest": 3,
             "evicted": 0,
+            "bytes": 21,
             "records": [
               {
                 "sequence": 2,
@@ -261,6 +278,7 @@
             "status": "active",
             "latest": 1,
             "evicted": 0,
+            "bytes": 14,
             "records": [
               {
                 "sequence": 1,
@@ -306,6 +324,7 @@
             "status": "active",
             "latest": 2,
             "evicted": 0,
+            "bytes": 21,
             "records": [
               {
                 "sequence": 1,
@@ -358,6 +377,7 @@
             "status": "active",
             "latest": 3,
             "evicted": 0,
+            "bytes": 10,
             "records": [
               {
                 "sequence": 1,
@@ -416,6 +436,7 @@
             "status": "active",
             "latest": 3,
             "evicted": 1,
+            "bytes": 14,
             "records": [
               {
                 "sequence": 2,
@@ -448,6 +469,7 @@
             "status": "active",
             "latest": 3,
             "evicted": 2,
+            "bytes": 7,
             "records": [
               {
                 "sequence": 3,
@@ -471,6 +493,7 @@
             "status": "active",
             "latest": 4,
             "evicted": 2,
+            "bytes": 7,
             "records": [
               {
                 "sequence": 3,
@@ -513,6 +536,7 @@
             "status": "active",
             "latest": 1,
             "evicted": 0,
+            "bytes": 7,
             "records": [
               {
                 "sequence": 1,
@@ -543,7 +567,13 @@
           "recording",
           "r",
           {},
-          { "status": "active", "latest": 0, "evicted": 0, "records": [] }
+          {
+            "status": "active",
+            "latest": 0,
+            "evicted": 0,
+            "bytes": 0,
+            "records": []
+          }
         ],
         ["discard_changes"]
       ],
@@ -572,6 +602,7 @@
             "status": "active",
             "latest": 2,
             "evicted": 0,
+            "bytes": 7,
             "records": [
               {
                 "sequence": 1,
@@ -606,6 +637,53 @@
         ["a", "owner", "removed", null],
         ["b", "hp", "removed", null]
       ]
+    },
+    {
+      "name": "payload bytes count UTF-8 for both values across all retained pages",
+      "ops": [
+        ["inspect_lifetime", "a", "a"],
+        ["put", "a", "text", { "v": "é" }],
+        ["start_recording", "r", { "max_bytes": 22, "previous": true }],
+        ["put", "a", "text", { "v": "😃" }],
+        [
+          "recording",
+          "r",
+          { "limit": 0 },
+          {
+            "status": "active",
+            "latest": 1,
+            "evicted": 0,
+            "bytes": 22,
+            "records": []
+          }
+        ],
+        [
+          "recording",
+          "r",
+          {},
+          {
+            "status": "active",
+            "latest": 1,
+            "evicted": 0,
+            "bytes": 22,
+            "records": [
+              {
+                "sequence": 1,
+                "commit": 1,
+                "id": "a",
+                "lifetime": "a",
+                "component": "text",
+                "kind": "changed",
+                "omitted": [],
+                "data": { "v": "😃" },
+                "previous": { "lifetime": "a", "data": { "v": "é" } }
+              }
+            ]
+          }
+        ],
+        ["discard_changes"]
+      ],
+      "expect": []
     }
   ]
 }

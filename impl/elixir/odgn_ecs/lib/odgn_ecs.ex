@@ -153,7 +153,7 @@ defmodule OdgnEcs do
   @spec storage_format(String.t()) :: {:ok, Format.t()} | {:error, Error.t()}
   defdelegate storage_format(path), to: Format, as: :read
 
-  @doc "Closes the World. Changes not yet committed are lost."
+  @doc "Detaches recorders and closes the World. Changes not yet committed are lost."
   @spec close(t()) :: :ok
   def close(%__MODULE__{} = world) do
     Recording.boundary(world, :close)
@@ -916,8 +916,9 @@ defmodule OdgnEcs do
 
       {:error, _} = err ->
         if not backend.in_transaction?(state) do
-          Recording.boundary(world, {:rollback, {:savepoint, name}})
-          rollback_gen_to(cache, name)
+          # The backend ended the whole transaction, including outer savepoints.
+          Recording.boundary(world, {:rollback, :transaction})
+          rollback_gen_frame(cache)
           notify_entities(cache, :rollback)
           refresh_definitions(world)
         end

@@ -155,7 +155,7 @@ if (started.status === 'ok') {
 
 `RecordingOptions` defaults to `{ maxRecords: 1000, maxBytes: 1048576, previous: false }`. The byte limit covers UTF-8 JSON for retained Component data. Set it to zero for summaries. Each `RecordedChange` includes `sequence`, `commit`, `type: 'change'` and the fields of an inspected change. Enable `previous` for the original lifetime and data, or null on addition. Check `omitted` for `'data'` or `'previous'` when a value did not fit. Lifetimes remain available.
 
-`read()` returns a detached `RecordingPage` with up to 100 records by default. Pass the last record's `sequence` as `after` to continue. A cursor below `evicted` means records were lost. `latest` and `bytes` report the latest sequence and retained payload size across all pages. A recorder stays `active` until detached, the Store closes or Restore or Fork replaces its World. An internal capture error leaves it `failed` with `error: 'capture_failed'`. You can still read the retained records in either case.
+`read()` returns a detached `RecordingPage` with up to 100 records by default. Pass the last record's `sequence` as `after` to continue. A cursor below `evicted` means records were lost. `latest` and `bytes` report the latest sequence and retained payload size across all pages. A recorder stays `active` until detached, the Store closes or Restore or Fork replaces its World. An internal capture error leaves it `failed` with `error: 'capture_failed'` and an `errorKind` such as `'TypeError'`. Older runtimes without `Error.isError` report the thrown value's type. You can still read the retained records in either case.
 
 ## Queries: `src/entity/index.ts`
 

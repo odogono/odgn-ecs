@@ -52,6 +52,7 @@ defmodule OdgnEcs.RecordingTest do
     assert %{
              status: :failed,
              error: :capture_failed,
+             error_kind: "ArithmeticError",
              latest: 1,
              records: [%{data: %{"v" => "old"}}]
            } = Recording.read(a)
@@ -170,5 +171,41 @@ defmodule OdgnEcs.RecordingTest do
     end
 
     assert run.(true) == run.(false)
+  end
+
+  test "an idle memory commit leaves recorders active" do
+    {world, id} = setup_world()
+    {:ok, history} = Inspection.start_recording(world)
+    :ok = OdgnEcs.commit(world)
+    :ok = OdgnEcs.put(world, id, "label", %{"v" => "one"})
+
+    assert %{status: :active, latest: 1, records: [%{commit: 1, data: %{"v" => "one"}}]} =
+             Recording.read(history)
+
+    :ok = OdgnEcs.close(world)
+  end
+
+  test "losing the outer transaction on release drops all tentative changes" do
+    on_release = fn state, "inner" ->
+      :ok = OdgnEcs.Memory.rollback(state)
+      {:error, :lost_transaction}
+    end
+
+    {world, id} = setup_world(backend: OdgnEcs.PortableBackend, on_release: on_release)
+    {:ok, history} = Inspection.start_recording(world)
+    :ok = OdgnEcs.begin(world)
+    :ok = OdgnEcs.put(world, id, "label", %{"v" => "one"})
+    :ok = OdgnEcs.savepoint(world, "inner")
+    :ok = OdgnEcs.put(world, id, "label", %{"v" => "two"})
+    assert {:error, :lost_transaction} = OdgnEcs.release(world, "inner")
+    :ok = OdgnEcs.put(world, id, "label", %{"v" => "three"})
+
+    assert %{
+             status: :active,
+             latest: 1,
+             records: [%{commit: 1, kind: :added, data: %{"v" => "three"}}]
+           } = Recording.read(history)
+
+    :ok = OdgnEcs.close(world)
   end
 end
