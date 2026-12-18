@@ -67,17 +67,11 @@ export const compareBuilds = async <T extends Sample>(
           trials.push({ first, percent, second });
         }
         const percent = median(trials.map(t => t.percent));
-        const above = trials.filter(t => t.percent > 2);
-        const sustained =
-          percent > 2 &&
-          above.length >= 0.75 * pairs &&
-          above.some(t => t.first.mode === from) &&
-          above.some(t => t.first.mode === to);
         comparisons.push({
           backend,
           from,
+          investigate: to === 'disabled' && percent > 2,
           percent,
-          sustained,
           to,
           trials,
           workload

@@ -6,7 +6,11 @@ const arcade = join(import.meta.dir, '..');
 const root = join(arcade, '../..');
 
 const git = (...args: string[]) => {
-  const result = Bun.spawnSync(['git', ...args], { cwd: root });
+  // A hook can export GIT_DIR and redirect both commands despite cwd.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))
+  );
+  const result = Bun.spawnSync(['git', ...args], { cwd: root, env });
   if (!result.success) {
     throw new Error(result.stderr.toString());
   }

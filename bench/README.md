@@ -73,7 +73,7 @@ Each trial starts a fresh module Worker and World with the usual 200 warm-up and
 
 The runner stops on a different replay fingerprint anywhere in a workload, a different SQLite version or an unexpected recording state. JSON includes both commit IDs and each pair in execution order. The text report gives the median of the individual pairs’ percentage changes in p50 frame time (simulation plus snapshot). Positive means slower. The first comparison uses the baseline as its denominator and the second uses the disabled candidate.
 
-Investigate a disabled slowdown when the median exceeds 2% and at least three quarters of pairs exceed 2%, with both orders represented among those pairs. Use at least four pairs for measurements. One pair can smoke-test the harness. This is a diagnostic threshold on a single machine, outside CI.
+The runner flags a disabled median slowdown above 2% for investigation (`investigate` in JSON). Check how many pairs crossed 2% and whether the slowdown appeared in both orders before calling it sustained. Use an even number of pairs, at least four, to give each order equal weight. An odd count gives the first order one extra pair. One pair is useful for a smoke test. This threshold is diagnostic and runs outside CI.
 
 ### Inspection results, 2026-12-18
 

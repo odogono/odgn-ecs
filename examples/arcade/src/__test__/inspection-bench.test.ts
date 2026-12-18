@@ -32,7 +32,7 @@ test('pair builds in both orders on a fixed workload, backend and driver', async
   }
 });
 
-test('use the median of paired changes and flag repeated increases above 2%', async () => {
+test('use the median of paired changes and flag any disabled median above 2%', async () => {
   // Vary the denominators so the change between medians would be different.
   const times = {
     baseline: [100, 200, 300, 400, 100, 100, 100, 100],
@@ -49,8 +49,8 @@ test('use the median of paired changes and flag repeated increases above 2%', as
     },
     { kind: 'swarm', size: 500 }
   );
-  expect(groups[0]).toMatchObject({ percent: 4, sustained: true });
-  expect(groups[1]).toMatchObject({ percent: 3.5, sustained: false });
+  expect(groups[0]).toMatchObject({ investigate: true, percent: 4 });
+  expect(groups[1]).toMatchObject({ investigate: true, percent: 3.5 });
   expect(
     groups.every(group =>
       group.trials.every(
@@ -59,6 +59,19 @@ test('use the median of paired changes and flag repeated increases above 2%', as
       )
     )
   ).toBe(true);
+});
+
+test('exclude the threshold itself and the separate recording cost', async () => {
+  const groups = await compareBuilds(
+    1,
+    async (mode, trial) => ({
+      ...sample(mode, trial),
+      p50: { baseline: 100, disabled: 102, recording: 153 }[mode]
+    }),
+    { kind: 'debris' }
+  );
+  expect(groups[0]).toMatchObject({ investigate: false, percent: 2 });
+  expect(groups[2]).toMatchObject({ investigate: false, percent: 50 });
 });
 
 test('compare later trials and the enabled phase to the original replay', async () => {

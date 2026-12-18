@@ -224,12 +224,12 @@ if (values.json) {
       for (const {
         backend,
         from,
+        investigate,
         percent,
-        sustained,
         to,
         workload
       } of run.results) {
-        const flag = to === 'disabled' && sustained ? ' · investigate' : '';
+        const flag = investigate ? ' · investigate' : '';
         console.log(
           `${workload} ${backend} · ${from} → ${to} · ${percent.toFixed(2)}%${flag}`
         );

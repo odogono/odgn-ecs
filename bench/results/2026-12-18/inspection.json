@@ -16,8 +16,8 @@
         {
           "backend": "memory",
           "from": "baseline",
+          "investigate": false,
           "percent": -0.9047606959098193,
-          "sustained": false,
           "to": "disabled",
           "trials": [
             {
@@ -174,8 +174,8 @@
         {
           "backend": "sqlite",
           "from": "baseline",
+          "investigate": false,
           "percent": 0.058496514084892204,
-          "sustained": false,
           "to": "disabled",
           "trials": [
             {
@@ -340,8 +340,8 @@
         {
           "backend": "memory",
           "from": "baseline",
+          "investigate": false,
           "percent": -0.17852454477962712,
-          "sustained": false,
           "to": "disabled",
           "trials": [
             {
@@ -498,8 +498,8 @@
         {
           "backend": "sqlite",
           "from": "baseline",
+          "investigate": false,
           "percent": -0.7165811460471803,
-          "sustained": false,
           "to": "disabled",
           "trials": [
             {
@@ -664,8 +664,8 @@
         {
           "backend": "memory",
           "from": "disabled",
+          "investigate": false,
           "percent": 13.703388549624796,
-          "sustained": true,
           "to": "recording",
           "trials": [
             {
@@ -826,8 +826,8 @@
         {
           "backend": "sqlite",
           "from": "disabled",
+          "investigate": false,
           "percent": 22.81927636686369,
-          "sustained": true,
           "to": "recording",
           "trials": [
             {
@@ -996,8 +996,8 @@
         {
           "backend": "memory",
           "from": "disabled",
+          "investigate": false,
           "percent": 14.69534377908664,
-          "sustained": true,
           "to": "recording",
           "trials": [
             {
@@ -1158,8 +1158,8 @@
         {
           "backend": "sqlite",
           "from": "disabled",
+          "investigate": false,
           "percent": 33.081573226299426,
-          "sustained": true,
           "to": "recording",
           "trials": [
             {
