@@ -10,9 +10,12 @@ import {
   LoadError,
   ScriptError,
   defineCapability,
+  defineObjectKind,
   nothing,
   num,
+  shape,
   text,
+  type Report,
   type Value
 } from '@northtalk/ts';
 import { composeEDL } from '@odgn/ecs/edl';
@@ -26,9 +29,11 @@ import { deleteEntity, ensureEntity, exists, query } from '@odgn/ecs/store';
 
 import {
   ScriptLoadError,
+  createEcsTalk,
   outcome,
   type EcsTalk,
-  type Pending
+  type Pending,
+  type WorldAccess
 } from '../ecs-talk';
 import { linearize } from '../message-path';
 import {
@@ -1020,5 +1025,173 @@ end beforeGo`;
     const pending = talk.request(hero, 'greet', [], now());
     await idle(talk, pending);
     expect(outcome(pending)).rejects.toThrow('released');
+  });
+});
+
+describe('host-controlled execution (Stage 1)', () => {
+  test('rejects invalid worldAccess values', async () => {
+    const { world } = await buildWorld(EDL);
+    expect(() =>
+      createEcsTalk(world, { worldAccess: 'write-only' as WorldAccess })
+    ).toThrow(RangeError);
+    await world.close();
+  });
+
+  test('supports custom Host Object owners via loadScript, deliverTo and deliverBatch', async () => {
+    const { id, world } = await buildWorld(EDL);
+    const seen: string[] = [];
+    const reports: Report[] = [];
+    const regionKind = defineObjectKind<{ region: string }>({
+      name: 'region',
+      props: {
+        label: {
+          get: o => text(o.native.region),
+          getCost: { fuel: 1 }
+        }
+      }
+    });
+    const talk = createEcsTalk(world, {
+      capabilities: [
+        () =>
+          defineCapability('log', {
+            write: {
+              args: [shape.text],
+              cost: { fuel: 1 },
+              fire: (_call, line) => {
+                seen.push(line);
+              },
+              mode: 'fire-and-forget'
+            }
+          })
+      ],
+      onReport: report => reports.push(report),
+      worldAccess: 'none'
+    });
+    const north = talk.group.object(regionKind, 'north', { region: 'North' });
+    talk.loadScript(
+      'north-region',
+      'on enter tag\n  tell log to write (the label of me) & ":" & tag\nend enter',
+      { owner: north }
+    );
+    talk.loadEntityScript(
+      id('hero'),
+      'on arrive tag\n  tell log to write "hero:" & tag\nend arrive'
+    );
+
+    const directId = talk.deliverTo(north, 'enter', [text('one')]);
+    expect(typeof directId).toBe('string');
+    talk.pumpUntilIdle(now());
+    expect(seen).toEqual(['North:one']);
+
+    seen.length = 0;
+    const batch = talk.deliverBatch(
+      [
+        { args: [text('two')], message: 'arrive', to: id('hero') },
+        { args: [text('three')], message: 'enter', target: north }
+      ],
+      now()
+    );
+    expect(batch.ids).toHaveLength(2);
+    expect(batch.nextDeadline).toBeUndefined();
+    expect(seen).toEqual(['North:three', 'hero:two']);
+    expect(reports.some(r => r.kind === 'run end')).toBe(true);
+    await world.close();
+  });
+
+  test('rejects gone Entity Handles in loadScript, deliverTo and deliverBatch', async () => {
+    const { id, world } = await buildWorld(EDL);
+    const { talk } = startTalk(world);
+    const dust = id('dust');
+    const dustHandle = talk.handle(dust);
+    deleteEntity(world.store, dust);
+
+    expect(() =>
+      talk.loadScript('gone-owner', 'on hi\nend hi', { owner: dustHandle })
+    ).toThrow('object gone');
+    expect(() => talk.deliverTo(dustHandle, 'hi')).toThrow('object gone');
+    expect(() =>
+      talk.deliverBatch([{ message: 'hi', target: dustHandle }], now())
+    ).toThrow('object gone');
+    await world.close();
+  });
+
+  test('reports putServiceScript reload and rollbackStep cancellation via onReport and cancels Step broadcasts', async () => {
+    const { world } = await buildWorld(EDL);
+    const seen: string[] = [];
+    const reports: Report[] = [];
+    const talk = createEcsTalk(world, {
+      capabilities: [
+        () =>
+          defineCapability('log', {
+            write: {
+              args: [shape.text],
+              cost: { fuel: 1 },
+              fire: (_call, line) => {
+                seen.push(line);
+              },
+              mode: 'fire-and-forget'
+            }
+          })
+      ],
+      onReport: report => reports.push(report),
+      worldAccess: 'none'
+    });
+    talk.loadServiceScript(
+      'svc',
+      'on ping\n  tell log to write "v1"\nend ping'
+    );
+    talk.deliverService('svc', 'ping');
+    talk.pumpUntilIdle(now());
+    expect(seen).toEqual(['v1']);
+
+    reports.length = 0;
+    talk.putServiceScript('svc', 'on ping\n  tell log to write "v2"\nend ping');
+    talk.deliverService('svc', 'ping');
+    talk.pumpUntilIdle(now());
+    expect(seen).toEqual(['v1', 'v2']);
+    expect(reports.some(r => r.kind === 'run end')).toBe(true);
+
+    talk.loadScript(
+      'waiter',
+      'on hold\n  wait 5 s\n  tell log to write "leaked"\nend hold'
+    );
+    reports.length = 0;
+    talk.beginStep();
+    talk.broadcast('hold');
+    talk.pumpUntilIdle(now());
+    const rolled = talk.rollbackStep();
+    expect(rolled).toEqual({ nextDeadline: undefined });
+    expect(
+      reports.some(r => r.kind === 'run end' && r.outcome === 'cancelled')
+    ).toBe(true);
+    talk.pumpUntilIdle(now(6000));
+    expect(seen).toEqual(['v1', 'v2']);
+    await world.close();
+  });
+
+  test('Host grants override still narrows world and addLibrary respects worldAccess none', async () => {
+    const { id, world } = await buildWorld(EDL);
+    const { talk } = startTalk(world, { worldAccess: 'none' });
+    expect(() =>
+      talk.addLibrary(
+        'badlib',
+        'function lookup name\n  ask world to named name\n  return it\nend lookup'
+      )
+    ).toThrow(LoadError);
+    talk.loadScript(
+      'with-override',
+      'on who\n  ask world to named "hero"\n  return it\nend who',
+      { grants: { world: talk.worldCapability.grant(['named'], undefined) } }
+    );
+    expect(() =>
+      talk.loadScript(
+        'override-denied-write',
+        'on bad\n  ask world to named "hero"\n  put it into h\n  ask world to destroy h\nend bad',
+        { grants: { world: talk.worldCapability.grant(['named'], undefined) } }
+      )
+    ).toThrow(LoadError);
+    const hero = id('hero');
+    expect(talk.handle(hero)).toBeDefined();
+    await world.close();
   });
 });
