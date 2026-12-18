@@ -96,7 +96,7 @@ end
 
 Each `:system` entry gives its name, `:at`, `:time_source`, `:matched` count, `:transactional` flag and enclosing Step `:context` or nil. Direct calls use caller time. Within a Step, `context.at` uses World time and `context.attempt` distinguishes retries. By default `:systems` is false and `:max_matched_ids` is zero. A positive limit requires System recording. The `:matches` list holds Entity IDs and lifetimes in query order. Names and match lists share the byte budget with Component data. Check `:omitted` for missing names or incomplete lists.
 
-Use the entry's `:sequence` to find later records with that `:execution`. The `:outcome` record gives `:duration_ms` and `:returned` or `:threw`. A System entered inside a transaction or savepoint also gets a `:transaction` record with `:committed`, `:rolled_back` or `:unknown`. A non-nil `:commit` links it to the net changes. Only the newest `:max_records` unresolved links are kept, and an outcome may refer to an evicted entry.
+Use the entry's `:sequence` to find later records with that `:execution`. The `:outcome` record gives `:duration_ms` and `:returned` or `:threw`. A System entered inside a transaction or savepoint also gets a `:transaction` record with `:committed`, `:rolled_back` or `:unknown`. After `:unknown`, a retry or rollback can append a later outcome for the same `:execution`. Use the highest `:sequence` for the latest outcome. A non-nil `:commit` links it to the net changes. Only the newest `:max_records` unresolved links are kept, and an outcome may refer to an evicted entry.
 
 ## How it works
 

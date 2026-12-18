@@ -19,6 +19,7 @@ import {
   type StepResult
 } from '@odgn/ecs/engine';
 import type { StoreBackend } from '@odgn/ecs/experimental/store';
+import { startRecording, type RecordingEntry } from '@odgn/ecs/inspect';
 import {
   armSystems,
   closeStore,
@@ -69,7 +70,12 @@ const suite = <T extends { cases: unknown[] }>(
 type Json = Record<string, unknown>;
 
 type Spec = {
-  cases: { name: string; steps: Json[] }[];
+  cases: {
+    execution_log?: unknown[][];
+    fail_first_output?: boolean;
+    name: string;
+    steps: Json[];
+  }[];
   components: { columns: Json[]; name: string }[];
   edl: string;
   scripts: Json[] | null;
@@ -219,7 +225,11 @@ const portable = (inner: StoreBackend): StoreBackend => ({
   write: (c, r) => inner.write(c, r)
 });
 
-const build = async (spec: Spec, kind: 'memory' | 'portable' | 'sqlite') => {
+const build = async (
+  spec: Spec,
+  kind: 'memory' | 'portable' | 'sqlite',
+  failFirstOutput = false
+) => {
   const defs = spec.components.map(c =>
     defineComponent({
       id: c.name,
@@ -265,6 +275,10 @@ const build = async (spec: Spec, kind: 'memory' | 'portable' | 'sqlite') => {
     hostPut(store, 'step_output', nextSeq, [eid, text]);
   };
   const takeOutput = () => {
+    if (failFirstOutput) {
+      failFirstOutput = false;
+      throw new Error('The case rejects the first Step output');
+    }
     const rows = hostScan(store, 'step_output');
     for (const [key] of rows) {
       hostDelete(store, 'step_output', key);
@@ -443,12 +457,42 @@ const checkDeadline = (engine: Engine<Value>, holder: Json) => {
   }
 };
 
+const executionRow = (entry: RecordingEntry): unknown[] => {
+  const { sequence, type } = entry;
+  switch (entry.type) {
+    case 'system':
+      expect(entry.transactional).toBe(true);
+      return [
+        sequence,
+        type,
+        entry.name,
+        entry.timeSource,
+        entry.at,
+        entry.context,
+        entry.matched
+      ];
+    case 'outcome':
+      return [
+        sequence,
+        type,
+        entry.execution,
+        entry.outcome === 'fulfilled' ? 'success' : entry.outcome
+      ];
+    case 'transaction':
+      return [sequence, type, entry.execution, entry.outcome, entry.commit];
+    case 'change':
+      return [sequence, type, entry.component, entry.commit];
+  }
+};
+
 for (const kind of ['sqlite', 'memory', 'portable'] as const) {
   for (const [file, spec] of suite<Spec>('steps')) {
     describe(`${kind} steps/${file}`, () => {
       for (const c of spec.cases) {
         test(c.name, async () => {
-          const built = await build(spec, kind);
+          const built = await build(spec, kind, c.fail_first_output);
+          const recording =
+            c.execution_log && startRecording(built.store, { systems: true });
           answered = undefined;
           for (const s of c.steps) {
             if ('step' in s) {
@@ -500,6 +544,17 @@ for (const kind of ['sqlite', 'memory', 'portable'] as const) {
             }
           }
           closeStore(built.store);
+          if (c.execution_log) {
+            if (recording?.status !== 'ok') {
+              throw new Error('Recording busy before first Step');
+            }
+            const page = recording.value.read({
+              limit: c.execution_log.length + 1
+            });
+            expect(page.status).toBe('detached');
+            expect(page.evicted).toBe(0);
+            expect(page.records.map(executionRow)).toEqual(c.execution_log);
+          }
         });
       }
     });

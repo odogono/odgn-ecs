@@ -9,6 +9,12 @@ import {
 } from '../store';
 import { checkJsonValue } from '../store/json';
 import { colEqual, compareCodePoints } from '../store/query-eval';
+import type {
+  SystemContextType,
+  SystemMatches,
+  SystemOutcome,
+  SystemSource
+} from '../store/transactions';
 import { identity, type EntityIdentity } from './identity';
 
 export type RecordingOptions = {
@@ -30,7 +36,7 @@ export type RecordedChange = EntityIdentity & {
   type: 'change';
 };
 
-type Context = { at: number; attempt: number; type: 'step' | 'frame' };
+type Context = { at: number; attempt: number; type: SystemContextType };
 
 export type RecordedSystem = {
   at: number;
@@ -40,7 +46,7 @@ export type RecordedSystem = {
   name?: string;
   omitted: ('name' | 'matches')[];
   sequence: number;
-  timeSource: 'caller' | 'engine' | 'frame';
+  timeSource: SystemSource;
   transactional: boolean;
   type: 'system';
 };
@@ -48,7 +54,7 @@ export type RecordedSystem = {
 export type RecordedOutcome = {
   durationMs: number;
   execution: number;
-  outcome: 'returned' | 'threw' | 'fulfilled' | 'rejected';
+  outcome: SystemOutcome;
   promise?: true;
   sequence: number;
   type: 'outcome';
@@ -98,6 +104,16 @@ const newPending = (replacement = false): PendingChanges => ({
   notes: new Map(),
   replacement
 });
+// A native brand check leaves rejected Promises untouched. Cache the
+// browser fallback too. Never read .then or use instanceof on Host values.
+let checkPromise: ((value: unknown) => boolean) | undefined;
+const isPromise = (value: unknown) => {
+  checkPromise ??=
+    globalThis.process?.getBuiltinModule?.('node:util')?.types.isPromise ??
+    (() => false);
+  return checkPromise(value);
+};
+
 const encoder = new TextEncoder();
 const size = (data: Data) => {
   checkJsonValue(data);
@@ -182,13 +198,7 @@ class Recorder {
             : Object.getOwnPropertyDescriptor(system, 'name')?.value;
         const execution = this.start(store, name, timeSource, at, rows);
         return (durationMs, outcome, result) => {
-          // A native brand check leaves even a rejected Promise untouched.
-          // Never inspect .then or use instanceof on an arbitrary Host value.
-          const promise =
-            outcome === 'returned' &&
-            globalThis.process
-              ?.getBuiltinModule?.('node:util')
-              ?.types.isPromise(result);
+          const promise = outcome === 'returned' && isPromise(result);
           this.append({
             durationMs,
             execution,
@@ -381,9 +391,9 @@ class Recorder {
   private start(
     store: Store,
     name: unknown,
-    timeSource: RecordedSystem['timeSource'],
+    timeSource: SystemSource,
     at: number,
-    rows: readonly (Eid | readonly [Eid, unknown])[] | null
+    rows: SystemMatches
   ) {
     const sequence = this.latest + 1;
     const record: RecordedSystem = {

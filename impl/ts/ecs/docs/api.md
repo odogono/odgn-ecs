@@ -184,7 +184,7 @@ With `systems: true`, `Recording<RecordingEntry>` returns a `RecordingPage<Recor
 
 - `RecordedSystem` marks entry. Its `sequence` identifies this execution. Check `timeSource` before comparing `at` values. A direct call uses caller units even inside a Step. The optional enclosing Step or Frame has its own `context.at` and `context.attempt`. A retry gets a new attempt.
 - `RecordedOutcome` gives the `execution` sequence, `durationMs` and callback outcome. Direct calls return the original value or throw the original error. A safe native check can add `promise: true` without handling rejection. Scheduled Steps record the awaited outcome.
-- `RecordedTransaction` links a transactional execution to `committed`, `rolled_back` or `unknown`. Match its non-null `commit` to the net changes. Two Systems in a Frame can share a commit. A link can outlive an evicted entry. Only the newest `maxRecords` unresolved links are kept.
+- `RecordedTransaction` links a transactional execution to `committed`, `rolled_back` or `unknown`. After `unknown`, a retry or rollback can append a later outcome for the same `execution`. Use the highest `sequence` for the latest outcome. Match its non-null `commit` to the net changes. Two Systems in a Frame can share a commit. A link can outlive an evicted entry. Only the newest `maxRecords` unresolved links are kept.
 
 Store Systems report the match count. A positive `maxMatchedIds` requests a prefix of `matches` in query order, each with `id` and `lifetime`. Frame Systems have `matched: null`. Names and match lists share the byte budget with Component data. Check `omitted` for missing names or incomplete lists.
 

@@ -20,18 +20,21 @@ type EntityObserver = {
 // Only the Store knows when an atomic operation has succeeded. Preparation
 // returns a completion function, discarded on failure.
 type Complete = (() => void) | undefined;
-type SystemOutcome = 'returned' | 'threw' | 'fulfilled' | 'rejected';
+
+export type SystemContextType = 'step' | 'frame';
+export type SystemOutcome = 'returned' | 'threw' | 'fulfilled' | 'rejected';
+export type SystemSource = 'caller' | 'engine' | 'frame';
+export type SystemMatches = readonly (Eid | readonly [Eid, unknown])[] | null;
+
 type EndSystem = (outcome: SystemOutcome, result?: unknown) => void;
 type CaptureOutcome = (
   durationMs: number,
   outcome: SystemOutcome,
   result?: unknown
 ) => void;
-type SystemSource = 'caller' | 'engine' | 'frame';
-type SystemMatches = readonly (Eid | readonly [Eid, unknown])[] | null;
 
 type ChangeRecorder = {
-  context(type: 'step' | 'frame', at: number): void;
+  context(type: SystemContextType, at: number): void;
   deletion(id: Eid): Complete;
   detach(): void;
   fail(error: unknown): void;
@@ -142,7 +145,7 @@ export class StoreTransactions {
     return this.recorders?.prepare(r => r.deletion(id));
   }
 
-  recordContext(type: 'step' | 'frame', at: number) {
+  recordContext(type: SystemContextType, at: number) {
     this.recorders?.each(r => r.context(type, at));
   }
 

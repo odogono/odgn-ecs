@@ -86,7 +86,7 @@ Each case builds the World from `components` and `entities`, as the query cases 
   - `["execution_log", name, after, rows]` checks an active Recording after a sequence number. The [System cases](systems/recording.json) use direct calls with caller time and no enclosing Step or Frame.
     - `[sequence, "system", name, at, transactional, matched, matches, omitted]` uses null for missing names and match lists. Each match is an Entity label with its lifetime saved under that label by `inspect_lifetime`.
     - `[sequence, "outcome", execution, outcome]` also checks that elapsed milliseconds are finite and non-negative.
-    - `[sequence, "transaction", execution, outcome, commit]` uses null when there are no committed changes.
+    - `[sequence, "transaction", execution, outcome, commit]` uses null when there are no committed changes. A retry or rollback after `unknown` can add another row with the same execution and a later sequence.
     - `[sequence, "change", component, commit]` links a change to its commit.
   - `["detach", name]` stops collection and keeps the history readable.
   - `["inspect_busy", label]` expects all inspection reads and recording attachment to return `busy`, including invalid pages and recording limits.
@@ -136,6 +136,10 @@ A Delivery is `{"to": label, "message": ..., "args"?: [...], "asks"?: "deliver" 
 **`{"prune_receipts": {"keys"?: [...], "before_world_time"?: ms}, "expect"?: count}`** prunes committed Step receipts and checks the count removed.
 
 **`{"advance": ms, "expect": [...], "next_deadline"?: ms | null}`** moves World time to `ms`. `expect` lists, in order, what each Step that `advance` ran should give. At one World time those are the due timers, earliest first, then NorthTalk's deadline, then the due Systems.
+
+A case can set `fail_first_output: true` to make the Host's first output callback throw after the Step input returns. The [scheduled retry case](steps/recording.json) uses this to roll back a successful System and retry at the same World time.
+
+An optional `execution_log` on a case starts System recording before its first Step and checks the entire sequence after closure. Each scheduled System has a transactional entry `[sequence, "system", name, time_source, at, context, matched]`. The other rows follow the Store's `execution_log` format above. A scheduled callback's `"success"` means `fulfilled` in TypeScript and `returned` in Elixir. The transaction outcome is checked separately.
 
 A Step's expectation checks only the keys it has:
 

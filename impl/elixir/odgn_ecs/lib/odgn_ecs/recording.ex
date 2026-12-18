@@ -88,8 +88,9 @@ defmodule OdgnEcs.Recording do
       bytes: 0,
       commits: 0,
       attempts: 0,
-      unresolved: %{},
-      systems: systems,
+      # Keep ordered links outside the state row. Reading or saving the
+      # recorder must not copy all pending executions on each callback.
+      links: if(systems, do: :ets.new(:execution_links, [:ordered_set, :public])),
       max_matched_ids: max_matched_ids,
       previous: previous,
       max_records: max_records,
@@ -149,8 +150,10 @@ defmodule OdgnEcs.Recording do
 
         save(
           handle,
-          Map.merge(%{s | status: status, error: error, frames: [], unresolved: %{}}, diagnostic)
+          Map.merge(%{s | status: status, error: error, frames: [], links: nil}, diagnostic)
         )
+
+        if s.links, do: :ets.delete(s.links)
       end
     rescue
       ArgumentError -> :ok
@@ -189,7 +192,7 @@ defmodule OdgnEcs.Recording do
       for handle <- attached(world.cache),
           id =
             guard_capture(handle, fn s ->
-              if s.systems, do: start_system(world, handle, s, name, source, now, entities)
+              if s.links, do: start_system(world, handle, s, name, source, now, entities)
             end),
           do: {handle, id}
 
@@ -233,19 +236,16 @@ defmodule OdgnEcs.Recording do
         else: {%{entry | omitted: [:name]}, 0}
 
     {entry, bytes} = matches(world, s, entry, entities, bytes)
-    # Only remember sequence numbers and depths, even across long transactions.
-    unresolved =
-      if depth > 0 do
-        links = Map.put(s.unresolved, id, depth)
 
-        if map_size(links) > s.max_records,
-          do: Map.delete(links, Enum.min(Map.keys(links))),
-          else: links
-      else
-        s.unresolved
+    if depth > 0 do
+      :ets.insert(s.links, {id, depth})
+
+      if :ets.info(s.links, :size) > s.max_records do
+        :ets.delete(s.links, :ets.first(s.links))
       end
+    end
 
-    append(handle, %{s | unresolved: unresolved}, entry, bytes)
+    append(handle, s, entry, bytes)
     id
   end
 
@@ -299,17 +299,18 @@ defmodule OdgnEcs.Recording do
   defp context([]), do: nil
   defp context([current | _]), do: current.context
 
+  # An ordered_set traverses in execution order. Snapshot only at a boundary.
+  defp links(%{links: nil}), do: []
+  defp links(s), do: :ets.tab2list(s.links)
+
   defp resolve(handle, s, depth, outcome, commit \\ nil) do
-    s.unresolved
-    |> Enum.sort()
-    |> Enum.reduce(s, fn
+    Enum.reduce(links(s), s, fn
       {execution, level}, acc when level > depth ->
-        links =
-          if outcome == :unknown, do: acc.unresolved, else: Map.delete(acc.unresolved, execution)
+        if outcome != :unknown, do: :ets.delete(s.links, execution)
 
         append(
           handle,
-          %{acc | unresolved: links},
+          acc,
           %{
             type: :transaction,
             sequence: acc.latest + 1,
@@ -363,11 +364,15 @@ defmodule OdgnEcs.Recording do
 
   defp boundary(_, handle, s, {:unconfirmed, active}) do
     s = resolve(handle, s, 0, :unknown)
-    unless active, do: save(handle, %{s | frames: [], unresolved: %{}})
+
+    unless active do
+      if s.links, do: :ets.delete_all_objects(s.links)
+      save(handle, %{s | frames: []})
+    end
   end
 
   defp boundary(_, handle, s, {:step, at}) do
-    if s.systems do
+    if s.links do
       [current | rest] = s.frames
       context = %{type: :step, attempt: s.attempts + 1, at: at}
 
@@ -410,8 +415,12 @@ defmodule OdgnEcs.Recording do
           resolve(handle, published, 0, :committed, commit)
         else
           depth = length(rest)
-          links = Map.new(s.unresolved, fn {id, level} -> {id, min(level, depth)} end)
-          accept(world, handle, %{s | frames: rest, unresolved: links}, merged)
+
+          for {id, level} <- links(s), level > depth do
+            :ets.insert(s.links, {id, depth})
+          end
+
+          accept(world, handle, %{s | frames: rest}, merged)
         end
     end
   end

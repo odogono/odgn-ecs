@@ -168,7 +168,10 @@ defmodule OdgnEcs.CorpusBackends do
   @moduledoc false
   def names, do: ["sqlite", "portable"]
   def open("sqlite"), do: OdgnEcs.open(":memory:")
-  def open("portable"), do: OdgnEcs.open(":memory:", backend: OdgnEcs.PortableBackend)
+  def open("portable"), do: open_portable([])
+
+  def open_portable(opts),
+    do: OdgnEcs.open(":memory:", Keyword.put(opts, :backend, OdgnEcs.PortableBackend))
 end
 
 Code.require_file("../../odgn_ecs/test/support/corpus.exs", __DIR__)

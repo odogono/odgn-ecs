@@ -784,12 +784,27 @@ defmodule OdgnEcs.MnesiaTest do
     {:ok, e1} = OdgnEcs.create(w1)
     :ok = OdgnEcs.put(w1, e1, "wallet", %{"gold" => 10})
 
+    {:ok, history} = OdgnEcs.Inspect.start_recording(w1, systems: true)
+
+    system = %OdgnEcs.System{
+      name: "credit",
+      every: 1,
+      run: fn _, _ -> OdgnEcs.put(w1, e1, "wallet", %{"gold" => 99}) end
+    }
+
     :atomics.put(fail_sync, 1, 1)
     :ok = OdgnEcs.begin(w1)
-    :ok = OdgnEcs.put(w1, e1, "wallet", %{"gold" => 99})
+    :ok = OdgnEcs.System.run(w1, system, 1, nil)
     assert {:error, %Error{kind: :mnesia, message: msg}} = OdgnEcs.commit(w1)
     assert msg =~ "sync_log"
     assert w1.backend.in_transaction?(w1.state) == false
+
+    assert [
+             %{type: :system, sequence: 1},
+             %{type: :outcome, execution: 1, outcome: :returned},
+             %{type: :transaction, execution: 1, outcome: :unknown, commit: nil}
+           ] = OdgnEcs.Recording.read(history).records
+
     # ETS working copy matches Mnesia's already-committed state (not reverted to 10)
     assert OdgnEcs.get(w1, e1, "wallet") == %{"gold" => 99}
     # Invalidated handle refuses further writes and transactions until closed and reopened
