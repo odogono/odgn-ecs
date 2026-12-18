@@ -1,6 +1,6 @@
 # Host-controlled resumable Script execution
 
-A Host such as a single-player browser game needs to deliver ordered batches of Script messages synchronously inside a frame, manage its own dialogue and input queue, enforce one shared budget across cascading reactions, save and restore active Runs, and expose named Host operations without granting Scripts arbitrary Component writes ([#77](https://github.com/odogono/odgn-ecs/issues/77)).
+A Host such as a single-player browser game needs to deliver ordered batches of Script messages synchronously inside a frame, manage its own dialogue and input queue, enforce one shared budget across cascading **Runs**, save and restore active Runs, and expose named Host operations without granting Scripts arbitrary Component writes ([#77](https://github.com/odogono/odgn-ecs/issues/77)).
 
 **Put these primitives synchronously on the NorthTalk adapters (`@odgn/ecs-talk` and `OdgnEcsTalk`), keep game-specific dialogue and input policy in the consumer, and keep shared behaviour in parity across TypeScript and Elixir under [ADR 0001](0001-shared-behaviour-changes-every-implementation-in-one-pr.md).**
 
@@ -8,58 +8,59 @@ A Host such as a single-player browser game needs to deliver ordered batches of 
 
 TypeScript's `Engine.step` is asynchronous because `Request` and `Decision` outcomes settle through Promises. Making `Engine.step` synchronous would either break that contract or split the engine into two execution paths.
 
-Instead, the NorthTalk adapters expose synchronous host-controlled execution directly: `broadcast`, `deliverService`, custom-target delivery, `loadScript`, ordered `deliverBatch` with an optional `between` hook, **Execution budgets**, and Group `save`/`restore`. Hosts that drive their own loop call the adapter synchronously without yielding. Hosts that use `Engine` compose with the same adapter and retain [Step rollback](../../spec/engine.md#engine-and-adapter) (`#69`).
+Instead, the NorthTalk adapters expose synchronous host-controlled primitives directly (`broadcast`, `deliverService`, custom-target delivery, `loadScript`, ordered `deliverBatch` with a `between` hook, **Run budgets**, and versioned checkpoint `save`/`restore`). Hosts that drive their own loop call the adapter synchronously without yielding, while Hosts that use `Engine` compose with the same adapter.
 
-## Named Host operations without arbitrary Component writes
+NorthTalk drains Host inputs in call order but schedules Scripts in load order. `deliverBatch` therefore guarantees **admission order** and per-Script message order, while cross-Script turn order follows NorthTalk's load order. A Host that needs strict cross-Script effect order between two items submits separate batches or pumps between them.
 
-Today the adapters always grant every Script the full `world` Capability, exposing `change`, `remove`, `moveTo`, `destroy` and `show`. Splitting `world` into separate Capabilities would break existing Scripts and Hero World.
+## Named Host operations and `world` access policy
 
-Instead, the adapters accept a `world` access policy:
+Both adapters already merge Host-supplied `grants` over the default `world` Grant, so a Host can narrow `world` today by passing a partial Grant. However, map merging cannot remove the default `world` Grant cleanly, and hand-building a read-only Grant is repetitive boilerplate.
 
-- `'full'` (default): preserves existing behaviour.
-- `'read-only'`: exposes only read lookups (`find`, `named`, `resolve`).
-- `'none'`: omits the `world` Capability completely.
+The adapters therefore add a `worldAccess` policy (`'full'` default, `'read-only'` for lookup operations only, or `'none'` to omit `world` completely) alongside a general `loadScript` loader for ownerless or custom-Host-Object-owned Scripts. Hosts expose their own named operations through `capabilities` and `grants`, optionally joining `talk.segmentCoordinator` for Store savepoints.
 
-Hosts expose their own named operations through `capabilities` and `grants`, optionally joining `talk.segmentCoordinator` for Store savepoints. A general `loadScript` loader lets Hosts load ownerless or custom-Host-Object-owned Scripts under the same policy, grants and limits instead of bypassing the adapter via `group.load`.
+## Run budgets, ADR 0006 savepoint nesting and unconditional latching
 
-## Execution budgets, faults and latching
+Per-Run limits cannot stop Scripts that repeatedly trigger fresh Runs across cascading callbacks. A **Run budget** shares one fuel cap and one **Host send** cap across repeated and re-entrant Host sends inside a budgeted scope (charging 1 Host send per targeted send or broadcast call, while fuel bounds broadcast fan-out and internal Script-to-Script chains).
 
-Per-Run limits cannot stop Scripts that repeatedly trigger fresh Runs across cascading callbacks. A Host opens an **Execution budget** with a fuel cap and a Delivery cap shared across repeated deliveries, including re-entrant deliveries emitted from Host Capability callbacks during a Pump.
+**Reconciling [ADR 0006](0006-retry-storage-without-repeating-a-step.md):** ADR 0006 disables Fuel Slices because per-Script slicing can preempt a Script with an open Segment savepoint and let another Script run, breaking savepoint nesting. Fuel Slices **must stay disabled (`fuelSlice: 0` / `fuel_slice: 0`)** in both languages; per-Script `fuel_slice` cannot implement a shared Run budget. Instead, budgeted Pumps bound fuel with a **Group-wide fuel cap** (`fuelCap`), which halts the entire Group at once so no second Script can interleave while a Segment savepoint is open. Because pinned NorthTalk `0.18.0` (`21f8870`) exposes `fuelCap` only in TypeScript (`NorthTalk.Owner` in Elixir forwards only `fuelSlice`), upstream Elixir Group `fuel_cap` support in `odgn-talk` is a prerequisite for shared Run budget parity.
 
-- Each Host delivery call (including a `broadcast`) charges 1 Delivery; fan-out and internal Script-to-Script sends are bounded by the shared fuel cap. `deliverBatch` charges the entire batch before enqueueing any item.
-- Fuel is bounded inside NorthTalk's Pump (`fuelCap` in TypeScript and `fuel_slice: remaining` in Elixir, updating the engine spec's unconditional `fuelSlice: 0` rule whenever a budget is active). Unbudgeted Pumps keep `fuelSlice: 0`.
-- In budgeted execution, `errored`, `limit fault`, `effect failed`, `dropped` and budget exhaustion abort execution and propagate a structured error naming the reason, responsible Script, Delivery/message, Scripts that ran, recent Deliveries and fuel used. Exhaustion is reported distinctly from a per-Run `limit fault`.
-- On any fault or exhaustion, the adapter **latches stopped** by default — refusing further Deliveries, Pumps and saves so a partial Step can never silently continue or overwrite a good checkpoint.
-- When running inside an enclosing `#69` `beginStep`/`rollbackStep` transaction, `rollbackStep` may clear the latch and continue **only** when every touched or faulted Run originated in that rolled-back Step and no pre-existing Run, prior **Waiting input** or adopted **Pending call** was disturbed. Otherwise the latch stands, matching [ADR 0006](0006-retry-storage-without-repeating-a-step.md).
+When a budgeted Pump hits `fuelCap` inside an open Segment (`sliced` with a live savepoint), the adapter must unwind the preempted Segment (`cancelCausalWork`) **before** rolling back any outer Store transaction. Rolling back the outer transaction first destroys the savepoint underneath NorthTalk and turns a clean preemption into an `effect failure` (`effect state unknown`).
 
-## Saving, restoring and Entity lifetimes
+Fault propagation and latching apply **only inside a Run budget**; unbudgeted Pumps keep their existing backwards-compatible behaviour. Inside a budget, any Run fault (`errored`, `limit fault`, `effect failed`, `dropped`, `host error`, unexpected `stop`) or budget exhaustion aborts execution, propagates structured diagnostics, and **unconditionally latches the adapter stopped** — refusing further sends, Pumps and saves. Even inside an enclosing `#69` Step, the latch is never conditionally cleared on rollback: if an earlier Segment in the same Step mutated a Script Variable and committed its Segment before a later Run faulted, Store rollback undoes the Store write while causal cancellation leaves the completed Segment's Script Variable intact. Recovery always restores a checkpoint.
 
-In NorthTalk, `resolve(kind, id)` runs during `restore`, so re-binding `entity`, `atom` and Service Host Objects and tracking `#71` Entity lifetimes requires the adapter to own Group restoration rather than adopting an arbitrary externally constructed `Group`.
+## Versioned adapter checkpoints, World identity and ADR 0008
 
-- `save` refuses when the adapter is latched stopped, while a Pump or Segment is active, or while uncommitted Entity deletion holds are pending.
-- A dedicated `restore` constructor runs NorthTalk's restore, re-binds live World Entities to their current `#71` generations, retires missing saved Entity IDs, rejects a snapshot whose already-disposed `entity` object collides with a currently live Entity ID, accepts custom `objectKinds`/`resolve` for Host-owned objects, reconstructs adapter tracking tables (`handles`, `atomObjects`, `positions`, `copies`, `services`, `entityScripts`), and accepts optional `atomSources` (failing clearly if a post-restore Entity later needs an unseen `atom@path` copy without its source).
-- Under [ADR 0008](0008-allocate-entity-ids-for-the-open-store.md) (`#71`), reopening a Store starts its allocation counter at `max(live eid)`. If a saved Group holds a retired/disposed `entity` ID above that maximum, automatic creation after restore would collide with the retired Handle. `restore` therefore advances the open Store's allocation counter past the highest saved `entity` ID it observes, without changing the World file format.
-- `restore` defaults to `onMismatch: 'reject'` and `allowLoss: false`. Callers may opt into `'reload changed'` (with `keepMailbox`) or `'variables only'`; unless `allowLoss: true`, `restore` refuses whenever `discardedRuns`, `abandonedCalls` or `droppedMessages` is non-empty so idle-Script reloads succeed while active work is never silently dropped.
-- `restore` returns the restored **Pending calls** alongside the adapter and refuses the first `pump` until the Host has explicitly settled or adopted every Pending call, preventing an overlooked call from silently failing as `call lost`.
-- `delivery(call)`'s arbitrary Host term is not persisted by NorthTalk and is ephemeral across `restore`; Hosts store any persistent correlation alongside the snapshot.
+In NorthTalk, `resolve(kind, id)` runs during `restore`, so re-binding `entity`, `atom` and Service Host Objects requires the adapter to own restoration rather than adopting an externally constructed `Group`. Moreover, NorthTalk's snapshot alone is insufficient for an ECS adapter:
+
+- NorthTalk skips `resolve` and reports an empty `disposed` list for already-retired Host Objects, and `spec/engine.md` binds Entity IDs even before a Handle is taken.
+- A bare Group snapshot carries no **World ID** or Entity identity evidence, so quietly re-binding numeric Entity IDs against a mismatched or reallocated World would silently pair Handles with the wrong Entities.
+
+`save` therefore produces a **versioned adapter checkpoint** pairing NorthTalk's Group bytes with the World ID, `#71` Entity-lifetime state (bound IDs, retired IDs including deletions without a Handle, and the allocation floor), and Script source identities. `save` refuses while latched stopped, inside a Pump or Segment, or while uncommitted Entity deletion holds exist.
+
+`restore` validates the checkpoint before replacing a running session: it verifies the World ID (or an explicit Host-validated identity mapping when a World is rebuilt in a different allocation order), defaults to rejecting any source mismatch or lost work (`allowLoss: false`), supports explicit idle-Script updates on embedded restores by comparing source identities and reloading only idle changed Scripts, and refuses the first `pump` until every restored **Pending call** is settled.
+
+Under [ADR 0008](0008-allocate-entity-ids-for-the-open-store.md), reopening a Store resets automatic Entity ID allocation to `max(live eid)`. Restoring a checkpoint with a higher retired Entity ID requires advancing the open Store's allocation counter past the checkpoint's floor. This adds a Store-level floor operation documented in `spec/store.md` and an addendum to ADR 0008 without changing the World file format.
 
 ## Parity and documented TypeScript-only extensions
 
-NorthTalk `0.18.0` supports `save`, `restore`, Pending call adoption (`settle`), and bounded Pumps in both TypeScript and Elixir, so all core rules above are shared across both languages with specification and corpus coverage. Two platform-specific capabilities remain documented TypeScript-only extensions:
+All shared rules above land in both TypeScript and Elixir with specification and corpus coverage. Two platform-specific extensions are documented as TypeScript-only in `spec/README.md` (*Language-specific extensions*):
 
-- External-source snapshots (`save({ sources: 'external' })` and `scriptSources` on restore), which exist only in NorthTalk's native TypeScript Core.
-- Browser entry points: `@odgn/ecs-talk/lean` imports `@northtalk/ts/lean` with no stdlib side effects (mirroring `@northtalk/ts` vs `@northtalk/ts/lean`), while `@odgn/ecs-talk` stays backwards-compatible.
+- External-source snapshots (`save({ sources: 'external' })` and `scriptSources` on restore), which exist only in NorthTalk's native TypeScript Core and are used by browser consumers that carry Script sources in their build.
+- `@odgn/ecs-talk/lean`, built on `@northtalk/ts/lean` with no stdlib side effects (matching `@northtalk/ts` vs `@northtalk/ts/lean`), while `@odgn/ecs-talk` stays backwards-compatible.
 
 ## Considered options
 
 - **Making `Engine.step` synchronous:** rejected because `Request`/`Decision` outcome settlement in TypeScript is asynchronous and hosts with custom queues do not need `Engine`'s `Waiting input` table.
-- **Adopting an externally restored `Group`:** rejected because NorthTalk resolves Host Objects during `restore`; binding `entity`/`atom` Handles and `#71` lifetimes afterwards cannot recover disposed objects or generation tracking cleanly.
+- **Using Elixir `fuel_slice: remaining` for Run budgets:** rejected because Fuel Slices are per-Script (N looping Scripts spend N × remaining), `fuel_slice: 0` disables slicing right at exhaustion, and slicing lets another Script run while a Segment savepoint is open (violating ADR 0006).
+- **Conditionally clearing the fault latch on `#69` Step rollback:** rejected because Store rollback cannot undo Script Variables written by an earlier completed Segment in the same Step, and tracking whether any Run was disturbed is fragile.
+- **Saving raw NorthTalk Group bytes without adapter metadata:** rejected because NorthTalk omits retired objects from `resolve`/`disposed`, does not track Entity IDs bound without a Handle, and cannot verify World or Entity identity on restore.
 - **Shipping a built-in dialogue/input queue in `ecs-talk`:** rejected because scrolling, reading holds, key bindings and prompt policies are game-specific and belong in the consumer.
-- **Always clearing the fault latch on rollback:** rejected because `#69`'s `cancelCausalWork(stepRoots)` cannot undo progress or side effects in pre-existing suspended Runs or already-settled Pending calls.
-- **Making `@odgn/ecs-talk`'s root export lean immediately:** rejected because existing consumers may rely on `@odgn/ecs-talk` registering NorthTalk's stdlib libraries; a dedicated `@odgn/ecs-talk/lean` entry point avoids a breaking change while matching `@northtalk/ts/lean`.
+- **Making `@odgn/ecs-talk`'s root export lean immediately:** rejected because existing consumers may rely on `@odgn/ecs-talk` registering NorthTalk's stdlib libraries.
 
 ## Consequences
 
-- `spec/engine.md` updates its pumping rule to permit bounded fuel slices/caps while an Execution budget is active, while keeping `fuelSlice: 0` when unbudgeted.
-- [Reload stage 3](../plans/reload.md#3-script-reload) (`#80`) can build directly on the adapter's `save`/`restore`, Pending call adoption and continuity checks.
-- The [delivery plan](../plans/host-controlled-northtalk.md) details the public API, stages and verification scenarios.
+- `spec/engine.md` records Group-wide `fuelCap` pumping under active Run budgets (while keeping `fuelSlice: 0` / `fuel_slice: 0` everywhere), unwind-before-rollback ordering, versioned checkpoints, and Pending call settlement.
+- `spec/store.md` and ADR 0008 record advancing the open Store's Entity ID allocation floor across all Store backends.
+- `spec/README.md` lists external-source snapshots and `@odgn/ecs-talk/lean` under *Language-specific extensions*.
+- [Reload stage 3](../plans/reload.md#3-script-reload) (`#80`) builds directly on Stage 2's versioned checkpoints, Pending call settlement and continuity checks.
+- The [delivery plan](../plans/host-controlled-northtalk.md) details the public API, stages and corpus cases.

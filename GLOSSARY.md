@@ -208,7 +208,7 @@ _Avoid_: runtime, backend
 The optional connection between the engine and a Script runtime. It sends Deliveries, reports outcomes and deadlines, and decodes timer arguments. The NorthTalk Host Adapter implements this interface.
 
 **Script**:
-NorthTalk code attached to an atom or entity that decides how it behaves.
+NorthTalk code loaded into a **Script Group**, owned by an **Atom**, an **Entity**, a **Service Script**, a custom Host Object, or no owner at all.
 _Avoid_: behaviour (for the code), handler
 
 **Script Group**:
@@ -298,12 +298,17 @@ _Avoid_: game time, wall-clock time
 A Request whose Run had not ended when its Step committed. It is kept in the World, so a restarted Host can tell its actor it was abandoned.
 _Avoid_: pending command, queue entry
 
-**Execution budget**
+**Host send**
 
-A shared limit on fuel and **Deliveries** enforced across a **Host**-controlled sequence of **Script** executions.
-_Avoid_: reaction budget, event budget
+One targeted message or broadcast call submitted by a **Host** into a **Script Group**. A broadcast counts as one Host send even when it fans out to multiple **Deliveries**.
+_Avoid_: Delivery (for a broadcast call), event
+
+**Run budget**
+
+A shared limit on fuel and **Host sends** enforced across a **Host**-controlled sequence of **Runs**.
+_Avoid_: execution budget, reaction budget, event budget
 
 **Pending call**
 
-A suspending **Host** capability call still in progress when a **Script Group** is saved, which the **Host** must settle or adopt before execution resumes.
+A suspending **Host** **Capability** call in progress, which the **Host** must settle before resuming a restored **Script Group**.
 _Avoid_: Waiting input, queued message
