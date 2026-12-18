@@ -423,7 +423,8 @@ defmodule OdgnEdl.Migrate do
 
   # -- Scripts ----------------------------------------------------------------
 
-  defp script_src(components, path) do
+  @doc false
+  def script_src(components, path) do
     case components do
       %{@script => %{"src" => src}} when is_binary(src) and src != "" ->
         if path, do: Path.expand(src, Path.dirname(path)), else: src

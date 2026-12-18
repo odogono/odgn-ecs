@@ -17,7 +17,11 @@ import {
 } from '@northtalk/ts';
 import { composeEDL } from '@odgn/ecs/edl';
 import { inspectEntities, startRecording } from '@odgn/ecs/inspect';
-import { createReloadSession, preflightReload } from '@odgn/ecs/reload';
+import {
+  applyReload,
+  createReloadSession,
+  preflightReload
+} from '@odgn/ecs/reload';
 import { exists, query } from '@odgn/ecs/store';
 
 import {
@@ -89,11 +93,12 @@ test('World inspection stays busy during a standalone Pump', async () => {
 });
 
 test('Preflight is busy inside a Pump and leaves a suspended Request usable', async () => {
-  const source = "entity hero { script { src: 'hero.talk' } }";
+  const source =
+    "atom parent {} atom other {} atom child: parent {} entity hero: child { stats {hp:10} script { src: 'hero.talk' } }";
   const composition = composeEDL(source);
   const { id, world } = await buildWorld(source);
   const script =
-    'on linger\n  show the target, "ok"\n  wait 2 s\n  return "late"\nend linger';
+    'on linger\n  show the target, "ok"\n  wait 2 s\n  pass linger\nend linger';
   const reads: string[] = [];
   const { talk } = startTalk(world, {
     onShow: () => {
@@ -106,6 +111,7 @@ test('Preflight is busy inside a Pump and leaves a suspended Request usable', as
     scriptSources: { 'hero.talk': script }
   });
   const hero = id('hero');
+  talk.loadAtomScript('parent', 'on linger\n  return "late"\nend linger');
   talk.loadEntityScript(hero, script);
   const missing = createReloadSession(world, { adapter: talk, composition });
   expect(preflightReload(missing, {}).diagnostics[0]?.kind).toBe(
@@ -118,6 +124,26 @@ test('Preflight is busy inside a Pump and leaves a suspended Request usable', as
   expect(
     preflightReload(session, { scripts: { 'hero.talk': 'changed' } }).status
   ).toBe('restart_required');
+  expect(
+    preflightReload(session, {
+      edl: source.replace('child: parent', 'child: other')
+    }).status
+  ).toBe('restart_required');
+  const edit = { edl: source.replace('hp:10', 'hp:15') };
+  const first = preflightReload(session, edit);
+  if (first.status !== 'ready') {
+    throw new Error(JSON.stringify(first));
+  }
+  talk.loadServiceScript('extra', 'on hello\n return 1\nend hello');
+  expect(applyReload(session, first.plan).status).toBe('stale');
+  const fresh = preflightReload(session, edit);
+  if (fresh.status !== 'ready') {
+    throw new Error(JSON.stringify(fresh));
+  }
+  expect(applyReload(session, fresh.plan)).toMatchObject({
+    report: { affectedScripts: ['hero.talk'] },
+    status: 'applied'
+  });
   expect(await outcome(pending)).toEqual({ kind: 'waiting' });
   talk.pumpUntilIdle(now(2000));
   expect(await outcome(pending)).toEqual({

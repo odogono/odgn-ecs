@@ -50,6 +50,9 @@ defmodule OdgnEcs.PortableBackend do
   @impl true
   def entities(%{inner: s}), do: Memory.entities(s)
   @impl true
+  def write(%{fault: op}, %{name: "tag"}, _) when op in [:write, :rollback],
+    do: raise("injected write failure")
+
   def write(%{inner: s}, c, rows), do: Memory.write(s, c, rows)
   @impl true
   def remove(%{inner: s}, c, eid), do: Memory.remove(s, c, eid)
@@ -62,9 +65,19 @@ defmodule OdgnEcs.PortableBackend do
   @impl true
   def begin(%{inner: s}), do: Memory.begin(s)
   @impl true
+  def commit(%{inner: s, fault: :commit}) do
+    :ok = Memory.commit(s)
+    raise "lost commit acknowledgement"
+  end
+
   def commit(%{inner: s, on_commit: nil}), do: Memory.commit(s)
   def commit(%{inner: s, on_commit: fun}), do: fun.(fn -> Memory.commit(s) end)
   @impl true
+  def rollback(%{inner: s, fault: :rollback}) do
+    :ok = Memory.rollback(s)
+    raise "lost rollback acknowledgement"
+  end
+
   def rollback(%{inner: s}), do: Memory.rollback(s)
   @impl true
   def savepoint(%{inner: s}, name), do: Memory.savepoint(s, name)

@@ -172,7 +172,15 @@ defmodule OdgnEcs do
   # One entry per outermost call per process. A killed Task cannot run its
   # after clause, so inspection ignores and removes dead executors.
   @doc false
-  def during_execution(%__MODULE__{executors: table}, fun) do
+  def recovery_required?(%__MODULE__{cache: cache}) do
+    :ets.member(cache, :reload_recovery_required)
+  rescue
+    ArgumentError -> false
+  end
+
+  @doc false
+  def during_execution(%__MODULE__{executors: table} = world, fun) do
+    if recovery_required?(world), do: exit({:engine_stopped, :recovery_required})
     outer? = enter_execution(table)
 
     try do

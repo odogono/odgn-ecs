@@ -5,6 +5,13 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { defineComponent, s } from '@odgn/ecs/component';
+import { composeEDL } from '@odgn/ecs/edl';
+import {
+  applyReload,
+  createReloadSession,
+  preflightReload
+} from '@odgn/ecs/reload';
+import { forkWorld, get, restoreWorld, snapshotWorld } from '@odgn/ecs/store';
 import { createWorld } from '@odgn/ecs/world';
 
 import { DatabaseType, registerSqliteBackend } from '../index';
@@ -43,6 +50,56 @@ describe('Lineage in the database', () => {
   afterEach(() => {
     if (dir) {
       rmSync(dir, { force: true, recursive: true });
+    }
+  });
+
+  it('commits the authored baseline and rejects plans across reopen, Restore and Fork', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'ecs-reload-'));
+    const options = { path: join(dir, 'world.db'), type: DatabaseType.BUN };
+    const first = await createWorld([statsComponent], options);
+    const original = composeEDL('entity hero {stats {hp:10}}');
+    first.executeEDL(original);
+    const session = createReloadSession(first, { composition: original });
+    const edit = preflightReload(session, {
+      edl: 'entity hero {stats {hp:15}}'
+    });
+    if (edit.status !== 'ready') {
+      throw new Error(JSON.stringify(edit));
+    }
+    expect(applyReload(session, edit.plan).status).toBe('applied');
+    const pending = preflightReload(session, {
+      edl: 'entity hero {stats {hp:20}}'
+    });
+    if (pending.status !== 'ready') {
+      throw new Error(JSON.stringify(pending));
+    }
+    const snapshot = snapshotWorld(first.store);
+    await first.close();
+    expect(applyReload(session, pending.plan).status).toBe('stale');
+    const restored = restoreWorld(snapshot, undefined, {
+      writerGeneration: 2
+    }).store;
+    const forked = forkWorld(snapshot);
+    for (const target of [
+      options,
+      { backend: restored.backend },
+      { backend: forked.backend }
+    ]) {
+      const world = await createWorld([statsComponent], target);
+      try {
+        const next = createReloadSession(world, {
+          buildComposition: original,
+          composition: session.composition
+        });
+        expect(applyReload(next, pending.plan).status).toBe('stale');
+        expect(get(world.store, 1, 'stats')).toEqual({ hp: 15 });
+        expect(preflightReload(next, {})).toMatchObject({
+          plan: { entities: [{ changes: [] }] },
+          status: 'ready'
+        });
+      } finally {
+        await world.close();
+      }
     }
   });
 

@@ -489,12 +489,13 @@ export const createEcsTalk = <TComponents extends Components>(
 
   // -- Scripts --------------------------------------------------------------
 
+  let reloadRevision = 0;
   const loadOwned = (
     name: string,
     owner: HostObject,
     source: string,
     scriptOptions: ScriptOptions = {}
-  ) =>
+  ) => {
     group.load({
       grants: grants(scriptOptions.grants),
       limits: { ...options.limits, ...scriptOptions.limits },
@@ -502,6 +503,8 @@ export const createEcsTalk = <TComponents extends Components>(
       owner,
       source
     });
+    reloadRevision++;
+  };
 
   const scriptedPath = (bases: readonly string[]) =>
     linearize(bases, atomLineage).filter(atom => atomObjects.has(atom));
@@ -697,6 +700,7 @@ export const createEcsTalk = <TComponents extends Components>(
     forgetEnded(
       group.script(`service:${service}`)!.reload(source, 'reset variables')
     );
+    reloadRevision++;
   };
 
   /**
@@ -745,6 +749,7 @@ export const createEcsTalk = <TComponents extends Components>(
       ] as CapabilityDef<unknown>[])
     );
     group.addLibrary(library);
+    reloadRevision++;
     return library;
   };
 
@@ -961,6 +966,9 @@ export const createEcsTalk = <TComponents extends Components>(
     pump,
     pumpUntilIdle,
     putServiceScript,
+    get reloadRevision() {
+      return reloadRevision;
+    },
     request,
     requestService,
     requireCurrent,

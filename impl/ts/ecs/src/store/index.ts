@@ -116,6 +116,7 @@ export const openStore = (
 /** Detaches recorders before closing the World's backend */
 export const closeStore = (store: Store) => {
   store.transactions.detachRecorders();
+  store.transactions.closed = true;
   store.backend.close();
 };
 

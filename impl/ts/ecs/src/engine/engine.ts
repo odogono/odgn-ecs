@@ -206,10 +206,10 @@ export const createEngine = <V = unknown>(
   let stopped: { reason: unknown } | undefined;
 
   const ensureRunning = () => {
-    if (stopped) {
+    if (stopped || store.transactions.recoveryRequired) {
       throw new Error(
         'Engine has stopped and must be restarted from committed World state',
-        { cause: stopped.reason }
+        { cause: stopped?.reason }
       );
     }
   };
@@ -544,7 +544,7 @@ export const createEngine = <V = unknown>(
     advance,
     /** Whether the engine has stopped after an unrecoverable failure (ADR 0006) */
     get isStopped() {
-      return stopped !== undefined;
+      return stopped !== undefined || store.transactions.recoveryRequired;
     },
     nextDeadline,
     step,
