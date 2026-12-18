@@ -144,7 +144,8 @@ defmodule OdgnEcsEngine do
   def world_time(%__MODULE__{world_time: ms}), do: ms
 
   @doc "Whether the engine has stopped after an unrecoverable failure (ADR 0006)."
-  def stopped?(%__MODULE__{table: table}), do: :ets.lookup(table, :stopped) != []
+  def stopped?(%__MODULE__{table: table, world: world}),
+    do: OdgnEcs.recovery_required?(world) or :ets.lookup(table, :stopped) != []
 
   @doc "Reads a committed Step receipt by Idempotency key, or `:not_found`."
   def get_receipt(%__MODULE__{world: world}, key), do: Tables.get_receipt(world, key)
@@ -159,7 +160,9 @@ defmodule OdgnEcsEngine do
   def prune_receipts(%__MODULE__{world: world}, opts), do: Tables.prune_receipts(world, opts)
   def prune_receipts(%OdgnEcs{} = world, opts), do: Tables.prune_receipts(world, opts)
 
-  defp ensure_running!(%__MODULE__{table: table}) do
+  defp ensure_running!(%__MODULE__{table: table, world: world}) do
+    if OdgnEcs.recovery_required?(world), do: exit({:engine_stopped, :recovery_required})
+
     case :ets.lookup(table, :stopped) do
       [{:stopped, reason}] -> exit({:engine_stopped, reason})
       [] -> :ok

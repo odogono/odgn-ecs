@@ -19,7 +19,13 @@ import {
 } from '../../edl';
 import { isReference } from '../../edl/grammar-types';
 import { edlRecord } from '../../edl/record';
-import { createReloadSession, preflightReload } from '../../reload';
+import {
+  applyReload,
+  createReloadSession,
+  preflightReload,
+  type ReloadPlan,
+  type ReloadSession
+} from '../../reload';
 import {
   components as componentsOf,
   ensureEntity,
@@ -51,10 +57,12 @@ type Expect = {
   diagnostics?: unknown[];
   error?: string;
   identities?: unknown[];
+  ids?: Record<string, number>;
   issues?: unknown[];
-
   lineage?: Record<string, string[]>;
+
   names?: Record<string, number>;
+  noop?: boolean;
   plan?: Json;
   projected?: Json;
   provenance?: {
@@ -71,6 +79,7 @@ type Expect = {
 };
 
 type Step = {
+  apply?: boolean;
   build?: string;
   build_evidence?: boolean;
   compose?: string;
@@ -194,11 +203,14 @@ const expectedPlan = (p: Json) =>
   } as unknown as MigrationPlan);
 
 type Run = {
+  applying: boolean;
   build?: ReturnType<typeof composeEDL>;
   dir: string;
   labels: Map<string, Eid>;
   original?: ReturnType<typeof composeEDL>;
   preview: boolean;
+  ready?: ReloadPlan;
+  session?: ReloadSession<Components>;
   spec: Spec;
   world: World<Components>;
 };
@@ -353,17 +365,35 @@ const runStep = (run: Run, step: Step) => {
   let error: string | undefined;
   const prunedEids: number[] = [];
   try {
-    if (step.preflight !== undefined) {
-      const session = createReloadSession(run.world, {
-        buildComposition: step.build_evidence ? run.build : undefined,
-        composition: run.original!,
-        scriptSources: Object.fromEntries(
-          Object.entries(step.script_sources ?? {}).map(([path, text]) => [
-            join(run.dir, path),
-            text
-          ])
-        )
-      });
+    if (step.apply) {
+      const result = applyReload(run.session!, run.ready!);
+      const want = step.expect!;
+      expect(result.status).toBe(want.status as never);
+      if (result.status === 'applied') {
+        expect(result.report.hash).toBe(run.ready!.composition.hash);
+        expect(result.session.composition).toBe(run.ready!.composition);
+        if (want.ids) {
+          expect(result.report.ids).toEqual(want.ids);
+        }
+        if (want.noop !== undefined) {
+          expect(result.report.noop).toBe(want.noop);
+        }
+        run.session = result.session;
+        run.original = result.session.composition;
+      }
+    } else if (step.preflight !== undefined) {
+      const session =
+        run.session ??
+        createReloadSession(run.world, {
+          buildComposition: step.build_evidence ? run.build : undefined,
+          composition: run.original!,
+          scriptSources: Object.fromEntries(
+            Object.entries(step.script_sources ?? {}).map(([path, text]) => [
+              join(run.dir, path),
+              text
+            ])
+          )
+        });
       const result = preflightReload(session, {
         edl: step.preflight,
         ...edlOptions(run)
@@ -390,6 +420,10 @@ const runStep = (run: Run, step: Step) => {
         ).toEqual(want.details as never);
       }
       if (result.status === 'ready') {
+        run.ready = result.plan;
+        if (run.applying) {
+          run.session = session;
+        }
         const rows = result.plan.entities;
         if (want.changes) {
           expect(
@@ -573,6 +607,7 @@ export const edlCases = (backend: CorpusBackend) => {
             );
             onTestFinished(() => world.close());
             const run: Run = {
+              applying: c.steps.some(step => step.apply),
               dir,
               labels: new Map(),
               preview: c.steps.some(step => step.preflight !== undefined),

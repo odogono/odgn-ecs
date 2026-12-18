@@ -40,6 +40,12 @@ defmodule OdgnEcs.ReloadTest do
 
         assert {:ready, %{entities: [%{changes: [%{action: :preserve}]}]}} =
                  Reload.preflight(session, %{})
+
+        assert {:applied, next, %{ids: %{"gate" => 1}}} = Reload.apply(session, plan)
+        assert next.composition == plan.composition
+        assert OdgnEdl.Record.edl_value_maps(world, 1) == %{"p" => %{"x" => 12}}
+        assert OdgnEcs.take_changes(world) == []
+        assert {:stale, _} = Reload.apply(session, plan)
       end)
     end
   end
@@ -49,7 +55,13 @@ defmodule OdgnEcs.ReloadTest do
       {:ok, original} = OdgnEdl.compose(@source)
       {:ok, world} = OdgnEdl.build(world, original)
       session = Reload.new(world, composition: original)
-      check = fn -> assert {:busy, []} = Reload.preflight(session, %{edl: "bad syntax"}) end
+      {:ready, plan} = Reload.preflight(session, %{})
+
+      check = fn ->
+        assert {:busy, []} = Reload.preflight(session, %{edl: "bad syntax"})
+        assert {:busy, []} = Reload.apply(session, plan)
+      end
+
       :ok = OdgnEcs.savepoint(world, "host")
       check.()
       :ok = OdgnEcs.rollback_to(world, "host")
@@ -57,7 +69,7 @@ defmodule OdgnEcs.ReloadTest do
       assert {:busy, []} = OdgnEcs.System.run(world, system, 1, nil)
       engine = OdgnEcsEngine.new(world, on_step: fn _ -> check.() end)
       assert {{:ok, _}, _} = OdgnEcsEngine.step(engine, fn _ -> check.() end)
-      assert {:ready, _} = Reload.preflight(session, %{})
+      assert {:applied, _, %{noop: true}} = Reload.apply(session, plan)
     end)
   end
 
@@ -80,7 +92,7 @@ defmodule OdgnEcs.ReloadTest do
       assert {:ready, _} = Reload.preflight(session, %{edl: "entity gate {p {x:2}}"})
       plain = Reload.new(world, composition: original)
 
-      assert {:ready, %{entities: [row]}} =
+      assert {:ready, %{entities: [row]} = plan} =
                Reload.preflight(plain, %{
                  edl:
                    "def stamp { at: timestamp default current_timestamp }\nentity gate { stamp {} }"
@@ -88,6 +100,124 @@ defmodule OdgnEcs.ReloadTest do
 
       assert row.components["stamp"]["at"] =~ ~r/\.\d{3}Z$/
       refute OdgnEcs.component(world, "stamp")
+      Process.sleep(10)
+      assert {:applied, next, _} = Reload.apply(plain, plan)
+      assert OdgnEcs.get(world, 1, "stamp") == row.components["stamp"]
+      assert OdgnEdl.Record.edl_value_maps(world, 1) == row.components
+      assert {:ready, again} = Reload.preflight(next, %{})
+      assert {:applied, _, %{noop: true}} = Reload.apply(next, again)
     end)
+  end
+
+  test "a no-op supersedes all copies, a rename preserves lifetime and ID reuse invalidates a plan" do
+    OdgnEcs.Corpus.with_world("memory", fn world ->
+      {:ok, original} = OdgnEdl.compose(@source)
+      {:ok, world} = OdgnEdl.build(world, original)
+      session = Reload.new(world, composition: original)
+      other = Reload.new(world, composition: original)
+      {:ready, plan} = Reload.preflight(session, %{})
+      {:ready, second} = Reload.preflight(session, %{})
+      {:ready, third} = Reload.preflight(other, %{})
+      assert {:stale, _} = Reload.apply(other, plan)
+      assert {:stale, _} = Reload.apply(session, %{plan | entities: []})
+      copy = Map.new(plan)
+      assert {:applied, next, %{noop: true}} = Reload.apply(session, plan)
+      assert {:stale, _} = Reload.apply(session, copy)
+      assert {:stale, _} = Reload.apply(session, second)
+      assert {:stale, _} = Reload.apply(other, third)
+      life = OdgnEcs.entity_generation(world, 1)
+      {:ready, rename} = Reload.preflight(next, %{edl: "entity door was gate {p {x:10}}"})
+      assert {:applied, next, _} = Reload.apply(next, rename)
+      assert life == OdgnEcs.entity_generation(world, 1)
+      {:ok, id} = OdgnEcs.create(world)
+      {:ready, pending} = Reload.preflight(next, %{})
+      :ok = OdgnEcs.delete(world, id)
+      :ok = OdgnEcs.restore_entity(world, id)
+      assert {:stale, _} = Reload.apply(next, pending)
+    end)
+  end
+
+  test "an approved edit cannot run after another Writer takes authority" do
+    OdgnEcs.Corpus.with_world("mnesia", fn world ->
+      {:ok, original} = OdgnEdl.compose(@source)
+      {:ok, world} = OdgnEdl.build(world, original)
+      session = Reload.new(world, composition: original)
+      {:ready, plan} = Reload.preflight(session, %{edl: "entity gate {p {x:15}}"})
+
+      table = world.state.table
+      key = {OdgnEcs.world_id(world), :meta}
+
+      {:atomic, :ok} =
+        :mnesia.transaction(fn ->
+          [{^table, ^key, meta}] = :mnesia.read(table, key, :write)
+          :mnesia.write({table, key, %{meta | writer_generation: meta.writer_generation + 1}})
+        end)
+
+      assert {:stale, %OdgnEcs.Error{kind: :stale_writer}} = Reload.apply(session, plan)
+      assert OdgnEcs.get(world, 1, "p") == %{"x" => 10}
+    end)
+  end
+
+  @candidate %{edl: "def tag {} entity gate {p {x:17}} entity extra {tag {}}"}
+
+  defp faulty_session(fault) do
+    {:ok, world} = OdgnEcs.open(backend: OdgnEcs.PortableBackend)
+    {:ok, original} = OdgnEdl.compose(@source)
+    {:ok, world} = OdgnEdl.build(world, original)
+    on_exit(fn -> OdgnEcs.close(world) end)
+    world = %{world | state: Map.put(world.state, :fault, fault)}
+    Reload.new(world, composition: original)
+  end
+
+  test "a failed write rolls back schema, history and changes but spends the ID" do
+    session = faulty_session(:write)
+    world = session.world
+    OdgnEcs.take_changes(world)
+    :ok = OdgnEcs.put(world, 1, "p", %{"x" => 11})
+    :ok = OdgnEcs.put(world, 1, "p", %{"x" => 10})
+    {:ok, history} = OdgnEcs.Inspect.start_recording(world, previous: true)
+    before = world.backend.peek_changes(world.state)
+    assert before != []
+    {:ready, plan} = Reload.preflight(session, @candidate)
+    assert {:failed, _} = Reload.apply(session, plan)
+    assert world.backend.peek_changes(world.state) == before
+    assert %{records: []} = OdgnEcs.Recording.read(history)
+    assert OdgnEcs.get(world, 1, "p") == %{"x" => 10}
+    assert OdgnEdl.Record.edl_value_maps(world, 1) == %{"p" => %{"x" => 10}}
+    assert OdgnEdl.Record.live_definition_names(world) == %{"gate" => 1}
+    refute OdgnEcs.component(world, "tag")
+
+    assert {:ready, retry} =
+             Reload.preflight(session, %{edl: "entity gate {p {x:17}} entity extra {}"})
+
+    assert {:applied, _, %{ids: %{"extra" => 3}}} = Reload.apply(session, retry)
+
+    assert %{
+             records: [
+               %{
+                 commit: 1,
+                 component: "p",
+                 kind: :changed,
+                 previous: %{data: %{"x" => 10}},
+                 data: %{"x" => 17}
+               },
+               %{commit: 1, component: "edl_definition", kind: :added}
+             ]
+           } = OdgnEcs.Recording.read(history)
+  end
+
+  for operation <- [:commit, :rollback] do
+    test "lost #{operation} acknowledgement stops play" do
+      session = faulty_session(unquote(operation))
+      engine = OdgnEcsEngine.new(session.world)
+      {:ready, plan} = Reload.preflight(session, @candidate)
+      assert {:recovery_required, _} = Reload.apply(session, plan)
+      assert OdgnEcsEngine.stopped?(engine)
+
+      assert OdgnEcs.get(session.world, 1, "p")["x"] ==
+               if(unquote(operation) == :commit, do: 17, else: 10)
+
+      assert {:recovery_required, _} = Reload.apply(session, plan)
+    end
   end
 end

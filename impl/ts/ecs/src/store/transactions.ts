@@ -95,6 +95,15 @@ export class StoreTransactions {
   private recorders?: ChangeRecorders;
   private nextGeneration = 1;
   private executionDepth = 0;
+  /** No gameplay may run after an uncertain Reload commit or rollback. */
+  recoveryRequired = false;
+  closed = false;
+
+  private checkExecution() {
+    if (this.recoveryRequired) {
+      throw new Error('Reload requires recovery from committed World state');
+    }
+  }
 
   /** @internal Register one recorder until it detaches or fails. */
   observeChanges(recorder: ChangeRecorder) {
@@ -145,6 +154,7 @@ export class StoreTransactions {
 
   /** Guard a synchronous callback without observing or wrapping its result. */
   duringExecution<R>(run: () => R): R {
+    this.checkExecution();
     this.executionDepth++;
     try {
       return run();
@@ -155,6 +165,7 @@ export class StoreTransactions {
 
   /** A Step stays busy until its input and completion hook have finished. */
   async duringAsyncExecution<R>(run: () => Promise<R>): Promise<R> {
+    this.checkExecution();
     this.executionDepth++;
     try {
       return await run();

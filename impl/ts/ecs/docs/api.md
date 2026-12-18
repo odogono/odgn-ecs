@@ -46,6 +46,12 @@ Import `createReloadSession` and `preflightReload` from `@odgn/ecs/reload`. Pass
 
 Supply `{ edl, ...readOptions }` with text or a Composition. A `ready` result carries an immutable `plan`. Its `entities` list reports `created`, `existing`, `renamed`, `missing` and `gone`, with `from` for renames. Projected Entities include `components`, `authored` and `changes`. The plan’s `affectedScripts` lists resolved paths for edited Entities and their base Atoms. Other outcomes give `busy`, `invalid`, `restart_required` or `conflict` and a `diagnostics` array. See [the example](EDL.md#preflight).
 
+## Applying a Reload plan
+
+Import `applyReload` from `@odgn/ecs/reload`. Give `applyReload(session, plan)` exclusive access through the active Writer. Pass the exact ready plan. A successful call returns `{ status: 'applied', session, report }` and advances the same session. The report includes `ids` by projected Definition name, `entities` with changes and resolved IDs, `affectedScripts`, `hash` and `noop`. Even a no-op supersedes all earlier plans on this opening. The Change set remains available and held proxies for surviving Components see the committed values.
+
+Retry `busy` after pending work settles. Obtain a new preview for `stale` or `failed`. A failed write rolls back but can spend Entity IDs. On `recovery_required`, stop and recover from committed state. Both failure outcomes include `error`. The Talk adapter exposes `reloadRevision` so a code change can invalidate a preview. See [EDL Reload](../../../../spec/edl.md#edl-reload).
+
 ## Storage: `src/store/`
 
 The World is stored in the layout `odgn_ecs` uses, so a World file opens in either implementation (Hero World ADR 0019): `entities`, `ecs_components` (each definition as JSON) and a table `c_<name>` per component, one row per entity. `src/store/` is the port of `OdgnEcs`: `define`, `createEntity`, `put`, `putMany`, `remove`, `deleteEntity`, `get`, `query`, `select`, `takeChanges` and the transaction functions. It checks each operation, then hands it to the World's storage backend (`src/store/backend.ts`, experimental, exported as `@odgn/ecs/experimental/store`). The SQLite backend, in `@odgn/ecs-sqlite` (`impl/ts/ecs-sqlite/src/sqlite/`), writes straight to the database. The World's pending changes and proxies are layered over it, and `flush()` writes through it, with one `putMany` per component it changed. The EDL record lives in the `edl_*` tables, and a Definition name is the `edl_definition` component, which the World keeps out of `world.defs`.

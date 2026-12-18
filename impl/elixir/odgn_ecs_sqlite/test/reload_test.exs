@@ -23,4 +23,34 @@ defmodule OdgnEcsSqlite.ReloadTest do
       OdgnEcs.close(world)
     end
   end
+
+  @tag :tmp_dir
+  test "commit the baseline and reject approval across reopen, Restore and Fork", %{tmp_dir: dir} do
+    path = Path.join(dir, "world.db")
+    {:ok, world} = OdgnEcs.open(path)
+    {:ok, original} = OdgnEdl.compose("def p { x: int } entity gate { p { x: 10 } }")
+    {:ok, world} = OdgnEdl.build(world, original)
+    session = Reload.new(world, composition: original)
+    {:ready, plan} = Reload.preflight(session, %{edl: "entity gate {p {x:15}}"})
+    assert {:applied, next, _} = Reload.apply(session, plan)
+    {:ready, pending} = Reload.preflight(next, %{edl: "entity gate {p {x:20}}"})
+    {:ok, snapshot} = OdgnEcs.snapshot(world)
+    :ok = OdgnEcs.close(world)
+    assert {:stale, _} = Reload.apply(next, pending)
+
+    {:ok, reopened} = OdgnEcs.open(path)
+    {:ok, restored, _} = OdgnEcs.restore(snapshot, nil, writer_generation: 2)
+    {:ok, forked} = OdgnEcs.fork(snapshot)
+
+    for target <- [reopened, restored, forked] do
+      try do
+        fresh = Reload.new(target, composition: next.composition, build_composition: original)
+        assert {:stale, _} = Reload.apply(fresh, pending)
+        assert OdgnEcs.get(target, 1, "p") == %{"x" => 15}
+        assert {:ready, %{entities: [%{changes: []}]}} = Reload.preflight(fresh, %{})
+      after
+        OdgnEcs.close(target)
+      end
+    end
+  end
 end
