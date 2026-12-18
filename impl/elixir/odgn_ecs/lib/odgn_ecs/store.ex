@@ -380,4 +380,11 @@ defmodule OdgnEcs.Store do
   @callback read_custom_table(state(), table :: String.t()) :: [map()]
 
   @optional_callbacks [set_writer_generation: 2, custom_tables: 1, read_custom_table: 2]
+
+  @doc """
+  Raises the open Store's automatic Entity ID allocation counter to at least
+  `min_id`. Delegates to `OdgnEcs.advance_entity_id_floor/2`.
+  """
+  @spec advance_entity_id_floor(OdgnEcs.t(), non_neg_integer()) :: :ok | {:error, Error.t()}
+  defdelegate advance_entity_id_floor(world, min_id), to: OdgnEcs
 end

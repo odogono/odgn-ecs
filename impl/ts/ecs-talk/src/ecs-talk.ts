@@ -1,6 +1,7 @@
 import {
   ScriptError,
   clockCapability,
+  codeIdentity,
   compileLibrary,
   defineCapability,
   defineObjectKind,
@@ -9,6 +10,7 @@ import {
   nothing,
   num,
   operationDeclarations,
+  restore as restoreGroup,
   shape,
   type Call,
   type CapabilityDef,
@@ -20,10 +22,18 @@ import {
   type Limits,
   type LiveRun,
   type ObjectKind,
+  type PendingCall,
   type PropDef,
   type PumpResult,
   type Report,
+  type RestoreOptions,
+  type RestoreResult,
+  type SaveOptions,
+  type ScriptCodeRequest,
+  type ScriptSources,
   type SegmentCoordinator,
+  type Settlement,
+  type TsGroup,
   type Value
 } from '@northtalk/ts';
 import { defineComponent, s } from '@odgn/ecs/component';
@@ -32,6 +42,7 @@ import type { EntityIdentity, Inspection, Page } from '@odgn/ecs/inspect';
 import { identity, page } from '@odgn/ecs/internal/inspect';
 import {
   StoreError,
+  advanceEntityIdFloor,
   deleteEntity,
   entities,
   entityGeneration,
@@ -44,6 +55,7 @@ import {
   rollbackTo,
   savepoint,
   elements as storeElements,
+  worldId,
   type Data,
   type Eid,
   type Store
@@ -142,6 +154,68 @@ export type DeliverBatchResult = {
   ids: string[];
   nextDeadline: bigint | undefined;
 };
+
+/** Metadata saved for one loaded Script in an adapter checkpoint */
+export type CheckpointScriptMeta = {
+  atomCopy?: string;
+  owner:
+    | { kind: 'atom'; name: string }
+    | { kind: 'entity'; savedEid: Eid }
+    | { kind: 'service'; name: string }
+    | { kind: 'custom'; objectId: string; objectKind: string }
+    | { kind: 'none' };
+  sourceIdentity: string;
+};
+
+/** Versioned adapter checkpoint returned by `talk.save` and accepted by `restoreEcsTalk` */
+export type EcsTalkCheckpoint = {
+  allocationFloor: Eid;
+  atoms: string[];
+  boundEntities: Eid[];
+  group: Uint8Array;
+  handles: Record<string, string>;
+  positions: Record<string, string>;
+  retiredEntities: Eid[];
+  scripts: Record<string, CheckpointScriptMeta>;
+  services: string[];
+  sources: 'embedded' | 'external';
+  version: 1;
+  worldId: string;
+};
+
+export type SaveCheckpointOptions = SaveOptions;
+
+export type RestoreAtomSource =
+  string | { options?: ScriptOptions; source: string };
+
+export type RestoreEcsTalkOptions = EcsTalkOptions & {
+  /** Allow discarding Runs, abandoning calls or dropping messages (default `false`) */
+  allowLoss?: boolean;
+  /** Optional Atom sources for post-restore `atom@path` copy creation */
+  atomSources?: Readonly<Record<string, RestoreAtomSource>>;
+  /** Keep mailboxes when reloading changed Scripts under `'reload changed'` */
+  keepMailbox?: boolean;
+  /** Compiled Libraries used by the saved Group */
+  libraries?: readonly Library[];
+  /** Remap saved Entity IDs into a rebuilt World (`undefined` if removed) */
+  mapEntity?: (savedEid: Eid) => Eid | undefined;
+  /** Additional custom Object Kinds used by saved Host Objects */
+  objectKinds?: readonly ObjectKind<unknown>[];
+  /** Mismatch handling policy (default `'reject'`) */
+  onMismatch?: RestoreOptions['onMismatch'];
+  /** Fallback resolver for non-`entity` / non-`atom` Host Objects */
+  resolve?: (kind: string, id: string) => { native: unknown } | undefined;
+  /** Candidate replacement sources for embedded restores, keyed by full Script name */
+  scripts?: Readonly<Record<string, string>>;
+  /** TS-only external Script source resolver for `sources: 'external'` checkpoints */
+  scriptSources?: (request: ScriptCodeRequest) => ScriptSources | undefined;
+};
+
+export type RestoreEcsTalkResult = RestoreResult & {
+  talk: EcsTalk;
+};
+
+export type { PendingCall, Settlement };
 
 export type EcsTalkOptions = ScriptOptions & {
   /**
@@ -274,9 +348,13 @@ const track = (delivery: string, settled: Promise<Outcome>): Pending => {
  * inside its own transaction. Every write goes through the World's Store, so
  * a Segment's writes are a Store savepoint that its rollback undoes.
  */
-export const createEcsTalk = <TComponents extends Components>(
+const buildEcsTalk = <TComponents extends Components>(
   world: World<TComponents>,
-  options: EcsTalkOptions = {}
+  options: EcsTalkOptions,
+  restoreConfig?: {
+    checkpoint: EcsTalkCheckpoint;
+    options: RestoreEcsTalkOptions;
+  }
 ) => {
   const store: Store = world.store;
   const worldAccess: WorldAccess =
@@ -290,8 +368,14 @@ export const createEcsTalk = <TComponents extends Components>(
   const onReport = options.onReport;
 
   const handles = new Map<Eid, HostObject<EntityNative>>();
+  /** Reverse lookup from NorthTalk `entity` Host Object ID to current Entity ID */
+  const objectIdToEid = new Map<string, Eid>();
+  /** Every NorthTalk `entity` Host Object ID already claimed (live or disposed) */
+  const occupiedEntityObjectIds = new Set<string>();
+  let nextSyntheticObjectId = 1;
   /** First creation seen by this Group, even before a Handle is requested */
   const generations = new Map<Eid, number | { retired: number }>();
+  let allocationFloor = 0;
   const atomObjects = new Map<string, HostObject<AtomNative>>();
   const atomSources = new Map<
     string,
@@ -302,8 +386,34 @@ export const createEcsTalk = <TComponents extends Components>(
   /** The atom each copy of a Script was loaded for, by the copy's name */
   const copies = new Map<string, string>();
   const services = new Map<string, HostObject<AtomNative>>();
-  const entityScripts = new Set<Eid>();
+  /** Entity-owned Scripts: current Entity ID -> full Script name (e.g. `entity:42`) */
+  const entityScripts = new Map<Eid, string>();
+  /** Metadata for every loaded Script, used by `save` / `restore` */
+  const scriptMeta = new Map<string, CheckpointScriptMeta>();
   const deliveries = new Map<string, DeliveryEntry>();
+  const unsettledPending = new Set<string>();
+  let inPump = 0;
+  let activeSegments = 0;
+  let latchedStopReason: string | undefined;
+
+  const noteFloor = (eid: Eid) => {
+    if (eid > allocationFloor) {
+      allocationFloor = eid;
+    }
+  };
+
+  const recordScriptMeta = (
+    name: string,
+    owner: CheckpointScriptMeta['owner'],
+    source: string,
+    atomCopy?: string
+  ) => {
+    scriptMeta.set(name, {
+      ...(atomCopy !== undefined ? { atomCopy } : {}),
+      owner,
+      sourceIdentity: codeIdentity('script', name, source)
+    });
+  };
 
   const atomLineage = (atom: string) => world.getAtomLineage(atom);
 
@@ -425,10 +535,11 @@ export const createEcsTalk = <TComponents extends Components>(
   // -- Capabilities ---------------------------------------------------------
 
   const segment =
-    (op: (store: Store, name: string) => void) =>
+    (op: (store: Store, name: string) => void, delta: 1 | -1) =>
     (context: { segmentId: string }) => {
       try {
         op(store, segmentSavepoint(context.segmentId));
+        activeSegments = Math.max(0, activeSegments + delta);
         return OK;
       } catch (error) {
         return failed(error);
@@ -436,9 +547,9 @@ export const createEcsTalk = <TComponents extends Components>(
     };
 
   const segmentCoordinator: SegmentCoordinator = {
-    begin: segment(savepoint),
-    commit: segment(release),
-    rollback: segment(rollbackTo)
+    begin: segment(savepoint, 1),
+    commit: segment(release, -1),
+    rollback: segment(rollbackTo, -1)
   };
 
   const entity = shape.object(entityKind);
@@ -549,7 +660,7 @@ export const createEcsTalk = <TComponents extends Components>(
   /** `clock`'s `now` reads the Pump's Clock */
   const clock = clockCapability({ now: COST });
 
-  const group: Group = newGroup({ name: options.name ?? 'world' });
+  let group!: TsGroup;
 
   // filled in once the adapter exists, since each is made from it
   const hostCapabilities: CapabilityDef<void>[] = [];
@@ -619,7 +730,12 @@ export const createEcsTalk = <TComponents extends Components>(
     if (existing) {
       return existing;
     }
-    const loaded = atomSources.get(atom)!;
+    const loaded = atomSources.get(atom);
+    if (!loaded) {
+      throw new Error(
+        `Missing source for Atom ${atom} needed to create Message Path copy ${atom}@${key}; supply atomSources on restore`
+      );
+    }
     const obj = group.object(
       atomKind,
       `${atom} (${key})`,
@@ -630,11 +746,33 @@ export const createEcsTalk = <TComponents extends Components>(
     loadOwned(script, obj, loaded.source, loaded.options);
     positions.set(key, obj);
     copies.set(script, atom);
+    recordScriptMeta(script, { kind: 'atom', name: atom }, loaded.source, atom);
     return obj;
   };
 
   const parentOfEntity = (eid: Eid) =>
     objectFor(scriptedPath(world.getEntityLineage(eid)));
+
+  const allocateEntityObjectId = (eid: Eid): string => {
+    const preferred = String(eid);
+    if (
+      !occupiedEntityObjectIds.has(preferred) &&
+      group.objectById(ENTITY_KIND, preferred) === undefined
+    ) {
+      occupiedEntityObjectIds.add(preferred);
+      return preferred;
+    }
+    for (;;) {
+      const candidate = `e:${eid}:${nextSyntheticObjectId++}`;
+      if (
+        !occupiedEntityObjectIds.has(candidate) &&
+        group.objectById(ENTITY_KIND, candidate) === undefined
+      ) {
+        occupiedEntityObjectIds.add(candidate);
+        return candidate;
+      }
+    }
+  };
 
   /** The Handle of an entity, made the first time it is asked for */
   const handle = (eid: Eid): HostObject<EntityNative> => {
@@ -643,13 +781,15 @@ export const createEcsTalk = <TComponents extends Components>(
     if (existing) {
       return existing;
     }
+    const objectId = allocateEntityObjectId(eid);
     const obj = group.object(
       entityKind,
-      String(eid),
+      objectId,
       { eid },
       { parent: parentOfEntity(eid) }
     );
     handles.set(eid, obj);
+    objectIdToEid.set(objectId, eid);
     return obj;
   };
 
@@ -669,10 +809,28 @@ export const createEcsTalk = <TComponents extends Components>(
         generations.set(eid, { retired: generation });
       }
       handles.delete(eid);
-      entityScripts.delete(eid);
+      const ownedScript = entityScripts.get(eid);
+      if (ownedScript) {
+        scriptMeta.delete(ownedScript);
+        entityScripts.delete(eid);
+      }
       wake ||= deliveries.size > 0;
     }
     held.clear();
+    // Retire any Handle-less bound Entities whose deletion just committed
+    for (const [eid, gen] of generations) {
+      if (
+        typeof gen === 'number' &&
+        (!exists(store, eid) || entityGeneration(store, eid) !== gen)
+      ) {
+        generations.set(eid, { retired: gen });
+        const ownedScript = entityScripts.get(eid);
+        if (ownedScript) {
+          scriptMeta.delete(ownedScript);
+          entityScripts.delete(eid);
+        }
+      }
+    }
   };
   const reconcile = (outer: boolean) => {
     // A backend delete may cascade to any number of other Receivers.
@@ -696,6 +854,7 @@ export const createEcsTalk = <TComponents extends Components>(
     }
   };
   const remember = (eid: Eid) => {
+    noteFloor(eid);
     if (!generations.has(eid)) {
       generations.set(eid, entityGeneration(store, eid));
     }
@@ -740,6 +899,7 @@ export const createEcsTalk = <TComponents extends Components>(
       throw error;
     }
     atomSources.set(atom, { options: scriptOptions, source });
+    recordScriptMeta(atom, { kind: 'atom', name: atom }, source);
     relink();
   };
 
@@ -749,8 +909,10 @@ export const createEcsTalk = <TComponents extends Components>(
     source: string,
     scriptOptions: ScriptOptions = {}
   ) => {
-    loadOwned(`entity:${eid}`, handle(eid), source, scriptOptions);
-    entityScripts.add(eid);
+    const name = `entity:${eid}`;
+    loadOwned(name, handle(eid), source, scriptOptions);
+    entityScripts.set(eid, name);
+    recordScriptMeta(name, { kind: 'entity', savedEid: eid }, source);
   };
 
   /**
@@ -774,6 +936,7 @@ export const createEcsTalk = <TComponents extends Components>(
       group.object(atomKind, id, { atom: service });
     loadOwned(id, obj, source, scriptOptions);
     services.set(service, obj);
+    recordScriptMeta(id, { kind: 'service', name: service }, source);
   };
 
   const isEntityObject = (obj: HostObject): obj is HostObject<EntityNative> =>
@@ -799,6 +962,19 @@ export const createEcsTalk = <TComponents extends Components>(
       ...(owner !== undefined ? { owner } : {}),
       source
     });
+    recordScriptMeta(
+      name,
+      owner === undefined
+        ? { kind: 'none' }
+        : isEntityObject(owner)
+          ? { kind: 'entity', savedEid: owner.native.eid }
+          : {
+              kind: 'custom',
+              objectId: owner.id,
+              objectKind: owner.kind.name
+            },
+      source
+    );
     reloadRevision++;
   };
 
@@ -815,9 +991,9 @@ export const createEcsTalk = <TComponents extends Components>(
       loadServiceScript(service, source, scriptOptions);
       return;
     }
-    observeReports(
-      group.script(`service:${service}`)!.reload(source, 'reset variables')
-    );
+    const id = `service:${service}`;
+    observeReports(group.script(id)!.reload(source, 'reset variables'));
+    recordScriptMeta(id, { kind: 'service', name: service }, source);
     reloadRevision++;
   };
 
@@ -913,8 +1089,8 @@ export const createEcsTalk = <TComponents extends Components>(
     for (const name of services.keys()) {
       owners.set(`service:${name}`, { kind: 'service', name });
     }
-    for (const id of entityScripts) {
-      owners.set(`entity:${id}`, id);
+    for (const [id, script] of entityScripts) {
+      owners.set(script, id);
     }
     const scripts = [...owners.keys()].sort().slice(offset, offset + limit);
     return {
@@ -943,14 +1119,17 @@ export const createEcsTalk = <TComponents extends Components>(
     return {
       status: 'ok',
       value: runs.map(({ id, script, status, target }) => {
-        const eid = target?.[0] === ENTITY_KIND ? Number(target[1]) : null;
+        const mappedEid =
+          target?.[0] === ENTITY_KIND
+            ? (objectIdToEid.get(target[1]) ??
+              (String(Number(target[1])) === target[1]
+                ? Number(target[1])
+                : null))
+            : null;
         const name = script.slice('service:'.length);
         return {
           id,
-          receiver:
-            eid !== null && String(eid) === target?.[1]
-              ? handleIdentity(eid)
-              : null,
+          receiver: mappedEid !== null ? handleIdentity(mappedEid) : null,
           script,
           service:
             script.startsWith('service:') && services.has(name) ? name : null,
@@ -1016,15 +1195,139 @@ export const createEcsTalk = <TComponents extends Components>(
     }
   };
 
+  const assertNotStopped = (operation: string) => {
+    if (latchedStopReason !== undefined) {
+      throw new Error(
+        `Cannot ${operation}: adapter is stopped (${latchedStopReason})`
+      );
+    }
+  };
+
+  /** Latches the adapter stopped, refusing further Pumps, settles and saves */
+  const stop = (reason = 'stopped') => {
+    if (latchedStopReason === undefined) {
+      latchedStopReason = reason;
+    }
+  };
+
+  const assertCanPump = () => {
+    assertNotStopped('pump');
+    if (unsettledPending.size > 0) {
+      throw new Error(
+        `Cannot pump while ${unsettledPending.size} restored pending call(s) remain unsettled: ${[...unsettledPending].join(', ')}`
+      );
+    }
+  };
+
+  /** Settles a restored Pending call before the adapter's first Pump */
+  const settle = (callId: string, settlement: Settlement) => {
+    assertNotStopped('settle');
+    const call = group.settle(callId, settlement);
+    unsettledPending.delete(callId);
+    return call;
+  };
+
+  /**
+   * Captures a versioned Adapter checkpoint pairing NorthTalk's Group snapshot
+   * with World ID, Entity lifetime state, Allocation floor and Script metadata.
+   */
+  const save = (saveOptions: SaveCheckpointOptions = {}): EcsTalkCheckpoint => {
+    assertNotStopped('save');
+    if (inPump > 0) {
+      throw new Error('Cannot save while a Pump is in progress');
+    }
+    if (activeSegments > 0) {
+      throw new Error('Cannot save while an active Segment is open');
+    }
+    if (held.size > 0) {
+      throw new Error(
+        'Cannot save while uncommitted Entity deletion holds exist'
+      );
+    }
+    const inTx = store.backend.inTransaction();
+    const boundEntities: Eid[] = [];
+    const retiredEntities: Eid[] = [];
+    let floor = allocationFloor;
+    for (const eid of entities(store)) {
+      if (eid > floor) {
+        floor = eid;
+      }
+    }
+    for (const [eid, gen] of generations) {
+      if (eid > floor) {
+        floor = eid;
+      }
+      if (typeof gen !== 'number') {
+        retiredEntities.push(eid);
+      } else if (exists(store, eid) && entityGeneration(store, eid) === gen) {
+        boundEntities.push(eid);
+      } else if (inTx) {
+        throw new Error(
+          `Cannot save while Entity ${eid} has an uncommitted deletion`
+        );
+      } else {
+        retiredEntities.push(eid);
+      }
+    }
+    boundEntities.sort((a, b) => a - b);
+    retiredEntities.sort((a, b) => a - b);
+
+    const sources = saveOptions.sources ?? 'embedded';
+    const groupBytes = group.save({ sources });
+
+    const savedHandles: Record<string, string> = {};
+    for (const [eid, obj] of handles) {
+      if (isCurrent(eid)) {
+        savedHandles[String(eid)] = obj.id;
+      }
+    }
+    const savedPositions: Record<string, string> = {};
+    for (const [key, obj] of positions) {
+      savedPositions[key] = obj.native.atom;
+    }
+    const savedScripts: Record<string, CheckpointScriptMeta> = {};
+    for (const name of group.scriptNames()) {
+      const meta = scriptMeta.get(name);
+      if (meta) {
+        savedScripts[name] = {
+          ...(meta.atomCopy !== undefined ? { atomCopy: meta.atomCopy } : {}),
+          owner: { ...meta.owner },
+          sourceIdentity: meta.sourceIdentity
+        };
+      }
+    }
+
+    return {
+      allocationFloor: floor,
+      atoms: [...atomObjects.keys()],
+      boundEntities,
+      group: groupBytes,
+      handles: savedHandles,
+      positions: savedPositions,
+      retiredEntities,
+      scripts: savedScripts,
+      services: [...services.keys()],
+      sources,
+      version: 1,
+      worldId: worldId(store)
+    };
+  };
+
   /** Pumps the Group once, with the Clock at `now` (epoch microseconds) */
   const pump = (now: bigint): PumpResult => {
+    assertCanPump();
     // Exclusive manual pumping with Fuel Slices disabled; per-Run limits stay active
     wake = false;
-    return store.transactions.duringExecution(() => {
-      const result = group.pump(now, { fuelSlice: 0 });
-      observeReports(result.reports);
-      return result;
-    });
+    inPump++;
+    try {
+      return store.transactions.duringExecution(() => {
+        const result = group.pump(now, { fuelSlice: 0 });
+        observeReports(result.reports);
+        return result;
+      });
+    } finally {
+      inPump--;
+    }
   };
 
   /**
@@ -1063,6 +1366,7 @@ export const createEcsTalk = <TComponents extends Components>(
     now: bigint,
     send: SendOptions
   ): Pending => {
+    assertCanPump();
     const requested = group.request(to, { args: [...args], name: message });
     note(requested.id, receiver, send);
     const pending = track(
@@ -1178,6 +1482,7 @@ export const createEcsTalk = <TComponents extends Components>(
     now: bigint,
     batchOptions: DeliverBatchOptions = {}
   ): DeliverBatchResult => {
+    assertCanPump();
     // Resolve and validate every target first so a bad item never half-enqueues
     const resolved = items.map(item => {
       const args = [...(item.args ?? [])];
@@ -1293,11 +1598,16 @@ export const createEcsTalk = <TComponents extends Components>(
     elementIds,
     elementName,
     entityKind,
-    group,
+    get group(): Group {
+      return group;
+    },
     handle,
     inspectActiveRuns,
     inspectScripts,
     isScripted,
+    get isStopped() {
+      return latchedStopReason !== undefined;
+    },
     loadAtomScript,
     loadEntityScript,
     loadScript,
@@ -1315,8 +1625,11 @@ export const createEcsTalk = <TComponents extends Components>(
     requestService,
     requireCurrent,
     rollbackStep,
+    save,
     scriptName,
     segmentCoordinator,
+    settle,
+    stop,
     timerArgs,
     worldAccess,
     worldCapability
@@ -1326,28 +1639,414 @@ export const createEcsTalk = <TComponents extends Components>(
     hostCapabilities.push(make(talk as EcsTalk));
   }
 
-  store.transactions.observeEntities(group, {
-    committed: finish,
-    created: remember,
-    reconcile,
-    restored(eid, previous) {
-      // Only a Handle can outlive a creation undone by this rollback.
-      const first = generations.get(eid);
-      if (typeof first === 'number' && first > previous && !handles.has(eid)) {
-        generations.delete(eid);
+  const attachObserver = () => {
+    store.transactions.observeEntities(group, {
+      committed: finish,
+      created: remember,
+      reconcile,
+      restored(eid, previous) {
+        // Only a Handle can outlive a creation undone by this rollback.
+        const first = generations.get(eid);
+        if (
+          typeof first === 'number' &&
+          first > previous &&
+          !handles.has(eid)
+        ) {
+          generations.delete(eid);
+        }
       }
+    });
+  };
+
+  if (!restoreConfig) {
+    group = newGroup({ name: options.name ?? 'world' });
+    attachObserver();
+    for (const eid of query(store)) {
+      remember(eid);
+      handle(eid);
     }
-  });
-  for (const eid of query(store)) {
-    remember(eid);
-    handle(eid);
+    return { talk };
   }
 
-  return talk;
+  // -- Restore from versioned adapter checkpoint ----------------------------
+  const { checkpoint, options: restoreOptions } = restoreConfig;
+  if (
+    !checkpoint ||
+    typeof checkpoint !== 'object' ||
+    checkpoint.version !== 1 ||
+    !ArrayBuffer.isView(checkpoint.group) ||
+    Object.prototype.toString.call(checkpoint.group) !==
+      '[object Uint8Array]' ||
+    typeof checkpoint.worldId !== 'string' ||
+    !Number.isSafeInteger(checkpoint.allocationFloor) ||
+    checkpoint.allocationFloor < 0
+  ) {
+    throw new RangeError('Invalid adapter checkpoint');
+  }
+
+  const onMismatch = restoreOptions.onMismatch ?? 'reject';
+  const allowLoss = restoreOptions.allowLoss ?? false;
+  const keepMailbox = restoreOptions.keepMailbox ?? false;
+  const mapEntity = restoreOptions.mapEntity;
+
+  const savedToCurrent = new Map<Eid, Eid>();
+  const retiredInTarget = new Set<Eid>();
+
+  if (!mapEntity) {
+    const actualWorldId = worldId(store);
+    if (checkpoint.worldId !== actualWorldId) {
+      throw new Error(
+        `Checkpoint worldId '${checkpoint.worldId}' does not match target World '${actualWorldId}' (supply mapEntity to restore into a rebuilt World)`
+      );
+    }
+    for (const retiredEid of checkpoint.retiredEntities) {
+      if (exists(store, retiredEid)) {
+        throw new Error(
+          `Cannot restore checkpoint: Entity ${retiredEid} is retired in checkpoint but live in target World`
+        );
+      }
+      retiredInTarget.add(retiredEid);
+    }
+    for (const savedEid of checkpoint.boundEntities) {
+      if (exists(store, savedEid)) {
+        savedToCurrent.set(savedEid, savedEid);
+      } else {
+        retiredInTarget.add(savedEid);
+      }
+    }
+  } else {
+    for (const retiredEid of checkpoint.retiredEntities) {
+      const mapped = mapEntity(retiredEid);
+      if (mapped !== undefined && exists(store, mapped)) {
+        throw new Error(
+          `Cannot restore checkpoint: retired Entity ${retiredEid} maps to live Entity ${mapped}`
+        );
+      }
+    }
+    const usedTargets = new Set<Eid>();
+    for (const savedEid of checkpoint.boundEntities) {
+      const mapped = mapEntity(savedEid);
+      if (mapped === undefined) {
+        continue;
+      }
+      if (
+        !Number.isSafeInteger(mapped) ||
+        mapped < 1 ||
+        !exists(store, mapped)
+      ) {
+        throw new Error(
+          `Cannot restore checkpoint: mapped Entity ${String(mapped)} (for saved Entity ${savedEid}) does not exist in target World`
+        );
+      }
+      if (usedTargets.has(mapped)) {
+        throw new Error(
+          `Cannot restore checkpoint: mapEntity is not injective (multiple saved Entities map to ${mapped})`
+        );
+      }
+      usedTargets.add(mapped);
+      savedToCurrent.set(savedEid, mapped);
+    }
+  }
+
+  const savedObjectIdToSavedEid = new Map<string, Eid>();
+  for (const [savedEidStr, savedObjectId] of Object.entries(
+    checkpoint.handles
+  )) {
+    savedObjectIdToSavedEid.set(savedObjectId, Number(savedEidStr));
+    occupiedEntityObjectIds.add(savedObjectId);
+  }
+
+  const savedAtomSet = new Set(checkpoint.atoms);
+  const savedServiceSet = new Set(checkpoint.services);
+  const savedPositionObjectIds = new Map<string, string>();
+  for (const [key, atom] of Object.entries(checkpoint.positions)) {
+    savedPositionObjectIds.set(`${atom} (${key})`, atom);
+  }
+
+  // Re-register any Host-supplied custom ObjectKinds so NorthTalk's restore
+  // binds saved custom Host Objects to the caller's exact kind definitions.
+  for (const kind of restoreOptions.objectKinds ?? []) {
+    if (kind.name === ENTITY_KIND || kind.name === ATOM_KIND) {
+      throw new RangeError(
+        `Cannot override built-in Object Kind '${kind.name}' via objectKinds`
+      );
+    }
+    defineObjectKind({
+      ...(kind.elements ? { elements: kind.elements } : {}),
+      name: kind.name,
+      parentKinds: [...kind.parentKinds],
+      props: Object.fromEntries(kind.props)
+    });
+  }
+
+  const defaultGrants: Record<string, Grant<unknown>> = grants(undefined);
+  const restored = restoreGroup(checkpoint.group, {
+    grants: (_script, name) => defaultGrants[name],
+    keepMailbox,
+    libraries: restoreOptions.libraries ?? [],
+    name: options.name ?? 'world',
+    onMismatch,
+    resolve: (kind, id) => {
+      if (kind === ENTITY_KIND) {
+        const savedEid = savedObjectIdToSavedEid.get(id);
+        if (savedEid !== undefined) {
+          const currentEid = savedToCurrent.get(savedEid);
+          if (currentEid !== undefined) {
+            return { native: { eid: currentEid } };
+          }
+        }
+        return undefined;
+      }
+      if (kind === ATOM_KIND) {
+        if (savedAtomSet.has(id)) {
+          return { native: { atom: id } };
+        }
+        if (id.startsWith('service:')) {
+          const service = id.slice('service:'.length);
+          if (savedServiceSet.has(service)) {
+            return { native: { atom: service } };
+          }
+        }
+        const posAtom = savedPositionObjectIds.get(id);
+        if (posAtom !== undefined) {
+          return { native: { atom: posAtom } };
+        }
+      }
+      return restoreOptions.resolve?.(kind, id);
+    },
+    ...(restoreOptions.scriptSources
+      ? { scriptSources: restoreOptions.scriptSources }
+      : {})
+  });
+
+  if (
+    !allowLoss &&
+    (restored.result.discardedRuns.length > 0 ||
+      restored.result.abandonedCalls.length > 0 ||
+      restored.result.droppedMessages.length > 0)
+  ) {
+    throw new Error(
+      `Restore refused because allowLoss is false (discardedRuns: ${restored.result.discardedRuns.length}, abandonedCalls: ${restored.result.abandonedCalls.length}, droppedMessages: ${restored.result.droppedMessages.length})`
+    );
+  }
+
+  // Validate and apply candidate replacement sources on embedded restores
+  const reports = [...restored.result.reports];
+  const reloaded = [...restored.result.reloaded];
+  const reloadedByCandidate = new Set<string>();
+  const updatedIdentities = new Map<string, string>();
+  if (restoreOptions.scripts) {
+    const inspection = restored.group.inspect();
+    const liveRuns = restored.group.liveRuns();
+    const toReload: { identity: string; name: string; source: string }[] = [];
+
+    for (const [name, newSource] of Object.entries(restoreOptions.scripts)) {
+      const meta = checkpoint.scripts[name];
+      const scriptHandle = restored.group.script(name);
+      if (!meta || !scriptHandle) {
+        throw new Error(`Cannot reload unknown Script ${name}`);
+      }
+      const newIdentity = codeIdentity('script', name, newSource);
+      if (meta.sourceIdentity === newIdentity) {
+        continue;
+      }
+      if (onMismatch === 'reject') {
+        throw new Error(
+          `Restore refused: Script ${name} source changed and onMismatch is 'reject'`
+        );
+      }
+      const hasActiveRun = liveRuns.some(r => r.script === name);
+      const hasPendingCall = restored.result.pending.some(
+        p => p.script === name
+      );
+      const scriptView = inspection.scripts.find(s => s.name === name);
+      const hasDroppableMailbox =
+        !keepMailbox && (scriptView?.mailbox.length ?? 0) > 0;
+      if (
+        !allowLoss &&
+        (hasActiveRun || hasPendingCall || hasDroppableMailbox)
+      ) {
+        throw new Error(
+          `Restore refused: changed Script ${name} has active work and allowLoss is false`
+        );
+      }
+      toReload.push({ identity: newIdentity, name, source: newSource });
+    }
+
+    for (const entry of toReload) {
+      const reloadReports = restored.group
+        .script(entry.name)!
+        .reload(entry.source, 'carry variables', { keepMailbox });
+      reports.push(...reloadReports);
+      reloadedByCandidate.add(entry.name);
+      if (!reloaded.includes(entry.name)) {
+        reloaded.push(entry.name);
+      }
+      updatedIdentities.set(entry.name, entry.identity);
+    }
+  }
+
+  // All validations succeeded: publish restored Group & rebuild adapter tables
+  group = restored.group;
+
+  if (!mapEntity) {
+    advanceEntityIdFloor(store, checkpoint.allocationFloor);
+    allocationFloor = checkpoint.allocationFloor;
+  }
+  for (const eid of entities(store)) {
+    noteFloor(eid);
+  }
+
+  for (const [, currentEid] of savedToCurrent) {
+    generations.set(currentEid, entityGeneration(store, currentEid));
+  }
+  for (const retiredEid of retiredInTarget) {
+    generations.set(retiredEid, {
+      retired: entityGeneration(store, retiredEid)
+    });
+  }
+
+  for (const [savedEidStr, savedObjectId] of Object.entries(
+    checkpoint.handles
+  )) {
+    const savedEid = Number(savedEidStr);
+    const currentEid = savedToCurrent.get(savedEid);
+    if (currentEid === undefined) {
+      continue;
+    }
+    const obj = group.objectById(ENTITY_KIND, savedObjectId) as
+      HostObject<EntityNative> | undefined;
+    if (obj) {
+      handles.set(currentEid, obj);
+      objectIdToEid.set(savedObjectId, currentEid);
+    }
+  }
+
+  for (const atom of checkpoint.atoms) {
+    const obj = group.objectById(ATOM_KIND, atom) as
+      HostObject<AtomNative> | undefined;
+    if (obj) {
+      atomObjects.set(atom, obj);
+    }
+  }
+  for (const service of checkpoint.services) {
+    const obj = group.objectById(ATOM_KIND, `service:${service}`) as
+      HostObject<AtomNative> | undefined;
+    if (obj) {
+      services.set(service, obj);
+    }
+  }
+  for (const [key, atom] of Object.entries(checkpoint.positions)) {
+    const obj = group.objectById(ATOM_KIND, `${atom} (${key})`) as
+      HostObject<AtomNative> | undefined;
+    if (obj) {
+      positions.set(key, obj);
+    }
+  }
+
+  for (const [atom, entry] of Object.entries(
+    restoreOptions.atomSources ?? {}
+  )) {
+    atomSources.set(
+      atom,
+      typeof entry === 'string'
+        ? { options: {}, source: entry }
+        : { options: entry.options ?? {}, source: entry.source }
+    );
+  }
+  for (const [name, source] of Object.entries(restoreOptions.scripts ?? {})) {
+    if (savedAtomSet.has(name)) {
+      const existing = atomSources.get(name);
+      atomSources.set(name, { options: existing?.options ?? {}, source });
+    }
+  }
+
+  const liveScriptNames = new Set(group.scriptNames());
+  for (const [name, meta] of Object.entries(checkpoint.scripts)) {
+    if (!liveScriptNames.has(name)) {
+      continue;
+    }
+    const sourceIdentity = updatedIdentities.get(name) ?? meta.sourceIdentity;
+    if (meta.atomCopy !== undefined) {
+      copies.set(name, meta.atomCopy);
+    }
+    if (meta.owner.kind === 'entity') {
+      const currentEid = savedToCurrent.get(meta.owner.savedEid);
+      if (currentEid !== undefined) {
+        entityScripts.set(currentEid, name);
+        scriptMeta.set(name, {
+          owner: { kind: 'entity', savedEid: currentEid },
+          sourceIdentity
+        });
+      }
+    } else {
+      scriptMeta.set(name, {
+        ...(meta.atomCopy !== undefined ? { atomCopy: meta.atomCopy } : {}),
+        owner: { ...meta.owner },
+        sourceIdentity
+      });
+    }
+  }
+
+  const remainingPending = restored.result.pending.filter(
+    p => !reloadedByCandidate.has(p.script)
+  );
+  for (const pending of remainingPending) {
+    unsettledPending.add(pending.id);
+  }
+
+  attachObserver();
+  for (const eid of query(store)) {
+    if (!generations.has(eid)) {
+      remember(eid);
+      handle(eid);
+    }
+  }
+
+  observeReports(reports);
+
+  return {
+    result: {
+      ...restored.result,
+      pending: remainingPending,
+      reloaded,
+      reports
+    },
+    talk
+  };
 };
+
+/**
+ * A NorthTalk Host Adapter for an `@odgn/ecs` World: one Script Group per
+ * World, entities as Host Objects of the `entity` Object Kind, atoms with
+ * Scripts on their Message Path, and the `world` and `clock` Capabilities.
+ * The TypeScript twin of `odgn_ecs_talk` (Hero World ADR 0021): see its README.
+ *
+ * The caller drives it: `pump` with a Clock reading (epoch microseconds),
+ * inside its own transaction. Every write goes through the World's Store, so
+ * a Segment's writes are a Store savepoint that its rollback undoes.
+ */
+export const createEcsTalk = <TComponents extends Components>(
+  world: World<TComponents>,
+  options: EcsTalkOptions = {}
+) => buildEcsTalk(world, options).talk;
 
 /** The adapter `createEcsTalk` returns */
 export type EcsTalk = ReturnType<typeof createEcsTalk>;
+
+/**
+ * Restores a versioned adapter checkpoint into a fresh `EcsTalk` adapter on
+ * `world`. Validates the checkpoint and any entity remapping before mutating
+ * the target Store or publishing the restored Group.
+ */
+export const restoreEcsTalk = <TComponents extends Components>(
+  world: World<TComponents>,
+  checkpoint: EcsTalkCheckpoint,
+  options: RestoreEcsTalkOptions = {}
+): RestoreEcsTalkResult => {
+  const built = buildEcsTalk(world, options, { checkpoint, options });
+  return { ...built.result!, talk: built.talk };
+};
 
 /**
  * The outcome of a Request or Decision as the Group stands now, without

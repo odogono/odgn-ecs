@@ -38,20 +38,23 @@ defmodule OdgnEcsTalk.Values do
   def to_value(v), do: v
 
   @doc "A Script's Value as plain data for a component."
-  def from_value(%NorthTalk.Map{entries: entries}),
-    do: Map.new(entries, fn {k, v} -> {k, from_value(v)} end)
+  def from_value(value, entity_id \\ &String.to_integer/1)
 
-  def from_value(map) when is_map(map) and not is_struct(map),
-    do: Map.new(map, fn {k, v} -> {k, from_value(v)} end)
+  def from_value(%NorthTalk.Map{entries: entries}, entity_id),
+    do: Map.new(entries, fn {k, v} -> {k, from_value(v, entity_id)} end)
 
-  def from_value(list) when is_list(list), do: Enum.map(list, &from_value/1)
+  def from_value(map, entity_id) when is_map(map) and not is_struct(map),
+    do: Map.new(map, fn {k, v} -> {k, from_value(v, entity_id)} end)
 
-  def from_value(%Decimal{} = d) do
+  def from_value(list, entity_id) when is_list(list),
+    do: Enum.map(list, &from_value(&1, entity_id))
+
+  def from_value(%Decimal{} = d, _entity_id) do
     if Decimal.integer?(d), do: Decimal.to_integer(d), else: Decimal.to_float(d)
   end
 
-  def from_value(%Object{kind: "entity", id: id}), do: String.to_integer(id)
-  def from_value(v), do: v
+  def from_value(%Object{kind: "entity", id: id}, entity_id), do: entity_id.(id)
+  def from_value(v, _entity_id), do: v
 
   @doc "Values in their storage form, as JSON text."
   def encode(values), do: values |> NorthTalk.Value.encode() |> Jason.encode!()

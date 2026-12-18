@@ -21,6 +21,7 @@ export const portableBackend = (
   inner: StoreBackend,
   options: PortableBackendOptions = {}
 ): StoreBackend => ({
+  advanceEntityIdFloor: minId => inner.advanceEntityIdFloor(minId),
   begin: () => inner.begin(),
   close: () => inner.close(),
   commit: () =>

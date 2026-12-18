@@ -388,6 +388,9 @@ defmodule OdgnEcs.ConformanceTest do
       ["create", _label] ->
         OdgnEcs.create(world)
 
+      ["advance_entity_id_floor", min_id] ->
+        OdgnEcs.Store.advance_entity_id_floor(world, min_id)
+
       ["define", spec] ->
         with {:ok, _} <- OdgnEcs.define(world, component(spec)), do: :ok
 

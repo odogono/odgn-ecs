@@ -518,6 +518,27 @@ defmodule OdgnEcs do
     end
   end
 
+  @doc """
+  Raises the open Store's automatic Entity ID allocation counter to at least
+  `min_id` without creating an Entity or recording a Change set entry. Never
+  lowers the counter and survives transaction and savepoint rollback.
+  """
+  @spec advance_entity_id_floor(t(), non_neg_integer()) :: :ok | {:error, Error.t()}
+  def advance_entity_id_floor(%__MODULE__{entity_ids: ids}, min_id)
+      when is_integer(min_id) and min_id >= 0 and min_id <= @max_safe_int do
+    last = :atomics.get(ids, 1)
+    if min_id > last, do: :atomics.put(ids, 1, min_id)
+    :ok
+  end
+
+  def advance_entity_id_floor(%__MODULE__{}, min_id) do
+    {:error,
+     Error.new(
+       :invalid_value,
+       "Entity ID floor must be a non-negative safe integer, got #{inspect(min_id)}."
+     )}
+  end
+
   @doc false
   def restore_entity(world, eid), do: insert_entity(world, eid)
 
