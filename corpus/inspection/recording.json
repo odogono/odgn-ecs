@@ -1,0 +1,689 @@
+{
+  "components": [
+    { "name": "hp", "columns": [{ "name": "v", "type": "int" }] },
+    {
+      "name": "owner",
+      "columns": [{ "name": "v", "type": "eid", "on_delete": "cascade" }]
+    },
+    {
+      "name": "place",
+      "columns": [{ "name": "v", "type": "eid", "on_delete": "nullify" }]
+    },
+    {
+      "name": "text",
+      "columns": [{ "name": "v", "type": "string", "case_insensitive": true }]
+    }
+  ],
+  "entities": [{ "id": "a" }, { "id": "b" }, { "id": "c" }],
+  "cases": [
+    {
+      "name": "staggered recorders survive a Host take and discard",
+      "ops": [
+        ["inspect_lifetime", "a", "a"],
+        ["start_recording", "early", {}],
+        ["put", "a", "hp", { "v": 100 }],
+        ["start_recording", "r", { "previous": true }],
+        ["put", "a", "hp", { "v": 50 }],
+        ["changes", [["a", "hp", "added", { "v": 50 }]]],
+        [
+          "recording",
+          "r",
+          {},
+          {
+            "status": "active",
+            "latest": 1,
+            "evicted": 0,
+            "bytes": 17,
+            "records": [
+              {
+                "sequence": 1,
+                "commit": 1,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "changed",
+                "omitted": [],
+                "data": { "v": 50 },
+                "previous": { "lifetime": "a", "data": { "v": 100 } }
+              }
+            ]
+          }
+        ],
+        ["detach", "r"],
+        ["put", "a", "hp", { "v": 25 }],
+        ["discard_changes"],
+        ["remove", "a", "hp"],
+        [
+          "recording",
+          "r",
+          {},
+          {
+            "status": "detached",
+            "latest": 1,
+            "evicted": 0,
+            "bytes": 17,
+            "records": [
+              {
+                "sequence": 1,
+                "commit": 1,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "changed",
+                "omitted": [],
+                "data": { "v": 50 },
+                "previous": { "lifetime": "a", "data": { "v": 100 } }
+              }
+            ]
+          }
+        ],
+        [
+          "recording",
+          "early",
+          {},
+          {
+            "status": "active",
+            "latest": 4,
+            "evicted": 0,
+            "bytes": 25,
+            "records": [
+              {
+                "sequence": 1,
+                "commit": 1,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "added",
+                "omitted": [],
+                "data": { "v": 100 }
+              },
+              {
+                "sequence": 2,
+                "commit": 2,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "changed",
+                "omitted": [],
+                "data": { "v": 50 }
+              },
+              {
+                "sequence": 3,
+                "commit": 3,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "changed",
+                "omitted": [],
+                "data": { "v": 25 }
+              },
+              {
+                "sequence": 4,
+                "commit": 4,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "removed",
+                "omitted": [],
+                "data": null
+              }
+            ]
+          }
+        ]
+      ],
+      "expect": [["a", "hp", "removed", null]]
+    },
+    {
+      "name": "inner releases remain tentative and an inner rollback leaves the outer commit intact",
+      "ops": [
+        ["inspect_lifetime", "a", "a"],
+        ["start_recording", "r", {}],
+        ["begin"],
+        ["put", "a", "hp", { "v": 1 }],
+        ["savepoint", "s"],
+        ["put", "a", "hp", { "v": 2 }],
+        ["release", "s"],
+        [
+          "recording",
+          "r",
+          {},
+          {
+            "status": "active",
+            "latest": 0,
+            "evicted": 0,
+            "bytes": 0,
+            "records": []
+          }
+        ],
+        ["rollback"],
+        [
+          "recording",
+          "r",
+          {},
+          {
+            "status": "active",
+            "latest": 0,
+            "evicted": 0,
+            "bytes": 0,
+            "records": []
+          }
+        ],
+        ["begin"],
+        ["put", "a", "hp", { "v": 3 }],
+        ["savepoint", "s"],
+        ["remove", "a", "hp"],
+        ["rollback_to", "s"],
+        ["put", "a", "hp", { "v": 4 }],
+        ["commit"],
+        ["savepoint", "s"],
+        ["put", "a", "hp", { "v": 5 }],
+        ["put", "a", "hp", { "v": 6 }],
+        ["release", "s"],
+        ["begin"],
+        ["put", "a", "hp", { "v": 6 }],
+        ["commit"],
+        ["begin"],
+        ["put", "b", "hp", { "v": 1 }],
+        ["remove", "b", "hp"],
+        ["commit"],
+        ["put", "a", "hp", { "v": 7 }],
+        [
+          "recording",
+          "r",
+          {},
+          {
+            "status": "active",
+            "latest": 3,
+            "evicted": 0,
+            "bytes": 21,
+            "records": [
+              {
+                "sequence": 1,
+                "commit": 1,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "added",
+                "omitted": [],
+                "data": { "v": 4 }
+              },
+              {
+                "sequence": 2,
+                "commit": 2,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "changed",
+                "omitted": [],
+                "data": { "v": 6 }
+              },
+              {
+                "sequence": 3,
+                "commit": 3,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "changed",
+                "omitted": [],
+                "data": { "v": 7 }
+              }
+            ]
+          }
+        ],
+        [
+          "recording",
+          "r",
+          { "after": 1, "limit": 1 },
+          {
+            "status": "active",
+            "latest": 3,
+            "evicted": 0,
+            "bytes": 21,
+            "records": [
+              {
+                "sequence": 2,
+                "commit": 2,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "changed",
+                "omitted": [],
+                "data": { "v": 6 }
+              }
+            ]
+          }
+        ]
+      ],
+      "expect": [["a", "hp", "added", { "v": 7 }]]
+    },
+    {
+      "name": "a replacement identifies each lifetime across a take inside the transaction",
+      "ops": [
+        ["import", "item", 42],
+        ["inspect_lifetime", "item", "original"],
+        ["put", "item", "hp", { "v": 4 }],
+        ["start_recording", "r", { "previous": true }],
+        ["begin"],
+        ["delete", "item"],
+        ["discard_changes"],
+        ["import", "item", 42],
+        ["put", "item", "hp", { "v": 9 }],
+        ["commit"],
+        ["inspect_lifetime", "item", "new"],
+        [
+          "recording",
+          "r",
+          {},
+          {
+            "status": "active",
+            "latest": 1,
+            "evicted": 0,
+            "bytes": 14,
+            "records": [
+              {
+                "sequence": 1,
+                "commit": 1,
+                "id": "item",
+                "lifetime": "new",
+                "component": "hp",
+                "kind": "changed",
+                "omitted": [],
+                "data": { "v": 9 },
+                "previous": { "lifetime": "original", "data": { "v": 4 } }
+              }
+            ]
+          }
+        ]
+      ],
+      "expect": [["item", "hp", "added", { "v": 9 }]]
+    },
+    {
+      "name": "atomic batches keep the first value and ignore failed and unchanged writes",
+      "ops": [
+        ["inspect_lifetime", "a", "a"],
+        ["inspect_lifetime", "b", "b"],
+        ["put", "a", "hp", { "v": 3 }],
+        ["discard_changes"],
+        ["start_recording", "r", { "previous": true }],
+        ["fails", "constraint", ["put", "a", "owner", { "v": 9999 }]],
+        ["put", "a", "hp", { "v": 3 }],
+        [
+          "put_many",
+          "hp",
+          [
+            ["b", { "v": 2 }],
+            ["a", { "v": 4 }],
+            ["a", { "v": 3 }]
+          ]
+        ],
+        [
+          "recording",
+          "r",
+          {},
+          {
+            "status": "active",
+            "latest": 2,
+            "evicted": 0,
+            "bytes": 21,
+            "records": [
+              {
+                "sequence": 1,
+                "commit": 1,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "changed",
+                "omitted": [],
+                "data": { "v": 3 },
+                "previous": { "lifetime": "a", "data": { "v": 3 } }
+              },
+              {
+                "sequence": 2,
+                "commit": 1,
+                "id": "b",
+                "lifetime": "b",
+                "component": "hp",
+                "kind": "added",
+                "omitted": [],
+                "data": { "v": 2 },
+                "previous": null
+              }
+            ]
+          }
+        ]
+      ],
+      "expect": [
+        ["a", "hp", "changed", { "v": 3 }],
+        ["b", "hp", "added", { "v": 2 }]
+      ]
+    },
+    {
+      "name": "deletion includes cascaded removals and nullified properties at one boundary",
+      "ops": [
+        ["inspect_lifetime", "a", "a"],
+        ["inspect_lifetime", "b", "b"],
+        ["inspect_lifetime", "c", "c"],
+        ["put", "a", "hp", { "v": 1 }],
+        ["put", "b", "owner", { "v": { "$ref": "a" } }],
+        ["put", "c", "place", { "v": { "$ref": "b" } }],
+        ["discard_changes"],
+        ["start_recording", "r", {}],
+        ["delete", "a"],
+        [
+          "recording",
+          "r",
+          {},
+          {
+            "status": "active",
+            "latest": 3,
+            "evicted": 0,
+            "bytes": 10,
+            "records": [
+              {
+                "sequence": 1,
+                "commit": 1,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "removed",
+                "omitted": [],
+                "data": null
+              },
+              {
+                "sequence": 2,
+                "commit": 1,
+                "id": "b",
+                "lifetime": "b",
+                "component": "owner",
+                "kind": "removed",
+                "omitted": [],
+                "data": null
+              },
+              {
+                "sequence": 3,
+                "commit": 1,
+                "id": "c",
+                "lifetime": "c",
+                "component": "place",
+                "kind": "changed",
+                "omitted": [],
+                "data": { "v": null }
+              }
+            ]
+          }
+        ]
+      ],
+      "expect": [
+        ["a", "hp", "removed", null],
+        ["b", "owner", "removed", null],
+        ["c", "place", "changed", { "v": null }]
+      ]
+    },
+    {
+      "name": "evict by count or bytes, keep an explicit summary for an oversized payload",
+      "ops": [
+        ["inspect_lifetime", "a", "a"],
+        ["start_recording", "r", { "max_records": 2 }],
+        ["start_recording", "tiny", { "max_bytes": 8 }],
+        ["put", "a", "hp", { "v": 1 }],
+        ["put", "a", "hp", { "v": 2 }],
+        ["put", "a", "hp", { "v": 3 }],
+        [
+          "recording",
+          "r",
+          {},
+          {
+            "status": "active",
+            "latest": 3,
+            "evicted": 1,
+            "bytes": 14,
+            "records": [
+              {
+                "sequence": 2,
+                "commit": 2,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "changed",
+                "omitted": [],
+                "data": { "v": 2 }
+              },
+              {
+                "sequence": 3,
+                "commit": 3,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "changed",
+                "omitted": [],
+                "data": { "v": 3 }
+              }
+            ]
+          }
+        ],
+        [
+          "recording",
+          "tiny",
+          {},
+          {
+            "status": "active",
+            "latest": 3,
+            "evicted": 2,
+            "bytes": 7,
+            "records": [
+              {
+                "sequence": 3,
+                "commit": 3,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "changed",
+                "omitted": [],
+                "data": { "v": 3 }
+              }
+            ]
+          }
+        ],
+        ["put", "a", "text", { "v": "too large" }],
+        [
+          "recording",
+          "tiny",
+          {},
+          {
+            "status": "active",
+            "latest": 4,
+            "evicted": 2,
+            "bytes": 7,
+            "records": [
+              {
+                "sequence": 3,
+                "commit": 3,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "changed",
+                "omitted": [],
+                "data": { "v": 3 }
+              },
+              {
+                "sequence": 4,
+                "commit": 4,
+                "id": "a",
+                "lifetime": "a",
+                "component": "text",
+                "kind": "added",
+                "omitted": ["data"]
+              }
+            ]
+          }
+        ],
+        ["discard_changes"]
+      ],
+      "expect": []
+    },
+    {
+      "name": "previous values can be omitted independently while preserving their identity",
+      "ops": [
+        ["inspect_lifetime", "a", "a"],
+        ["put", "a", "hp", { "v": 1 }],
+        ["start_recording", "r", { "previous": true, "max_bytes": 7 }],
+        ["put", "a", "hp", { "v": 2 }],
+        [
+          "recording",
+          "r",
+          {},
+          {
+            "status": "active",
+            "latest": 1,
+            "evicted": 0,
+            "bytes": 7,
+            "records": [
+              {
+                "sequence": 1,
+                "commit": 1,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "changed",
+                "omitted": ["previous"],
+                "data": { "v": 2 },
+                "previous": { "lifetime": "a" }
+              }
+            ]
+          }
+        ],
+        ["discard_changes"]
+      ],
+      "expect": []
+    },
+    {
+      "name": "case-insensitive rewrites do not create a change",
+      "ops": [
+        ["inspect_lifetime", "a", "a"],
+        ["put", "a", "text", { "v": "Jane" }],
+        ["start_recording", "r", {}],
+        ["put", "a", "text", { "v": "JANE" }],
+        [
+          "recording",
+          "r",
+          {},
+          {
+            "status": "active",
+            "latest": 0,
+            "evicted": 0,
+            "bytes": 0,
+            "records": []
+          }
+        ],
+        ["discard_changes"]
+      ],
+      "expect": []
+    },
+    {
+      "name": "rollback frees the previous data budget and deletion stages values in record order",
+      "ops": [
+        ["inspect_lifetime", "a", "a"],
+        ["inspect_lifetime", "b", "b"],
+        ["put", "a", "owner", { "v": { "$ref": "b" } }],
+        ["put", "b", "hp", { "v": 5 }],
+        ["discard_changes"],
+        ["start_recording", "r", { "max_bytes": 7, "previous": true }],
+        ["begin"],
+        ["savepoint", "s"],
+        ["remove", "b", "hp"],
+        ["rollback_to", "s"],
+        ["delete", "b"],
+        ["commit"],
+        [
+          "recording",
+          "r",
+          {},
+          {
+            "status": "active",
+            "latest": 2,
+            "evicted": 0,
+            "bytes": 7,
+            "records": [
+              {
+                "sequence": 1,
+                "commit": 1,
+                "id": "a",
+                "lifetime": "a",
+                "component": "owner",
+                "kind": "removed",
+                "omitted": [],
+                "data": null,
+                "previous": {
+                  "lifetime": "a",
+                  "data": { "v": { "$ref": "b" } }
+                }
+              },
+              {
+                "sequence": 2,
+                "commit": 1,
+                "id": "b",
+                "lifetime": "b",
+                "component": "hp",
+                "kind": "removed",
+                "omitted": ["previous"],
+                "data": null,
+                "previous": { "lifetime": "b" }
+              }
+            ]
+          }
+        ]
+      ],
+      "expect": [
+        ["a", "owner", "removed", null],
+        ["b", "hp", "removed", null]
+      ]
+    },
+    {
+      "name": "payload bytes count UTF-8 for both values across all retained pages",
+      "ops": [
+        ["inspect_lifetime", "a", "a"],
+        ["put", "a", "text", { "v": "é" }],
+        ["start_recording", "r", { "max_bytes": 22, "previous": true }],
+        ["put", "a", "text", { "v": "😃" }],
+        [
+          "recording",
+          "r",
+          { "limit": 0 },
+          {
+            "status": "active",
+            "latest": 1,
+            "evicted": 0,
+            "bytes": 22,
+            "records": []
+          }
+        ],
+        [
+          "recording",
+          "r",
+          {},
+          {
+            "status": "active",
+            "latest": 1,
+            "evicted": 0,
+            "bytes": 22,
+            "records": [
+              {
+                "sequence": 1,
+                "commit": 1,
+                "id": "a",
+                "lifetime": "a",
+                "component": "text",
+                "kind": "changed",
+                "omitted": [],
+                "data": { "v": "😃" },
+                "previous": { "lifetime": "a", "data": { "v": "é" } }
+              }
+            ]
+          }
+        ],
+        ["discard_changes"]
+      ],
+      "expect": []
+    }
+  ]
+}

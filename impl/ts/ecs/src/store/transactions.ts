@@ -17,6 +17,41 @@ type EntityObserver = {
   restored(eid: Eid, previous: number): void;
 };
 
+// Only the Store knows when an atomic operation has succeeded. Preparation
+// returns a completion function, discarded on failure.
+type Complete = (() => void) | undefined;
+type ChangeRecorder = {
+  deletion(id: Eid): Complete;
+  detach(): void;
+  fail(error: unknown): void;
+  finish(count: number): void;
+  open(replacement: boolean): void;
+  removal(id: Eid, name: string): Complete;
+  rollback(count?: number): void;
+  write(
+    component: Component,
+    rows: Parameters<StoreBackend['write']>[1]
+  ): Complete;
+};
+
+class ChangeRecorders extends Set<ChangeRecorder> {
+  each(run: (recorder: ChangeRecorder) => void) {
+    for (const recorder of this) {
+      try {
+        run(recorder);
+      } catch (error) {
+        recorder.fail(error);
+      }
+    }
+  }
+
+  prepare(capture: (recorder: ChangeRecorder) => Complete) {
+    const batches = new Map<ChangeRecorder, Complete>();
+    this.each(recorder => batches.set(recorder, capture(recorder)));
+    return () => this.each(recorder => batches.get(recorder)?.());
+  }
+}
+
 class Transaction {
   readonly checkpoints = new Map<Capture, Checkpoint>();
   readonly generations = new Map<Eid, number>();
@@ -56,8 +91,52 @@ export class StoreTransactions {
   private readonly owners = new WeakMap<object, EntityObserver>();
   private readonly generations = new Map<Eid, number>();
   private readonly stack: Transaction[] = [];
+  /** Only allocated while a Host has a recorder attached. */
+  private recorders?: ChangeRecorders;
   private nextGeneration = 1;
   private executionDepth = 0;
+
+  /** @internal Register one recorder until it detaches or fails. */
+  observeChanges(recorder: ChangeRecorder) {
+    const group = (this.recorders ??= new ChangeRecorders());
+    group.add(recorder);
+    return () => {
+      group.delete(recorder);
+      if (!group.size) {
+        this.recorders = undefined;
+      }
+    };
+  }
+
+  /** @internal Run the returned completion only after the backend succeeds. */
+  prepareWrite(
+    component: Component,
+    rows: Parameters<StoreBackend['write']>[1]
+  ) {
+    return this.recorders?.prepare(r => r.write(component, rows));
+  }
+
+  prepareRemoval(id: Eid, name: string) {
+    return this.recorders?.prepare(r => r.removal(id, name));
+  }
+
+  prepareDeletion(id: Eid) {
+    return this.recorders?.prepare(r => r.deletion(id));
+  }
+
+  detachRecorders() {
+    this.recorders?.each(r => r.detach());
+  }
+
+  // A backend can finish a commit and then lose its acknowledgement.
+  // Keep notes only if the Host can still retry or roll back the transaction.
+  private unconfirmed() {
+    this.recorders?.each(recorder => {
+      if (!this.backend.inTransaction()) {
+        recorder.rollback();
+      }
+    });
+  }
 
   /** Also guard direct Systems, Pumps and Step hooks outside a transaction. */
   get busy() {
@@ -188,16 +267,18 @@ export class StoreTransactions {
     return tx;
   }
 
-  begin() {
+  begin(kind: 'transaction' | 'replacement' = 'transaction') {
     const tx = this.snapshot();
     this.backend.begin();
     this.stack.push(tx);
+    this.recorders?.each(r => r.open(kind === 'replacement'));
   }
 
   savepoint(name: string, skip?: Capture) {
     const tx = this.snapshot(name, skip);
     this.backend.savepoint(name);
     this.stack.push(tx);
+    this.recorders?.each(r => r.open(false));
   }
 
   /** Without an explicit begin, the outermost savepoint starts the transaction. */
@@ -207,11 +288,17 @@ export class StoreTransactions {
   }
 
   commit() {
-    this.backend.commit();
+    try {
+      this.backend.commit();
+    } catch (error) {
+      this.unconfirmed();
+      throw error;
+    }
     this.finish(this.target());
   }
 
   private finish(index: number) {
+    this.recorders?.each(r => r.finish(this.stack.length - index));
     this.stack.length = index;
     if (index === 0) {
       this.notify(observer => observer.committed());
@@ -219,7 +306,12 @@ export class StoreTransactions {
   }
 
   release(name: string) {
-    this.backend.release(name);
+    try {
+      this.backend.release(name);
+    } catch (error) {
+      this.unconfirmed();
+      throw error;
+    }
     const index = this.target(name);
     if (index < 0) {
       return;
@@ -240,6 +332,7 @@ export class StoreTransactions {
       this.backend.rollbackTo(name);
     }
     const index = this.target(name);
+    this.recorders?.each(r => r.rollback(this.stack.length - index));
     const target = this.stack[index];
     if (target) {
       for (let i = index + 1; i < this.stack.length; i++) {

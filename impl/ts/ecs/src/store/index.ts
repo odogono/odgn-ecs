@@ -113,8 +113,11 @@ export const openStore = (
   };
 };
 
-/** Closes the World's backend */
-export const closeStore = (store: Store) => store.backend.close();
+/** Detaches recorders before closing the World's backend */
+export const closeStore = (store: Store) => {
+  store.transactions.detachRecorders();
+  store.backend.close();
+};
 
 /** The World's stable UUID */
 export const worldId = (store: Store): string => store.backend.worldId();
@@ -231,6 +234,7 @@ export const entities = (store: Store): Eid[] => store.backend.entities();
  * with a `referenced` error and changes nothing.
  */
 export const deleteEntity = (store: Store, eid: Eid) => {
+  const recorded = store.transactions.prepareDeletion(eid);
   try {
     store.backend.deleteEntity(eid);
   } catch (error) {
@@ -242,6 +246,7 @@ export const deleteEntity = (store: Store, eid: Eid) => {
     }
     throw error;
   }
+  recorded?.();
   store.transactions.recordDeletion();
 };
 
@@ -267,7 +272,17 @@ const referrers = (store: Store, eid: Eid) => {
  */
 export const put = (store: Store, eid: Eid, name: string, data: Data) => {
   const c = fetchComponent(store, name);
-  store.backend.write(c, [[eid, normalise(c, data)]]);
+  writeRows(store, c, [[eid, normalise(c, data)]]);
+};
+
+const writeRows = (
+  store: Store,
+  c: Component,
+  rows: readonly (readonly [Eid, unknown[]])[]
+) => {
+  const recorded = store.transactions.prepareWrite(c, rows);
+  store.backend.write(c, rows);
+  recorded?.();
 };
 
 /**
@@ -284,7 +299,8 @@ export const putMany = (
   if (rows.length === 0) {
     return;
   }
-  store.backend.write(
+  writeRows(
+    store,
     c,
     rows.map(([eid, data]) => [eid, normalise(c, data)] as const)
   );
@@ -292,7 +308,10 @@ export const putMany = (
 
 /** Takes a component from an entity */
 export const remove = (store: Store, eid: Eid, name: string) => {
-  store.backend.remove(fetchComponent(store, name), eid);
+  const c = fetchComponent(store, name);
+  const recorded = store.transactions.prepareRemoval(eid, name);
+  store.backend.remove(c, eid);
+  recorded?.();
 };
 
 /** An entity's component, or undefined if it has none by that name */

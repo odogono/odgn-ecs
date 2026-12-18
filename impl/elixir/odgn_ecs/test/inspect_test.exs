@@ -60,6 +60,7 @@ defmodule OdgnEcs.InspectTest do
           run: fn _, _ ->
             assert {:error, :busy} = OdgnEcs.System.run(world, inner, 1, nil)
             assert {:error, :busy} = check.()
+            assert {:error, :busy} = Inspection.start_recording(world)
             assert {:error, :busy} = Inspection.changes(world)
             assert {:error, :busy} = Inspection.clocks(world)
             assert {:error, :busy} = Inspection.schedules(world, [inner], :caller)
@@ -72,7 +73,10 @@ defmodule OdgnEcs.InspectTest do
       engine = OdgnEcsEngine.new(world, on_step: fn _ -> assert {:error, :busy} = check.() end)
 
       assert {{:ok, _}, _} =
-               OdgnEcsEngine.step(engine, fn _ -> assert {:error, :busy} = check.() end)
+               OdgnEcsEngine.step(engine, fn _ ->
+                 assert {:error, :busy} = Inspection.start_recording(world)
+                 assert {:error, :busy} = check.()
+               end)
 
       assert {:ok, []} = check.()
       assert_raise ArgumentError, fn -> Inspection.changes(world, limit: -1) end

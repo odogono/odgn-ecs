@@ -16,7 +16,7 @@ import {
   type Value
 } from '@northtalk/ts';
 import { composeEDL } from '@odgn/ecs/edl';
-import { inspectEntities } from '@odgn/ecs/inspect';
+import { inspectEntities, startRecording } from '@odgn/ecs/inspect';
 import { createReloadSession, preflightReload } from '@odgn/ecs/reload';
 import { exists, query } from '@odgn/ecs/store';
 
@@ -75,7 +75,7 @@ test('World inspection stays busy during a standalone Pump', async () => {
   const reads: string[] = [];
   const { talk } = startTalk(world, {
     onShow: () => {
-      reads.push(inspectEntities(world).status);
+      reads.push(inspectEntities(world).status, startRecording(world).status);
     }
   });
   talk.loadEntityScript(
@@ -83,7 +83,7 @@ test('World inspection stays busy during a standalone Pump', async () => {
     'on probe\n  show the target, "ok"\nend probe'
   );
   await ask(talk, id('hero'), 'probe');
-  expect(reads).toEqual(['busy']);
+  expect(reads).toEqual(['busy', 'busy']);
   expect(inspectEntities(world).status).toBe('ok');
   await world.close();
 });

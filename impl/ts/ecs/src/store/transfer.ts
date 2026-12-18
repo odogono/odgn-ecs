@@ -19,7 +19,6 @@ import type { Component } from './component';
 import { StoreError } from './error';
 import { generateWorldId, normaliseWorldId } from './format';
 import {
-  begin,
   commit,
   define,
   defineCollection,
@@ -592,7 +591,7 @@ const loadSnapshot = (
   // A Fork transformation can reach the destination through a closure.
   // Do not start or roll back a transaction belonging to the Host.
   assertIdle(store);
-  begin(store);
+  store.transactions.begin('replacement');
   try {
     assertNoState(store);
     b.setWorldId(targetWorldId);

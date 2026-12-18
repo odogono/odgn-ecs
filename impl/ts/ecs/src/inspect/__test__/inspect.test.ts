@@ -21,6 +21,7 @@ import {
   inspectEntity,
   inspectReferences,
   inspectSchedules,
+  startRecording,
   type Inspection
 } from '../index';
 
@@ -199,6 +200,7 @@ test('a nested direct System and a throwing System release only their own guards
       run: () => {
         expect(runSystem(store, nested, 1, null).status).toBe('busy');
         expect(inspectDefinitions(store).status).toBe('busy');
+        expect(startRecording(store).status).toBe('busy');
         return promise;
       }
     },
@@ -227,6 +229,11 @@ test('inspection is busy throughout a Frame and an awaiting Step, including its 
   onTestFinished(() => world.close());
   const read = () => {
     const status = inspectEntities(world).status;
+    const attached = startRecording(world);
+    expect(attached.status).toBe(status);
+    if (attached.status === 'ok') {
+      attached.value.detach();
+    }
     expect(inspectChanges(world).status).toBe(status);
     expect(inspectClocks(world).status).toBe(status);
     expect(inspectSchedules(world, [], 'caller').status).toBe(status);

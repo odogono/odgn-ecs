@@ -380,7 +380,7 @@ defmodule OdgnEcs.Transfer do
        ) do
     with :ok <- validate_engine(snapshot.engine),
          :ok <- assert_idle(world),
-         :ok <- OdgnEcs.begin(world) do
+         :ok <- OdgnEcs.begin_replacement(world) do
       try do
         # A Fork transformation may have changed the destination since the first check.
         with :ok <- assert_no_state(world),

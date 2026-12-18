@@ -7,7 +7,7 @@ This table is the one index of suites and runners; other docs point here rather 
 | Suite                         | What it checks                                                                    | Core runners (memory, and Elixir Mnesia)                                                               | SQLite runners                                                                                                       |
 | ----------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
 | [`query/`](query)             | queries                                                                           | `impl/ts/ecs/src/store/__test__/conformance.test.ts`, `impl/elixir/odgn_ecs/test/conformance_test.exs` | `impl/ts/ecs-sqlite/src/__test__/conformance.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/conformance_test.exs`       |
-| [`inspection/`](inspection)   | Entity, Component Definition, Reference and Change set reads, pages and busy results | the same                                                                                               | the same                                                                                                             |
+| [`inspection/`](inspection)   | Entity, Component Definition, Reference and Change set reads, Recordings, pages and busy results | the same                                                                                               | the same                                                                                                             |
 | [`changes/`](changes)         | transactions, savepoints and change sets                                          | the same                                                                                               | the same                                                                                                             |
 | [`references/`](references)   | Reference actions on delete                                                       | the same                                                                                               | the same                                                                                                             |
 | [`definitions/`](definitions) | Component Definitions and redefinition                                            | the same                                                                                               | the same                                                                                                             |
@@ -81,7 +81,10 @@ Each case builds the World from `components` and `entities`, as the query cases 
   - `["inspect_lifetime", label, name]` checks that the Entity and query agree on identity. Equal names must have equal lifetime identifiers within a case, different names must have different identifiers.
   - `["inspect_references", label, direction, page, expected]` checks one page of `incoming` or `outgoing` References. Each expected row is `[holder_label, component, property, on_delete, target_label]`. Both endpoint identities must match the corresponding Entity reads.
   - `["inspect_changes", page, expected]` checks net changes without taking them. Each row is `[label, component, kind, data, lifetime_name]`. The name comes from an earlier `inspect_lifetime` and identifies the original Entity for a removal.
-  - `["inspect_busy", label]` expects all inspection reads to return `busy`, including list reads with invalid pages.
+  - `["start_recording", name, options]` attaches an independent recorder. Options are `max_records`, `max_bytes` and `previous`.
+  - `["recording", name, page, expected]` reads strictly after `after` with an optional `limit`. Check `status`, `latest`, `evicted`, `bytes` and `records`. The byte count includes all retained payloads, even on an empty page. Each change uses an Entity label for `id` and an earlier `inspect_lifetime` name for each lifetime, including in `previous`. The runner supplies `type: "change"` and checks for a null error.
+  - `["detach", name]` stops collection and keeps the history readable.
+  - `["inspect_busy", label]` expects all inspection reads and recording attachment to return `busy`, including invalid pages and recording limits.
   - `["get", label, component, data]`: the entity's component, or `null` when it hasn't one.
   - `["eid", label, id]` checks the numeric Entity ID assigned to a label.
   - `["exists", label, true | false]`
@@ -233,6 +236,8 @@ Cases for [the storage format](../spec/storage.md#the-format). Each case writes 
   - `journal_mode` (optional): the file's journal mode, which shows a refused file's header wasn't written.
 
 ## Transfer cases (`transfer/*.json`)
+
+The runner attaches a recorder to the destination. It must stay empty and detach on success or stay active on refusal.
 
 Cases for [World transfer, Restore and Fork](../spec/store.md#moving-a-world-between-backends). Each case builds a source World from `setup`, snapshots it, and loads it into a destination World:
 

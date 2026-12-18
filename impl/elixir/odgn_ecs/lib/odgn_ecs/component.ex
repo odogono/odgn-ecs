@@ -231,6 +231,25 @@ defmodule OdgnEcs.Component do
     end
   end
 
+  @doc false
+  def same_values?(%__MODULE__{columns: columns}, data, values) do
+    Enum.zip(columns, values)
+    |> Enum.all?(fn {col, value} ->
+      actual = Map.get(data, col.name)
+
+      cond do
+        col.case_insensitive and is_binary(value) and is_binary(actual) ->
+          String.downcase(actual, :ascii) == String.downcase(value, :ascii)
+
+        col.type in [:json, :array] ->
+          actual === read_back(col.type, value)
+
+        true ->
+          actual == value
+      end
+    end)
+  end
+
   # JSON values read back as JSON decodes them, with string keys
   defp read_back(t, v) when t in [:json, :array] and not is_nil(v),
     do: v |> JSON.encode!() |> JSON.decode!()

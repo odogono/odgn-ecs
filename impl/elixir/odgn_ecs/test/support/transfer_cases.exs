@@ -141,6 +141,7 @@ defmodule OdgnEcs.TransferCorpusTest do
 
     if c["non_empty_destination"], do: {:ok, _} = OdgnEcs.create(dest)
 
+    {:ok, recording} = OdgnEcs.Inspect.start_recording(dest)
     {:ok, before} = OdgnEcs.snapshot(dest)
 
     result =
@@ -169,6 +170,9 @@ defmodule OdgnEcs.TransferCorpusTest do
       end
 
     if c["open_transaction"], do: :ok = OdgnEcs.rollback(source)
+
+    status = if c["expect_error"], do: :active, else: :detached
+    assert %{status: ^status, records: []} = OdgnEcs.Recording.read(recording)
 
     case c["expect_error"] do
       nil ->

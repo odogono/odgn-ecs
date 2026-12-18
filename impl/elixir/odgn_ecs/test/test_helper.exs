@@ -1,18 +1,26 @@
 defmodule OdgnEcs.PortableBackend do
   @moduledoc false
   # Wraps `OdgnEcs.Memory` behind only the portable `OdgnEcs.Store` contract,
-  # allowing tests to hook commit/world_time failures without SQLite.
+  # allowing tests to hook commit/release/world_time failures without SQLite.
   @behaviour OdgnEcs.Store
 
   alias OdgnEcs.Memory
 
   @impl true
   def open(target, opts) do
+    {on_release, opts} = Keyword.pop(opts, :on_release)
     {on_commit, opts} = Keyword.pop(opts, :on_commit)
     {on_put_world_time, mem_opts} = Keyword.pop(opts, :on_put_world_time)
 
     with {:ok, state} <- Memory.open(target, mem_opts),
-         do: {:ok, %{inner: state, on_commit: on_commit, on_put_world_time: on_put_world_time}}
+         do:
+           {:ok,
+            %{
+              inner: state,
+              on_release: on_release,
+              on_commit: on_commit,
+              on_put_world_time: on_put_world_time
+            }}
   end
 
   @impl true
@@ -61,7 +69,8 @@ defmodule OdgnEcs.PortableBackend do
   @impl true
   def savepoint(%{inner: s}, name), do: Memory.savepoint(s, name)
   @impl true
-  def release(%{inner: s}, name), do: Memory.release(s, name)
+  def release(%{inner: s, on_release: nil}, name), do: Memory.release(s, name)
+  def release(%{inner: s, on_release: fun}, name), do: fun.(s, name)
   @impl true
   def rollback_to(%{inner: s}, name), do: Memory.rollback_to(s, name)
   @impl true
