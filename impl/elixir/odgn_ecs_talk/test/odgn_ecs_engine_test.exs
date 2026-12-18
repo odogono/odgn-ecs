@@ -171,7 +171,7 @@ defmodule OdgnEcsEngineTest do
     test "a listed Delivery that can't be sent fails the Step" do
       engine = engine()
 
-      {{:error, %ArgumentError{}}, _} =
+      {{:error, %ArgumentError{}}, engine} =
         OdgnEcsEngine.step(engine, [
           to_bell(engine, "ring"),
           %Delivery{to: {:service, "nobody"}, message: "ring", asks: :request}
@@ -179,6 +179,27 @@ defmodule OdgnEcsEngineTest do
 
       assert_received {:step, {:error, _}}
       refute_received {:step, {:ok, _}}
+      assert SQL.all!(OdgnEcs.SQLite.conn!(engine.world), "SELECT text FROM shown") == []
+
+      {{:ok, out}, _engine} = OdgnEcsEngine.step(engine, [])
+      assert out.output == []
+      assert SQL.all!(OdgnEcs.SQLite.conn!(engine.world), "SELECT text FROM shown") == []
+    end
+
+    test "a function input that delivers and raises before any Pump does not run later" do
+      engine = engine()
+
+      {{:error, %RuntimeError{message: "boom before pump"}}, engine} =
+        OdgnEcsEngine.step(engine, fn step ->
+          {:ok, _} = OdgnEcsEngine.deliver(step, to_bell(engine, "ring"))
+          raise "boom before pump"
+        end)
+
+      assert_received {:step, {:error, _}}
+      assert SQL.all!(OdgnEcs.SQLite.conn!(engine.world), "SELECT text FROM shown") == []
+
+      {{:ok, out}, _engine} = OdgnEcsEngine.step(engine, [])
+      assert out.output == []
       assert SQL.all!(OdgnEcs.SQLite.conn!(engine.world), "SELECT text FROM shown") == []
     end
   end
@@ -959,6 +980,303 @@ defmodule OdgnEcsEngineTest do
 
       assert {:engine_stopped, _} = catch_exit(OdgnEcsEngine.advance(e, 1))
       assert [%{actor: ^id, input: "slow"}] = Tables.take_waiting(e.world)
+    end
+  end
+
+  defmodule MinimalAdapter do
+    @behaviour OdgnEcsEngine.Adapter
+    defstruct [:world, :inner]
+    def deliver(%{inner: t}, e, m, a, o), do: OdgnEcsTalk.deliver(t, e, m, a, o)
+    def request(%{inner: t}, e, m, a, n, o), do: OdgnEcsTalk.request(t, e, m, a, n, o)
+
+    def request_service(%{inner: t}, s, m, a, n, o),
+      do: OdgnEcsTalk.request_service(t, s, m, a, n, o)
+
+    def decide(%{inner: t}, e, m, a, o), do: OdgnEcsTalk.decide(t, e, m, a, o)
+    def decide_service(%{inner: t}, s, m, a, o), do: OdgnEcsTalk.decide_service(t, s, m, a, o)
+    def pump_until_idle(%{inner: t}, n, o), do: OdgnEcsTalk.pump_until_idle(t, n, o)
+    def outcome(p), do: OdgnEcsTalk.outcome(p)
+    def abandon(p), do: OdgnEcsTalk.abandon(p)
+    def timer_args(a), do: OdgnEcsTalk.timer_args(a)
+  end
+
+  defmodule CountingAdapter do
+    @behaviour OdgnEcsEngine.Adapter
+    defstruct [:inner, :agent]
+    def deliver(%{inner: t}, e, m, a, o), do: OdgnEcsTalk.deliver(t, e, m, a, o)
+    def request(%{inner: t}, e, m, a, n, o), do: OdgnEcsTalk.request(t, e, m, a, n, o)
+
+    def request_service(%{inner: t}, s, m, a, n, o),
+      do: OdgnEcsTalk.request_service(t, s, m, a, n, o)
+
+    def decide(%{inner: t}, e, m, a, o), do: OdgnEcsTalk.decide(t, e, m, a, o)
+    def decide_service(%{inner: t}, s, m, a, o), do: OdgnEcsTalk.decide_service(t, s, m, a, o)
+    def pump_until_idle(%{inner: t}, n, o), do: OdgnEcsTalk.pump_until_idle(t, n, o)
+    def outcome(p), do: OdgnEcsTalk.outcome(p)
+    def abandon(p), do: OdgnEcsTalk.abandon(p)
+    def timer_args(a), do: OdgnEcsTalk.timer_args(a)
+
+    def begin_step(%{inner: t, agent: agent}) do
+      Agent.update(agent, &%{&1 | begins: &1.begins + 1})
+      OdgnEcsTalk.begin_step(t)
+    end
+
+    def commit_step(%{inner: t, agent: agent}) do
+      Agent.update(agent, &%{&1 | commits: &1.commits + 1})
+      OdgnEcsTalk.commit_step(t)
+    end
+
+    def rollback_step(%{inner: t, agent: agent}) do
+      fail? = Agent.get_and_update(agent, &{&1.fail_cleanup, %{&1 | rollbacks: &1.rollbacks + 1}})
+      if fail?, do: {:error, :cleanup_failed}, else: OdgnEcsTalk.rollback_step(t)
+    end
+  end
+
+  describe "selective rollback" do
+    @describetag :selective_rollback
+    test "discards queued Delivery, suspended Run, and cross-Script descendant while preserving an older Request on the same Receiver" do
+      %{talk: t, world: w} = e = engine()
+      id = bell(e)
+      hall = OdgnEdl.entity_named(w, "hall")
+      test_pid = self()
+
+      :ok =
+        OdgnEcsTalk.load_entity_script(t, hall, """
+        on child
+          wait 500 ms
+          show me, "Child leaked."
+        end child
+        """)
+
+      :ok =
+        OdgnEcsTalk.load_entity_script(t, id, """
+        on slow
+          wait 2 s
+          show me, "Slow."
+          return "done"
+        end slow
+        on spawn_and_wait other
+          send child to other
+          wait 1 s
+          show me, "Parent leaked."
+        end spawn_and_wait
+        on queued_only
+          show me, "Queued leaked."
+        end queued_only
+        """)
+
+      {{:ok, %{result: :waiting}}, e} =
+        OdgnEcsEngine.step(e, fn step ->
+          OdgnEcsEngine.ask(
+            step,
+            %{to_bell(e, "slow") | asks: :request},
+            %{actor: id, input: "slow"},
+            fn _s, outcome -> send(test_pid, {:answered, outcome}) end
+          )
+        end)
+
+      assert OdgnEcsEngine.next_deadline(e) == 2_000
+      assert_received {:step, {:ok, %{output: []}}}
+
+      {{:error, %RuntimeError{message: "rollback selective"}}, e} =
+        OdgnEcsEngine.step(e, fn step ->
+          {:ok, _} =
+            OdgnEcsEngine.deliver(step, %Delivery{
+              to: id,
+              message: "spawn_and_wait",
+              args: [OdgnEcsTalk.handle(t, hall)]
+            })
+
+          OdgnEcsEngine.pump(step)
+          {:ok, _} = OdgnEcsEngine.deliver(step, %Delivery{to: id, message: "queued_only"})
+          raise "rollback selective"
+        end)
+
+      assert_received {:step, {:error, _}}
+      assert OdgnEcsEngine.next_deadline(e) == 2_000
+
+      e = OdgnEcsEngine.advance(e, 1_000)
+      refute_received {:answered, _}
+      refute_received {:step, _}
+      assert OdgnEcsEngine.next_deadline(e) == 2_000
+
+      e = OdgnEcsEngine.advance(e, 2_000)
+      assert_received {:answered, {:replied, "done"}}
+      assert_received {:step, {:ok, %{output: ["Slow."]}}}
+      assert OdgnEcsEngine.next_deadline(e) == nil
+
+      _e = OdgnEcsEngine.advance(e, 3_000)
+      refute_received {:answered, _}
+      refute_received {:step, _}
+    end
+
+    test "invalid keyed receipt result after Pump discards suspended Run so retry applies effect once" do
+      %{talk: t} = e = engine()
+      id = bell(e)
+
+      :ok =
+        OdgnEcsTalk.load_entity_script(t, id, """
+        on later
+          wait 1 s
+          show me, "Once."
+        end later
+        """)
+
+      {{:error, _}, e} =
+        OdgnEcsEngine.step(
+          e,
+          [%Delivery{to: id, message: "later"}],
+          idempotency_key: "k-1",
+          receipt_result: {:not_json}
+        )
+
+      assert OdgnEcsEngine.next_deadline(e) == nil
+      assert :not_found = OdgnEcsEngine.get_receipt(e, "k-1")
+      assert_received {:step, {:error, _}}
+
+      e = OdgnEcsEngine.advance(e, 1_000)
+      refute_received {:step, _}
+
+      {{:ok, _}, e} =
+        OdgnEcsEngine.step(
+          e,
+          [%Delivery{to: id, message: "later"}],
+          idempotency_key: "k-1",
+          receipt_result: "ok"
+        )
+
+      assert_received {:step, {:ok, %{output: []}}}
+      assert OdgnEcsEngine.next_deadline(e) == 2_000
+      _e = OdgnEcsEngine.advance(e, 2_000)
+      assert_received {:step, {:ok, %{output: ["Once."]}}}
+    end
+
+    test "output callback failure discards new suspended Run while retaining committed Waiting Request" do
+      {:ok, flag} = Agent.start_link(fn -> false end)
+      test_pid = self()
+
+      e =
+        engine(
+          output: fn ->
+            if Agent.get(flag, & &1), do: raise("output failed"), else: :ok
+          end
+        )
+
+      %{talk: t, world: w} = e
+      id = bell(e)
+
+      :ok =
+        OdgnEcsTalk.load_entity_script(t, id, """
+        on slow
+          wait 2 s
+          show me, "Slow."
+          return "done"
+        end slow
+        on leak
+          wait 1 s
+          show me, "Leaked."
+        end leak
+        """)
+
+      {{:ok, _}, e} =
+        OdgnEcsEngine.step(e, fn step ->
+          OdgnEcsEngine.ask(
+            step,
+            %{to_bell(e, "slow") | asks: :request},
+            %{actor: id, input: "slow"},
+            fn _s, outcome -> send(test_pid, {:answered, outcome}) end
+          )
+        end)
+
+      assert OdgnEcsEngine.next_deadline(e) == 2_000
+
+      Agent.update(flag, fn _ -> true end)
+
+      {{:error, %RuntimeError{message: "output failed"}}, e} =
+        OdgnEcsEngine.step(e, [%Delivery{to: id, message: "leak"}])
+
+      assert OdgnEcsEngine.next_deadline(e) == 2_000
+
+      Agent.update(flag, fn _ -> false end)
+      e = OdgnEcsEngine.advance(e, 1_000)
+      assert SQL.all!(OdgnEcs.SQLite.conn!(w), "SELECT text FROM shown") == []
+
+      _e = OdgnEcsEngine.advance(e, 2_000)
+      assert_received {:answered, {:replied, "done"}}
+      assert SQL.all!(OdgnEcs.SQLite.conn!(w), "SELECT text FROM shown") == [["Slow."]]
+    end
+
+    test "deduplicated Steps do not open a scope, unconfirmed rollback stops the engine, and minimal/no-adapter engines stay compatible" do
+      %{talk: inner, world: w} = e = engine()
+      id = bell(e)
+
+      {:ok, agent} =
+        Agent.start_link(fn -> %{begins: 0, commits: 0, rollbacks: 0, fail_cleanup: false} end)
+
+      wrapped = %CountingAdapter{inner: inner, agent: agent}
+      ce = OdgnEcsEngine.new(w, wrapped)
+
+      {{:ok, _}, ce} = OdgnEcsEngine.step(ce, [], idempotency_key: "dup-1")
+      assert %{begins: 1, commits: 1, rollbacks: 0} = Agent.get(agent, & &1)
+
+      {{:ok, %{deduplicated: true}}, ce} = OdgnEcsEngine.step(ce, [], idempotency_key: "dup-1")
+      assert %{begins: 1, commits: 1, rollbacks: 0} = Agent.get(agent, & &1)
+
+      Agent.update(agent, &%{&1 | fail_cleanup: true})
+
+      assert {:engine_stopped, :cleanup_failed} =
+               catch_exit(
+                 OdgnEcsEngine.step(ce, fn step ->
+                   {:ok, _} = OdgnEcsEngine.deliver(step, %Delivery{to: id, message: "ring"})
+                   raise "step failed"
+                 end)
+               )
+
+      assert OdgnEcsEngine.stopped?(ce) == true
+      assert {:engine_stopped, :cleanup_failed} = catch_exit(OdgnEcsEngine.step(ce, []))
+
+      # Minimal adapter without optional lifecycle callbacks keeps Pump deadline after rollback
+      %{talk: bare_talk, world: bare_w} = bare = engine()
+      bare_id = bell(bare)
+
+      :ok =
+        OdgnEcsTalk.load_entity_script(bare_talk, bare_id, """
+        on later
+          wait 1 s
+          show me, "Hookless resumed."
+        end later
+        """)
+
+      min_e =
+        OdgnEcsEngine.new(
+          bare_w,
+          %MinimalAdapter{world: bare_w, inner: bare_talk},
+          output: bare.output,
+          on_step: bare.on_step
+        )
+
+      {{:ok, _}, min_e} = OdgnEcsEngine.step(min_e, [])
+      assert_received {:step, {:ok, %{output: []}}}
+
+      {{:error, _}, min_e} =
+        OdgnEcsEngine.step(min_e, fn step ->
+          {:ok, _} = OdgnEcsEngine.deliver(step, %Delivery{to: bare_id, message: "later"})
+          OdgnEcsEngine.pump(step)
+          raise "recoverable"
+        end)
+
+      assert_received {:step, {:error, _}}
+      assert OdgnEcsEngine.next_deadline(min_e) == 1_000
+      min_e = OdgnEcsEngine.advance(min_e, 1_000)
+      assert_received {:step, {:ok, %{output: ["Hookless resumed."]}}}
+      {{:ok, _}, _} = OdgnEcsEngine.step(min_e, [])
+
+      {:ok, mem_w} = OdgnEcs.open()
+      no_a = OdgnEcsEngine.new(mem_w)
+      {{:ok, _}, no_a} = OdgnEcsEngine.step(no_a, [])
+      {{:error, _}, no_a} = OdgnEcsEngine.step(no_a, fn _ -> raise "no adapter" end)
+      {{:ok, _}, _} = OdgnEcsEngine.step(no_a, [])
+      :ok = OdgnEcs.close(mem_w)
     end
   end
 end

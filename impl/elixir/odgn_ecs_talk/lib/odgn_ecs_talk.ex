@@ -671,9 +671,58 @@ defmodule OdgnEcsTalk do
 
   def delivery(%__MODULE__{}, _call), do: nil
 
+  @doc "Opens per-Step causal-root tracking for `OdgnEcsEngine`."
+  def begin_step(%__MODULE__{table: table}) do
+    :ets.insert(table, {:step_roots, MapSet.new()})
+    :ok
+  end
+
+  @doc "Closes per-Step causal-root tracking after a confirmed Store commit."
+  def commit_step(%__MODULE__{table: table}) do
+    :ets.delete(table, :step_roots)
+    :ok
+  end
+
+  @doc """
+  Cancels queued messages, suspended Runs, and descendants rooted in the
+  current Step without Pumping user code, returning `{:ok, surviving_deadline}`
+  or `:unchanged` when the Step admitted no Script work.
+  """
+  def rollback_step(%__MODULE__{table: table, group: group} = talk) do
+    roots =
+      case :ets.take(table, :step_roots) do
+        [{:step_roots, set}] -> MapSet.to_list(set)
+        [] -> []
+      end
+
+    if roots == [] do
+      :unchanged
+    else
+      case NorthTalk.cancel_causal_work(group, roots) do
+        {:ok, %{reports: reports, next_deadline: next}} ->
+          forget_ended(talk, reports)
+          for id <- roots, do: :ets.delete(table, {:delivery, id})
+          {:ok, deadline(next)}
+
+        {:error, _} = err ->
+          err
+      end
+    end
+  end
+
   defp entry(eid, opts), do: %{receiver: eid, host: opts[:host]}
 
-  defp note(talk, id, entry), do: :ets.insert(talk.table, {{:delivery, id}, entry})
+  defp note(talk, id, entry) do
+    :ets.insert(talk.table, {{:delivery, id}, entry})
+
+    case :ets.lookup(talk.table, :step_roots) do
+      [{:step_roots, roots}] ->
+        :ets.insert(talk.table, {:step_roots, MapSet.put(roots, id)})
+
+      [] ->
+        :ok
+    end
+  end
 
   # The Request is noted before its first Pump, so its Run can find it
   defp send_request(talk, obj, entry, message, args, now) do
@@ -686,9 +735,25 @@ defmodule OdgnEcsTalk do
 
   # A Delivery is done with once its causal work has ended
   defp forget_ended(talk, reports) do
-    for %{"kind" => "causal work", "rootDelivery" => id} = report <- reports,
-        Map.get(report, "liveRuns", 0) == 0 and Map.get(report, "queuedMessages", 0) == 0,
-        do: :ets.delete(talk.table, {:delivery, id})
+    ended =
+      for %{"kind" => "causal work", "rootDelivery" => id} = report <- reports,
+          Map.get(report, "liveRuns", 0) == 0 and Map.get(report, "queuedMessages", 0) == 0 do
+        :ets.delete(talk.table, {:delivery, id})
+        id
+      end
+
+    if ended != [] do
+      case :ets.lookup(talk.table, :step_roots) do
+        [{:step_roots, roots}] ->
+          :ets.insert(
+            talk.table,
+            {:step_roots, Enum.reduce(ended, roots, &MapSet.delete(&2, &1))}
+          )
+
+        [] ->
+          :ok
+      end
+    end
 
     :ok
   end

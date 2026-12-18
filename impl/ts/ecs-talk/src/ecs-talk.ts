@@ -765,8 +765,35 @@ export const createEcsTalk = <TComponents extends Components>(
 
   // -- Sending --------------------------------------------------------------
 
-  const note = (id: string, receiver: Eid | undefined, send: SendOptions) =>
+  let stepRoots: Set<string> | undefined;
+
+  const beginStep = () => {
+    stepRoots = new Set();
+  };
+
+  const commitStep = () => {
+    stepRoots = undefined;
+  };
+
+  const rollbackStep = (): { nextDeadline: bigint | undefined } | undefined => {
+    const roots = stepRoots;
+    stepRoots = undefined;
+    if (!roots || roots.size === 0) {
+      return undefined;
+    }
+    const ids = [...roots];
+    const result = group.cancelCausalWork(ids);
+    forgetEnded(result.reports);
+    for (const id of ids) {
+      deliveries.delete(id);
+    }
+    return { nextDeadline: result.nextDeadline };
+  };
+
+  const note = (id: string, receiver: Eid | undefined, send: SendOptions) => {
     deliveries.set(id, { host: send.host, receiver });
+    stepRoots?.add(id);
+  };
 
   // A Delivery is done with once its causal work has ended
   const forgetEnded = (reports: readonly Report[]) => {
@@ -777,6 +804,7 @@ export const createEcsTalk = <TComponents extends Components>(
         report.queuedMessages === 0
       ) {
         deliveries.delete(report.rootDelivery);
+        stepRoots?.delete(report.rootDelivery);
       }
     }
   };
@@ -911,6 +939,8 @@ export const createEcsTalk = <TComponents extends Components>(
     abandon,
     addLibrary,
     atomKind,
+    beginStep,
+    commitStep,
     decide,
     decideService,
     deliver,
@@ -934,6 +964,7 @@ export const createEcsTalk = <TComponents extends Components>(
     request,
     requestService,
     requireCurrent,
+    rollbackStep,
     scriptName,
     segmentCoordinator,
     timerArgs,

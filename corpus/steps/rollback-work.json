@@ -1,0 +1,69 @@
+{
+  "components": [
+    { "name": "meta", "columns": [{ "name": "props", "type": "json" }] },
+    { "name": "mark", "columns": [{ "name": "n", "type": "int" }] }
+  ],
+  "edl": "atom loud {}\nentity hall { meta { props: { id: \"hall\" } } }\nentity bell: loud { meta { props: { id: \"bell\" } } }\n",
+  "scripts": [
+    {
+      "atom": "loud",
+      "source": "on slow\n  wait 2 s\n  show the target, \"Slow.\"\n  return \"done\"\nend slow\n\non leak\n  wait 1 s\n  show the target, \"Leaked.\"\nend leak\n"
+    }
+  ],
+  "cases": [
+    {
+      "name": "a failed Step's suspended Run does not run later",
+      "steps": [
+        {
+          "step": { "fail": [{ "to": "bell", "message": "leak" }] },
+          "expect": { "error": true, "next_deadline": null }
+        },
+        {
+          "step": { "deliver": [] },
+          "expect": { "output": [], "next_deadline": null }
+        },
+        {
+          "advance": 1000,
+          "expect": [],
+          "next_deadline": null
+        }
+      ]
+    },
+    {
+      "name": "a failed Step's suspended Run leaves a committed Waiting Request on the same Receiver intact",
+      "steps": [
+        {
+          "step": {
+            "ask": { "to": "bell", "message": "slow", "asks": "request" }
+          },
+          "expect": { "result": "waiting", "output": [], "next_deadline": 2000 }
+        },
+        {
+          "step": { "fail": [{ "to": "bell", "message": "leak" }] },
+          "expect": { "error": true, "next_deadline": 2000 }
+        },
+        {
+          "advance": 1000,
+          "expect": [],
+          "next_deadline": 2000
+        },
+        {
+          "advance": 2000,
+          "expect": [
+            {
+              "answered": { "replied": "done" },
+              "output": [["bell", "Slow."]],
+              "world_time": 2000
+            }
+          ],
+          "next_deadline": null
+        },
+        {
+          "advance": 2000,
+          "expect": [],
+          "next_deadline": null
+        }
+      ]
+    }
+  ]
+}

@@ -177,7 +177,9 @@ const runInput = async <R, V>(step: Step<V>, input: Input<R, V>) => {
  * - `step` runs one input as one Step: begin, the input, Pumps until the
  *   Group is idle, the Waiting inputs it settles, then one `COMMIT`. If the
  *   input throws or a listed Delivery can't be sent, the whole Step rolls
- *   back, and inputs already waiting carry on.
+ *   back, Script work admitted during that Step is discarded when the adapter
+ *   implements `rollbackStep`, and inputs already waiting carry on. If
+ *   rollback cleanup fails, the engine marks itself stopped.
  * - `advance` moves World time on and runs, each as its own Step: the due
  *   timers, earliest first; one Step for the adapter if its deadline has
  *   come or it needs a Pump after commit or rollback; then the due Systems,
@@ -251,9 +253,12 @@ export const createEngine = <V = unknown>(
     }
   };
 
-  const pump = (now: number) => {
-    const next = talk?.pumpUntilIdle(clock(now), { between });
+  const setDeadline = (next: bigint | undefined) => {
     deadline = next === undefined ? undefined : ceilWorldMs(next);
+  };
+
+  const pump = (now: number) => {
+    setDeadline(talk?.pumpUntilIdle(clock(now), { between }));
   };
 
   const handle = (now: number): Step<V> => {
@@ -390,16 +395,20 @@ export const createEngine = <V = unknown>(
     const before = new Map(
       [...waiting].map(([key, w]) => [key, { ...w }] as const)
     );
+    const beforeDeadline = deadline;
     const h = handle(now);
 
     let value: R;
     let output: unknown;
     let receipt: StepReceipt | undefined;
     let consumedCommittedWaiting = false;
+    let stepOpen = false;
     try {
       // Changes made since the last Step, outside one, are not this Step's
       discardChanges(store);
       putWorldTime(store, now);
+      talk?.beginStep?.();
+      stepOpen = true;
       value = await runInput(h, input);
       pump(now);
       await settleWaiting(h, () => {
@@ -442,6 +451,19 @@ export const createEngine = <V = unknown>(
       if (consumedCommittedWaiting) {
         throw error;
       }
+      if (stepOpen && talk?.rollbackStep) {
+        try {
+          const rolledBack = talk.rollbackStep();
+          if (rolledBack) {
+            setDeadline(rolledBack.nextDeadline);
+          } else {
+            deadline = beforeDeadline;
+          }
+        } catch (cleanupError) {
+          stopped = { reason: cleanupError };
+          throw cleanupError;
+        }
+      }
       restoreWaiting(before);
       const failed: StepResult<R> = { error, ok: false };
       options.onStep?.(failed);
@@ -456,6 +478,8 @@ export const createEngine = <V = unknown>(
       stopped = { reason: error };
       throw error;
     }
+
+    talk?.commitStep?.();
 
     // Post-commit: any failure here propagates with the commit preserved
     const result: StepResult<R> = {

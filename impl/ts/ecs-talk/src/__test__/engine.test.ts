@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { describe, expect, test } from 'bun:test';
 
-import { ScriptError } from '@northtalk/ts';
+import { ScriptError, type Value } from '@northtalk/ts';
 import {
   DatabaseType,
   createDatabase,
@@ -18,10 +18,12 @@ import {
   createEngine,
   dueTimers,
   ensureTables,
+  getReceipt,
   instantUs,
   scheduleTimer,
   takeWaiting,
-  timersOwnedBy
+  timersOwnedBy,
+  type EngineAdapter
 } from '@odgn/ecs/engine';
 import type { StoreBackend } from '@odgn/ecs/experimental/store';
 import {
@@ -182,6 +184,36 @@ describe('Waiting inputs', () => {
       { message: 'x', to: { service: 'nobody' } }
     ]);
     expect(result.ok).toBe(false);
+  });
+
+  test('a failed listed Delivery does not run an earlier queued Delivery on a later empty Step', async () => {
+    const { store, talk, tower } = await setup();
+    const engine = createEngine(store, talk);
+    const failed = await engine.step([
+      { args: [toValue(5)], message: 'arm', to: tower },
+      { asks: 'request', message: 'x', to: { service: 'missing' } }
+    ]);
+    expect(failed.ok).toBe(false);
+    expect(timersOwnedBy(store, tower)).toEqual([]);
+
+    const next = await engine.step([]);
+    expect(next.ok).toBe(true);
+    expect(timersOwnedBy(store, tower)).toEqual([]);
+  });
+
+  test('a function input that delivers and throws before any Pump does not run later', async () => {
+    const { store, talk, tower } = await setup();
+    const engine = createEngine(store, talk);
+    const failed = await engine.step(step => {
+      step.deliver({ args: [toValue(5)], message: 'arm', to: tower });
+      throw new Error('boom before pump');
+    });
+    expect(failed.ok).toBe(false);
+    expect(timersOwnedBy(store, tower)).toEqual([]);
+
+    const next = await engine.step([]);
+    expect(next.ok).toBe(true);
+    expect(timersOwnedBy(store, tower)).toEqual([]);
   });
 });
 
@@ -769,5 +801,259 @@ describe('Receiver lifetimes', () => {
     await expect(engine.advance(0)).rejects.toThrow(/continuation failed/);
     await expect(engine.advance(1)).rejects.toThrow(/stopped/);
     expect(takeWaiting(store)).toEqual([{ actor: chapel, input: 'slow' }]);
+  });
+});
+
+describe('selective rollback', () => {
+  test('selective rollback discards queued Delivery, suspended Run, and cross-Script descendant while preserving an older Request on the same Receiver', async () => {
+    const { chapel, shown, store, talk, tower } = await setup();
+    talk.loadEntityScript(
+      chapel,
+      `on child
+      wait 500 ms
+      show me, "Child leaked."
+    end child`
+    );
+    talk.loadEntityScript(
+      tower,
+      `on slow
+      wait 2 s
+      show me, "Slow."
+      return "done"
+    end slow
+    on spawn_and_wait other
+      send child to other
+      wait 1 s
+      show me, "Parent leaked."
+    end spawn_and_wait
+    on queued_only
+      show me, "Queued leaked."
+    end queued_only`
+    );
+    const engine = createEngine(store, talk);
+    const answers: unknown[] = [];
+
+    const waiting = await engine.step(step =>
+      step.ask(
+        { asks: 'request', message: 'slow', to: tower },
+        { actor: tower, input: 'slow' },
+        (_s, outcome) => {
+          answers.push(outcome);
+        }
+      )
+    );
+    expect(waiting.ok && waiting.output.result).toBe('waiting');
+    expect(engine.nextDeadline()).toBe(2000);
+
+    // Step sends a parent that spawns a child on chapel and suspends (1s), plus a queued Delivery,
+    // then fails after pumping.
+    const failed = await engine.step(step => {
+      step.deliver({
+        args: [talk.handle(chapel).value],
+        message: 'spawn_and_wait',
+        to: tower
+      });
+      step.pump();
+      step.deliver({ message: 'queued_only', to: tower });
+      throw new Error('rollback selective');
+    });
+    expect(failed.ok).toBe(false);
+    expect(engine.nextDeadline()).toBe(2000);
+
+    // Neither 500ms child nor 1000ms parent nor queued Delivery runs
+    await engine.advance(1000);
+    expect(shown).toEqual([]);
+    expect(answers).toEqual([]);
+    expect(engine.nextDeadline()).toBe(2000);
+
+    // Original Waiting Request finishes cleanly at 2000ms with one answer
+    await engine.advance(2000);
+    expect(shown).toEqual([[tower, 'Slow.']]);
+    expect(answers).toEqual([{ kind: 'replied', value: toValue('done') }]);
+    expect(engine.nextDeadline()).toBeUndefined();
+    await engine.advance(3000);
+    expect(shown).toEqual([[tower, 'Slow.']]);
+    expect(answers).toHaveLength(1);
+  });
+
+  test('invalid keyed receipt result after Pump discards suspended Run so retry applies effect once', async () => {
+    const { shown, store, talk, tower } = await setup();
+    talk.loadEntityScript(
+      tower,
+      `on later
+      wait 1 s
+      show me, "Once."
+    end later`
+    );
+    const engine = createEngine(store, talk);
+
+    const rejected = await engine.step([{ message: 'later', to: tower }], {
+      idempotencyKey: 'k-1',
+      receiptResult: () => ({ bad: Number.NaN })
+    });
+    expect(rejected.ok).toBe(false);
+    expect(engine.nextDeadline()).toBeUndefined();
+    expect(getReceipt(store, 'k-1')).toBeUndefined();
+
+    // Advancing past 1s after failure produces no output
+    await engine.advance(1000);
+    expect(shown).toEqual([]);
+
+    // Retrying the same key succeeds and produces exactly one effect
+    const retried = await engine.step([{ message: 'later', to: tower }], {
+      idempotencyKey: 'k-1',
+      receiptResult: 'ok'
+    });
+    expect(retried.ok).toBe(true);
+    expect(engine.nextDeadline()).toBe(2000);
+    await engine.advance(2000);
+    expect(shown).toEqual([[tower, 'Once.']]);
+  });
+
+  test('output callback failure discards new suspended Run while retaining committed Waiting Request', async () => {
+    const { shown, store, talk, tower } = await setup();
+    talk.loadEntityScript(
+      tower,
+      `on slow
+      wait 2 s
+      show me, "Slow."
+      return "done"
+    end slow
+    on leak
+      wait 1 s
+      show me, "Leaked."
+    end leak`
+    );
+    let failOutput = false;
+    const answers: unknown[] = [];
+    const engine = createEngine(store, talk, {
+      output: () => {
+        if (failOutput) {
+          throw new Error('output failed');
+        }
+        return 'ok';
+      }
+    });
+
+    await engine.step(step =>
+      step.ask(
+        { asks: 'request', message: 'slow', to: tower },
+        { actor: tower, input: 'slow' },
+        (_s, outcome) => answers.push(outcome)
+      )
+    );
+    expect(engine.nextDeadline()).toBe(2000);
+
+    failOutput = true;
+    const failed = await engine.step([{ message: 'leak', to: tower }]);
+    expect(failed.ok).toBe(false);
+    expect(engine.nextDeadline()).toBe(2000);
+
+    failOutput = false;
+    await engine.advance(1000);
+    expect(shown).toEqual([]);
+    await engine.advance(2000);
+    expect(shown).toEqual([[tower, 'Slow.']]);
+    expect(answers).toEqual([{ kind: 'replied', value: toValue('done') }]);
+  });
+
+  test('deduplicated Steps do not open a lifecycle scope, unconfirmed rollback stops the engine, and adapters without optional hooks stay compatible', async () => {
+    const { store, talk, tower } = await setup();
+    let begins = 0;
+    let commits = 0;
+    let rollbacks = 0;
+    let failCleanup = false;
+
+    const observed: EngineAdapter<Value> = {
+      ...talk,
+      beginStep: () => {
+        begins += 1;
+        talk.beginStep();
+      },
+      commitStep: () => {
+        commits += 1;
+        talk.commitStep();
+      },
+      rollbackStep: () => {
+        rollbacks += 1;
+        if (failCleanup) {
+          throw new Error('cleanup failed');
+        }
+        return talk.rollbackStep();
+      }
+    };
+
+    const engine = createEngine(store, observed);
+    const first = await engine.step([], { idempotencyKey: 'dup-1' });
+    expect(first.ok).toBe(true);
+    expect([begins, commits, rollbacks]).toEqual([1, 1, 0]);
+
+    // Deduplicated retry must not open a scope
+    const dup = await engine.step([], { idempotencyKey: 'dup-1' });
+    expect(dup.ok && dup.deduplicated).toBe(true);
+    expect([begins, commits, rollbacks]).toEqual([1, 1, 0]);
+
+    // Unconfirmed cleanup failure marks engine stopped
+    failCleanup = true;
+    await expect(
+      engine.step(step => {
+        step.deliver({ message: 'ring', to: tower });
+        throw new Error('step failed');
+      })
+    ).rejects.toThrow(/cleanup failed/);
+    expect(engine.isStopped).toBe(true);
+    await expect(engine.step([])).rejects.toThrow(/stopped/);
+
+    // Custom adapter without optional lifecycle hooks keeps Pump deadline after rollback
+    const {
+      shown: bareShown,
+      store: bareStore,
+      talk: bareTalk,
+      tower: bareTower
+    } = await setup();
+    bareTalk.loadEntityScript(
+      bareTower,
+      `on later
+      wait 1 s
+      show me, "Hookless resumed."
+    end later`
+    );
+    const minimalAdapter: EngineAdapter<Value> = {
+      abandon: bareTalk.abandon,
+      decide: bareTalk.decide,
+      decideService: bareTalk.decideService,
+      deliver: bareTalk.deliver,
+      outcome: bareTalk.outcome,
+      pumpUntilIdle: bareTalk.pumpUntilIdle,
+      request: bareTalk.request,
+      requestService: bareTalk.requestService,
+      timerArgs: bareTalk.timerArgs
+    };
+    const minimalEngine = createEngine(bareStore, minimalAdapter);
+    expect((await minimalEngine.step([])).ok).toBe(true);
+    expect(
+      (
+        await minimalEngine.step(step => {
+          step.deliver({ message: 'later', to: bareTower });
+          step.pump();
+          throw new Error('recoverable');
+        })
+      ).ok
+    ).toBe(false);
+    expect(minimalEngine.nextDeadline()).toBe(1000);
+    await minimalEngine.advance(1000);
+    expect(bareShown).toEqual([[bareTower, 'Hookless resumed.']]);
+    expect((await minimalEngine.step([])).ok).toBe(true);
+
+    const noAdapter = createEngine(bareStore);
+    expect((await noAdapter.step([])).ok).toBe(true);
+    expect(
+      (
+        await noAdapter.step(() => {
+          throw new Error('no adapter fail');
+        })
+      ).ok
+    ).toBe(false);
+    expect((await noAdapter.step([])).ok).toBe(true);
   });
 });
