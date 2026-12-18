@@ -47,6 +47,7 @@ import {
 import { createWorld } from '@odgn/ecs/world';
 
 import {
+  RunBudgetError,
   createEcsTalk,
   location,
   outcome,
@@ -60,6 +61,7 @@ import {
   type Pending,
   type PendingCall,
   type RestoreEcsTalkOptions,
+  type RunBudgetLimits,
   type WorldAccess
 } from '../index';
 
@@ -340,6 +342,14 @@ const build = async (
           },
           mode: 'fire-and-forget',
           segmentBound: true
+        },
+        emitBroadcast: {
+          args: [shape.text],
+          cost: { fuel: 1 },
+          fire: (_call, message) => {
+            talk.broadcast(message);
+          },
+          mode: 'fire-and-forget'
         },
         prompt: {
           args: [shape.text],
@@ -727,6 +737,18 @@ for (const kind of ['sqlite', 'memory', 'portable'] as const) {
                 const items = (s.batch as Json[]).map(item =>
                   batchItem(built, item)
                 );
+                const rawBudget = s.budget as
+                  { fuel?: number; host_sends?: number } | undefined;
+                const budget: RunBudgetLimits | undefined = rawBudget
+                  ? {
+                      ...(rawBudget.fuel === undefined
+                        ? {}
+                        : { fuel: rawBudget.fuel }),
+                      ...(rawBudget.host_sends === undefined
+                        ? {}
+                        : { hostSends: rawBudget.host_sends })
+                    }
+                  : undefined;
                 const result = built.talk!.deliverBatch(
                   items,
                   BigInt(instantUs(at)),
@@ -737,7 +759,8 @@ for (const kind of ['sqlite', 'memory', 'portable'] as const) {
                         built.talk!.broadcast(message);
                       }
                       return pending.length > 0;
-                    }
+                    },
+                    ...(budget ? { budget } : {})
                   }
                 );
                 nextDeadline = result.nextDeadline;
@@ -748,10 +771,25 @@ for (const kind of ['sqlite', 'memory', 'portable'] as const) {
               }
               if (exp.error) {
                 expect(failed, 'batch should have failed').toBeDefined();
+                if ('fault_reason' in exp) {
+                  expect(failed).toBeInstanceOf(RunBudgetError);
+                  expect((failed as RunBudgetError).reason as string).toBe(
+                    exp.fault_reason as string
+                  );
+                }
+                if ('max_fuel_used' in exp) {
+                  expect(failed).toBeInstanceOf(RunBudgetError);
+                  expect(
+                    (failed as RunBudgetError).fuelUsed
+                  ).toBeLessThanOrEqual(exp.max_fuel_used as number);
+                }
               } else {
                 expect(failed, `batch failed: ${String(failed)}`).toBe(
                   undefined
                 );
+              }
+              if ('stopped' in exp) {
+                expect(built.talk!.isStopped).toBe(exp.stopped as boolean);
               }
               if ('log' in exp) {
                 expect(built.takeLog()).toEqual(exp.log as string[]);

@@ -146,14 +146,37 @@ defmodule OdgnEcsEngine.StepsTest do
       pending != []
     end
 
+    batch_opts = [between: between]
+
+    batch_opts =
+      case s["budget"] do
+        nil ->
+          batch_opts
+
+        raw when is_map(raw) ->
+          budget =
+            []
+            |> maybe_put(:fuel, raw["fuel"])
+            |> maybe_put(:host_sends, raw["host_sends"])
+
+          Keyword.put(batch_opts, :budget, budget)
+      end
+
     :ok = OdgnEcs.begin(engine.world)
 
     outcome =
       try do
         items = Enum.map(raw_items, &batch_item(engine, &1))
-        {:ok, result} = OdgnEcsTalk.deliver_batch(engine.talk, items, now, between: between)
-        :ok = OdgnEcs.commit(engine.world)
-        {:ok, result}
+
+        case OdgnEcsTalk.deliver_batch(engine.talk, items, now, batch_opts) do
+          {:ok, result} ->
+            :ok = OdgnEcs.commit(engine.world)
+            {:ok, result}
+
+          {:error, error} ->
+            :ok = OdgnEcs.rollback(engine.world)
+            {:error, error}
+        end
       rescue
         error ->
           :ok = OdgnEcs.rollback(engine.world)
@@ -163,6 +186,16 @@ defmodule OdgnEcsEngine.StepsTest do
     case outcome do
       {:error, error} ->
         assert expect["error"] == true, "batch failed: #{inspect(error)}"
+
+        if Map.has_key?(expect, "fault_reason") do
+          assert %OdgnEcsTalk.RunBudgetError{reason: reason} = error
+          assert Atom.to_string(reason) == expect["fault_reason"], "fault_reason"
+        end
+
+        if Map.has_key?(expect, "max_fuel_used") do
+          assert %OdgnEcsTalk.RunBudgetError{fuel_used: used} = error
+          assert used <= expect["max_fuel_used"], "fuel_used #{used} > #{expect["max_fuel_used"]}"
+        end
 
       {:ok, result} ->
         refute expect["error"], "batch should have failed"
@@ -176,6 +209,10 @@ defmodule OdgnEcsEngine.StepsTest do
 
           assert actual == expect["next_deadline"], "next_deadline"
         end
+    end
+
+    if Map.has_key?(expect, "stopped") do
+      assert OdgnEcsTalk.stopped?(engine.talk) == expect["stopped"], "stopped"
     end
 
     if Map.has_key?(expect, "log") do
@@ -436,6 +473,14 @@ defmodule OdgnEcsEngine.StepsTest do
              fn [msg], _ ->
                Agent.update(followups, &[msg | &1])
                :noreply
+             end},
+          "emitBroadcast" =>
+            {[args: ["text"], cost: 1, mode: :fire_and_forget],
+             fn [msg], _ ->
+               case OdgnEcsTalk.broadcast(talk, msg) do
+                 {:ok, _} -> :noreply
+                 {:error, _} -> :noreply
+               end
              end},
           "prompt" =>
             {[args: ["text"], result: "text", cost: 1, mode: :suspending],

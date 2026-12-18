@@ -1,0 +1,197 @@
+{
+  "components": [
+    {
+      "name": "stats",
+      "columns": [{ "name": "gold", "type": "int", "default": 0 }]
+    }
+  ],
+  "edl": "entity hero { stats { gold: 10 } }\n",
+  "scripts": [],
+  "cases": [
+    {
+      "name": "two looping Scripts under a broadcast stop at the Group-wide fuel budget and latch stopped",
+      "world_access": "none",
+      "scripts": [
+        {
+          "script": "looper_a",
+          "source": "on spin\n  repeat forever\n  end repeat\nend spin\n"
+        },
+        {
+          "script": "looper_b",
+          "source": "on spin\n  repeat forever\n  end repeat\nend spin\n"
+        },
+        {
+          "script": "probe",
+          "source": "on ping\n  tell port to record \"alive\"\nend ping\n"
+        }
+      ],
+      "steps": [
+        {
+          "save": "clean"
+        },
+        {
+          "batch": [{ "broadcast": true, "message": "spin" }],
+          "budget": { "fuel": 200, "host_sends": 5 },
+          "expect": {
+            "error": true,
+            "fault_reason": "budget_fuel_exhausted",
+            "max_fuel_used": 250,
+            "stopped": true
+          }
+        },
+        {
+          "save": "after_fault",
+          "expect": { "error": true }
+        },
+        {
+          "batch": [{ "script": "probe", "message": "ping" }],
+          "expect": { "error": true }
+        },
+        {
+          "restore": "clean"
+        },
+        {
+          "batch": [{ "script": "probe", "message": "ping" }],
+          "expect": { "log": ["alive"] }
+        }
+      ]
+    },
+    {
+      "name": "host_sends exhaustion rejects the entire batch before enqueueing and latches stopped",
+      "world_access": "none",
+      "scripts": [
+        {
+          "script": "echo",
+          "source": "on say tag\n  tell port to record tag\nend say\n"
+        }
+      ],
+      "steps": [
+        {
+          "batch": [
+            { "script": "echo", "message": "say", "args": ["one"] },
+            { "script": "echo", "message": "say", "args": ["two"] },
+            { "script": "echo", "message": "say", "args": ["three"] }
+          ],
+          "budget": { "host_sends": 2 },
+          "expect": {
+            "error": true,
+            "fault_reason": "budget_host_sends_exhausted",
+            "log": [],
+            "stopped": true
+          }
+        },
+        {
+          "batch": [{ "script": "echo", "message": "say", "args": ["after"] }],
+          "expect": { "error": true }
+        }
+      ]
+    },
+    {
+      "name": "re-entrant Host sends from a Capability callback share the enclosing active Run budget",
+      "world_access": "none",
+      "scripts": [
+        {
+          "script": "starter",
+          "source": "on kick msg\n  tell port to record \"kick:\" & msg\n  tell port to emitBroadcast msg\nend kick\n\non doubleKick\n  tell port to emitBroadcast \"first\"\n  tell port to emitBroadcast \"second\"\nend doubleKick\n"
+        },
+        {
+          "script": "listener",
+          "source": "on first\n  tell port to record \"heard:first\"\nend first\n\non second\n  tell port to record \"heard:second\"\nend second\n"
+        }
+      ],
+      "steps": [
+        {
+          "batch": [
+            { "script": "starter", "message": "kick", "args": ["first"] }
+          ],
+          "budget": { "fuel": 5000, "host_sends": 2 },
+          "expect": {
+            "log": ["kick:first", "heard:first"]
+          }
+        },
+        {
+          "batch": [{ "script": "starter", "message": "doubleKick" }],
+          "budget": { "fuel": 5000, "host_sends": 2 },
+          "expect": {
+            "error": true,
+            "fault_reason": "budget_host_sends_exhausted",
+            "stopped": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "preempted Segment unwinds cleanly before outer Store transaction rollback",
+      "world_access": "none",
+      "scripts": [
+        {
+          "script": "spender",
+          "source": "on spendAndSpin who\n  tell port to record \"preempted\"\n  tell port to credit who, 99\n  repeat forever\n  end repeat\nend spendAndSpin\n"
+        }
+      ],
+      "steps": [
+        {
+          "batch": [
+            {
+              "script": "spender",
+              "message": "spendAndSpin",
+              "args": [{ "$ref": "hero" }]
+            }
+          ],
+          "budget": { "fuel": 80, "host_sends": 5 },
+          "expect": {
+            "error": true,
+            "fault_reason": "budget_fuel_exhausted",
+            "log": [],
+            "world": { "hero": { "stats": { "gold": 10 } } },
+            "stopped": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "unbudgeted faults do not latch stopped while budgeted faults distinguish limit_fault and errored",
+      "world_access": "none",
+      "scripts": [
+        {
+          "script": "faulty",
+          "source": "on spin\n  repeat forever\n  end repeat\nend spin\n\non boom\n  put 1 / 0 into x\nend boom\n\non ok\n  tell port to record \"ok\"\nend ok\n"
+        }
+      ],
+      "steps": [
+        {
+          "save": "start"
+        },
+        {
+          "batch": [{ "script": "faulty", "message": "boom" }],
+          "expect": { "log": [] }
+        },
+        {
+          "batch": [{ "script": "faulty", "message": "ok" }],
+          "expect": { "log": ["ok"] }
+        },
+        {
+          "batch": [{ "script": "faulty", "message": "spin" }],
+          "budget": { "fuel": 10000 },
+          "expect": {
+            "error": true,
+            "fault_reason": "limit_fault",
+            "stopped": true
+          }
+        },
+        {
+          "restore": "start"
+        },
+        {
+          "batch": [{ "script": "faulty", "message": "boom" }],
+          "budget": { "fuel": 10000 },
+          "expect": {
+            "error": true,
+            "fault_reason": "errored",
+            "stopped": true
+          }
+        }
+      ]
+    }
+  ]
+}

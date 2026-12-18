@@ -145,9 +145,75 @@ export type BatchDelivery =
       message: string;
     };
 
+/** Shared Run budget limits for `withBudget` and `deliverBatch` */
+export type RunBudgetLimits = {
+  /** Group-wide fuel cap across all Pumps in the budgeted scope (>= 1) */
+  fuel?: number;
+  /** Maximum number of Host sends (targeted sends + broadcast calls) (>= 0) */
+  hostSends?: number;
+};
+
+export type RunBudgetFaultReason =
+  | 'budget_fuel_exhausted'
+  | 'budget_host_sends_exhausted'
+  | 'dropped'
+  | 'effect_failed'
+  | 'errored'
+  | 'host_error'
+  | 'limit_fault'
+  | 'stop';
+
+export type RunBudgetErrorDetails = {
+  delivery?: string;
+  detail?: string;
+  fuelUsed: number;
+  messageName?: string;
+  reason: RunBudgetFaultReason;
+  recentSends: readonly string[];
+  script?: string;
+  scriptsRan: readonly string[];
+};
+
+/** Structured error thrown when budgeted Script execution faults or exhausts its Run budget */
+export class RunBudgetError extends Error {
+  readonly delivery: string | undefined;
+  readonly detail: string | undefined;
+  readonly fuelUsed: number;
+  readonly messageName: string | undefined;
+  readonly reason: RunBudgetFaultReason;
+  readonly recentSends: readonly string[];
+  readonly script: string | undefined;
+  readonly scriptsRan: readonly string[];
+
+  constructor(details: RunBudgetErrorDetails) {
+    const parts: string[] = [details.reason];
+    if (details.script) {
+      parts.push(`script=${details.script}`);
+    }
+    if (details.delivery) {
+      parts.push(`delivery=${details.delivery}`);
+    }
+    if (details.detail) {
+      parts.push(details.detail);
+    }
+    super(`Run budget fault (${parts.join(', ')})`);
+    this.name = 'RunBudgetError';
+    this.reason = details.reason;
+    this.script = details.script;
+    this.delivery = details.delivery;
+    this.messageName = details.messageName;
+    this.detail = details.detail;
+    this.scriptsRan = [...details.scriptsRan];
+    this.recentSends = [...details.recentSends];
+    this.fuelUsed = details.fuelUsed;
+  }
+}
+
 export type DeliverBatchOptions = {
   /** Called after each Pump; returns whether it queued more work */
   between?: () => boolean;
+  /** Optional shared Run budget for this batch */
+  budget?: RunBudgetLimits;
 };
 
 export type DeliverBatchResult = {
@@ -395,6 +461,244 @@ const buildEcsTalk = <TComponents extends Components>(
   let inPump = 0;
   let activeSegments = 0;
   let latchedStopReason: string | undefined;
+
+  type ActiveBudget = {
+    fuel: number | undefined;
+    fuelUsed: number;
+    hostSends: number | undefined;
+    hostSendsUsed: number;
+    lastMessage: string | undefined;
+    parent: ActiveBudget | undefined;
+    pendingFault: RunBudgetError | undefined;
+    recentSends: string[];
+    roots: Set<string>;
+    scriptsRan: string[];
+    scriptsRanSet: Set<string>;
+  };
+
+  let activeBudget: ActiveBudget | undefined;
+
+  const validateBudgetLimits = (limits: RunBudgetLimits) => {
+    if (
+      limits.fuel !== undefined &&
+      (!Number.isSafeInteger(limits.fuel) || limits.fuel < 1)
+    ) {
+      throw new RangeError(
+        `Invalid Run budget fuel limit: ${String(limits.fuel)} (must be a positive safe integer)`
+      );
+    }
+    if (
+      limits.hostSends !== undefined &&
+      (!Number.isSafeInteger(limits.hostSends) || limits.hostSends < 0)
+    ) {
+      throw new RangeError(
+        `Invalid Run budget hostSends limit: ${String(limits.hostSends)} (must be a non-negative safe integer)`
+      );
+    }
+  };
+
+  const budgetFuelCap = (budget: ActiveBudget): number | undefined => {
+    let cap: number | undefined;
+    let cur: ActiveBudget | undefined = budget;
+    while (cur) {
+      if (cur.fuel !== undefined) {
+        const rem = cur.fuel - cur.fuelUsed;
+        cap = cap === undefined ? rem : Math.min(cap, rem);
+      }
+      cur = cur.parent;
+    }
+    return cap;
+  };
+
+  const recordBudgetFuel = (budget: ActiveBudget, used: number) => {
+    let cur: ActiveBudget | undefined = budget;
+    while (cur) {
+      cur.fuelUsed += used;
+      cur = cur.parent;
+    }
+  };
+
+  const recordBudgetScript = (budget: ActiveBudget, script: string) => {
+    let cur: ActiveBudget | undefined = budget;
+    while (cur) {
+      if (!cur.scriptsRanSet.has(script)) {
+        cur.scriptsRanSet.add(script);
+        cur.scriptsRan.push(script);
+      }
+      cur = cur.parent;
+    }
+  };
+
+  const recordBudgetRoot = (budget: ActiveBudget, id: string) => {
+    let cur: ActiveBudget | undefined = budget;
+    while (cur) {
+      cur.roots.add(id);
+      cur = cur.parent;
+    }
+  };
+
+  const makeBudgetError = (
+    budget: ActiveBudget,
+    reason: RunBudgetFaultReason,
+    extra: {
+      delivery?: string;
+      detail?: string;
+      messageName?: string;
+      script?: string;
+    } = {}
+  ) =>
+    new RunBudgetError({
+      delivery: extra.delivery,
+      detail: extra.detail,
+      fuelUsed: budget.fuelUsed,
+      messageName: extra.messageName ?? budget.lastMessage,
+      reason,
+      recentSends: budget.recentSends,
+      script: extra.script,
+      scriptsRan: budget.scriptsRan
+    });
+
+  const chargeHostSends = (
+    count: number,
+    labels: readonly string[],
+    lastMessage: string | undefined
+  ) => {
+    if (!activeBudget) {
+      return;
+    }
+    // Check every enclosing budget before mutating any of them
+    let cur: ActiveBudget | undefined = activeBudget;
+    while (cur) {
+      if (
+        cur.hostSends !== undefined &&
+        cur.hostSendsUsed + count > cur.hostSends
+      ) {
+        const err = makeBudgetError(
+          activeBudget,
+          'budget_host_sends_exhausted',
+          {
+            detail: `hostSends limit ${cur.hostSends} exceeded (${cur.hostSendsUsed} + ${count})`,
+            messageName: lastMessage
+          }
+        );
+        activeBudget.pendingFault = err;
+        stop(err.reason);
+        throw err;
+      }
+      cur = cur.parent;
+    }
+    cur = activeBudget;
+    while (cur) {
+      cur.hostSendsUsed += count;
+      if (lastMessage !== undefined) {
+        cur.lastMessage = lastMessage;
+      }
+      for (const label of labels) {
+        cur.recentSends.push(label);
+      }
+      cur = cur.parent;
+    }
+  };
+
+  const unwindBudgetSegments = (budget: ActiveBudget) => {
+    if (activeSegments > 0 && budget.roots.size > 0) {
+      const ids = [...budget.roots];
+      const cancelResult = group.cancelCausalWork(ids);
+      observeReports(cancelResult.reports);
+      for (const id of ids) {
+        deliveries.delete(id);
+      }
+    }
+  };
+
+  const inspectBudgetFault = (
+    budget: ActiveBudget,
+    reports: readonly Report[]
+  ): RunBudgetError | undefined => {
+    for (const report of reports) {
+      if ('script' in report && typeof report.script === 'string') {
+        recordBudgetScript(budget, report.script);
+      }
+    }
+    for (const report of reports) {
+      if (report.kind === 'run end') {
+        switch (report.outcome) {
+          case 'errored':
+            return makeBudgetError(budget, 'errored', {
+              delivery: report.delivery,
+              detail: report.error?.message,
+              script: report.script
+            });
+          case 'limit fault':
+            return makeBudgetError(budget, 'limit_fault', {
+              delivery: report.delivery,
+              detail: report.limit,
+              script: report.script
+            });
+          case 'effect failed':
+            return makeBudgetError(budget, 'effect_failed', {
+              delivery: report.delivery,
+              detail: report.effect?.detail,
+              script: report.script
+            });
+          case 'dropped':
+            return makeBudgetError(budget, 'dropped', {
+              delivery: report.delivery,
+              script: report.script
+            });
+          default:
+            break;
+        }
+      } else if (report.kind === 'effect failure') {
+        return makeBudgetError(budget, 'effect_failed', {
+          detail: report.detail,
+          script: report.script
+        });
+      } else if (report.kind === 'host error') {
+        return makeBudgetError(budget, 'host_error', {
+          delivery: report.delivery,
+          detail: report.detail ?? report.code
+        });
+      } else if (report.kind === 'stop' && report.reason !== 'reload') {
+        return makeBudgetError(budget, 'stop', {
+          detail: report.reason,
+          script: report.script
+        });
+      }
+    }
+    return undefined;
+  };
+
+  /**
+   * Executes `fn` under a shared Run budget (`fuel`, `hostSends`). All Pumps
+   * and Host sends (including re-entrant Capability sends) share this budget,
+   * and any Run fault or budget exhaustion unwinds preempted Segments, latches
+   * the adapter stopped, and throws `RunBudgetError`.
+   */
+  const withBudget = <T>(limits: RunBudgetLimits, fn: () => T): T => {
+    assertNotStopped('withBudget');
+    validateBudgetLimits(limits);
+    const prev = activeBudget;
+    const budget: ActiveBudget = {
+      fuel: limits.fuel,
+      fuelUsed: 0,
+      hostSends: limits.hostSends,
+      hostSendsUsed: 0,
+      lastMessage: undefined,
+      parent: prev,
+      pendingFault: undefined,
+      recentSends: [],
+      roots: new Set(),
+      scriptsRan: [],
+      scriptsRanSet: new Set()
+    };
+    activeBudget = budget;
+    try {
+      return fn();
+    } finally {
+      activeBudget = prev;
+    }
+  };
 
   const noteFloor = (eid: Eid) => {
     if (eid > allocationFloor) {
@@ -1170,6 +1474,12 @@ const buildEcsTalk = <TComponents extends Components>(
   const note = (id: string, receiver: Eid | undefined, send: SendOptions) => {
     deliveries.set(id, { host: send.host, receiver });
     stepRoots?.add(id);
+    if (inPump > 0) {
+      wake = true;
+    }
+    if (activeBudget) {
+      recordBudgetRoot(activeBudget, id);
+    }
   };
 
   // A Delivery is done with once its causal work has ended
@@ -1316,18 +1626,60 @@ const buildEcsTalk = <TComponents extends Components>(
   /** Pumps the Group once, with the Clock at `now` (epoch microseconds) */
   const pump = (now: bigint): PumpResult => {
     assertCanPump();
+    const budget = activeBudget;
+    const fuelCap = budget ? budgetFuelCap(budget) : undefined;
+    if (budget && fuelCap !== undefined && fuelCap <= 0) {
+      const err = makeBudgetError(budget, 'budget_fuel_exhausted', {
+        detail: `fuel budget ${budget.fuel} exhausted`
+      });
+      stop(err.reason);
+      throw err;
+    }
     // Exclusive manual pumping with Fuel Slices disabled; per-Run limits stay active
     wake = false;
     inPump++;
+    let result: PumpResult;
     try {
-      return store.transactions.duringExecution(() => {
-        const result = group.pump(now, { fuelSlice: 0 });
-        observeReports(result.reports);
-        return result;
+      result = store.transactions.duringExecution(() => {
+        const pumped = group.pump(now, {
+          ...(fuelCap !== undefined ? { fuelCap } : {}),
+          fuelSlice: 0
+        });
+        observeReports(pumped.reports);
+        return pumped;
       });
     } finally {
       inPump--;
     }
+
+    if (budget) {
+      recordBudgetFuel(budget, result.fuelUsed);
+      if (budget.pendingFault) {
+        const err = budget.pendingFault;
+        budget.pendingFault = undefined;
+        unwindBudgetSegments(budget);
+        stop(err.reason);
+        throw err;
+      }
+      const fault = inspectBudgetFault(budget, result.reports);
+      if (result.state === 'sliced') {
+        unwindBudgetSegments(budget);
+        const err =
+          fault ??
+          makeBudgetError(budget, 'budget_fuel_exhausted', {
+            detail: `fuel budget ${budget.fuel} exhausted`
+          });
+        stop(err.reason);
+        throw err;
+      }
+      if (fault) {
+        unwindBudgetSegments(budget);
+        stop(fault.reason);
+        throw fault;
+      }
+    }
+
+    return result;
   };
 
   /**
@@ -1367,6 +1719,11 @@ const buildEcsTalk = <TComponents extends Components>(
     send: SendOptions
   ): Pending => {
     assertCanPump();
+    chargeHostSends(
+      1,
+      [`request:${to.kind.name}:${to.id}:${message}`],
+      message
+    );
     const requested = group.request(to, { args: [...args], name: message });
     note(requested.id, receiver, send);
     const pending = track(
@@ -1384,6 +1741,8 @@ const buildEcsTalk = <TComponents extends Components>(
     args: readonly Value[],
     send: SendOptions
   ): Pending => {
+    assertNotStopped('decide');
+    chargeHostSends(1, [`decide:${to.kind.name}:${to.id}:${message}`], message);
     const deciding = group.decide(to, { args: [...args], name: message });
     note(deciding.id, receiver, send);
     return track(
@@ -1399,7 +1758,10 @@ const buildEcsTalk = <TComponents extends Components>(
     args: readonly Value[] = [],
     send: SendOptions = {}
   ) => {
-    const id = group.deliver(handle(eid), { args: [...args], name: message });
+    assertNotStopped('deliver');
+    const obj = handle(eid);
+    chargeHostSends(1, [`entity:${eid}:${message}`], message);
+    const id = group.deliver(obj, { args: [...args], name: message });
     note(id, eid, send);
     return id;
   };
@@ -1410,6 +1772,8 @@ const buildEcsTalk = <TComponents extends Components>(
     args: readonly Value[] = [],
     send: SendOptions = {}
   ) => {
+    assertNotStopped('broadcast');
+    chargeHostSends(1, [`broadcast:${message}`], message);
     const id = group.broadcast({ args: [...args], name: message });
     note(id, undefined, send);
     return id;
@@ -1422,7 +1786,10 @@ const buildEcsTalk = <TComponents extends Components>(
     args: readonly Value[] = [],
     send: SendOptions = {}
   ) => {
-    const id = group.deliver(serviceObject(service), {
+    assertNotStopped('deliverService');
+    const obj = serviceObject(service);
+    chargeHostSends(1, [`service:${service}:${message}`], message);
+    const id = group.deliver(obj, {
       args: [...args],
       name: message
     });
@@ -1445,7 +1812,10 @@ const buildEcsTalk = <TComponents extends Components>(
     args: readonly Value[] = [],
     send: SendOptions = {}
   ) => {
-    const id = scriptHandle(script).deliver({ args: [...args], name: message });
+    assertNotStopped('deliverScript');
+    const target = scriptHandle(script);
+    chargeHostSends(1, [`script:${script}:${message}`], message);
+    const id = target.deliver({ args: [...args], name: message });
     note(id, undefined, send);
     return id;
   };
@@ -1466,8 +1836,14 @@ const buildEcsTalk = <TComponents extends Components>(
     args: readonly Value[] = [],
     send: SendOptions = {}
   ) => {
+    assertNotStopped('deliverTo');
     requireGroupObject(target);
     const receiver = isEntityObject(target) ? live(target) : undefined;
+    chargeHostSends(
+      1,
+      [`${target.kind.name}:${target.id}:${message}`],
+      message
+    );
     const id = group.deliver(target, { args: [...args], name: message });
     note(id, receiver, send);
     return id;
@@ -1482,59 +1858,82 @@ const buildEcsTalk = <TComponents extends Components>(
     now: bigint,
     batchOptions: DeliverBatchOptions = {}
   ): DeliverBatchResult => {
-    assertCanPump();
-    // Resolve and validate every target first so a bad item never half-enqueues
-    const resolved = items.map(item => {
-      const args = [...(item.args ?? [])];
-      const send: SendOptions =
-        item.host === undefined ? {} : { host: item.host };
-      if ('broadcast' in item) {
-        if (!item.broadcast) {
-          throw new RangeError(
-            'Invalid batch delivery: broadcast must be true'
-          );
+    const run = (): DeliverBatchResult => {
+      assertCanPump();
+      // Resolve and validate every target first so a bad item never half-enqueues
+      const labels: string[] = [];
+      let lastMessage: string | undefined;
+      const resolved = items.map(item => {
+        const args = [...(item.args ?? [])];
+        const send: SendOptions =
+          item.host === undefined ? {} : { host: item.host };
+        lastMessage = item.message;
+        if ('broadcast' in item) {
+          if (!item.broadcast) {
+            throw new RangeError(
+              'Invalid batch delivery: broadcast must be true'
+            );
+          }
+          labels.push(`broadcast:${item.message}`);
+          return () => {
+            const id = group.broadcast({ args, name: item.message });
+            note(id, undefined, send);
+            return id;
+          };
         }
-        return () => broadcast(item.message, args, send);
-      }
-      if ('to' in item) {
-        const obj = handle(item.to);
-        const eid = item.to;
+        if ('to' in item) {
+          const obj = handle(item.to);
+          const eid = item.to;
+          labels.push(`entity:${eid}:${item.message}`);
+          return () => {
+            const id = group.deliver(obj, { args, name: item.message });
+            note(id, eid, send);
+            return id;
+          };
+        }
+        if ('service' in item) {
+          const obj = serviceObject(item.service);
+          labels.push(`service:${item.service}:${item.message}`);
+          return () => {
+            const id = group.deliver(obj, { args, name: item.message });
+            note(id, undefined, send);
+            return id;
+          };
+        }
+        if ('script' in item) {
+          const target = scriptHandle(item.script);
+          labels.push(`script:${item.script}:${item.message}`);
+          return () => {
+            const id = target.deliver({ args, name: item.message });
+            note(id, undefined, send);
+            return id;
+          };
+        }
+        requireGroupObject(item.target);
+        const receiver = isEntityObject(item.target)
+          ? live(item.target)
+          : undefined;
+        labels.push(
+          `${item.target.kind.name}:${item.target.id}:${item.message}`
+        );
         return () => {
-          const id = group.deliver(obj, { args, name: item.message });
-          note(id, eid, send);
+          const id = group.deliver(item.target, { args, name: item.message });
+          note(id, receiver, send);
           return id;
         };
-      }
-      if ('service' in item) {
-        const obj = serviceObject(item.service);
-        return () => {
-          const id = group.deliver(obj, { args, name: item.message });
-          note(id, undefined, send);
-          return id;
-        };
-      }
-      if ('script' in item) {
-        const target = scriptHandle(item.script);
-        return () => {
-          const id = target.deliver({ args, name: item.message });
-          note(id, undefined, send);
-          return id;
-        };
-      }
-      requireGroupObject(item.target);
-      const receiver = isEntityObject(item.target)
-        ? live(item.target)
-        : undefined;
-      return () => {
-        const id = group.deliver(item.target, { args, name: item.message });
-        note(id, receiver, send);
-        return id;
-      };
-    });
+      });
 
-    const ids = resolved.map(enqueue => enqueue());
-    const nextDeadline = pumpUntilIdle(now, batchOptions);
-    return { ids, nextDeadline };
+      // Charge the entire batch before enqueueing any item
+      if (resolved.length > 0) {
+        chargeHostSends(resolved.length, labels, lastMessage);
+      }
+
+      const ids = resolved.map(enqueue => enqueue());
+      const nextDeadline = pumpUntilIdle(now, batchOptions);
+      return { ids, nextDeadline };
+    };
+
+    return batchOptions.budget ? withBudget(batchOptions.budget, run) : run();
   };
 
   /** Sends a Request to an entity and Pumps once at `now` */
@@ -1631,6 +2030,7 @@ const buildEcsTalk = <TComponents extends Components>(
     settle,
     stop,
     timerArgs,
+    withBudget,
     worldAccess,
     worldCapability
   };
