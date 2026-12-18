@@ -6,11 +6,13 @@ import { join } from 'node:path';
 
 import { describe, expect, test } from 'bun:test';
 
-import { fromValue, type Value } from '@northtalk/ts';
+import { defineCapability, fromValue, shape, type Value } from '@northtalk/ts';
 import { DatabaseType, createDatabase, sqliteBackend } from '@odgn/ecs-sqlite';
 import { defineComponent, s } from '@odgn/ecs/component';
 import {
+  EPOCH_US,
   createEngine,
+  instantUs,
   pruneReceipts,
   type Delivery,
   type Engine,
@@ -22,13 +24,17 @@ import type { StoreBackend } from '@odgn/ecs/experimental/store';
 import { startRecording, type RecordingEntry } from '@odgn/ecs/inspect';
 import {
   armSystems,
+  begin,
   closeStore,
+  commit,
   defineCollection,
   get,
   hostDelete,
   hostPut,
   hostScan,
+  put,
   query,
+  rollback,
   type Eid,
   type Store
 } from '@odgn/ecs/store';
@@ -40,8 +46,11 @@ import {
   outcome,
   timerCapability,
   toValue,
+  type BatchDelivery,
+  type EcsTalk,
   type Outcome,
-  type Pending
+  type Pending,
+  type WorldAccess
 } from '../index';
 
 const CORPUS = join(import.meta.dir, '../../../../../corpus');
@@ -74,7 +83,9 @@ type Spec = {
     execution_log?: unknown[][];
     fail_first_output?: boolean;
     name: string;
+    scripts?: Json[] | null;
     steps: Json[];
+    world_access?: WorldAccess;
   }[];
   components: { columns: Json[]; name: string }[];
   edl: string;
@@ -228,8 +239,13 @@ const portable = (inner: StoreBackend): StoreBackend => ({
 const build = async (
   spec: Spec,
   kind: 'memory' | 'portable' | 'sqlite',
-  failFirstOutput = false
+  caseConfig: {
+    failFirstOutput?: boolean;
+    scripts?: Json[] | null;
+    worldAccess?: WorldAccess;
+  } = {}
 ) => {
+  let failFirstOutput = caseConfig.failFirstOutput ?? false;
   const defs = spec.components.map(c =>
     defineComponent({
       id: c.name,
@@ -269,7 +285,10 @@ const build = async (
   // Output goes to a transactional Host collection in the World, so a Segment
   // or Step rollback sends nothing across every backend.
   defineCollection(store, 'step_output', 'int');
+  defineCollection(store, 'host_log', 'int');
   let nextSeq = 0;
+  let nextLogSeq = 0;
+  const followups: string[] = [];
   const onShow = (eid: Eid, text: string) => {
     nextSeq += 1;
     hostPut(store, 'step_output', nextSeq, [eid, text]);
@@ -285,12 +304,60 @@ const build = async (
     }
     return rows.map(([, value]) => value as [Eid, string]);
   };
+  const takeLog = () => {
+    const rows = hostScan(store, 'host_log');
+    for (const [key] of rows) {
+      hostDelete(store, 'host_log', key);
+    }
+    return rows.map(([, value]) => value as string);
+  };
+
+  const portCapability = (talk: EcsTalk) =>
+    defineCapability(
+      'port',
+      {
+        credit: {
+          args: [shape.object(talk.entityKind), shape.number],
+          cost: { fuel: 1 },
+          fire: (_call, thing, amount) => {
+            const eid = talk.requireCurrent(thing.native.eid);
+            const current = get(store, eid, 'stats') as
+              { gold?: number } | undefined;
+            put(store, eid, 'stats', {
+              gold: (current?.gold ?? 0) + Number(amount)
+            });
+          },
+          mode: 'fire-and-forget',
+          segmentBound: true
+        },
+        queueFollowup: {
+          args: [shape.text],
+          cost: { fuel: 1 },
+          fire: (_call, message) => {
+            followups.push(message);
+          },
+          mode: 'fire-and-forget'
+        },
+        record: {
+          args: [shape.text],
+          cost: { fuel: 1 },
+          fire: (_call, text) => {
+            nextLogSeq += 1;
+            hostPut(store, 'host_log', nextLogSeq, text);
+          },
+          mode: 'fire-and-forget',
+          segmentBound: true
+        }
+      },
+      { coordinator: () => talk.segmentCoordinator }
+    );
 
   const start = (scripts: Json[]) => {
     const talk = createEcsTalk(world, {
-      capabilities: [timerCapability(store)],
+      capabilities: [timerCapability(store), portCapability],
       limits: { fuelPerRun: 5000 },
-      onShow
+      onShow,
+      worldAccess: caseConfig.worldAccess ?? 'full'
     });
     for (const script of scripts) {
       const source = script.source as string;
@@ -298,6 +365,8 @@ const build = async (
         talk.loadAtomScript(script.atom, source);
       } else if (typeof script.entity === 'string') {
         talk.loadEntityScript(id(script.entity), source);
+      } else if (typeof script.script === 'string') {
+        talk.loadScript(script.script, source);
       } else {
         talk.loadServiceScript(script.service as string, source);
       }
@@ -305,7 +374,9 @@ const build = async (
 
     return talk;
   };
-  const talk = spec.scripts === null ? undefined : start(spec.scripts);
+  const scripts =
+    caseConfig.scripts !== undefined ? caseConfig.scripts : spec.scripts;
+  const talk = scripts === null ? undefined : start(scripts);
 
   const steps: StepResult[] = [];
   const engine = createEngine(store, talk, {
@@ -326,21 +397,43 @@ const build = async (
   });
   // Every System is armed at World time 0
   armSystems(store, spec.systems ?? [], 0);
-  return { engine, id, steps, store, talk };
+  return { engine, followups, id, steps, store, takeLog, takeOutput, talk };
 };
 
 type Built = Awaited<ReturnType<typeof build>>;
 
+const decodeArg = (built: Built, arg: unknown): Value =>
+  arg && typeof arg === 'object' && '$ref' in arg
+    ? built.talk!.handle(built.id((arg as { $ref: string }).$ref)).value
+    : toValue(arg);
+
 const delivery = (built: Built, d: Json): Delivery<Value> => ({
-  args: ((d.args as unknown[]) ?? []).map(arg =>
-    arg && typeof arg === 'object' && '$ref' in arg
-      ? built.talk!.handle(built.id((arg as { $ref: string }).$ref)).value
-      : toValue(arg)
-  ),
+  args: ((d.args as unknown[]) ?? []).map(arg => decodeArg(built, arg)),
   asks: (d.asks as Delivery['asks']) ?? 'deliver',
   message: d.message as string,
   to: typeof d.to === 'string' ? built.id(d.to) : (d.to as { service: string })
 });
+
+const batchItem = (built: Built, d: Json): BatchDelivery => {
+  const args = ((d.args as unknown[]) ?? []).map(arg => decodeArg(built, arg));
+  const message = d.message as string;
+  if (d.broadcast) {
+    return { args, broadcast: true, message };
+  }
+  if (typeof d.service === 'string') {
+    return { args, message, service: d.service };
+  }
+  if (typeof d.script === 'string') {
+    return { args, message, script: d.script };
+  }
+  return { args, message, to: built.id(d.to as string) };
+};
+
+const ceilWorldMs = (us: bigint) => {
+  const delta = us - BigInt(EPOCH_US);
+  const ms = delta / 1000n;
+  return Number(delta % 1000n > 0n ? ms + 1n : ms);
+};
 
 /** The answer a waiting input was given, for `answered` */
 let answered: unknown;
@@ -530,7 +623,11 @@ for (const kind of ['sqlite', 'memory', 'portable'] as const) {
       });
       for (const c of cases) {
         test(c.name, async () => {
-          const built = await build(spec, kind, c.fail_first_output);
+          const built = await build(spec, kind, {
+            failFirstOutput: c.fail_first_output,
+            scripts: c.scripts,
+            worldAccess: c.world_access
+          });
           const recording =
             c.execution_log && startRecording(built.store, { systems: true });
           answered = undefined;
@@ -559,6 +656,88 @@ for (const kind of ['sqlite', 'memory', 'portable'] as const) {
               }
               checkStep(built, s.expect as Json, result);
               checkDeadline(built.engine, s.expect as Json);
+            } else if ('load_script' in s) {
+              const entry = s.load_script as Json;
+              const exp = (s.expect as Json | undefined) ?? {};
+              let failed: unknown;
+              try {
+                built.talk!.loadScript(
+                  entry.script as string,
+                  entry.source as string
+                );
+              } catch (error) {
+                failed = error;
+              }
+              if (exp.error) {
+                expect(failed, 'load_script should have failed').toBeDefined();
+              } else {
+                expect(failed, `load_script failed: ${String(failed)}`).toBe(
+                  undefined
+                );
+              }
+            } else if ('batch' in s) {
+              const exp = (s.expect as Json | undefined) ?? {};
+              const at = (s.at as number | undefined) ?? 0;
+              let failed: unknown;
+              let nextDeadline: bigint | undefined;
+              begin(built.store);
+              try {
+                const items = (s.batch as Json[]).map(item =>
+                  batchItem(built, item)
+                );
+                const result = built.talk!.deliverBatch(
+                  items,
+                  BigInt(instantUs(at)),
+                  {
+                    between: () => {
+                      const pending = built.followups.splice(0);
+                      for (const message of pending) {
+                        built.talk!.broadcast(message);
+                      }
+                      return pending.length > 0;
+                    }
+                  }
+                );
+                nextDeadline = result.nextDeadline;
+                commit(built.store);
+              } catch (error) {
+                rollback(built.store);
+                failed = error;
+              }
+              if (exp.error) {
+                expect(failed, 'batch should have failed').toBeDefined();
+              } else {
+                expect(failed, `batch failed: ${String(failed)}`).toBe(
+                  undefined
+                );
+              }
+              if ('log' in exp) {
+                expect(built.takeLog()).toEqual(exp.log as string[]);
+              }
+              if ('output' in exp) {
+                const labels = labelsOf(built.store);
+                expect(
+                  built
+                    .takeOutput()
+                    .map(([eid, text]) => [labels.get(eid), text])
+                ).toEqual(exp.output as [string, string][]);
+              }
+              if ('next_deadline' in exp) {
+                expect(
+                  nextDeadline === undefined ? null : ceilWorldMs(nextDeadline)
+                ).toEqual(exp.next_deadline as number | null);
+              }
+              for (const [label, components] of Object.entries(
+                (exp.world as Record<string, Json>) ?? {}
+              )) {
+                for (const [name, data] of Object.entries(components)) {
+                  expect([
+                    label,
+                    name,
+                    get(built.store, built.id(label), name) ?? null
+                  ]).toEqual([label, name, data] as never);
+                }
+              }
             } else if ('prune_receipts' in s) {
               const raw = s.prune_receipts as Json;
               const pruned = pruneReceipts(built.store, {

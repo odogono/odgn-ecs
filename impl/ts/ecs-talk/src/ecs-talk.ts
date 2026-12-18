@@ -87,10 +87,60 @@ export const location = defineComponent({
   schema: { in: s.entityId() }
 });
 
+/** How much of the built-in `world` Capability is granted by default */
+export type WorldAccess = 'full' | 'none' | 'read-only';
+
+const WORLD_READ_OPS = ['find', 'named', 'resolve'] as const;
+
+const WORLD_ACCESS_VALUES = new Set<string>(['full', 'read-only', 'none']);
+
 /** A Script's Grants and Limits, beside the adapter's */
 export type ScriptOptions = {
   grants?: Readonly<Record<string, Grant<unknown>>>;
   limits?: Partial<Limits>;
+};
+
+/** Options for loading a Host-managed Script with `loadScript` */
+export type LoadScriptOptions = ScriptOptions & {
+  owner?: HostObject;
+};
+
+/** One Host send entry accepted by `deliverBatch` */
+export type BatchDelivery =
+  | { args?: readonly Value[]; host?: unknown; message: string; to: Eid }
+  | {
+      args?: readonly Value[];
+      host?: unknown;
+      message: string;
+      service: string;
+    }
+  | {
+      args?: readonly Value[];
+      host?: unknown;
+      message: string;
+      script: string;
+    }
+  | {
+      args?: readonly Value[];
+      host?: unknown;
+      message: string;
+      target: HostObject;
+    }
+  | {
+      args?: readonly Value[];
+      broadcast: true;
+      host?: unknown;
+      message: string;
+    };
+
+export type DeliverBatchOptions = {
+  /** Called after each Pump; returns whether it queued more work */
+  between?: () => boolean;
+};
+
+export type DeliverBatchResult = {
+  ids: string[];
+  nextDeadline: bigint | undefined;
 };
 
 export type EcsTalkOptions = ScriptOptions & {
@@ -105,8 +155,12 @@ export type EcsTalkOptions = ScriptOptions & {
   name?: string;
   /** `[component, path]` naming an Element, `['meta', ['props', 'id']]` by default */
   naming?: readonly [string, readonly string[]];
+  /** Called with each NorthTalk Report produced by adapter Pumps, reloads and rollbacks */
+  onReport?: (report: Report) => void;
   /** Called for `show actor, text`, inside the caller's transaction */
   onShow?: (eid: Eid, text: string) => void;
+  /** Built-in `world` Capability policy (`'full'` by default) */
+  worldAccess?: WorldAccess;
 };
 
 /** What a Host sends a Delivery with; `host` is a term of its own */
@@ -225,9 +279,15 @@ export const createEcsTalk = <TComponents extends Components>(
   options: EcsTalkOptions = {}
 ) => {
   const store: Store = world.store;
+  const worldAccess: WorldAccess =
+    options.worldAccess === undefined ? 'full' : options.worldAccess;
+  if (!WORLD_ACCESS_VALUES.has(worldAccess)) {
+    throw new RangeError(`Invalid worldAccess: ${String(worldAccess)}`);
+  }
   const [locationName, locationField] = options.location ?? ['location', 'in'];
   const [namingName, namingPath] = options.naming ?? ['meta', ['props', 'id']];
   const onShow = options.onShow ?? (() => {});
+  const onReport = options.onReport;
 
   const handles = new Map<Eid, HostObject<EntityNative>>();
   /** First creation seen by this Group, even before a Handle is requested */
@@ -494,9 +554,20 @@ export const createEcsTalk = <TComponents extends Components>(
   // filled in once the adapter exists, since each is made from it
   const hostCapabilities: CapabilityDef<void>[] = [];
 
+  const defaultWorldGrant = (): Readonly<Record<string, Grant<unknown>>> => {
+    switch (worldAccess) {
+      case 'full':
+        return { world: worldCapability.grant('all', undefined) };
+      case 'read-only':
+        return { world: worldCapability.grant(WORLD_READ_OPS, undefined) };
+      case 'none':
+        return {};
+    }
+  };
+
   const grants = (extra: ScriptOptions['grants']) => ({
     clock: clock.grant('all', undefined),
-    world: worldCapability.grant('all', undefined),
+    ...defaultWorldGrant(),
     ...Object.fromEntries(
       hostCapabilities.map(c => [c.name, c.grant('all', undefined)])
     ),
@@ -705,6 +776,32 @@ export const createEcsTalk = <TComponents extends Components>(
     services.set(service, obj);
   };
 
+  const isEntityObject = (obj: HostObject): obj is HostObject<EntityNative> =>
+    obj.kind === entityKind;
+
+  /**
+   * Loads a named Script owned by an optional custom Host Object, or with no
+   * owner at all, applying the adapter's `worldAccess`, default Grants and limits.
+   */
+  const loadScript = (
+    name: string,
+    source: string,
+    scriptOptions: LoadScriptOptions = {}
+  ) => {
+    const { owner } = scriptOptions;
+    if (owner && isEntityObject(owner)) {
+      live(owner);
+    }
+    group.load({
+      grants: grants(scriptOptions.grants),
+      limits: { ...options.limits, ...scriptOptions.limits },
+      name,
+      ...(owner !== undefined ? { owner } : {}),
+      source
+    });
+    reloadRevision++;
+  };
+
   /**
    * Loads a Service Script, or replaces its code if it is loaded already,
    * keeping its Host Object. A Script that fails to load is left as it was.
@@ -718,7 +815,7 @@ export const createEcsTalk = <TComponents extends Components>(
       loadServiceScript(service, source, scriptOptions);
       return;
     }
-    forgetEnded(
+    observeReports(
       group.script(`service:${service}`)!.reload(source, 'reset variables')
     );
     reloadRevision++;
@@ -759,11 +856,13 @@ export const createEcsTalk = <TComponents extends Components>(
     imports: readonly Library[] = [],
     capabilities: readonly CapabilityDef<void>[] = []
   ): Library => {
+    const includeWorld =
+      worldAccess !== 'none' || options.grants?.world !== undefined;
     const library = compileLibrary(
       { name, source, version: '1' },
       imports,
       operationDeclarations([
-        worldCapability,
+        ...(includeWorld ? [worldCapability] : []),
         clock,
         ...hostCapabilities,
         ...capabilities
@@ -882,7 +981,7 @@ export const createEcsTalk = <TComponents extends Components>(
     }
     const ids = [...roots];
     const result = group.cancelCausalWork(ids);
-    forgetEnded(result.reports);
+    observeReports(result.reports);
     for (const id of ids) {
       deliveries.delete(id);
     }
@@ -908,13 +1007,22 @@ export const createEcsTalk = <TComponents extends Components>(
     }
   };
 
+  const observeReports = (reports: readonly Report[]) => {
+    forgetEnded(reports);
+    if (onReport) {
+      for (const report of reports) {
+        onReport(report);
+      }
+    }
+  };
+
   /** Pumps the Group once, with the Clock at `now` (epoch microseconds) */
   const pump = (now: bigint): PumpResult => {
     // Exclusive manual pumping with Fuel Slices disabled; per-Run limits stay active
     wake = false;
     return store.transactions.duringExecution(() => {
       const result = group.pump(now, { fuelSlice: 0 });
-      forgetEnded(result.reports);
+      observeReports(result.reports);
       return result;
     });
   };
@@ -992,6 +1100,138 @@ export const createEcsTalk = <TComponents extends Components>(
     return id;
   };
 
+  /** Broadcasts a message to every listening Script in the Group */
+  const broadcast = (
+    message: string,
+    args: readonly Value[] = [],
+    send: SendOptions = {}
+  ) => {
+    const id = group.broadcast({ args: [...args], name: message });
+    note(id, undefined, send);
+    return id;
+  };
+
+  /** Delivers a message to a Service Script without waiting for a reply */
+  const deliverService = (
+    service: string,
+    message: string,
+    args: readonly Value[] = [],
+    send: SendOptions = {}
+  ) => {
+    const id = group.deliver(serviceObject(service), {
+      args: [...args],
+      name: message
+    });
+    note(id, undefined, send);
+    return id;
+  };
+
+  const scriptHandle = (script: string) => {
+    const found = group.script(script);
+    if (!found) {
+      throw new Error(`No Script named ${script}`);
+    }
+    return found;
+  };
+
+  /** Delivers a message directly to a named Script */
+  const deliverScript = (
+    script: string,
+    message: string,
+    args: readonly Value[] = [],
+    send: SendOptions = {}
+  ) => {
+    const id = scriptHandle(script).deliver({ args: [...args], name: message });
+    note(id, undefined, send);
+    return id;
+  };
+
+  const requireGroupObject = (target: HostObject) => {
+    if (group.objectById(target.kind.name, target.id) !== target) {
+      throw new Error(
+        `${target.kind.name} ${target.id} does not belong to Group ${group.name}`
+      );
+    }
+    return target;
+  };
+
+  /** Delivers a message to a Host Object (such as a custom Host Object or Handle) */
+  const deliverTo = (
+    target: HostObject,
+    message: string,
+    args: readonly Value[] = [],
+    send: SendOptions = {}
+  ) => {
+    requireGroupObject(target);
+    const receiver = isEntityObject(target) ? live(target) : undefined;
+    const id = group.deliver(target, { args: [...args], name: message });
+    note(id, receiver, send);
+    return id;
+  };
+
+  /**
+   * Validates every target in `items` before enqueueing any item, enqueues all
+   * Host sends in caller order, and Pumps synchronously until idle.
+   */
+  const deliverBatch = (
+    items: readonly BatchDelivery[],
+    now: bigint,
+    batchOptions: DeliverBatchOptions = {}
+  ): DeliverBatchResult => {
+    // Resolve and validate every target first so a bad item never half-enqueues
+    const resolved = items.map(item => {
+      const args = [...(item.args ?? [])];
+      const send: SendOptions =
+        item.host === undefined ? {} : { host: item.host };
+      if ('broadcast' in item) {
+        if (!item.broadcast) {
+          throw new RangeError(
+            'Invalid batch delivery: broadcast must be true'
+          );
+        }
+        return () => broadcast(item.message, args, send);
+      }
+      if ('to' in item) {
+        const obj = handle(item.to);
+        const eid = item.to;
+        return () => {
+          const id = group.deliver(obj, { args, name: item.message });
+          note(id, eid, send);
+          return id;
+        };
+      }
+      if ('service' in item) {
+        const obj = serviceObject(item.service);
+        return () => {
+          const id = group.deliver(obj, { args, name: item.message });
+          note(id, undefined, send);
+          return id;
+        };
+      }
+      if ('script' in item) {
+        const target = scriptHandle(item.script);
+        return () => {
+          const id = target.deliver({ args, name: item.message });
+          note(id, undefined, send);
+          return id;
+        };
+      }
+      requireGroupObject(item.target);
+      const receiver = isEntityObject(item.target)
+        ? live(item.target)
+        : undefined;
+      return () => {
+        const id = group.deliver(item.target, { args, name: item.message });
+        note(id, receiver, send);
+        return id;
+      };
+    });
+
+    const ids = resolved.map(enqueue => enqueue());
+    const nextDeadline = pumpUntilIdle(now, batchOptions);
+    return { ids, nextDeadline };
+  };
+
   /** Sends a Request to an entity and Pumps once at `now` */
   const request = (
     eid: Eid,
@@ -1039,10 +1279,15 @@ export const createEcsTalk = <TComponents extends Components>(
     addLibrary,
     atomKind,
     beginStep,
+    broadcast,
     commitStep,
     decide,
     decideService,
     deliver,
+    deliverBatch,
+    deliverScript,
+    deliverService,
+    deliverTo,
     delivery,
     dropHandle,
     elementIds,
@@ -1055,6 +1300,7 @@ export const createEcsTalk = <TComponents extends Components>(
     isScripted,
     loadAtomScript,
     loadEntityScript,
+    loadScript,
     loadScripts,
     loadServiceScript,
     needsPump: () => wake,
@@ -1072,6 +1318,7 @@ export const createEcsTalk = <TComponents extends Components>(
     scriptName,
     segmentCoordinator,
     timerArgs,
+    worldAccess,
     worldCapability
   };
 

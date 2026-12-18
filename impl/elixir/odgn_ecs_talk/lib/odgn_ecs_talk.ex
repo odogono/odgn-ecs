@@ -62,12 +62,16 @@ defmodule OdgnEcsTalk do
     :limits,
     :location,
     :naming,
-    :segment_coordinator
+    :segment_coordinator,
+    :world_access,
+    :on_report
   ]
 
   @entity "entity"
   @atom "atom"
+  @world_read_ops ["find", "named", "resolve"]
 
+  @type world_access :: :full | :read_only | :none
   @type t :: %__MODULE__{}
   @type loaded_script :: %{
           script: String.t(),
@@ -105,6 +109,10 @@ defmodule OdgnEcsTalk do
       `{"meta", ["props", "id"]}` by default.
     * `:on_show` - called as `fun.(eid, text)` for `show actor, text`, inside
       the caller's transaction.
+    * `:on_report` - called as `fun.(report)` for each NorthTalk Report
+      produced by adapter Pumps, reloads and Step rollbacks.
+    * `:world_access` - built-in `world` Capability policy: `:full` (default),
+      `:read_only` (`find`, `named`, `resolve`), or `:none`.
     * `:grants` - extra Grants for every Script, by name.
     * `:limits` - limits for every Script.
     * `:capabilities` - functions of the started adapter, each returning a
@@ -113,6 +121,12 @@ defmodule OdgnEcsTalk do
   """
   @spec start(OdgnEcs.t(), keyword()) :: {:ok, t()}
   def start(%OdgnEcs{} = world, opts \\ []) do
+    world_access = Keyword.get(opts, :world_access, :full)
+
+    unless world_access in [:full, :read_only, :none] do
+      raise ArgumentError, "Invalid world_access: #{inspect(world_access)}"
+    end
+
     owner =
       opts[:owner] ||
         elem(NorthTalk.start_link(drive: :manual, fuel_slice: 0), 1)
@@ -125,6 +139,8 @@ defmodule OdgnEcsTalk do
       location: Keyword.get(opts, :location, {"location", "in"}),
       naming: Keyword.get(opts, :naming, {"meta", ["props", "id"]}),
       limits: Keyword.get(opts, :limits, []),
+      world_access: world_access,
+      on_report: opts[:on_report],
       segment_coordinator: fn phase, effect -> segment(world, phase, effect.segment) end
     }
 
@@ -155,11 +171,15 @@ defmodule OdgnEcsTalk do
         {name, NorthTalk.grant!(owner, name)}
       end
 
+    default_world =
+      case world_access do
+        :full -> %{"world" => NorthTalk.grant!(owner, "world")}
+        :read_only -> %{"world" => NorthTalk.grant!(owner, "world", ops: @world_read_ops)}
+        :none -> %{}
+      end
+
     grants =
-      %{
-        "world" => NorthTalk.grant!(owner, "world"),
-        "clock" => NorthTalk.grant!(owner, "clock")
-      }
+      Map.merge(%{"clock" => NorthTalk.grant!(owner, "clock")}, default_world)
       |> Map.merge(hosts)
       |> Map.merge(Keyword.get(opts, :grants, %{}))
 
@@ -290,7 +310,9 @@ defmodule OdgnEcsTalk do
       # Cancellation is queued. Keep the original lifetime until the Group closes.
       generation = :ets.lookup_element(talk.table, {:handle_gen, eid}, 2)
       :ets.insert(talk.table, {{:handle_gen, eid}, {:retired, generation}})
-      for key <- [:held, :handle, :entity_script], do: :ets.delete(talk.table, {key, eid})
+      had_entity_script? = :ets.take(talk.table, {:entity_script, eid}) != []
+      for key <- [:held, :handle], do: :ets.delete(talk.table, {key, eid})
+      if had_entity_script?, do: :ets.delete(talk.table, {:script, "entity:#{eid}"})
       wake(talk)
     end
 
@@ -349,6 +371,30 @@ defmodule OdgnEcsTalk do
   end
 
   @doc """
+  Loads a named Script owned by an optional custom Host Object, or with no
+  owner at all, applying the adapter's `:world_access`, default Grants and limits.
+  Options: `:owner`, `:grants`, `:limits`.
+  """
+  @spec load_script(t(), String.t(), String.t(), keyword()) :: :ok | {:error, term()}
+  def load_script(%__MODULE__{} = talk, name, source, opts \\ []) when is_binary(name) do
+    owner = Keyword.get(opts, :owner)
+    check_owner!(talk, owner)
+    grants = Map.merge(talk.grants, Keyword.get(opts, :grants, %{}))
+    limits = Keyword.merge(talk.limits, Keyword.get(opts, :limits, []))
+    load_opts = [grants: grants, limits: limits]
+    load_opts = if owner, do: Keyword.put(load_opts, :owner, owner), else: load_opts
+
+    case NorthTalk.load(talk.group, name, source, load_opts) do
+      {:ok, _} ->
+        :ets.insert(talk.table, {{:script, name}, true})
+        bump_revision(talk)
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  @doc """
   Loads a Service Script, or replaces its code if it is loaded already,
   keeping its Host Object. A `NorthTalk.LoadError` leaves the Script as it
   was.
@@ -358,7 +404,7 @@ defmodule OdgnEcsTalk do
       case NorthTalk.reload(talk.group, "service:" <> service, source, variables: :reset) do
         {:ok, reports} ->
           bump_revision(talk)
-          forget_ended(talk, reports)
+          observe_reports(talk, reports)
 
         {:error, _} = error ->
           error
@@ -460,10 +506,27 @@ defmodule OdgnEcsTalk do
     limits = Keyword.merge(talk.limits, Keyword.get(opts, :limits, []))
 
     case NorthTalk.load(talk.group, name, source, owner: obj, grants: grants, limits: limits) do
-      {:ok, _} -> bump_revision(talk)
-      {:error, _} = error -> error
+      {:ok, _} ->
+        :ets.insert(talk.table, {{:script, name}, true})
+        bump_revision(talk)
+
+      {:error, _} = error ->
+        error
     end
   end
+
+  defp check_owner!(_talk, nil), do: :ok
+
+  defp check_owner!(talk, %Object{kind: @entity} = obj) do
+    eid = Values.from_value(obj)
+
+    unless current_entity?(talk, eid),
+      do: raise(ArgumentError, "object gone: Entity #{eid} was replaced or deleted")
+
+    :ok
+  end
+
+  defp check_owner!(_talk, %Object{}), do: :ok
 
   # -- Message Path -----------------------------------------------------------
 
@@ -663,6 +726,130 @@ defmodule OdgnEcsTalk do
     end
   end
 
+  @doc "Broadcasts a message to every listening Script in the Group."
+  def broadcast(%__MODULE__{} = talk, message, args \\ [], opts \\ []) do
+    with {:ok, id} <- NorthTalk.broadcast(talk.group, message, args) do
+      note(talk, id, entry(nil, opts))
+      {:ok, id}
+    end
+  end
+
+  @doc "Delivers a message to a Service Script without waiting for a reply."
+  def deliver_service(%__MODULE__{} = talk, service, message, args \\ [], opts \\ []) do
+    with {:ok, id} <- NorthTalk.deliver(talk.group, service_object!(talk, service), message, args) do
+      note(talk, id, entry(nil, opts))
+      {:ok, id}
+    end
+  end
+
+  @doc "Delivers a message directly to a named Script."
+  def deliver_script(%__MODULE__{} = talk, script, message, args \\ [], opts \\ []) do
+    script_exists!(talk, script)
+
+    with {:ok, id} <- NorthTalk.deliver(talk.group, {:script, script}, message, args) do
+      note(talk, id, entry(nil, opts))
+      {:ok, id}
+    end
+  end
+
+  @doc "Delivers a message to a Host Object (such as a custom Host Object or Handle)."
+  def deliver_to(%__MODULE__{} = talk, %Object{} = target, message, args \\ [], opts \\ []) do
+    receiver = check_target_receiver!(talk, target)
+
+    with {:ok, id} <- NorthTalk.deliver(talk.group, target, message, args) do
+      note(talk, id, entry(receiver, opts))
+      {:ok, id}
+    end
+  end
+
+  @doc """
+  Validates every target in `items` before enqueueing any item, enqueues all
+  Host sends in caller order, and Pumps synchronously until idle.
+  Options: `:between`, as in `pump_until_idle/3`.
+  """
+  def deliver_batch(%__MODULE__{} = talk, items, now, opts \\ []) when is_list(items) do
+    resolved = Enum.map(items, &resolve_batch_item!(talk, &1))
+
+    ids =
+      for op <- resolved do
+        {:ok, id} = enqueue_batch_item(talk, op)
+        id
+      end
+
+    with {:ok, next_deadline} <- pump_until_idle(talk, now, opts) do
+      {:ok, %{ids: ids, next_deadline: next_deadline}}
+    end
+  end
+
+  defp resolve_batch_item!(talk, item) do
+    args = Map.get(item, :args, [])
+    send_opts = if Map.has_key?(item, :host), do: [host: item.host], else: []
+    message = Map.fetch!(item, :message)
+
+    cond do
+      Map.get(item, :broadcast) == true ->
+        {:broadcast, message, args, send_opts}
+
+      Map.has_key?(item, :to) ->
+        eid = item.to
+        {:object, handle(talk, eid), eid, message, args, send_opts}
+
+      Map.has_key?(item, :service) ->
+        {:object, service_object!(talk, item.service), nil, message, args, send_opts}
+
+      Map.has_key?(item, :script) ->
+        script_exists!(talk, item.script)
+        {:script, item.script, message, args, send_opts}
+
+      Map.has_key?(item, :target) ->
+        %Object{} = target = item.target
+        receiver = check_target_receiver!(talk, target)
+        {:object, target, receiver, message, args, send_opts}
+
+      true ->
+        raise ArgumentError, "Invalid batch delivery item: #{inspect(item)}"
+    end
+  end
+
+  defp enqueue_batch_item(talk, {:broadcast, message, args, send_opts}) do
+    broadcast(talk, message, args, send_opts)
+  end
+
+  defp enqueue_batch_item(talk, {:script, script, message, args, send_opts}) do
+    with {:ok, id} <- NorthTalk.deliver(talk.group, {:script, script}, message, args) do
+      note(talk, id, entry(nil, send_opts))
+      {:ok, id}
+    end
+  end
+
+  defp enqueue_batch_item(talk, {:object, target, receiver, message, args, send_opts}) do
+    with {:ok, id} <- NorthTalk.deliver(talk.group, target, message, args) do
+      note(talk, id, entry(receiver, send_opts))
+      {:ok, id}
+    end
+  end
+
+  defp script_exists!(talk, script) do
+    unless :ets.member(talk.table, {:script, script}) do
+      raise ArgumentError, "No Script named #{script}"
+    end
+  end
+
+  defp check_target_receiver!(talk, %Object{kind: kind, id: id, group: group} = obj) do
+    unless group in [talk.group.name, nil] and
+             NorthTalk.object_by_id(talk.group, kind, id) ==
+               {:ok, %Object{kind: kind, id: id, group: talk.group.name}} do
+      raise ArgumentError, "#{kind} #{id} does not belong to Group #{talk.group.name}"
+    end
+
+    if kind == @entity do
+      check_owner!(talk, obj)
+      Values.from_value(obj)
+    else
+      nil
+    end
+  end
+
   @doc """
   Sends a Request to an entity and Pumps once at `now`. Returns the
   `NorthTalk.Pending`, for `NorthTalk.await/2`. Takes `deliver/5`'s options.
@@ -711,7 +898,7 @@ defmodule OdgnEcsTalk do
     # Exclusive manual pumping with Fuel Slices disabled; per-Run limits stay active
     with {:ok, %{reports: reports}} = result <-
            NorthTalk.pump(talk.group, now: now, fuel_slice: 0) do
-      forget_ended(talk, reports)
+      observe_reports(talk, reports)
       result
     end
   end
@@ -844,7 +1031,7 @@ defmodule OdgnEcsTalk do
     else
       case NorthTalk.cancel_causal_work(group, roots) do
         {:ok, %{reports: reports, next_deadline: next}} ->
-          forget_ended(talk, reports)
+          observe_reports(talk, reports)
           for id <- roots, do: :ets.delete(table, {:delivery, id})
           {:ok, deadline(next)}
 
@@ -875,6 +1062,16 @@ defmodule OdgnEcsTalk do
       _ = pump(talk, now)
       {:ok, pending}
     end
+  end
+
+  defp observe_reports(talk, reports) do
+    forget_ended(talk, reports)
+
+    if is_function(talk.on_report, 1) do
+      for report <- reports, do: talk.on_report.(report)
+    end
+
+    :ok
   end
 
   # A Delivery is done with once its causal work has ended

@@ -119,7 +119,7 @@ Cases for the [engine](../spec/engine.md). Each file builds one World, fresh for
 
 - **`components`**: Component Definitions, as above. The adapter suites also define `location`.
 - **`edl`**: EDL source, built into the World. Entities are named by their Definition name, which is their label in the case.
-- **`scripts`** is `null` to start the engine without an adapter. Otherwise each is `{"atom": name, "source": ...}`, `{"entity": label, ...}` or `{"service": name, ...}`. Scripts get the `world`, `clock` and `timer` Capabilities, with 5000 fuel per Run.
+- **`scripts`** is `null` to start the engine without an adapter. Otherwise each is `{"atom": name, "source": ...}`, `{"entity": label, ...}`, `{"service": name, ...}` or `{"script": name, ...}` (an ownerless Script loaded via `loadScript` / `load_script`). A case may override `scripts` and set `world_access` (`"full"`, `"read-only"` or `"none"`). Scripts get the configured `world` Grant (default `"full"`), `clock`, `timer` and a Segment-bound `port` Capability (`record(text)`, `credit(entity, amount)` and `queueFollowup(message)`), with 5000 fuel per Run.
 - **`systems`** (optional): each has a `name`, an interval `every`, a `query` (`with` only), and `deliver`, the message it delivers to each entity it selects ([Hero World ADR 0020](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0020-systems-schedule-and-scripts-decide.md)). Every System is armed at World time 0.
 
 World time starts at 0, in milliseconds. A case's `steps` run in order. The entries below describe actions and checks.
@@ -136,6 +136,10 @@ A Delivery is `{"to": label, "message": ..., "args"?: [...], "asks"?: "deliver" 
 **`{"inspect": {"scripts"?: [...], "runs"?: [...]}}`** checks the adapter between Steps without driving it. Each loaded Script row is `[script, owner_kind, owner_name_or_entity_label]`. Each Active Run row is `[id, script, status, receiver_label_or_null, service_name_or_null]`. The runner repeats the Run read and checks the complete result stays equal. It also replays the case with all inspection reads omitted, checking the same Step results, deadlines and output order. See [the nested send and Service cases](steps/active-runs.json).
 
 **`{"prune_receipts": {"keys"?: [...], "before_world_time"?: ms}, "expect"?: count}`** prunes committed Step receipts and checks the count removed.
+
+**`{"load_script": {"script": name, "source": ...}, "expect": {"error"?: true}}`** loads an ownerless Script into the running adapter and checks whether loading succeeds or fails.
+
+**`{"batch": [...], "at"?: ms, "expect": {...}}`** runs `deliverBatch` / `deliver_batch` synchronously inside a Store transaction at `at` (default `0`), passing a `between` hook that drains any follow-up broadcasts queued by `port.queueFollowup`. Each batch item is `{"to": label, ...}`, `{"service": name, ...}`, `{"script": name, ...}` or `{"broadcast": true, ...}` with `message` and optional `args`. `expect` may check `error`, `log` (ordered `port.record` texts), `output`, `world` and `next_deadline`.
 
 **`{"advance": ms, "expect": [...], "next_deadline"?: ms | null}`** moves World time to `ms`. `expect` lists, in order, what each Step that `advance` ran should give. At one World time those are the due timers, earliest first, then NorthTalk's deadline, then the due Systems.
 

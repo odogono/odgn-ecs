@@ -3,8 +3,12 @@
 defmodule OdgnEcsEngine.StepsTest do
   use ExUnit.Case, async: true
 
+  alias NorthTalk.Capability
   alias OdgnEcs.{Column, Component, Recording}
   alias OdgnEcsEngine.Delivery
+  alias OdgnEcsTalk.Values
+
+  @epoch ~U[2000-01-01 00:00:00Z]
 
   for {file, label, spec} <- OdgnEcsEngine.Corpus.suite!("steps"),
       backend <- [:sqlite, :memory, :portable, :mnesia] do
@@ -36,7 +40,7 @@ defmodule OdgnEcsEngine.StepsTest do
 
   # The case's Steps, each checked as it runs
   defp run_case(spec, c, backend) do
-    engine = engine(spec, backend)
+    {engine, ctx} = engine(spec, c, backend)
     if c["fail_first_output"], do: Process.put(:fail_first_output, true)
 
     history =
@@ -45,7 +49,7 @@ defmodule OdgnEcsEngine.StepsTest do
         history
       end
 
-    Enum.reduce(c["steps"], engine, &run_step/2)
+    Enum.reduce(c["steps"], engine, &run_step(&1, &2, ctx))
     OdgnEcs.close(engine.world)
 
     if history do
@@ -73,7 +77,7 @@ defmodule OdgnEcsEngine.StepsTest do
 
   defp execution_row(%{type: :change} = r), do: [r.sequence, :change, r.component, r.commit]
 
-  defp run_step(%{"inspect" => expected}, engine) do
+  defp run_step(%{"inspect" => expected}, engine, _ctx) do
     labels = labels(engine.world)
 
     if scripts = expected["scripts"] do
@@ -103,7 +107,7 @@ defmodule OdgnEcsEngine.StepsTest do
     engine
   end
 
-  defp run_step(%{"step" => input} = s, engine) do
+  defp run_step(%{"step" => input} = s, engine, _ctx) do
     {result, engine} = OdgnEcsEngine.step(engine, input(engine, input), step_opts(s))
     emitted = take(:steps)
 
@@ -116,7 +120,84 @@ defmodule OdgnEcsEngine.StepsTest do
     engine
   end
 
-  defp run_step(%{"prune_receipts" => raw} = s, engine) do
+  defp run_step(%{"load_script" => entry} = s, engine, _ctx) do
+    expect = s["expect"] || %{}
+    result = OdgnEcsTalk.load_script(engine.talk, entry["script"], entry["source"])
+
+    if expect["error"] do
+      assert match?({:error, _}, result), "load_script should have failed: #{inspect(result)}"
+    else
+      assert result == :ok, "load_script failed: #{inspect(result)}"
+    end
+
+    engine
+  end
+
+  defp run_step(%{"batch" => raw_items} = s, engine, ctx) do
+    expect = s["expect"] || %{}
+    at = Map.get(s, "at", 0)
+    now = DateTime.add(@epoch, at, :millisecond)
+
+    between = fn ->
+      pending =
+        Agent.get_and_update(ctx.followups, fn items -> {Enum.reverse(items), []} end)
+
+      for msg <- pending, do: {:ok, _} = OdgnEcsTalk.broadcast(engine.talk, msg)
+      pending != []
+    end
+
+    :ok = OdgnEcs.begin(engine.world)
+
+    outcome =
+      try do
+        items = Enum.map(raw_items, &batch_item(engine, &1))
+        {:ok, result} = OdgnEcsTalk.deliver_batch(engine.talk, items, now, between: between)
+        :ok = OdgnEcs.commit(engine.world)
+        {:ok, result}
+      rescue
+        error ->
+          :ok = OdgnEcs.rollback(engine.world)
+          {:error, error}
+      end
+
+    case outcome do
+      {:error, error} ->
+        assert expect["error"] == true, "batch failed: #{inspect(error)}"
+
+      {:ok, result} ->
+        refute expect["error"], "batch should have failed"
+
+        if Map.has_key?(expect, "next_deadline") do
+          actual =
+            case result.next_deadline do
+              nil -> nil
+              dt -> ceil_world_ms(dt)
+            end
+
+          assert actual == expect["next_deadline"], "next_deadline"
+        end
+    end
+
+    if Map.has_key?(expect, "log") do
+      assert ctx.take_log.() == expect["log"], "log"
+    end
+
+    if Map.has_key?(expect, "output") do
+      labels = labels(engine.world)
+
+      assert for([eid, text] <- ctx.take_shown.(), do: [labels[eid], text]) == expect["output"],
+             "output"
+    end
+
+    for {label, components} <- expect["world"] || %{}, {name, data} <- components do
+      assert OdgnEcs.get(engine.world, id(engine.world, label), name) == data,
+             "#{label}'s #{name}"
+    end
+
+    engine
+  end
+
+  defp run_step(%{"prune_receipts" => raw} = s, engine, _ctx) do
     opts =
       Enum.flat_map(raw, fn
         {"keys", keys} -> [keys: keys]
@@ -128,7 +209,7 @@ defmodule OdgnEcsEngine.StepsTest do
     engine
   end
 
-  defp run_step(%{"advance" => ms} = s, engine) do
+  defp run_step(%{"advance" => ms} = s, engine, _ctx) do
     engine = OdgnEcsEngine.advance(engine, ms)
     steps = take(:steps)
     expected = s["expect"]
@@ -157,7 +238,7 @@ defmodule OdgnEcsEngine.StepsTest do
 
   # -- Building ---------------------------------------------------------------
 
-  defp engine(spec, backend) do
+  defp engine(spec, c, backend) do
     {:ok, world} =
       case backend do
         :sqlite -> OdgnEcs.open(":memory:")
@@ -170,7 +251,7 @@ defmodule OdgnEcsEngine.StepsTest do
       Enum.reduce(
         OdgnEcsTalk.components() ++ Enum.map(spec["components"], &component/1),
         world,
-        fn c, w -> elem(OdgnEcs.define(w, c), 1) end
+        fn comp, w -> elem(OdgnEcs.define(w, comp), 1) end
       )
 
     {:ok, world, _} = OdgnEdl.load(world, spec["edl"])
@@ -178,7 +259,10 @@ defmodule OdgnEcsEngine.StepsTest do
     # Output goes to a transactional Host collection in the World, so a Segment
     # or Step that rolls back sends nothing across every backend.
     :ok = OdgnEcs.define_collection(world, "step_output", :int)
+    :ok = OdgnEcs.define_collection(world, "host_log", :int)
     seq = :atomics.new(1, [])
+    log_seq = :atomics.new(1, [])
+    {:ok, followups} = Agent.start_link(fn -> [] end)
 
     on_show = fn eid, text ->
       key = :atomics.add_get(seq, 1, 1)
@@ -196,30 +280,84 @@ defmodule OdgnEcsEngine.StepsTest do
       for {_, value} <- rows, do: value
     end
 
+    take_log = fn ->
+      {:ok, rows} = OdgnEcs.host_scan(world, "host_log")
+
+      for {key, _} <- rows do
+        :ok = OdgnEcs.host_delete(world, "host_log", key)
+      end
+
+      for {_, value} <- rows, do: value
+    end
+
+    port_capability = fn talk ->
+      entity = %{"object" => "entity"}
+
+      Capability.from_functions(
+        "port",
+        %{
+          "record" =>
+            {[args: ["text"], cost: 1, mode: :fire_and_forget, segment_bound: true],
+             fn [text], _ ->
+               key = :atomics.add_get(log_seq, 1, 1)
+               :ok = OdgnEcs.host_put(world, "host_log", key, text)
+               :noreply
+             end},
+          "credit" =>
+            {[args: [entity, "number"], cost: 1, mode: :fire_and_forget, segment_bound: true],
+             fn [thing, amount], _ ->
+               with {:ok, eid} <- OdgnEcsTalk.require_current(talk, Values.from_value(thing)) do
+                 current = OdgnEcs.get(world, eid, "stats") || %{}
+                 gold = (current["gold"] || 0) + Values.from_value(amount)
+                 :ok = OdgnEcs.put(world, eid, "stats", %{"gold" => gold})
+                 :noreply
+               end
+             end},
+          "queueFollowup" =>
+            {[args: ["text"], cost: 1, mode: :fire_and_forget],
+             fn [msg], _ ->
+               Agent.update(followups, &[msg | &1])
+               :noreply
+             end}
+        },
+        coordinator: fn _ -> talk.segment_coordinator end
+      )
+    end
+
     Process.put(:steps, [])
 
-    talk = start_adapter(world, spec["scripts"], on_show)
+    scripts = if Map.has_key?(c, "scripts"), do: c["scripts"], else: spec["scripts"]
+    world_access = parse_world_access(Map.get(c, "world_access", "full"))
+    talk = start_adapter(world, scripts, on_show, world_access, port_capability)
     systems = Enum.map(spec["systems"] || [], &system/1)
     :ok = OdgnEcs.System.arm(world, systems, 0)
 
-    OdgnEcsEngine.new(world, talk,
-      world_time: 0,
-      systems: systems,
-      output: take_shown,
-      on_step: fn result ->
-        Process.put(:steps, Process.get(:steps) ++ [result])
-      end
-    )
+    engine =
+      OdgnEcsEngine.new(world, talk,
+        world_time: 0,
+        systems: systems,
+        output: take_shown,
+        on_step: fn result ->
+          Process.put(:steps, Process.get(:steps) ++ [result])
+        end
+      )
+
+    {engine, %{followups: followups, take_log: take_log, take_shown: take_shown}}
   end
 
-  defp start_adapter(_world, nil, _on_show), do: nil
+  defp parse_world_access("full"), do: :full
+  defp parse_world_access("read-only"), do: :read_only
+  defp parse_world_access("none"), do: :none
 
-  defp start_adapter(world, scripts, on_show) do
+  defp start_adapter(_world, nil, _on_show, _world_access, _port), do: nil
+
+  defp start_adapter(world, scripts, on_show, world_access, port_capability) do
     {:ok, talk} =
       OdgnEcsTalk.start(world,
         on_show: on_show,
+        world_access: world_access,
         limits: [fuel_per_run: 5_000],
-        capabilities: [&OdgnEcsTalk.Timers.capability/1]
+        capabilities: [&OdgnEcsTalk.Timers.capability/1, port_capability]
       )
 
     for s <- scripts do
@@ -230,6 +368,9 @@ defmodule OdgnEcsEngine.StepsTest do
 
           %{"entity" => label} ->
             OdgnEcsTalk.load_entity_script(talk, id(world, label), s["source"])
+
+          %{"script" => name} ->
+            OdgnEcsTalk.load_script(talk, name, s["source"])
 
           %{"service" => name} ->
             OdgnEcsTalk.load_service_script(talk, name, s["source"])
@@ -327,6 +468,24 @@ defmodule OdgnEcsEngine.StepsTest do
       args: Enum.map(d["args"] || [], &arg(engine, &1)),
       asks: String.to_existing_atom(d["asks"] || "deliver")
     }
+  end
+
+  defp batch_item(engine, d) do
+    args = Enum.map(d["args"] || [], &arg(engine, &1))
+    base = %{message: d["message"], args: args}
+
+    cond do
+      d["broadcast"] == true -> Map.put(base, :broadcast, true)
+      is_binary(d["service"]) -> Map.put(base, :service, d["service"])
+      is_binary(d["script"]) -> Map.put(base, :script, d["script"])
+      true -> Map.put(base, :to, id(engine.world, d["to"]))
+    end
+  end
+
+  defp ceil_world_ms(dt) do
+    us = DateTime.diff(dt, @epoch, :microsecond)
+    ms = div(us, 1_000)
+    if rem(us, 1_000) > 0, do: ms + 1, else: ms
   end
 
   defp arg(engine, %{"$ref" => label}),

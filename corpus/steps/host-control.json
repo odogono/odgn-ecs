@@ -1,0 +1,192 @@
+{
+  "components": [
+    {
+      "name": "stats",
+      "columns": [{ "name": "gold", "type": "int", "default": 0 }]
+    }
+  ],
+  "edl": "entity hero { stats { gold: 10 } }\nentity chest { stats { gold: 5 } location { in: $hero } }\n",
+  "scripts": [],
+  "cases": [
+    {
+      "name": "read-only world access allows lookups and named Host operations while refusing writes",
+      "world_access": "read-only",
+      "scripts": [
+        {
+          "script": "reader",
+          "source": "on check\n  ask world to named \"hero\"\n  put it into h\n  ask world to find h, \"stats\"\n  put it into found\n  ask world to resolve 1\n  put it into resolved\n  tell port to record \"found:\" & the length of found & \",same:\" & (h = resolved)\n  tell port to credit h, 7\nend check\n"
+        }
+      ],
+      "steps": [
+        {
+          "load_script": {
+            "script": "bad_change",
+            "source": "on go\n  ask world to named \"hero\"\n  put it into h\n  ask world to change h, \"stats\", {gold: 99}\nend go\n"
+          },
+          "expect": { "error": true }
+        },
+        {
+          "load_script": {
+            "script": "bad_remove",
+            "source": "on go\n  ask world to named \"hero\"\n  put it into h\n  ask world to remove h, \"stats\"\nend go\n"
+          },
+          "expect": { "error": true }
+        },
+        {
+          "load_script": {
+            "script": "bad_move",
+            "source": "on go\n  ask world to named \"hero\"\n  put it into h\n  ask world to moveTo h, h\nend go\n"
+          },
+          "expect": { "error": true }
+        },
+        {
+          "load_script": {
+            "script": "bad_destroy",
+            "source": "on go\n  ask world to named \"hero\"\n  put it into h\n  ask world to destroy h\nend go\n"
+          },
+          "expect": { "error": true }
+        },
+        {
+          "load_script": {
+            "script": "bad_show",
+            "source": "on go\n  ask world to named \"hero\"\n  put it into h\n  tell world to show h, \"hi\"\nend go\n"
+          },
+          "expect": { "error": true }
+        },
+        {
+          "batch": [{ "script": "reader", "message": "check" }],
+          "expect": {
+            "log": ["found:1,same:true"],
+            "world": { "hero": { "stats": { "gold": 17 } } }
+          }
+        }
+      ]
+    },
+    {
+      "name": "none world access omits world completely while Segment-bound Host operations roll back on fault",
+      "world_access": "none",
+      "scripts": [
+        {
+          "script": "banker",
+          "source": "on reward actor, amount\n  tell port to record \"credit\"\n  tell port to credit actor, amount\nend reward\n\non failAfterCredit actor, amount\n  tell port to record \"rolled-back\"\n  tell port to credit actor, amount\n  repeat forever\n  end repeat\nend failAfterCredit\n"
+        }
+      ],
+      "steps": [
+        {
+          "load_script": {
+            "script": "bad_named",
+            "source": "on go\n  ask world to named \"hero\"\nend go\n"
+          },
+          "expect": { "error": true }
+        },
+        {
+          "batch": [
+            {
+              "script": "banker",
+              "message": "reward",
+              "args": [{ "$ref": "hero" }, 5]
+            },
+            {
+              "script": "banker",
+              "message": "failAfterCredit",
+              "args": [{ "$ref": "hero" }, 100]
+            }
+          ],
+          "expect": {
+            "log": ["credit"],
+            "world": { "hero": { "stats": { "gold": 15 } } }
+          }
+        }
+      ]
+    },
+    {
+      "name": "deliverBatch preserves admission order within a Script and NorthTalk load order across Scripts",
+      "world_access": "none",
+      "scripts": [
+        {
+          "script": "first",
+          "source": "on ping tag\n  tell port to record \"first:\" & tag\nend ping\n\non notice tag\n  tell port to record \"bcast-first:\" & tag\nend notice\n"
+        },
+        {
+          "script": "second",
+          "source": "on ping tag\n  tell port to record \"second:\" & tag\nend ping\n\non notice tag\n  tell port to record \"bcast-second:\" & tag\nend notice\n"
+        },
+        {
+          "service": "auditor",
+          "source": "on log tag\n  tell port to record \"service:\" & tag\nend log\n"
+        }
+      ],
+      "steps": [
+        {
+          "batch": [
+            { "script": "second", "message": "ping", "args": ["s1"] },
+            { "service": "auditor", "message": "log", "args": ["svc1"] },
+            { "script": "first", "message": "ping", "args": ["f1"] },
+            { "script": "second", "message": "ping", "args": ["s2"] },
+            { "broadcast": true, "message": "notice", "args": ["all"] }
+          ],
+          "expect": {
+            "log": [
+              "first:f1",
+              "second:s1",
+              "service:svc1",
+              "bcast-first:all",
+              "second:s2",
+              "bcast-second:all"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "deliverBatch pumps again when between queues follow-up work",
+      "world_access": "none",
+      "scripts": [
+        {
+          "script": "trigger",
+          "source": "on start\n  tell port to record \"start\"\n  tell port to queueFollowup \"followup\"\nend start\n"
+        },
+        {
+          "script": "listener",
+          "source": "on followup\n  tell port to record \"followup\"\nend followup\n"
+        }
+      ],
+      "steps": [
+        {
+          "batch": [{ "script": "trigger", "message": "start" }],
+          "expect": {
+            "log": ["start", "followup"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "deliverBatch validates all targets before enqueueing any item",
+      "world_access": "none",
+      "scripts": [
+        {
+          "script": "worker",
+          "source": "on run\n  tell port to record \"should-not-run\"\nend run\n"
+        }
+      ],
+      "steps": [
+        {
+          "batch": [
+            { "script": "worker", "message": "run" },
+            { "service": "missing", "message": "run" }
+          ],
+          "expect": {
+            "error": true,
+            "log": []
+          }
+        },
+        {
+          "batch": [{ "script": "worker", "message": "run" }],
+          "expect": {
+            "log": ["should-not-run"]
+          }
+        }
+      ]
+    }
+  ]
+}

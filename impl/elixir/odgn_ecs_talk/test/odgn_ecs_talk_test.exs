@@ -998,4 +998,285 @@ defmodule OdgnEcsTalkTest do
       assert Agent.get(ref, & &1) == 0
     end
   end
+
+  describe "host-controlled execution (Stage 1)" do
+    test "rejects invalid world_access values" do
+      {world, _} = setup_world()
+
+      assert_raise ArgumentError, ~r/Invalid world_access/, fn ->
+        OdgnEcsTalk.start(world, world_access: :write_only)
+      end
+
+      assert_raise ArgumentError, ~r/Invalid world_access/, fn ->
+        OdgnEcsTalk.start(world, world_access: nil)
+      end
+    end
+
+    test "deliver_batch rejects a foreign Host Object before enqueueing earlier items" do
+      {world, _} = setup_world()
+      {other_world, _} = setup_world()
+      {:ok, log} = Agent.start_link(fn -> [] end)
+
+      log_cap = fn _talk ->
+        NorthTalk.Capability.from_functions("log", %{
+          "write" =>
+            {[args: ["text"], cost: 1, mode: :fire_and_forget],
+             fn [line], _ ->
+               Agent.update(log, &(&1 ++ [line]))
+               :noreply
+             end}
+        })
+      end
+
+      talk = talk(world, capabilities: [log_cap], world_access: :none)
+      other_talk = talk(other_world, name: "other", world_access: :none)
+
+      region_kind = NorthTalk.ObjectKind.new("region")
+      :ok = NorthTalk.define_object_kind!(other_talk.owner, region_kind)
+      foreign = NorthTalk.object!(other_talk.group, region_kind, "foreign", "Other")
+
+      :ok =
+        OdgnEcsTalk.load_script(
+          talk,
+          "worker",
+          "on run\n  tell log to write \"ran\"\nend run"
+        )
+
+      assert_raise ArgumentError, ~r/does not belong to Group/, fn ->
+        OdgnEcsTalk.deliver_batch(
+          talk,
+          [
+            %{script: "worker", message: "run"},
+            %{target: foreign, message: "enter"}
+          ],
+          now()
+        )
+      end
+
+      assert {:ok, nil} = OdgnEcsTalk.pump_until_idle(talk, now())
+      assert Agent.get(log, & &1) == []
+    end
+
+    test "deleting an Entity does not unregister an unrelated ownerless Script with an entity:id name" do
+      {world, _} = setup_world()
+      {:ok, log} = Agent.start_link(fn -> [] end)
+
+      log_cap = fn _talk ->
+        NorthTalk.Capability.from_functions("log", %{
+          "write" =>
+            {[args: ["text"], cost: 1, mode: :fire_and_forget],
+             fn [line], _ ->
+               Agent.update(log, &(&1 ++ [line]))
+               :noreply
+             end}
+        })
+      end
+
+      talk = talk(world, capabilities: [log_cap], world_access: :none)
+      dust = id(world, "dust")
+      name = "entity:#{dust}"
+
+      :ok =
+        OdgnEcsTalk.load_script(
+          talk,
+          name,
+          "on ping\n  tell log to write \"still-here\"\nend ping"
+        )
+
+      _handle = OdgnEcsTalk.handle(talk, dust)
+      :ok = OdgnEcs.delete(world, dust)
+
+      assert {:ok, _} = OdgnEcsTalk.deliver_script(talk, name, "ping")
+      assert {:ok, nil} = OdgnEcsTalk.pump_until_idle(talk, now())
+      assert Agent.get(log, & &1) == ["still-here"]
+    end
+
+    test "supports custom Host Object owners via load_script, deliver_to and deliver_batch" do
+      {world, _} = setup_world()
+      {:ok, log} = Agent.start_link(fn -> [] end)
+      {:ok, reports} = Agent.start_link(fn -> [] end)
+
+      log_cap = fn _talk ->
+        NorthTalk.Capability.from_functions("log", %{
+          "write" =>
+            {[args: ["text"], cost: 1, mode: :fire_and_forget],
+             fn [line], _ ->
+               Agent.update(log, &(&1 ++ [line]))
+               :noreply
+             end}
+        })
+      end
+
+      talk =
+        talk(world,
+          capabilities: [log_cap],
+          on_report: fn r -> Agent.update(reports, &(&1 ++ [r])) end,
+          world_access: :none
+        )
+
+      region_kind =
+        NorthTalk.ObjectKind.new("region",
+          props: %{
+            "label" => [get_cost: 1, get: fn name -> {:ok, name} end]
+          }
+        )
+
+      :ok = NorthTalk.define_object_kind!(talk.owner, region_kind)
+      north = NorthTalk.object!(talk.group, region_kind, "north", "North")
+
+      :ok =
+        OdgnEcsTalk.load_script(
+          talk,
+          "north-region",
+          "on enter tag\n  tell log to write (the label of me) & \":\" & tag\nend enter",
+          owner: north
+        )
+
+      :ok =
+        OdgnEcsTalk.load_entity_script(
+          talk,
+          id(world, "hero"),
+          "on arrive tag\n  tell log to write \"hero:\" & tag\nend arrive"
+        )
+
+      assert {:ok, id} = OdgnEcsTalk.deliver_to(talk, north, "enter", ["one"])
+      assert is_binary(id)
+      assert {:ok, nil} = OdgnEcsTalk.pump_until_idle(talk, now())
+      assert Agent.get(log, & &1) == ["North:one"]
+
+      Agent.update(log, fn _ -> [] end)
+
+      assert {:ok, %{ids: [_, _], next_deadline: nil}} =
+               OdgnEcsTalk.deliver_batch(
+                 talk,
+                 [
+                   %{to: id(world, "hero"), message: "arrive", args: ["two"]},
+                   %{target: north, message: "enter", args: ["three"]}
+                 ],
+                 now()
+               )
+
+      assert Agent.get(log, & &1) == ["North:three", "hero:two"]
+      assert Enum.any?(Agent.get(reports, & &1), &(&1["kind"] == "run end"))
+    end
+
+    test "rejects gone Entity Handles in load_script, deliver_to and deliver_batch" do
+      {world, talk} = setup_world()
+      dust = id(world, "dust")
+      dust_handle = OdgnEcsTalk.handle(talk, dust)
+      :ok = OdgnEcs.delete(world, dust)
+
+      assert_raise ArgumentError, ~r/object gone/, fn ->
+        OdgnEcsTalk.load_script(talk, "gone-owner", "on hi\nend hi", owner: dust_handle)
+      end
+
+      assert_raise ArgumentError, ~r/object gone/, fn ->
+        OdgnEcsTalk.deliver_to(talk, dust_handle, "hi")
+      end
+
+      assert_raise ArgumentError, ~r/object gone/, fn ->
+        OdgnEcsTalk.deliver_batch(talk, [%{target: dust_handle, message: "hi"}], now())
+      end
+    end
+
+    test "reports put_service_script reload and rollback_step cancellation via on_report and cancels Step broadcasts" do
+      {world, _} = setup_world()
+      {:ok, log} = Agent.start_link(fn -> [] end)
+      {:ok, reports} = Agent.start_link(fn -> [] end)
+
+      log_cap = fn _talk ->
+        NorthTalk.Capability.from_functions("log", %{
+          "write" =>
+            {[args: ["text"], cost: 1, mode: :fire_and_forget],
+             fn [line], _ ->
+               Agent.update(log, &(&1 ++ [line]))
+               :noreply
+             end}
+        })
+      end
+
+      talk =
+        talk(world,
+          capabilities: [log_cap],
+          on_report: fn r -> Agent.update(reports, &(&1 ++ [r])) end,
+          world_access: :none
+        )
+
+      :ok =
+        OdgnEcsTalk.load_service_script(
+          talk,
+          "svc",
+          "on ping\n  tell log to write \"v1\"\nend ping"
+        )
+
+      {:ok, _} = OdgnEcsTalk.deliver_service(talk, "svc", "ping")
+      {:ok, nil} = OdgnEcsTalk.pump_until_idle(talk, now())
+      assert Agent.get(log, & &1) == ["v1"]
+
+      Agent.update(reports, fn _ -> [] end)
+
+      :ok =
+        OdgnEcsTalk.put_service_script(
+          talk,
+          "svc",
+          "on ping\n  tell log to write \"v2\"\nend ping"
+        )
+
+      {:ok, _} = OdgnEcsTalk.deliver_service(talk, "svc", "ping")
+      {:ok, nil} = OdgnEcsTalk.pump_until_idle(talk, now())
+      assert Agent.get(log, & &1) == ["v1", "v2"]
+      assert Enum.any?(Agent.get(reports, & &1), &(&1["kind"] == "run end"))
+
+      :ok =
+        OdgnEcsTalk.load_script(
+          talk,
+          "waiter",
+          "on hold\n  wait 5 s\n  tell log to write \"leaked\"\nend hold"
+        )
+
+      Agent.update(reports, fn _ -> [] end)
+      :ok = OdgnEcsTalk.begin_step(talk)
+      {:ok, _} = OdgnEcsTalk.broadcast(talk, "hold")
+      {:ok, _} = OdgnEcsTalk.pump_until_idle(talk, now())
+      assert {:ok, nil} = OdgnEcsTalk.rollback_step(talk)
+
+      assert Enum.any?(
+               Agent.get(reports, & &1),
+               &(&1["kind"] == "run end" and &1["outcome"] == "cancelled")
+             )
+
+      {:ok, nil} = OdgnEcsTalk.pump_until_idle(talk, now(6000))
+      assert Agent.get(log, & &1) == ["v1", "v2"]
+    end
+
+    test "Host grants override still narrows world and add_library respects world_access :none" do
+      {world, _} = setup_world()
+      talk = talk(world, world_access: :none)
+
+      assert {:error, %NorthTalk.LoadError{}} =
+               OdgnEcsTalk.add_library(
+                 talk,
+                 "badlib",
+                 "function lookup name\n  ask world to named name\n  return it\nend lookup"
+               )
+
+      narrow = NorthTalk.grant!(talk.owner, "world", ops: ["named"])
+
+      assert :ok =
+               OdgnEcsTalk.load_script(
+                 talk,
+                 "with-override",
+                 "on who\n  ask world to named \"hero\"\n  return it\nend who",
+                 grants: %{"world" => narrow}
+               )
+
+      assert {:error, %NorthTalk.LoadError{}} =
+               OdgnEcsTalk.load_script(
+                 talk,
+                 "override-denied-write",
+                 "on bad\n  ask world to named \"hero\"\n  put it into h\n  ask world to destroy h\nend bad",
+                 grants: %{"world" => narrow}
+               )
+    end
+  end
 end
