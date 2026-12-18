@@ -22,7 +22,7 @@ import {
   createReloadSession,
   preflightReload
 } from '@odgn/ecs/reload';
-import { exists, query } from '@odgn/ecs/store';
+import { deleteEntity, ensureEntity, exists, query } from '@odgn/ecs/store';
 
 import {
   ScriptLoadError,
@@ -79,7 +79,12 @@ test('World inspection stays busy during a standalone Pump', async () => {
   const reads: string[] = [];
   const { talk } = startTalk(world, {
     onShow: () => {
-      reads.push(inspectEntities(world).status, startRecording(world).status);
+      reads.push(
+        inspectEntities(world).status,
+        startRecording(world).status,
+        talk.inspectActiveRuns().status,
+        talk.inspectScripts().status
+      );
     }
   });
   talk.loadEntityScript(
@@ -87,9 +92,152 @@ test('World inspection stays busy during a standalone Pump', async () => {
     'on probe\n  show the target, "ok"\nend probe'
   );
   await ask(talk, id('hero'), 'probe');
-  expect(reads).toEqual(['busy', 'busy']);
+  expect(reads).toEqual(['busy', 'busy', 'busy', 'busy']);
   expect(inspectEntities(world).status).toBe('ok');
   await world.close();
+});
+
+test('Script inspection separates declarations, loaded copies and queued work', async () => {
+  const { id, world } = await buildWorld(
+    'atom a { script { src: "a.talk" } } atom b {} entity mixed: b a {} entity plain {}'
+  );
+  const { shown, talk } = startTalk(world);
+  expect(world.getScriptOwners()).toEqual([
+    { kind: 'atom', name: 'a', src: 'a.talk' }
+  ]);
+  expect(talk.inspectScripts()).toEqual({ status: 'ok', value: [] });
+  const slow = 'on ring\n  wait 100 ms\n  show the target, "rang"\nend ring';
+  talk.loadScripts(() => slow);
+  talk.loadAtomScript('b', slow);
+  talk.loadEntityScript(id('plain'), slow);
+  const all = inspectEntities(world);
+  if (all.status !== 'ok') {
+    throw new Error('inspection busy');
+  }
+  const plain = all.value.find(e => e.id === id('plain'))!;
+  const mixed = all.value.find(e => e.id === id('mixed'))!;
+  expect(talk.inspectScripts()).toEqual({
+    status: 'ok',
+    value: [
+      { owner: { kind: 'atom', name: 'a' }, script: 'a' },
+      { owner: { kind: 'atom', name: 'a' }, script: 'a@a b' },
+      { owner: { kind: 'atom', name: 'b' }, script: 'b' },
+      { owner: { kind: 'entity', ...plain }, script: `entity:${plain.id}` }
+    ]
+  });
+  expect(talk.inspectScripts({ limit: 1, offset: 1 })).toEqual({
+    status: 'ok',
+    value: [{ owner: { kind: 'atom', name: 'a' }, script: 'a@a b' }]
+  });
+  talk.deliver(plain.id, 'ring');
+  talk.deliver(mixed.id, 'ring');
+  expect(talk.inspectActiveRuns()).toEqual({ status: 'ok', value: [] });
+  expect(talk.pumpUntilIdle(now())).toBe(now(100));
+  const fingerprint = talk.group.fingerprint();
+  const first = talk.inspectActiveRuns({ limit: 1 });
+  if (first.status !== 'ok') {
+    throw new Error('inspection busy');
+  }
+  expect(first.value).toEqual([
+    {
+      id: 'a@a b/r1',
+      receiver: mixed,
+      script: 'a@a b',
+      service: null,
+      status: 'suspended',
+      target: ['entity', String(mixed.id)]
+    }
+  ]);
+  const run = first.value[0]!;
+  run.receiver!.lifetime = 'changed';
+  run.target![1] = 'changed';
+  expect(talk.inspectActiveRuns()).toMatchObject({
+    status: 'ok',
+    value: [
+      { receiver: mixed, target: ['entity', String(mixed.id)] },
+      { receiver: plain, target: ['entity', String(plain.id)] }
+    ]
+  });
+  expect(talk.inspectActiveRuns({ offset: 1 })).toMatchObject({
+    status: 'ok',
+    value: [{ receiver: plain }]
+  });
+  expect(talk.inspectScripts({ limit: 0 })).toEqual({
+    status: 'ok',
+    value: []
+  });
+  expect(() => talk.inspectActiveRuns({ offset: -1 })).toThrow(TypeError);
+  expect(talk.group.fingerprint()).toEqual(fingerprint);
+  world.inSavepoint(
+    'busy',
+    () => {
+      expect(talk.inspectScripts({ limit: -1 }).status).toBe('busy');
+      expect(talk.inspectActiveRuns({ offset: -1 }).status).toBe('busy');
+      deleteEntity(world.store, plain.id);
+    },
+    { keep: false }
+  );
+  expect(talk.inspectActiveRuns({ offset: 1 })).toMatchObject({
+    status: 'ok',
+    value: [{ receiver: plain }]
+  });
+  deleteEntity(world.store, plain.id);
+  expect(talk.inspectScripts({ offset: 3 })).toEqual({
+    status: 'ok',
+    value: []
+  });
+  ensureEntity(world.store, plain.id);
+  const replacement = inspectEntities(world.store, { eids: [plain.id] });
+  if (replacement.status !== 'ok') {
+    throw new Error('inspection busy');
+  }
+  expect(replacement.value[0]!.lifetime).not.toBe(plain.lifetime);
+  expect(talk.inspectActiveRuns()).toMatchObject({
+    status: 'ok',
+    value: [{ receiver: mixed }, { receiver: plain }]
+  });
+  expect(talk.pumpUntilIdle(now(100))).toBeUndefined();
+  expect(shown).toEqual([[mixed.id, 'rang']]);
+  expect(talk.inspectActiveRuns()).toEqual({ status: 'ok', value: [] });
+  await world.close();
+});
+
+test('inspecting a suspended Service leaves the next Pump and reply unchanged', async () => {
+  const replay = async (inspect: boolean) => {
+    const { world } = await buildWorld('entity hero {}');
+    const { talk } = startTalk(world);
+    talk.loadServiceScript(
+      'probe',
+      'on ping\n  wait 100 ms\n  return 7\nend ping'
+    );
+    const pending = talk.requestService('probe', 'ping', [], now());
+    if (inspect) {
+      expect(talk.inspectScripts()).toEqual({
+        status: 'ok',
+        value: [
+          { owner: { kind: 'service', name: 'probe' }, script: 'service:probe' }
+        ]
+      });
+      expect(talk.inspectActiveRuns()).toMatchObject({
+        status: 'ok',
+        value: [
+          {
+            receiver: null,
+            service: 'probe',
+            target: ['atom', 'service:probe']
+          }
+        ]
+      });
+    }
+    const deadline = talk.pumpUntilIdle(now());
+    const waiting = await outcome(pending);
+    const pump = talk.pump(now(100));
+    const reply = await outcome(pending);
+    const fingerprint = talk.group.fingerprint();
+    await world.close();
+    return { deadline, fingerprint, pump, reply, waiting };
+  };
+  expect(await replay(true)).toEqual(await replay(false));
 });
 
 test('Preflight is busy inside a Pump and leaves a suspended Request usable', async () => {

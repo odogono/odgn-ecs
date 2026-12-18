@@ -84,6 +84,8 @@ Call between executions through the Writer. Each read returns `{ status: 'ok', v
 
 An absent Entity gives an OK result with `null`. A live Entity includes its identity, `definitionName`, `lineage` and detached `components`. Pass the World for pending writes or `world.store` for stored rows. With a World, `storedBeforePending` holds the previous stored values of pending Components. An addition has a null previous value, a removal has no current value, and an Entity marked for deletion is absent. Changing returned data never updates the World.
 
+The [optional NorthTalk adapter](../../ecs-talk/README.md#inspecting-scripts-and-active-runs) adds `talk.inspectScripts()` and `talk.inspectActiveRuns()`. To look up a Receiver, call `inspectEntity(world, receiver.id)` and check that the returned Entity's `lifetime` matches `receiver.lifetime`.
+
 ### Following References
 
 ```ts

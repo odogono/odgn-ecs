@@ -1,0 +1,74 @@
+{
+  "components": [{ "name": "mark", "columns": [{ "name": "n", "type": "int" }] }],
+  "edl": "atom door {}\nentity front: door {}\nentity back: door {}",
+  "scripts": [
+    {
+      "atom": "door",
+      "source": "on forward dest\n  send ring to dest\nend forward\non ring\n  wait 100 ms\n  change the target, \"mark\", {n: 1}\n  show the target, \"rang\"\nend ring"
+    },
+    {
+      "service": "bell",
+      "source": "on ring\n  wait 100 ms\n  return 7\nend ring"
+    }
+  ],
+  "cases": [
+    {
+      "name": "late inspection finds the nested Receiver in a shared Atom and leaves its deadline intact",
+      "steps": [
+        {
+          "step": { "deliver": [{ "to": "front", "message": "forward", "args": [{ "$ref": "back" }] }] },
+          "expect": { "next_deadline": 100, "output": [], "changes": [], "world_time": 0 }
+        },
+        {
+          "inspect": {
+            "scripts": [["door", "atom", "door"], ["service:bell", "service", "bell"]],
+            "runs": [["door/r2", "door", "suspended", "back", null]]
+          }
+        },
+        {
+          "at": 10,
+          "step": { "fail": [{ "to": "front", "message": "ring" }] },
+          "expect": { "error": true, "next_deadline": 100 }
+        },
+        { "inspect": { "runs": [["door/r2", "door", "suspended", "back", null]] } },
+        {
+          "at": 10,
+          "step": { "deliver": [{ "to": "front", "message": "ring" }] },
+          "expect": { "world_time": 10, "output": [], "changes": [], "next_deadline": 100 }
+        },
+        {
+          "advance": 100,
+          "expect": [{
+            "world_time": 100,
+            "output": [["back", "rang"]],
+            "changes": [["back", "mark", "added", { "n": 1 }]]
+          }],
+          "next_deadline": 110
+        },
+        {
+          "advance": 110,
+          "expect": [{
+            "world_time": 110,
+            "output": [["front", "rang"]],
+            "changes": [["front", "mark", "added", { "n": 1 }]]
+          }],
+          "next_deadline": null
+        },
+        { "inspect": { "runs": [] } }
+      ]
+    },
+    {
+      "name": "a suspended Service Request has a service identity and no Entity Receiver",
+      "steps": [
+        { "inspect": { "runs": [] } },
+        {
+          "step": { "ask": { "to": { "service": "bell" }, "message": "ring", "asks": "request" } },
+          "expect": { "result": "waiting", "next_deadline": 100 }
+        },
+        { "inspect": { "runs": [["service:bell/r1", "service:bell", "suspended", null, "bell"]] } },
+        { "advance": 100, "expect": [{ "answered": { "replied": 7 } }], "next_deadline": null },
+        { "inspect": { "runs": [] } }
+      ]
+    }
+  ]
+}

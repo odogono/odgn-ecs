@@ -216,7 +216,13 @@ defmodule OdgnEcs.Inspect do
     end)
   end
 
-  defp page(opts) do
+  @doc """
+  Returns `{offset, limit}` for an inspection page, defaulting to `{0, 100}`.
+  Raises `ArgumentError` unless both are non-negative integers whose sum is
+  at most 9,007,199,254,740,991. Adapters call this after checking availability.
+  """
+  @spec page(keyword()) :: {non_neg_integer(), non_neg_integer()}
+  def page(opts) do
     offset = Keyword.get(opts, :offset, 0)
     limit = Keyword.get(opts, :limit, 100)
 

@@ -211,6 +211,12 @@ The optional connection between the engine and a Script runtime. It sends Delive
 NorthTalk code loaded into a **Script Group**, owned by an **Atom**, an **Entity**, a **Service Script**, a custom Host Object, or no owner at all.
 _Avoid_: behaviour (for the code), handler
 
+**Loaded Script**:
+A **Script** the adapter has loaded into a **Script Group**. It can have zero or more **Active Runs**. Each copy on a **Message Path** has its own name.
+
+**Script owner**:
+In EDL, the **Atom** or **Entity** that declares a Script. On a **Loaded Script**, the `owner` field identifies the Atom, Entity or named Service the adapter loaded it for. An Atom's copies share that Script owner. See **Owner** for the Host Object that represents the Atom inside a Script.
+
 **Script Group**:
 The **Scripts** a **Host** runs together under NorthTalk, with their shared clock, queued messages and **Runs**.
 _Avoid_: World, engine

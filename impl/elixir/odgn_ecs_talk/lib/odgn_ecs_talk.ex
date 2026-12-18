@@ -69,6 +69,20 @@ defmodule OdgnEcsTalk do
   @atom "atom"
 
   @type t :: %__MODULE__{}
+  @type loaded_script :: %{
+          script: String.t(),
+          owner:
+            %{kind: :atom | :service, name: String.t()}
+            | %{kind: :entity, id: OdgnEcs.eid(), lifetime: String.t()}
+        }
+  @type active_run :: %{
+          id: String.t(),
+          script: String.t(),
+          status: String.t(),
+          target: {String.t(), String.t()} | nil,
+          receiver: OdgnEcs.Inspect.identity() | nil,
+          service: String.t() | nil
+        }
 
   @doc """
   The components the adapter needs the World to define: `location`, unless
@@ -273,7 +287,9 @@ defmodule OdgnEcsTalk do
       # Cancel first so retirement's owner Stop cannot discard pending replies.
       :ok = NorthTalk.cancel_target(talk.group, obj)
       :ok = NorthTalk.retire_target(talk.group, obj)
-      :ets.insert(talk.table, {{:handle_gen, eid}, :retired})
+      # Cancellation is queued. Keep the original lifetime until the Group closes.
+      generation = :ets.lookup_element(talk.table, {:handle_gen, eid}, 2)
+      :ets.insert(talk.table, {{:handle_gen, eid}, {:retired, generation}})
       for key <- [:held, :handle, :entity_script], do: :ets.delete(talk.table, {key, eid})
       wake(talk)
     end
@@ -522,6 +538,117 @@ defmodule OdgnEcsTalk do
 
   @doc "Decodes a stored timer's arguments for delivery."
   defdelegate timer_args(encoded), to: Values, as: :decode
+
+  @doc """
+  Lists Scripts loaded through this adapter, including distinct Message Path copies.
+  Accepts the same :offset and :limit as OdgnEcs.Inspect.entities/2.
+  """
+  @spec inspect_scripts(t(), keyword()) :: OdgnEcs.Inspect.result([loaded_script()])
+  def inspect_scripts(%__MODULE__{} = talk, opts \\ []) do
+    with :ok <- inspection_ready(talk) do
+      {offset, limit} = OdgnEcs.Inspect.page(opts)
+      table = talk.table
+
+      atoms = for [name] <- :ets.match(table, {{:atom, :"$1"}, :_}), do: {name, {:atom, name}}
+
+      copies =
+        for [script, name] <- :ets.match(table, {{:copy, :"$1"}, :"$2"}),
+            do: {script, {:atom, name}}
+
+      services =
+        for [name] <- :ets.match(table, {{:service, :"$1"}, :_}),
+            do: {"service:" <> name, {:service, name}}
+
+      entities =
+        for [id] <- :ets.match(table, {{:entity_script, :"$1"}, :_}),
+            do: {"entity:#{id}", {:entity, id}}
+
+      # Match TypeScript's UTF-16 code unit order before applying the page.
+      scripts =
+        (atoms ++ copies ++ services ++ entities)
+        |> Enum.sort_by(fn {script, _} ->
+          :unicode.characters_to_binary(script, :utf8, :utf16)
+        end)
+        |> Enum.slice(offset, limit)
+        |> Enum.map(fn {script, owner} ->
+          owner =
+            case owner do
+              {:entity, id} ->
+                entity = handle_identity(talk, id) || raise "Missing Handle for Script #{script}"
+                Map.put(entity, :kind, :entity)
+
+              {kind, name} ->
+                %{kind: kind, name: name}
+            end
+
+          %{script: script, owner: owner}
+        end)
+
+      {:ok, scripts}
+    end
+  end
+
+  @doc """
+  Reads unfinished Runs in NorthTalk order, including those already suspended.
+  The Receiver is the Entity targeted by this Run. A Service has no Entity Receiver.
+  Accepts the same :offset and :limit as OdgnEcs.Inspect.entities/2.
+  """
+  @spec inspect_active_runs(t(), keyword()) ::
+          OdgnEcs.Inspect.result([active_run()]) | {:error, %NorthTalk.HostError{}}
+  def inspect_active_runs(%__MODULE__{} = talk, opts \\ []) do
+    with :ok <- inspection_ready(talk),
+         {offset, limit} = OdgnEcs.Inspect.page(opts),
+         {:ok, runs} <- NorthTalk.live_runs(talk.group) do
+      {:ok, runs |> Enum.slice(offset, limit) |> Enum.map(&active_run(talk, &1))}
+    end
+  end
+
+  defp active_run(talk, run) do
+    service =
+      case run.script do
+        "service:" <> name -> if :ets.member(talk.table, {:service, name}), do: name
+        _ -> nil
+      end
+
+    %{
+      id: run.id,
+      script: run.script,
+      status: run.status,
+      target: run.target,
+      receiver: receiver(talk, run.target),
+      service: service
+    }
+  end
+
+  defp receiver(talk, {@entity, key}) do
+    case Integer.parse(key) do
+      {id, ""} -> if Integer.to_string(id) == key, do: handle_identity(talk, id)
+      _ -> nil
+    end
+  end
+
+  defp receiver(_talk, _target), do: nil
+
+  defp inspection_ready(talk) do
+    with :ok <- OdgnEcs.Inspect.check_ready(talk.world) do
+      if :ets.info(talk.table, :owner) == :undefined, do: {:error, :unavailable}, else: :ok
+    end
+  end
+
+  # Reading must never create a Handle or load a Script copy.
+  defp handle_identity(talk, id) do
+    case :ets.lookup_element(talk.table, {:handle_gen, id}, 2, nil) do
+      {:retired, generation} ->
+        OdgnEcs.Inspect.identity(talk.world, id, generation)
+
+      generation when is_integer(generation) ->
+        if :ets.member(talk.table, {:handle, id}),
+          do: OdgnEcs.Inspect.identity(talk.world, id, generation)
+
+      nil ->
+        nil
+    end
+  end
 
   # -- Sending ----------------------------------------------------------------
 
