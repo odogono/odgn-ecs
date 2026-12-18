@@ -1006,6 +1006,89 @@ defmodule OdgnEcsTalkTest do
       assert_raise ArgumentError, ~r/Invalid world_access/, fn ->
         OdgnEcsTalk.start(world, world_access: :write_only)
       end
+
+      assert_raise ArgumentError, ~r/Invalid world_access/, fn ->
+        OdgnEcsTalk.start(world, world_access: nil)
+      end
+    end
+
+    test "deliver_batch rejects a foreign Host Object before enqueueing earlier items" do
+      {world, _} = setup_world()
+      {other_world, _} = setup_world()
+      {:ok, log} = Agent.start_link(fn -> [] end)
+
+      log_cap = fn _talk ->
+        NorthTalk.Capability.from_functions("log", %{
+          "write" =>
+            {[args: ["text"], cost: 1, mode: :fire_and_forget],
+             fn [line], _ ->
+               Agent.update(log, &(&1 ++ [line]))
+               :noreply
+             end}
+        })
+      end
+
+      talk = talk(world, capabilities: [log_cap], world_access: :none)
+      other_talk = talk(other_world, name: "other", world_access: :none)
+
+      region_kind = NorthTalk.ObjectKind.new("region")
+      :ok = NorthTalk.define_object_kind!(other_talk.owner, region_kind)
+      foreign = NorthTalk.object!(other_talk.group, region_kind, "foreign", "Other")
+
+      :ok =
+        OdgnEcsTalk.load_script(
+          talk,
+          "worker",
+          "on run\n  tell log to write \"ran\"\nend run"
+        )
+
+      assert_raise ArgumentError, ~r/does not belong to Group/, fn ->
+        OdgnEcsTalk.deliver_batch(
+          talk,
+          [
+            %{script: "worker", message: "run"},
+            %{target: foreign, message: "enter"}
+          ],
+          now()
+        )
+      end
+
+      assert {:ok, nil} = OdgnEcsTalk.pump_until_idle(talk, now())
+      assert Agent.get(log, & &1) == []
+    end
+
+    test "deleting an Entity does not unregister an unrelated ownerless Script with an entity:id name" do
+      {world, _} = setup_world()
+      {:ok, log} = Agent.start_link(fn -> [] end)
+
+      log_cap = fn _talk ->
+        NorthTalk.Capability.from_functions("log", %{
+          "write" =>
+            {[args: ["text"], cost: 1, mode: :fire_and_forget],
+             fn [line], _ ->
+               Agent.update(log, &(&1 ++ [line]))
+               :noreply
+             end}
+        })
+      end
+
+      talk = talk(world, capabilities: [log_cap], world_access: :none)
+      dust = id(world, "dust")
+      name = "entity:#{dust}"
+
+      :ok =
+        OdgnEcsTalk.load_script(
+          talk,
+          name,
+          "on ping\n  tell log to write \"still-here\"\nend ping"
+        )
+
+      _handle = OdgnEcsTalk.handle(talk, dust)
+      :ok = OdgnEcs.delete(world, dust)
+
+      assert {:ok, _} = OdgnEcsTalk.deliver_script(talk, name, "ping")
+      assert {:ok, nil} = OdgnEcsTalk.pump_until_idle(talk, now())
+      assert Agent.get(log, & &1) == ["still-here"]
     end
 
     test "supports custom Host Object owners via load_script, deliver_to and deliver_batch" do

@@ -279,7 +279,8 @@ export const createEcsTalk = <TComponents extends Components>(
   options: EcsTalkOptions = {}
 ) => {
   const store: Store = world.store;
-  const worldAccess: WorldAccess = options.worldAccess ?? 'full';
+  const worldAccess: WorldAccess =
+    options.worldAccess === undefined ? 'full' : options.worldAccess;
   if (!WORLD_ACCESS_VALUES.has(worldAccess)) {
     throw new RangeError(`Invalid worldAccess: ${String(worldAccess)}`);
   }
@@ -1145,6 +1146,15 @@ export const createEcsTalk = <TComponents extends Components>(
     return id;
   };
 
+  const requireGroupObject = (target: HostObject) => {
+    if (group.objectById(target.kind.name, target.id) !== target) {
+      throw new Error(
+        `${target.kind.name} ${target.id} does not belong to Group ${group.name}`
+      );
+    }
+    return target;
+  };
+
   /** Delivers a message to a Host Object (such as a custom Host Object or Handle) */
   const deliverTo = (
     target: HostObject,
@@ -1152,6 +1162,7 @@ export const createEcsTalk = <TComponents extends Components>(
     args: readonly Value[] = [],
     send: SendOptions = {}
   ) => {
+    requireGroupObject(target);
     const receiver = isEntityObject(target) ? live(target) : undefined;
     const id = group.deliver(target, { args: [...args], name: message });
     note(id, receiver, send);
@@ -1205,6 +1216,7 @@ export const createEcsTalk = <TComponents extends Components>(
           return id;
         };
       }
+      requireGroupObject(item.target);
       const receiver = isEntityObject(item.target)
         ? live(item.target)
         : undefined;

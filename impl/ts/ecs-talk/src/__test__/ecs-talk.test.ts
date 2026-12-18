@@ -1029,12 +1029,64 @@ end beforeGo`;
 });
 
 describe('host-controlled execution (Stage 1)', () => {
-  test('rejects invalid worldAccess values', async () => {
+  test('rejects invalid worldAccess values including null', async () => {
     const { world } = await buildWorld(EDL);
     expect(() =>
       createEcsTalk(world, { worldAccess: 'write-only' as WorldAccess })
     ).toThrow(RangeError);
+    expect(() =>
+      createEcsTalk(world, { worldAccess: null as unknown as WorldAccess })
+    ).toThrow(RangeError);
     await world.close();
+  });
+
+  test('deliverBatch rejects a foreign Host Object before enqueueing earlier items', async () => {
+    const { world } = await buildWorld(EDL);
+    const { world: otherWorld } = await buildWorld(EDL);
+    const seen: string[] = [];
+    const regionKind = defineObjectKind<{ region: string }>({
+      name: 'region',
+      props: {}
+    });
+    const talk = createEcsTalk(world, {
+      capabilities: [
+        () =>
+          defineCapability('log', {
+            write: {
+              args: [shape.text],
+              cost: { fuel: 1 },
+              fire: (_call, line) => {
+                seen.push(line);
+              },
+              mode: 'fire-and-forget'
+            }
+          })
+      ],
+      worldAccess: 'none'
+    });
+    const otherTalk = createEcsTalk(otherWorld, {
+      name: 'other',
+      worldAccess: 'none'
+    });
+    const foreign = otherTalk.group.object(regionKind, 'foreign', {
+      region: 'Other'
+    });
+    talk.loadScript('worker', 'on run\n  tell log to write "ran"\nend run');
+
+    expect(() =>
+      talk.deliverBatch(
+        [
+          { message: 'run', script: 'worker' },
+          { message: 'enter', target: foreign }
+        ],
+        now()
+      )
+    ).toThrow(/does not belong to Group/);
+
+    talk.pumpUntilIdle(now());
+    expect(seen).toEqual([]);
+    await world.close();
+    await otherWorld.close();
   });
 
   test('supports custom Host Object owners via loadScript, deliverTo and deliverBatch', async () => {

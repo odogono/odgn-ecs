@@ -310,8 +310,9 @@ defmodule OdgnEcsTalk do
       # Cancellation is queued. Keep the original lifetime until the Group closes.
       generation = :ets.lookup_element(talk.table, {:handle_gen, eid}, 2)
       :ets.insert(talk.table, {{:handle_gen, eid}, {:retired, generation}})
-      for key <- [:held, :handle, :entity_script], do: :ets.delete(talk.table, {key, eid})
-      :ets.delete(talk.table, {:script, "entity:#{eid}"})
+      had_entity_script? = :ets.take(talk.table, {:entity_script, eid}) != []
+      for key <- [:held, :handle], do: :ets.delete(talk.table, {key, eid})
+      if had_entity_script?, do: :ets.delete(talk.table, {:script, "entity:#{eid}"})
       wake(talk)
     end
 
@@ -834,12 +835,20 @@ defmodule OdgnEcsTalk do
     end
   end
 
-  defp check_target_receiver!(talk, %Object{kind: @entity} = obj) do
-    check_owner!(talk, obj)
-    Values.from_value(obj)
-  end
+  defp check_target_receiver!(talk, %Object{kind: kind, id: id, group: group} = obj) do
+    unless group in [talk.group.name, nil] and
+             NorthTalk.object_by_id(talk.group, kind, id) ==
+               {:ok, %Object{kind: kind, id: id, group: talk.group.name}} do
+      raise ArgumentError, "#{kind} #{id} does not belong to Group #{talk.group.name}"
+    end
 
-  defp check_target_receiver!(_talk, %Object{}), do: nil
+    if kind == @entity do
+      check_owner!(talk, obj)
+      Values.from_value(obj)
+    else
+      nil
+    end
+  end
 
   @doc """
   Sends a Request to an entity and Pumps once at `now`. Returns the

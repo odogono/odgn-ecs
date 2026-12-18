@@ -77,8 +77,7 @@ defmodule OdgnEcsEngine.StepsTest do
 
   defp execution_row(%{type: :change} = r), do: [r.sequence, :change, r.component, r.commit]
 
-<<<<<<< HEAD
-  defp run_step(%{"inspect" => expected}, engine) do
+  defp run_step(%{"inspect" => expected}, engine, _ctx) do
     labels = labels(engine.world)
 
     if scripts = expected["scripts"] do
@@ -108,10 +107,7 @@ defmodule OdgnEcsEngine.StepsTest do
     engine
   end
 
-  defp run_step(%{"step" => input} = s, engine) do
-=======
   defp run_step(%{"step" => input} = s, engine, _ctx) do
->>>>>>> cd75378 (feat(talk): add world access policy, general Script loading and ordered batch delivery (#77))
     {result, engine} = OdgnEcsEngine.step(engine, input(engine, input), step_opts(s))
     emitted = take(:steps)
 
