@@ -14,8 +14,16 @@ defmodule OdgnEdl.Build do
        )}
     else
       with {:ok, world, _plan} <-
-             Migrate.run(world, result, Keyword.put(opts, :build, true)),
-           do: {:ok, world}
+             Migrate.run(world, result, Keyword.put(opts, :build, true)) do
+        # Only remember a committed Build on this opening. The stored EDL
+        # hash can belong to a later Migration.
+        evidence =
+          unless opts[:dry_run] || world.backend.in_transaction?(world.state) do
+            %{hash: result.hash, anonymous: Enum.any?(result.entities, &is_nil(&1.name))}
+          end
+
+        {:ok, %{world | edl_build: evidence}}
+      end
     end
   end
 

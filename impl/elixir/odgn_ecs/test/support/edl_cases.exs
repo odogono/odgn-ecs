@@ -24,7 +24,15 @@ defmodule OdgnEdl.CorpusTest do
   defp run_case(world, spec, c, dir) do
     write_files(dir, spec["files"])
     world = Enum.reduce(spec["components"], world, &elem(OdgnEcs.define(&2, component(&1)), 1))
-    run = %{dir: dir, spec: spec, world: world, labels: %{}}
+
+    run = %{
+      dir: dir,
+      spec: spec,
+      world: world,
+      labels: %{},
+      preview: Enum.any?(c["steps"], &Map.has_key?(&1, "preflight"))
+    }
+
     Enum.reduce(c["steps"], run, &step/2)
   end
 
@@ -61,6 +69,14 @@ defmodule OdgnEdl.CorpusTest do
     [path: Path.join(dir, "main.edl"), roots: roots]
   end
 
+  defp step(%{"recorded" => records}, run) do
+    for {label, values} <- records do
+      :ok = OdgnEdl.Record.replace_edl_values(run.world, eid(run, label), values)
+    end
+
+    run
+  end
+
   defp step(%{"play" => ops} = s, run) do
     write_files(run.dir, s["files"])
     Enum.reduce(ops, run, &play/2)
@@ -71,6 +87,80 @@ defmodule OdgnEdl.CorpusTest do
 
     {run, plan, error} =
       case s do
+        %{"preflight" => source} ->
+          sources =
+            Map.new(s["script_sources"] || %{}, fn {path, text} ->
+              {Path.join(run.dir, path), text}
+            end)
+
+          session =
+            OdgnEcs.Reload.new(run.world,
+              composition: run.original,
+              build_composition: if(s["build_evidence"], do: run.build),
+              script_sources: sources
+            )
+
+          {status, result} =
+            OdgnEcs.Reload.preflight(session, %{edl: source, options: edl_opts(run)})
+
+          want = s["expect"]
+          assert Atom.to_string(status) == want["status"]
+          issues = if status == :ready, do: [], else: result
+
+          assert Enum.map(issues, fn d -> [to_string(d.kind), d.name, d.path || []] end) ==
+                   want["issues"]
+
+          if want["details"] do
+            details =
+              Enum.map(issues, fn d ->
+                %{
+                  "location" => loc(d, run.dir),
+                  "related" => Enum.map(d.related, &loc(&1, run.dir)),
+                  "history" =>
+                    for(
+                      a <- get_in(d, [:provenance, :history]) || [],
+                      do: [to_string(a.kind), a.name, neutral(a.value) | loc(a.location, run.dir)]
+                    ),
+                  "values" => neutral(d[:values])
+                }
+              end)
+
+            assert json_keys(details) == want["details"]
+          end
+
+          if want["changes"] do
+            changes =
+              for row <- result.entities,
+                  row.components,
+                  into: %{},
+                  do: {row.name, neutral(row.changes)}
+
+            assert json_keys(changes) == want["changes"]
+          end
+
+          if want["affected_scripts"] do
+            assert Enum.map(result.affected_scripts, &Path.relative_to(&1, run.dir)) ==
+                     want["affected_scripts"]
+          end
+
+          if want["projected"] do
+            assert for(
+                     row <- result.entities,
+                     row.components,
+                     into: %{},
+                     do: {row.name, neutral(row.components)}
+                   ) == want["projected"]
+          end
+
+          if want["identities"],
+            do:
+              assert(
+                Enum.map(result.entities, fn r -> [r.name, to_string(r.action), r.eid] end) ==
+                  want["identities"]
+              )
+
+          {run, nil, nil}
+
         %{"compose" => source} ->
           case OdgnEdl.compose(source, edl_opts(run)) do
             {:ok, result} ->
@@ -115,8 +205,12 @@ defmodule OdgnEdl.CorpusTest do
           end
 
         %{"build" => source} ->
-          case OdgnEdl.build(run.world, source, edl_opts(run)) do
-            {:ok, world} -> {%{run | world: world}, nil, nil}
+          input = if run.preview, do: OdgnEdl.compose(source, edl_opts(run)), else: {:ok, source}
+
+          with {:ok, original} <- input,
+               {:ok, world} <- OdgnEdl.build(run.world, original, edl_opts(run)) do
+            {Map.merge(run, %{world: world, original: original, build: original}), nil, nil}
+          else
             {:error, e} -> {run, nil, kind(e)}
           end
 
@@ -132,8 +226,12 @@ defmodule OdgnEdl.CorpusTest do
               )
 
           {run, plan, error} =
-            case OdgnEdl.migrate(run.world, source, opts) do
-              {:ok, world, plan} -> {%{run | world: world}, plan, nil}
+            with {:ok, input} <-
+                   if(run.preview, do: OdgnEdl.compose(source, opts), else: {:ok, source}),
+                 {:ok, world, plan} <- OdgnEdl.migrate(run.world, input, opts) do
+              run = if run.preview && !s["dry_run"], do: Map.put(run, :original, input), else: run
+              {%{run | world: world}, plan, nil}
+            else
               {:error, e} -> {run, nil, kind(e)}
             end
 
@@ -193,6 +291,8 @@ defmodule OdgnEdl.CorpusTest do
 
     run
   end
+
+  defp json_keys(data), do: data |> JSON.encode!() |> JSON.decode!()
 
   defp loc(pos, dir), do: [Path.relative_to(pos.source, dir), pos.line, pos.column]
 

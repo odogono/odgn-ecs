@@ -57,6 +57,55 @@ defmodule OdgnEcsTalkTest do
     OdgnEcs.close(world)
   end
 
+  test "Preflight is busy inside a Pump and leaves a suspended Request usable" do
+    source = "def script { src: string }\nentity hero { script { src: 'hero.talk' } }"
+    {:ok, composition} = OdgnEdl.compose(source)
+    world = world(source)
+    host = self()
+
+    script = """
+    on linger
+      show the target, "ok"
+      wait 2 s
+      return "late"
+    end linger
+    """
+
+    alias OdgnEcs.Reload
+    missing = Reload.new(world, composition: composition)
+
+    talk =
+      talk(world,
+        on_show: fn _, _ ->
+          send(host, {:preview, Reload.preflight(missing, %{edl: "bad syntax"})})
+        end
+      )
+
+    session =
+      Reload.new(world,
+        composition: composition,
+        adapter: talk,
+        script_sources: %{"hero.talk" => script}
+      )
+
+    hero = id(world, "hero")
+    :ok = OdgnEcsTalk.load_entity_script(talk, hero, script)
+    assert {:restart_required, [%{kind: :missing_script_source}]} = Reload.preflight(missing, %{})
+    {:ok, pending} = OdgnEcsTalk.request(talk, hero, "linger", [], now())
+    assert {:ok, _} = OdgnEcsTalk.pump_until_idle(talk, now())
+    assert_received {:preview, {:busy, []}}
+    assert {:ready, _} = Reload.preflight(session, %{})
+
+    assert {:restart_required, _} =
+             Reload.preflight(session, %{scripts: %{"hero.talk" => "changed"}})
+
+    assert OdgnEcsTalk.outcome(pending) == :waiting
+    assert {:ok, _} = OdgnEcsTalk.pump_until_idle(talk, now(2000))
+    assert OdgnEcsTalk.outcome(pending) == {:replied, "late"}
+    OdgnEcsTalk.close(talk)
+    OdgnEcs.close(world)
+  end
+
   describe "Handles" do
     test "read components and Elements" do
       {world, talk} = setup_world()

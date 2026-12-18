@@ -35,7 +35,7 @@ export type EDLComposition = {
   readonly path?: string;
 };
 
-const freeze = <T>(value: T): T => {
+export const freeze = <T>(value: T): T => {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     Object.freeze(value);
     for (const child of Object.values(value)) {

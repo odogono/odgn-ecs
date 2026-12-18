@@ -39,6 +39,31 @@ entity chest: child {}
 # chest.thing -> { size: 15, weight: 20 }
 ```
 
+## Preflight
+
+Inspect an EDL edit against a running World between executions. First finish any open Change Scopes and resolve pending writes. The Host chooses when to do this.
+
+```ts
+import { composeEDL, createWorld } from '@odgn/ecs';
+import { createReloadSession, preflightReload } from '@odgn/ecs/reload';
+
+const composition = composeEDL('def p { x: int }\nentity gate { p { x: 10 } }');
+const world = await createWorld(composition);
+const session = createReloadSession(world, { composition });
+const preview = preflightReload(session, {
+  edl: 'entity gate { p { x: 15 } }'
+});
+if (preview.status === 'ready') {
+  console.log(preview.plan.entities[0]?.components?.p?.x); // 15
+} else {
+  console.log(preview.status, preview.diagnostics);
+}
+```
+
+The gate still has x = 10. [Preflight](../../../../spec/edl.md#preflight) stops at a preview. It never spends Entity IDs or flushes writes. Script edits that need continuity checks return `restart_required`.
+
+Check the first preview even with unchanged source. A TypeScript Build can [fill an omitted optional integer with zero](../../../../spec/discrepancies.md#edl). Preflight keeps that recorded zero as the baseline and proposes `null` for the omission when the column has no declared default.
+
 ## Composition and Overrides
 
 Use `override` to change one named Entity in generated input. Compose each entry point separately to inspect the original and the edited result without creating a World.

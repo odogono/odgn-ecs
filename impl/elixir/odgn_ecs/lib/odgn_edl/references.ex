@@ -119,6 +119,9 @@ defmodule OdgnEdl.References do
     bound
   end
 
+  @doc false
+  def map_refs(value, acc, visit), do: walk(value, [], acc, visit)
+
   defp walk(%Ref{} = ref, path, state, visit), do: visit.(ref, path, state)
 
   defp walk(list, path, state, visit) when is_list(list) do

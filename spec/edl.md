@@ -37,6 +37,41 @@ Composition reports independent semantic errors together, ordered by source iden
 
 Source validation precedes the already-built check, flushing pending writes, defining Components, creating EDL records and allocating Entity IDs. Application checks schemas, defaults, types and Store constraints. After accounting for renames and deletions, check the bare References needed by live and new Entities before allocating IDs. An Override of a deleted Entity still composes and Migration reports it as `missing`. The usual whole-Component rules for Play state apply.
 
+## Preflight
+
+[Preflight](../docs/adr/0012-reload-edl-and-scripts-together.md) checks a development candidate against one running World. [Shared cases](../corpus/edl/preflight.json) cover EDL previews. This stage stops at a plan. Migration, its dry run and the World file format keep their existing rules.
+
+The Host serialises Preflight with gameplay through the active Writer. Return `busy` before reading candidate files during a Step, Frame, System, Pump, transaction or savepoint. An open TypeScript Change Scope or pending write also makes Preflight busy. Suspended Runs alone do not. A preview leaves Entity allocation, stored data, schema, proxies, pending writes, the Change set, time, schedules, Runs, Trace and queued inputs untouched. It invokes no gameplay or pruning callbacks.
+
+### Evidence and identity
+
+The Host supplies the last successful Composition and the exact loaded Script sources by resolved path. Verify the EDL hash against the World and require the recorded authored history for surviving named Entities. Missing evidence requires restart. Report `missing_baseline` for a lost Component or saved dynamic default. Never substitute the current time for a lost value.
+
+For the current opening, remember the original Build hash and whether it created anonymous Entities. Migration updates the stored EDL hash and skips anonymous Entities. If the Build and current hashes differ and either Composition contains anonymous Entities, require the Host's verified original Build Composition. This also covers a Migration that omitted the original anonymous declarations. Require that evidence after reopening or when the Build was inside an outer transaction. Return `missing_build` if required evidence is missing or inconsistent. Keep this information out of the World file.
+
+Compose text once, including its dependencies, or accept a Composition directly. Freeze the candidate in the plan. Match named Entities by Definition name and explicit `was` rename. Preserve the live ID and lifetime. Competing claims to a name are invalid, including a rename to an occupied name. Use symbolic References to proposed creations, even inside collections. Never predict or reserve IDs. Keep deleted names `missing` even after ID reuse. A surviving bare Reference to a deleted target conflicts with play. Retain Entities omitted from the candidate as `gone`. Changes to anonymous Entities require restart.
+
+### Reconciliation
+
+Compare each property after inheritance, Overrides, Reference resolution and defaults. Use the last authored value saved in the World as the Authored baseline. For example, a gate started at (10, 20), play moved it to (10, 30) and the candidate says (15, 20). The preview gives (15, 30) and shows (15, 20) as the proposed Authored baseline.
+
+- If all three values agree, report no change. If both sides made the same edit, report `agree`.
+- If only the candidate changed, report `apply`. If only play changed, report `preserve`.
+- If both changed differently, report `property_conflict`. Compare JSON structurally, ignoring key order and equivalent numeric spellings. Lists and JSON each count as one value.
+- Where any version lacks the Component, compare the three whole blocks with absence distinct from an empty block. An edit against a removal or differing independent additions gives `component_conflict`. Apply the same rules to static and Play state Components.
+
+### Validation and results
+
+Check new Component Definitions in isolation, including unused defaults and declared Store column types. Changing an existing schema requires restart. Follow [Store value checks](store.md#writing-and-reading-components) for candidate data. Reject unknown properties. Omission uses a declared default or null. Explicit null bypasses defaults. Reject missing or null required values. Accept whole-number floats in integer fields and reject integers outside ±9,007,199,254,740,991. Reuse a saved dynamic default for an unchanged omission. Freeze newly required time defaults at Preflight in UTC with millisecond precision, keeping dates as calendar dates. When a [Build filled in a different value for an omission](discrepancies.md#edl), retain that recorded baseline. Report the difference in the projected Entity’s `changes` list with the baseline, live and candidate values. For example, a recorded and live zero with a candidate null gives an `apply` change. A ready plan has no refusal diagnostics.
+
+Check References and uniqueness on the complete projection, including play-only and retained Entities. A swap of unique values is valid when the final values are unique. A duplicate within the candidate is invalid. A collision introduced by merging with play is a conflict. If uniqueness depends on an unknown future numeric ID, including one nested in JSON, require restart.
+
+Until Script continuity is available, require restart for Script replacements and changes that could affect the active adapter's dispatch or exposed schema. Never use a live Group to test a candidate.
+
+A ready plan lists the resolved paths of Scripts owned by Entities with `apply` or `agree` changes and by their direct and transitive base Atoms. List each path once in recorded Script owner order. A value preserved from play alone does not affect a Script. This list tells the Host which Scripts can observe an authored edit. Preflight never reloads them.
+
+After the busy check, return the first applicable outcome among `invalid`, `restart_required`, `conflict` and `ready`. Only `ready` gives a session-bound immutable plan. Report independent diagnostics in source, line, column and kind order, breaking ties by Definition name and path. Preserve distinct conflicts for each affected Entity even at one inherited source location. Include all three values for competing edits, distinguishing absence from explicit null, and supply candidate Provenance and related locations where available.
+
 ## References
 
 **A Reference is a bare `$name`.** It may be followed by a path: `$name.component.property`, with integer steps into lists, such as `$b.stats.tags.1`.

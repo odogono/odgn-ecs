@@ -23,6 +23,7 @@ defmodule OdgnEcs do
             components: %{},
             cache: nil,
             entity_ids: nil,
+            edl_build: nil,
             executors: nil
 
   @type eid :: pos_integer()
@@ -32,6 +33,7 @@ defmodule OdgnEcs do
           state: OdgnEcs.Store.state(),
           components: %{String.t() => Component.t()},
           entity_ids: :atomics.atomics_ref(),
+          edl_build: %{hash: String.t(), anonymous: boolean()} | nil,
           executors: :ets.tid(),
           cache: :ets.tid() | nil
         }

@@ -360,8 +360,19 @@ defmodule OdgnEdl.Migrate do
 
   # -- Component definitions --------------------------------------------------
 
-  defp define(world, %ComponentDef{name: name, columns: columns}) do
-    component = %Component{name: name, columns: Enum.map(columns, &column(name, &1))}
+  @doc false
+  def definition(%ComponentDef{name: name, columns: columns}) do
+    {:ok, %Component{name: name, columns: Enum.map(columns, &column(name, &1))}}
+  catch
+    {:edl_error, error} -> {:error, error}
+  end
+
+  defp define(world, %ComponentDef{name: name} = defn) do
+    component =
+      case definition(defn) do
+        {:ok, component} -> component
+        {:error, error} -> throw({:edl_error, error})
+      end
 
     # a definition the World already has keeps whether it is Play state,
     # which EDL can't say

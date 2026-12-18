@@ -40,6 +40,12 @@ const stats = defineComponent({
 - Redefining a component the World file already has changes its table in place when the change is compatible (adding an optional column or one with a default, dropping one, making one optional, changing a default or index). Anything else, such as changing a column's type or adding a required column with no default, throws a `StoreError` with code `incompatible_change`.
 - World time: `world.time`, moved on by `world.advanceTime(delta)`. It is kept with the World. Events fall due by it, never by the wall clock.
 
+## Read-only Preflight
+
+Import `createReloadSession` and `preflightReload` from `@odgn/ecs/reload`. Pass the live World and its last successful `composition`. Pass the verified original `buildComposition` after reopening, after a Build inside an outer transaction, or when Migration changed the source and either Composition includes anonymous Entities. Pass the optional `adapter` and verified `scriptSources` keyed by resolved path for a World with Scripts. An EDL-only Host needs no NorthTalk dependency.
+
+Supply `{ edl, ...readOptions }` with text or a Composition. A `ready` result carries an immutable `plan`. Its `entities` list reports `created`, `existing`, `renamed`, `missing` and `gone`, with `from` for renames. Projected Entities include `components`, `authored` and `changes`. The plan’s `affectedScripts` lists resolved paths for edited Entities and their base Atoms. Other outcomes give `busy`, `invalid`, `restart_required` or `conflict` and a `diagnostics` array. See [the example](EDL.md#preflight).
+
 ## Storage: `src/store/`
 
 The World is stored in the layout `odgn_ecs` uses, so a World file opens in either implementation (Hero World ADR 0019): `entities`, `ecs_components` (each definition as JSON) and a table `c_<name>` per component, one row per entity. `src/store/` is the port of `OdgnEcs`: `define`, `createEntity`, `put`, `putMany`, `remove`, `deleteEntity`, `get`, `query`, `select`, `takeChanges` and the transaction functions. It checks each operation, then hands it to the World's storage backend (`src/store/backend.ts`, experimental, exported as `@odgn/ecs/experimental/store`). The SQLite backend, in `@odgn/ecs-sqlite` (`impl/ts/ecs-sqlite/src/sqlite/`), writes straight to the database. The World's pending changes and proxies are layered over it, and `flush()` writes through it, with one `putMany` per component it changed. The EDL record lives in the `edl_*` tables, and a Definition name is the `edl_definition` component, which the World keeps out of `world.defs`.
