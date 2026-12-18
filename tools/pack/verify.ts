@@ -679,7 +679,10 @@ const talk = createEcsTalk(world, { capabilities: [timerCapability(world.store)]
 let stdlibRegistered = true;
 try {
   talk.loadScript('stdlib-check', 'use trim from text\\non go\\n  return trim(" hi ")\\nend go');
-} catch {
+} catch (error) {
+  if (!(error instanceof Error) || !error.message.includes('unknown import at 1:15')) {
+    throw error;
+  }
   stdlibRegistered = false;
 }
 if (stdlibRegistered) throw new Error('lean import registered NorthTalk stdlib');
@@ -703,11 +706,9 @@ check(
 
 // Browser bundles for both @odgn/ecs-talk and @odgn/ecs-talk/lean
 const talkSite = join(talkOnly, 'site');
-await Bun.write(
-  join(talkOnly, 'browser-lean.ts'),
-  `
+const browserTalkFixture = (entry: string) => `
 import { createWorld } from '@odgn/ecs/world';
-import { createEcsTalk, location, toValue } from '@odgn/ecs-talk/lean';
+import { createEcsTalk, location, toValue } from '${entry}';
 
 const run = async () => {
   const world = await createWorld([location]);
@@ -716,41 +717,29 @@ const run = async () => {
   let stdlibLoaded = true;
   try {
     talk.loadScript('stdlib-check', 'use trim from text\\non go\\n  return trim(" hi ")\\nend go');
-  } catch {
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.includes('unknown import at 1:15')) {
+      throw error;
+    }
     stdlibLoaded = false;
   }
   const entity = world.create();
   world.flush();
   talk.loadEntityScript(entity.id, 'on ping who\\n  tell world to show me, "pong " & who\\nend ping');
-  talk.deliver(entity.id, 'ping', [toValue('lean')]);
+  talk.deliver(entity.id, 'ping', [toValue('browser')]);
   talk.pumpUntilIdle(0n);
   await world.close();
   return { shown, stdlibLoaded };
 };
-(globalThis as { leanResult?: unknown }).leanResult = await run();
-`
+(globalThis as { talkResult?: unknown }).talkResult = await run();
+`;
+await Bun.write(
+  join(talkOnly, 'browser-lean.ts'),
+  browserTalkFixture('@odgn/ecs-talk/lean')
 );
 await Bun.write(
   join(talkOnly, 'browser-full.ts'),
-  `
-import { createWorld } from '@odgn/ecs/world';
-import { createEcsTalk, location, toValue } from '@odgn/ecs-talk';
-
-const run = async () => {
-  const world = await createWorld([location]);
-  const shown: string[] = [];
-  const talk = createEcsTalk(world, { onShow: (_eid, text) => shown.push(text) });
-  talk.loadScript('stdlib-check', 'use trim from text\\non go\\n  return trim(" hi ")\\nend go');
-  const entity = world.create();
-  world.flush();
-  talk.loadEntityScript(entity.id, 'on ping who\\n  tell world to show me, "pong " & who\\nend ping');
-  talk.deliver(entity.id, 'ping', [toValue('full')]);
-  talk.pumpUntilIdle(0n);
-  await world.close();
-  return { shown, stdlibLoaded: true };
-};
-(globalThis as { fullResult?: unknown }).fullResult = await run();
-`
+  browserTalkFixture('@odgn/ecs-talk')
 );
 const leanBundle = await Bun.build({
   entrypoints: [join(talkOnly, 'browser-lean.ts')],
@@ -814,26 +803,25 @@ try {
     };
   };
   const browser = await chromium.launch();
+  const readTalk = () => (globalThis as { talkResult?: unknown }).talkResult;
   const leanPage = await browser.newPage();
   await leanPage.goto(`${talkServer.url.href}lean`);
-  const readLean = () => (globalThis as { leanResult?: unknown }).leanResult;
-  await leanPage.waitForFunction(readLean, null, { timeout: 30_000 });
-  const leanBrowserResult = await leanPage.evaluate(readLean);
+  await leanPage.waitForFunction(readTalk, null, { timeout: 30_000 });
+  const leanBrowserResult = await leanPage.evaluate(readTalk);
 
   const fullPage = await browser.newPage();
   await fullPage.goto(`${talkServer.url.href}full`);
-  const readFull = () => (globalThis as { fullResult?: unknown }).fullResult;
-  await fullPage.waitForFunction(readFull, null, { timeout: 30_000 });
-  const fullBrowserResult = await fullPage.evaluate(readFull);
+  await fullPage.waitForFunction(readTalk, null, { timeout: 30_000 });
+  const fullBrowserResult = await fullPage.evaluate(readTalk);
   await browser.close();
   check(
     JSON.stringify(leanBrowserResult) ===
-      '{"shown":["pong lean"],"stdlibLoaded":false}',
+      '{"shown":["pong browser"],"stdlibLoaded":false}',
     `Chromium runs @odgn/ecs-talk/lean with zero stdlib side effects: ${JSON.stringify(leanBrowserResult)}`
   );
   check(
     JSON.stringify(fullBrowserResult) ===
-      '{"shown":["pong full"],"stdlibLoaded":true}',
+      '{"shown":["pong browser"],"stdlibLoaded":true}',
     `Chromium runs @odgn/ecs-talk with stdlib registered: ${JSON.stringify(fullBrowserResult)}`
   );
 } finally {

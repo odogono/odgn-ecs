@@ -33,7 +33,10 @@ describe('@odgn/ecs-talk/lean', () => {
       let stdlibLoaded = true;
       try {
         talk.loadScript('check', 'use trim from text\non go\n  return trim(" hi ")\nend go');
-      } catch {
+      } catch (error) {
+        if (!(error instanceof Error) || !error.message.includes('unknown import at 1:15')) {
+          throw error;
+        }
         stdlibLoaded = false;
       }
       await world.close();
