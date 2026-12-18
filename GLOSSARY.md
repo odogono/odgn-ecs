@@ -297,3 +297,13 @@ _Avoid_: game time, wall-clock time
 **Waiting input**:
 A Request whose Run had not ended when its Step committed. It is kept in the World, so a restarted Host can tell its actor it was abandoned.
 _Avoid_: pending command, queue entry
+
+**Execution budget**
+
+A shared limit on fuel and **Deliveries** enforced across a **Host**-controlled sequence of **Script** executions.
+_Avoid_: reaction budget, event budget
+
+**Pending call**
+
+A suspending **Host** capability call still in progress when a **Script Group** is saved, which the **Host** must settle or adopt before execution resumes.
+_Avoid_: Waiting input, queued message
