@@ -25,7 +25,7 @@ session = OdgnEcs.Reload.new(world, composition: original)
 10 = OdgnEcs.components(world, gate.eid)["p"]["x"]
 ```
 
-Supply text with optional `:options` for includes, or a Composition. Use `:build_composition` for original anonymous declarations after Migration. For a World with Scripts, supply `:adapter` and verified `:script_sources` by resolved path when starting the session. [Preflight](../../../spec/edl.md#preflight) returns `{:ready, plan}` or `{reason, diagnostics}` with `:busy`, `:invalid`, `:restart_required` or `:conflict`. Script edits that need continuity checks require restart. The preview never spends Entity IDs or writes to the World.
+Supply text with optional `:options` for includes, or a Composition. Supply the verified original `:build_composition` after reopening, after a Build inside an outer transaction, or when Migration changed the source and either Composition includes anonymous Entities. For a World with Scripts, supply `:adapter` and verified `:script_sources` by resolved path when starting the session. [Preflight](../../../spec/edl.md#preflight) returns `{:ready, plan}` or `{reason, diagnostics}` with `:busy`, `:invalid`, `:restart_required` or `:conflict`. The plan’s `:affected_scripts` lists resolved paths for edited Entities and their base Atoms. Script edits that need continuity checks require restart. The preview never spends Entity IDs or writes to the World.
 
 ## Composition and Overrides
 

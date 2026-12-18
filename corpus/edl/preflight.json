@@ -729,6 +729,308 @@
           }
         }
       ]
+    },
+    {
+      "name": "missing authored history never resolves a replacement time",
+      "steps": [
+        {
+          "build": "def stamp { at: timestamp default current_timestamp }\nentity gate { stamp {} }"
+        },
+        {
+          "recorded": {
+            "gate": {}
+          }
+        },
+        {
+          "preflight": "def stamp { at: timestamp default current_timestamp }\nentity gate { stamp {} }",
+          "expect": {
+            "status": "restart_required",
+            "issues": [["missing_baseline", "gate", ["stamp"]]]
+          }
+        },
+        {
+          "recorded": {
+            "gate": {
+              "stamp": {}
+            }
+          }
+        },
+        {
+          "preflight": "def stamp { at: timestamp default current_timestamp }\nentity gate { stamp {} }",
+          "expect": {
+            "status": "restart_required",
+            "issues": [["missing_baseline", "gate", ["stamp", "at"]]]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Migration skips anonymous declarations and cannot supply their Build evidence",
+      "steps": [
+        {
+          "build": "entity { tag {} } entity gate {}"
+        },
+        {
+          "migrate": "entity {} entity gate {}"
+        },
+        {
+          "preflight": "entity {} entity gate {}",
+          "expect": {
+            "status": "restart_required",
+            "issues": [["missing_build", null, []]]
+          }
+        },
+        {
+          "preflight": "entity {} entity gate {}",
+          "expect": {
+            "status": "restart_required",
+            "issues": [["anonymous_changed", null, []]]
+          },
+          "build_evidence": true
+        },
+        {
+          "preflight": "entity { tag {} } entity gate {}",
+          "expect": {
+            "status": "ready",
+            "issues": []
+          },
+          "build_evidence": true
+        }
+      ]
+    },
+    {
+      "name": "an anonymous declaration omitted by Migration still needs evidence",
+      "steps": [
+        {
+          "build": "entity { tag {} } entity gate {}"
+        },
+        {
+          "migrate": "entity gate {}"
+        },
+        {
+          "preflight": "entity gate {}",
+          "expect": {
+            "status": "restart_required",
+            "issues": [["missing_build", null, []]]
+          }
+        },
+        {
+          "preflight": "entity { tag {} } entity gate {}",
+          "expect": {
+            "status": "ready",
+            "issues": []
+          },
+          "build_evidence": true
+        }
+      ]
+    },
+    {
+      "name": "a recorded Build fallback is visible in the ready plan",
+      "steps": [
+        {
+          "build": "def opt { n: int }\nentity gate { opt {} }"
+        },
+        {
+          "recorded": {
+            "gate": {
+              "opt": {
+                "n": 0
+              }
+            }
+          }
+        },
+        {
+          "play": [
+            [
+              "put",
+              "gate",
+              "opt",
+              {
+                "n": 0
+              }
+            ]
+          ]
+        },
+        {
+          "preflight": "def opt { n: int }\nentity gate { opt {} }",
+          "expect": {
+            "status": "ready",
+            "issues": [],
+            "changes": {
+              "gate": [
+                {
+                  "action": "apply",
+                  "path": ["opt", "n"],
+                  "baseline": {
+                    "present": true,
+                    "value": 0
+                  },
+                  "live": {
+                    "present": true,
+                    "value": 0
+                  },
+                  "candidate": {
+                    "present": true,
+                    "value": null
+                  }
+                }
+              ]
+            },
+            "world": {
+              "gate": {
+                "opt": {
+                  "n": 0
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Override diagnostics distinguish explicit null from an absent block",
+      "steps": [
+        {
+          "build": "entity gate { p { x: 1 y: 2 } }"
+        },
+        {
+          "play": [
+            [
+              "put",
+              "gate",
+              "p",
+              {
+                "x": 1,
+                "y": 3
+              }
+            ]
+          ]
+        },
+        {
+          "preflight": "entity gate { p { x: 1 y: 2 } }\noverride gate { p { y: null } }",
+          "expect": {
+            "status": "conflict",
+            "issues": [["property_conflict", "gate", ["p", "y"]]],
+            "details": [
+              {
+                "location": ["main.edl", 2, 21],
+                "related": [["main.edl", 1, 24]],
+                "history": [
+                  ["entity", "gate", 2, "main.edl", 1, 24],
+                  ["override", "gate", null, "main.edl", 2, 21]
+                ],
+                "values": {
+                  "baseline": {
+                    "present": true,
+                    "value": 2
+                  },
+                  "live": {
+                    "present": true,
+                    "value": 3
+                  },
+                  "candidate": {
+                    "present": true,
+                    "value": null
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "preflight": "entity gate {}",
+          "expect": {
+            "status": "conflict",
+            "issues": [["component_conflict", "gate", ["p"]]],
+            "details": [
+              {
+                "location": ["main.edl", 1, 8],
+                "related": [],
+                "history": [],
+                "values": {
+                  "baseline": {
+                    "present": true,
+                    "value": {
+                      "x": 1,
+                      "y": 2
+                    }
+                  },
+                  "live": {
+                    "present": true,
+                    "value": {
+                      "x": 1,
+                      "y": 3
+                    }
+                  },
+                  "candidate": {
+                    "present": false
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "report affected Script owners once, including transitive Atom bases",
+      "steps": [
+        {
+          "build": "def script { src: string }\natom base { script { src: 'base.talk' } }\natom middle: base {}\nentity gate: middle { script { src: 'gate.talk' } p { x: 1 y: 0 } }\nentity other: base { p { x: 1 y: 0 } }\nentity ignored { script { src: 'ignored.talk' } }"
+        },
+        {
+          "preflight": "def script { src: string }\natom base { script { src: 'base.talk' } }\natom middle: base {}\nentity gate: middle { script { src: 'gate.talk' } p { x: 1 y: 0 } }\nentity other: base { p { x: 1 y: 0 } }\nentity ignored { script { src: 'ignored.talk' } }",
+          "expect": {
+            "status": "ready",
+            "issues": [],
+            "affected_scripts": []
+          },
+          "script_sources": {
+            "base.talk": "loaded",
+            "gate.talk": "loaded",
+            "ignored.talk": "loaded"
+          }
+        },
+        {
+          "preflight": "def script { src: string }\natom base { script { src: 'base.talk' } }\natom middle: base {}\nentity gate: middle { script { src: 'gate.talk' } p { x: 2 y: 0 } }\nentity other: base { p { x: 2 y: 0 } }\nentity ignored { script { src: 'ignored.talk' } }",
+          "expect": {
+            "status": "ready",
+            "issues": [],
+            "affected_scripts": ["base.talk", "gate.talk"]
+          },
+          "script_sources": {
+            "base.talk": "loaded",
+            "gate.talk": "loaded",
+            "ignored.talk": "loaded"
+          }
+        },
+        {
+          "play": [
+            [
+              "put",
+              "gate",
+              "p",
+              {
+                "x": 3,
+                "y": 0
+              }
+            ]
+          ]
+        },
+        {
+          "preflight": "def script { src: string }\natom base { script { src: 'base.talk' } }\natom middle: base {}\nentity gate: middle { script { src: 'gate.talk' } p { x: 1 y: 0 } }\nentity other: base { p { x: 1 y: 0 } }\nentity ignored { script { src: 'ignored.talk' } }",
+          "expect": {
+            "status": "ready",
+            "issues": [],
+            "affected_scripts": []
+          },
+          "script_sources": {
+            "base.talk": "loaded",
+            "gate.talk": "loaded",
+            "ignored.talk": "loaded"
+          }
+        }
+      ]
     }
   ]
 }

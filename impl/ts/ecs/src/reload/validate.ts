@@ -99,14 +99,18 @@ const safe = (value: unknown): boolean => {
   );
 };
 
+type Context = {
+  defs: Map<string, Component>;
+  ids: Map<string, number>;
+  live: Set<number>;
+  missing: Set<string>;
+};
+
 export const materialise = (
   entity: ComposedEntity,
   previous: ComposedEntity | undefined,
   baseline: ComponentData,
-  defs: Map<string, Component>,
-  ids: Map<string, number>,
-  missing: Set<string>,
-  live: Set<number>,
+  { defs, ids, live, missing }: Context,
   errors: ReloadDiagnostic[]
 ) => {
   const data: ComponentData = Object.create(null);
@@ -149,8 +153,22 @@ export const materialise = (
         prior &&
         !Object.hasOwn(prior, key) &&
         typeof col.default === 'string' &&
-        dynamic.has(col.default) &&
-        Object.hasOwn(baseline[name] ?? {}, key);
+        dynamic.has(col.default);
+      if (reuse && !Object.hasOwn(baseline[name] ?? {}, key)) {
+        // A missing block already has a diagnostic. Never invent a new time.
+        if (baseline[name]) {
+          errors.push(
+            issue(
+              'restart_required',
+              'missing_baseline',
+              'Missing saved dynamic default.',
+              entity,
+              path
+            )
+          );
+        }
+        continue;
+      }
       const value = reuse
         ? baseline[name]![key]
         : present

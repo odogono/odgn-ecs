@@ -6,8 +6,9 @@ import {
   type EDLComposition
 } from '../edl/compose';
 import { EDLError, EDLIncludeError } from '../edl/errors';
+import { buildEvidence } from '../edl/execute';
 import type { ReadOptions } from '../edl/includes';
-import { edlRecord } from '../edl/record';
+import { edlRecord, type ScriptOwner } from '../edl/record';
 import { inspectEntities } from '../inspect';
 import { select } from '../store';
 import { compareCodePoints } from '../store/query-eval';
@@ -26,7 +27,7 @@ import { constraints, materialise, schemas } from './validate';
 export type { ReloadDiagnostic, ReloadChange };
 export type ReloadOptions = {
   adapter?: unknown;
-  /** Original Build evidence when a Migration skipped anonymous Entities. */
+  /** Verified original Build for a reopened World or skipped anonymous Entities. */
   buildComposition?: EDLComposition;
   composition: EDLComposition;
   /** Verified loaded source by resolved Script path. */
@@ -105,14 +106,18 @@ const dispatch = (composition: EDLComposition) =>
     scriptPath(e)
   ]);
 
-const checkScripts = (
-  original: EDLComposition,
+const checkScripts = <T extends Components>(
+  { adapter, composition: original, scriptSources = {} }: ReloadSession<T>,
   composition: EDLComposition,
-  adapter: unknown,
-  owners: { src: string }[],
-  scriptSources: Readonly<Record<string, string>>,
-  sources: Readonly<Record<string, string>>,
-  newDefinitions: boolean,
+  {
+    newDefinitions,
+    owners,
+    sources
+  }: {
+    newDefinitions: boolean;
+    owners: ScriptOwner[];
+    sources: Readonly<Record<string, string>>;
+  },
   errors: ReloadDiagnostic[]
 ) => {
   const paths = new Set(owners.map(o => o.src));
@@ -144,6 +149,39 @@ const checkScripts = (
       )
     );
   }
+};
+
+// A Script can handle an edited Entity through any of its Atom bases.
+const affectedScripts = (
+  owners: ScriptOwner[],
+  composition: EDLComposition,
+  rows: (Projected & { entity: ComposedEntity })[]
+) => {
+  const ids = new Set<number>(),
+    bases = new Set<string>();
+  const atoms = new Map(composition.atoms.map(a => [a.name, a.extends]));
+  const visit = (name: string) => {
+    if (!bases.has(name)) {
+      bases.add(name);
+      atoms.get(name)?.forEach(visit);
+    }
+  };
+  for (const row of rows) {
+    if (
+      row.eid !== undefined &&
+      row.changes.some(change => change.action !== 'preserve')
+    ) {
+      ids.add(row.eid);
+      row.entity.extends.forEach(visit);
+    }
+  }
+  return [
+    ...new Set(
+      owners
+        .filter(o => (o.kind === 'entity' ? ids.has(o.eid) : bases.has(o.name)))
+        .map(o => o.src)
+    )
+  ];
 };
 
 const matchNames = (
@@ -259,32 +297,43 @@ export const preflightReload = <T extends Components>(
       )
     );
   }
-  if (
-    !equal(
-      anonymous(session.buildComposition ?? original),
-      anonymous(composition)
-    )
-  ) {
+  const evidence = buildEvidence(world.store);
+  const build = session.buildComposition;
+  const verified = build
+    ? !evidence || evidence.hash === build.hash
+    : evidence &&
+      (evidence.hash === original.hash ||
+        (!evidence.anonymous && !original.entities.some(e => !e.name)));
+  if (!verified) {
+    errors.push(
+      issue(
+        'restart_required',
+        'missing_build',
+        'The original Build Composition is required.'
+      )
+    );
+  } else if (!equal(anonymous(build ?? original), anonymous(composition))) {
     errors.push(
       issue(
         'restart_required',
         'anonymous_changed',
         'Anonymous Entity changed.',
         composition.entities.find(e => !e.name) ??
-          original.entities.find(e => !e.name)
+          (build ?? original).entities.find(e => !e.name)
       )
     );
   }
   const defs = schemas(world.store, composition, errors);
   const sources = { ...scriptSources, ...candidate.scripts };
+  const owners = record.getScriptOwners();
   checkScripts(
-    original,
+    session,
     composition,
-    session.adapter,
-    record.getScriptOwners(),
-    scriptSources,
-    sources,
-    defs.size !== world.store.components.size,
+    {
+      newDefinitions: defs.size !== world.store.components.size,
+      owners,
+      sources
+    },
     errors
   );
   const lifetimes = new Map(page.value.map(e => [e.id, e.lifetime]));
@@ -296,6 +345,7 @@ export const preflightReload = <T extends Components>(
     composition,
     errors
   );
+  const context = { defs, ids, live, missing };
   const entities: ReloadEntity[] = [];
   const projections: (Projected & { entity: ComposedEntity })[] = [];
   const stored = new Map(
@@ -331,31 +381,23 @@ export const preflightReload = <T extends Components>(
       stored.delete(eid);
     }
     const prior = previous.get(from);
-    if (
-      prior &&
-      eid !== undefined &&
-      Object.keys(prior.components).some(c => !Object.hasOwn(baseline, c))
-    ) {
-      errors.push(
-        issue(
-          'restart_required',
-          'missing_baseline',
-          'Missing authored Component history.',
-          entity
-        )
-      );
-    }
     const start = errors.length;
-    const authored = materialise(
-      entity,
-      prior,
-      baseline,
-      defs,
-      ids,
-      missing,
-      live,
-      errors
-    );
+    if (prior && eid !== undefined) {
+      for (const c of Object.keys(prior.components)) {
+        if (!Object.hasOwn(baseline, c)) {
+          errors.push(
+            issue(
+              'restart_required',
+              'missing_baseline',
+              'Missing authored Component history.',
+              entity,
+              [c]
+            )
+          );
+        }
+      }
+    }
+    const authored = materialise(entity, prior, baseline, context, errors);
     const problems = errors.slice(start);
     const result = reconcile(
       entity,
@@ -384,7 +426,7 @@ export const preflightReload = <T extends Components>(
   return freeze({
     diagnostics: [],
     plan: {
-      affectedScripts: [],
+      affectedScripts: affectedScripts(owners, composition, projections),
       composition,
       entities: [...entities, ...gone],
       scriptSources: sources,

@@ -42,9 +42,9 @@ const stats = defineComponent({
 
 ## Read-only Preflight
 
-Import `createReloadSession` and `preflightReload` from `@odgn/ecs/reload`. Pass the live World and its last successful `composition`. Optional `buildComposition` provides the original anonymous declarations after Migration. Pass the optional `adapter` and verified `scriptSources` keyed by resolved path for a World with Scripts. An EDL-only Host needs no NorthTalk dependency.
+Import `createReloadSession` and `preflightReload` from `@odgn/ecs/reload`. Pass the live World and its last successful `composition`. Pass the verified original `buildComposition` after reopening, after a Build inside an outer transaction, or when Migration changed the source and either Composition includes anonymous Entities. Pass the optional `adapter` and verified `scriptSources` keyed by resolved path for a World with Scripts. An EDL-only Host needs no NorthTalk dependency.
 
-Supply `{ edl, ...readOptions }` with text or a Composition. A `ready` result carries an immutable `plan`. Its `entities` list reports `created`, `existing`, `renamed`, `missing` and `gone`, with `from` for renames. Projected Entities include `components`, `authored` and `changes`. Other outcomes give `busy`, `invalid`, `restart_required` or `conflict` and a `diagnostics` array. See [the example](EDL.md#preflight).
+Supply `{ edl, ...readOptions }` with text or a Composition. A `ready` result carries an immutable `plan`. Its `entities` list reports `created`, `existing`, `renamed`, `missing` and `gone`, with `from` for renames. Projected Entities include `components`, `authored` and `changes`. The plan’s `affectedScripts` lists resolved paths for edited Entities and their base Atoms. Other outcomes give `busy`, `invalid`, `restart_required` or `conflict` and a `diagnostics` array. See [the example](EDL.md#preflight).
 
 ## Storage: `src/store/`
 

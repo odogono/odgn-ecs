@@ -2,6 +2,7 @@ import type { ComponentData } from '../edl/compile';
 import type { ComposedEntity, EDLContribution } from '../edl/compose';
 import type { EDLDiagnostic } from '../edl/errors';
 import { isReference } from '../edl/grammar-types';
+import { compareCodePoints } from '../store/query-eval';
 
 type State = { present: false } | { present: true; value: unknown };
 export type Comparison = { baseline: State; candidate: State; live: State };
@@ -152,7 +153,7 @@ export const reconcile = (
   };
   const components: ComponentData = Object.create(null);
   const keys = (...maps: object[]) =>
-    [...new Set(maps.flatMap(m => Object.keys(m)))].sort();
+    [...new Set(maps.flatMap(m => Object.keys(m)))].sort(compareCodePoints);
   for (const c of keys(baseline, live, candidate)) {
     const old = baseline[c],
       current = live[c],

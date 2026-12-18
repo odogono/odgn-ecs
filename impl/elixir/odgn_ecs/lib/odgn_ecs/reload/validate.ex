@@ -110,6 +110,24 @@ defmodule OdgnEcs.Reload.Validate do
               end)
 
             case checked(defn, col, bound) do
+              :unrecorded ->
+                # Missing blocks already have a diagnostic. Never invent a new time.
+                if Map.has_key?(baseline, name) do
+                  {row,
+                   [
+                     issue(
+                       :restart_required,
+                       :missing_baseline,
+                       "Missing saved dynamic default.",
+                       entity,
+                       path
+                     )
+                     | errors
+                   ]}
+                else
+                  {row, errors}
+                end
+
               {:ok, v} ->
                 errors =
                   if col.type == :eid and is_integer(v) and not is_map_key(context.live, v),
@@ -139,8 +157,8 @@ defmodule OdgnEcs.Reload.Validate do
 
   defp default(%{default: value, name: key}, prior, saved)
        when value in ~w(current_date current_time current_timestamp) do
-    if is_map(prior) and not is_map_key(prior, key) and is_map_key(saved, key) do
-      saved[key]
+    if is_map(prior) and not is_map_key(prior, key) do
+      Map.get(saved || %{}, key, :unrecorded)
     else
       now = DateTime.utc_now() |> DateTime.truncate(:millisecond)
 
@@ -153,6 +171,8 @@ defmodule OdgnEcs.Reload.Validate do
   end
 
   defp default(col, _, _), do: col.default
+
+  defp checked(_, _, :unrecorded), do: :unrecorded
 
   defp checked(_defn, %{type: type}, %Ref{} = ref) when type in [:int, :float, :eid],
     do: {:ok, ref}

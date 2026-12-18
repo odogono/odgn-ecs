@@ -8,10 +8,12 @@ import { defineComponent, s } from '@odgn/ecs/component';
 import {
   EDLError,
   EDLExecutionError,
+  composeEDL,
   isEDLBuilt,
   isEDLChanged,
   migrateEDL
 } from '@odgn/ecs/edl';
+import { createReloadSession, preflightReload } from '@odgn/ecs/reload';
 import { ensureEntity, get } from '@odgn/ecs/store';
 import { createWorld } from '@odgn/ecs/world';
 
@@ -395,6 +397,36 @@ entity key {
 
     expect(plan.missing.map(m => m.name)).toEqual(['sign']);
     expect(plan.created).toEqual(['garden']);
+  });
+
+  it('requires verified Build evidence to preview a reopened World', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'ecs-preflight-'));
+    const path = join(dir, 'world.db');
+    const buildComposition = composeEDL('entity {} entity gate {}');
+    const composition = composeEDL('entity gate {}');
+    const first = await open(path);
+    first.executeEDL(buildComposition);
+    migrateEDL(first, composition);
+    await first.close();
+
+    const world = await open(path);
+    try {
+      const missing = createReloadSession(world, { composition });
+      expect(preflightReload(missing, {})).toMatchObject({
+        diagnostics: [{ kind: 'missing_build' }],
+        status: 'restart_required'
+      });
+      const verified = createReloadSession(world, {
+        buildComposition,
+        composition
+      });
+      expect(preflightReload(verified, {}).status).toBe('restart_required');
+      expect(preflightReload(verified, { edl: buildComposition }).status).toBe(
+        'ready'
+      );
+    } finally {
+      await world.close();
+    }
   });
 
   it('migrates a world reopened from its file', async () => {

@@ -5,7 +5,7 @@ defmodule OdgnEcs.Reload do
   """
   alias OdgnEdl.{Composition, Record, Ref, References}
   alias OdgnEcs.Reload.{Reconcile, Validate}
-  import Reconcile, only: [issue: 3, issue: 4]
+  import Reconcile, only: [issue: 3, issue: 4, issue: 5]
 
   defstruct [:world, :composition, :build_composition, :adapter, :script_sources, :id]
 
@@ -64,7 +64,8 @@ defmodule OdgnEcs.Reload do
 
   defp preview(%{world: world, composition: original} = session, candidate, composition, live) do
     {defs, errors} = Validate.schemas(world, composition)
-    errors = evidence(session, candidate, composition, defs) ++ errors
+    owners = Record.script_owners(world)
+    errors = evidence(session, candidate, composition, defs, owners) ++ errors
     names = Record.live_definition_names(world)
     deleted = Record.deleted_definition_names(world)
 
@@ -106,7 +107,7 @@ defmodule OdgnEcs.Reload do
          session_id: session.id,
          composition: composition,
          entities: rows ++ gone,
-         affected_scripts: [],
+         affected_scripts: affected_scripts(owners, composition, projected),
          script_sources: session.script_sources,
          diagnostics: []
        }}
@@ -181,19 +182,20 @@ defmodule OdgnEcs.Reload do
       current = if id, do: Map.get(ctx.stored, id, %{}), else: %{}
       prior = ctx.previous[from]
 
-      problems =
-        if prior && id && Enum.any?(Map.keys(prior.components), &(not Map.has_key?(baseline, &1))),
-          do: [
-            issue(
-              :restart_required,
-              :missing_baseline,
-              "Missing authored Component history.",
-              entity
-            )
-          ],
-          else: []
+      missing =
+        for c <- Map.keys(if(prior && id, do: prior.components, else: %{})),
+            not Map.has_key?(baseline, c),
+            do:
+              issue(
+                :restart_required,
+                :missing_baseline,
+                "Missing authored Component history.",
+                entity,
+                [c]
+              )
 
       {authored, errors} = Validate.materialise(entity, prior, baseline, ctx)
+      errors = missing ++ errors
       {merged, conflicts} = Reconcile.merge(entity, baseline, current, authored)
 
       action =
@@ -213,13 +215,50 @@ defmodule OdgnEcs.Reload do
           Enum.any?(errors, &List.starts_with?(&1.path, conflict.path))
         end)
 
-      {row, problems ++ errors ++ conflicts}
+      {row, errors ++ conflicts}
     end
   end
 
-  defp evidence(%{world: world, composition: original} = session, candidate, composition, defs) do
-    build = session.build_composition || original
+  defp affected_scripts(owners, composition, projected) do
+    atoms = Map.new(composition.atoms, &{&1.name, &1.extends})
 
+    edited =
+      for {entity, row} <- projected,
+          row.eid,
+          Enum.any?(row.changes, &(&1.action != :preserve)),
+          do: {entity, row.eid}
+
+    ids = MapSet.new(edited, &elem(&1, 1))
+
+    bases =
+      Enum.reduce(edited, MapSet.new(), fn {entity, _}, acc ->
+        collect_bases(entity.extends, atoms, acc)
+      end)
+
+    owners
+    |> Enum.filter(fn
+      %{kind: :entity, eid: eid} -> MapSet.member?(ids, eid)
+      %{kind: :atom, name: name} -> MapSet.member?(bases, name)
+    end)
+    |> Enum.map(& &1.src)
+    |> Enum.uniq()
+  end
+
+  defp collect_bases(names, atoms, seen) do
+    Enum.reduce(names, seen, fn name, acc ->
+      if MapSet.member?(acc, name),
+        do: acc,
+        else: collect_bases(atoms[name], atoms, MapSet.put(acc, name))
+    end)
+  end
+
+  defp evidence(
+         %{world: world, composition: original} = session,
+         candidate,
+         composition,
+         defs,
+         owners
+       ) do
     errors =
       if Record.hash(world) != original.hash,
         do: [
@@ -231,18 +270,45 @@ defmodule OdgnEcs.Reload do
         ],
         else: []
 
-    anon =
-      Enum.find(composition.entities, &is_nil(&1.name)) ||
-        Enum.find(build.entities, &is_nil(&1.name))
+    evidence = world.edl_build
+    build = session.build_composition
+
+    verified =
+      if build do
+        is_nil(evidence) or evidence.hash == build.hash
+      else
+        evidence &&
+          (evidence.hash == original.hash or
+             (not evidence.anonymous and not Enum.any?(original.entities, &is_nil(&1.name))))
+      end
 
     errors =
-      if anonymous(build) != anonymous(composition),
-        do: [
-          issue(:restart_required, :anonymous_changed, "Anonymous Entity changed.", anon) | errors
-        ],
-        else: errors
+      cond do
+        !verified ->
+          [
+            issue(
+              :restart_required,
+              :missing_build,
+              "The original Build Composition is required."
+            )
+            | errors
+          ]
 
-    paths = MapSet.new(Record.script_owners(world), & &1.src)
+        anonymous(build || original) != anonymous(composition) ->
+          anon =
+            Enum.find(composition.entities, &is_nil(&1.name)) ||
+              Enum.find((build || original).entities, &is_nil(&1.name))
+
+          [
+            issue(:restart_required, :anonymous_changed, "Anonymous Entity changed.", anon)
+            | errors
+          ]
+
+        true ->
+          errors
+      end
+
+    paths = MapSet.new(owners, & &1.src)
     sources = session.script_sources
 
     errors =
