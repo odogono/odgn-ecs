@@ -390,16 +390,20 @@ export const createEngine = <V = unknown>(
     const before = new Map(
       [...waiting].map(([key, w]) => [key, { ...w }] as const)
     );
+    const beforeDeadline = deadline;
     const h = handle(now);
 
     let value: R;
     let output: unknown;
     let receipt: StepReceipt | undefined;
     let consumedCommittedWaiting = false;
+    let stepOpen = false;
     try {
       // Changes made since the last Step, outside one, are not this Step's
       discardChanges(store);
       putWorldTime(store, now);
+      talk?.beginStep?.();
+      stepOpen = true;
       value = await runInput(h, input);
       pump(now);
       await settleWaiting(h, () => {
@@ -442,6 +446,21 @@ export const createEngine = <V = unknown>(
       if (consumedCommittedWaiting) {
         throw error;
       }
+      if (stepOpen && talk?.rollbackStep) {
+        try {
+          const rolledBack = talk.rollbackStep();
+          deadline = rolledBack
+            ? rolledBack.nextDeadline === undefined
+              ? undefined
+              : ceilWorldMs(rolledBack.nextDeadline)
+            : beforeDeadline;
+        } catch (cleanupError) {
+          stopped = { reason: cleanupError };
+          throw cleanupError;
+        }
+      } else {
+        deadline = beforeDeadline;
+      }
       restoreWaiting(before);
       const failed: StepResult<R> = { error, ok: false };
       options.onStep?.(failed);
@@ -456,6 +475,8 @@ export const createEngine = <V = unknown>(
       stopped = { reason: error };
       throw error;
     }
+
+    talk?.commitStep?.();
 
     // Post-commit: any failure here propagates with the commit preserved
     const result: StepResult<R> = {

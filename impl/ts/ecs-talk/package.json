@@ -20,7 +20,7 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@northtalk/ts": "0.17.0",
+    "@northtalk/ts": "0.18.0",
     "@odgn/ecs": "workspace:*"
   },
   "devDependencies": {

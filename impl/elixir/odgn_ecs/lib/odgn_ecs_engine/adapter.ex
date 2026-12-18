@@ -16,7 +16,23 @@ defmodule OdgnEcsEngine.Adapter do
               {:ok, DateTime.t() | nil} | {:error, term()}
   @callback outcome(term()) :: :waiting | :passed | {:replied | :vetoed | :failed, term()}
   @callback needs_pump?(struct()) :: boolean()
-  @optional_callbacks needs_pump?: 1
+
+  @doc """
+  Optional per-Step lifecycle hooks (`begin_step/1`, `commit_step/1`,
+  `rollback_step/1`). When implemented, the engine opens tracking after receipt
+  deduplication and before any application sends, commits it once the Store
+  commit succeeds (before post-commit callbacks), or rolls it back on a
+  recoverable Step failure.
+
+  `rollback_step/1` discards Script work rooted in the failed Step without
+  Pumping user code and returns `{:ok, DateTime.t() | nil}` (the surviving
+  deadline), `:unchanged` when the Step admitted no Script work, or
+  `{:error, reason}` (which marks the engine stopped).
+  """
+  @callback begin_step(struct()) :: :ok
+  @callback commit_step(struct()) :: :ok
+  @callback rollback_step(struct()) :: {:ok, DateTime.t() | nil} | :unchanged | {:error, term()}
+  @optional_callbacks needs_pump?: 1, begin_step: 1, commit_step: 1, rollback_step: 1
   @callback abandon(term()) :: :ok
   @callback timer_args(String.t()) :: list()
 end

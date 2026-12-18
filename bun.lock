@@ -50,7 +50,7 @@
       "name": "@odgn/ecs-talk",
       "version": "0.3.0",
       "dependencies": {
-        "@northtalk/ts": "0.17.0",
+        "@northtalk/ts": "0.18.0",
         "@odgn/ecs": "workspace:*",
       },
       "devDependencies": {
@@ -157,7 +157,7 @@
 
     "@nkzw/eslint-plugin": ["@nkzw/eslint-plugin@2.0.0", "", { "peerDependencies": { "eslint": ">= 9" } }, "sha512-IoU8kOqHfnf7se2dGxMD/7RPm6WVjzjOjWSo7FulRx3lJzuZvXioSkT5Nd82l66DH3Pl2whw74lPT1di3KMwFA=="],
 
-    "@northtalk/ts": ["@northtalk/ts@0.17.0", "", {}, "sha512-65HSbuNN+iUdb8i94E2SCOezzzS5s+pH5SrEyGnq1D5L29VRA8FFdPLbkLwNc6NJEbwyCJeu5n00Qifh0jhU2g=="],
+    "@northtalk/ts": ["@northtalk/ts@0.18.0", "", {}, "sha512-MwQz/sLtDJ3EcCiB+X0zrSl0HmOm3899olA/TA7YP9ylzqi6/mQHyGz2Uf2bfVgjAay4qXKI80n4btlONFoBqQ=="],
 
     "@odgn/ecs": ["@odgn/ecs@workspace:impl/ts/ecs"],
 
