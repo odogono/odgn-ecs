@@ -8,10 +8,10 @@ All six libraries are released together, under one version, one tag and one chan
 | `odgn_ecs`, `odgn_ecs_sqlite` | Hex | the core and SQLite packages ([`impl/elixir/README.md`](../impl/elixir/README.md)) |
 | `odgn_ecs_talk` | Git | the tag `v<version>`, in `impl/elixir/odgn_ecs_talk`, until [NorthTalk is on Hex](https://github.com/odogono/odgn-talk/issues/1983) |
 
-Ordinary CI runs on Woodpecker ([`tools/ci`](../tools/ci/README.md)). Releasing runs on GitHub Actions, in two separate workflows:
+Ordinary CI runs on Woodpecker ([`tools/ci`](../tools/ci/README.md)). Releasing runs on GitHub Actions:
 
-- **[Release check](../.github/workflows/release-check.yml)** publishes nothing. It runs on every pushed `v*` tag, and by hand on any branch.
-- **[Publish](../.github/workflows/publish.yml)** runs only by hand, on a tag, and only after the `release` environment approves it.
+- **[Publish](../.github/workflows/publish.yml)** runs automatically on every pushed `v*` tag (and by hand for reruns). Its `verify` job rehearses the tag once, then `npm` and `hex` pause at the `release` environment for maintainer approval before anything is published, followed by `published` verification and automatic GitHub Release creation.
+- **[Release check](../.github/workflows/release-check.yml)** runs by hand on any branch or tag to rehearse without publishing.
 
 ## The checks
 
@@ -54,18 +54,20 @@ These need someone with the accounts. Confirm each before tagging:
 ## Releasing a version
 
 1. **The release PR:**
-   - bump the version in all six manifests;
-   - run `bun tools/release/prepare.ts`, which folds `changelog/unreleased` into `CHANGELOG.md` and deletes the fragments;
+   - run `bun tools/release/prepare.ts <version>`, which bumps all six manifests, updates `impl/elixir/odgn_ecs_sqlite/README.md` and `bun.lock`, folds `changelog/unreleased/*.md` into `CHANGELOG.md` with the NorthTalk pairing intro, and deletes the folded fragments;
    - check that `bun run release:check -- --released` passes.
 
    Merge it.
-2. **The tag:** on the merge commit, `git tag -a v<version> -m v<version>`, then push it. The Release check runs on the tag. Wait for it to pass, and read its `rehearsal.md`.
-3. **Publish:** run **Publish**, choosing the tag `v<version>` under "Use workflow from". The `release` environment accepts only `v*` tags, so a run from `main` is refused. Give the tag twice, as `tag` and `confirm`, and approve the environment. Its jobs:
-   - **`verify`:** rehearses the tag again, and uploads the artifacts;
-   - **`npm`:** publishes `@odgn/ecs`, `@odgn/ecs-sqlite`, then `@odgn/ecs-talk`, with provenance;
-   - **`hex`** publishes `odgn_ecs` followed by `odgn_ecs_sqlite`. Approve each staged release on hex.pm using the link from the job. The job waits up to an hour for it to go live.
-   - **`published`:** packs all three packages from npm and compares their SHA-256 with the checked tarballs. It installs and uses them outside the workspace, then installs the Elixir release from hex.pm and the tag (`PUBLIC=1 sh tools/elixir/rehearse.sh`).
-4. **Release notes:** a GitHub release for the tag, with its `CHANGELOG.md` section, the commit, the NorthTalk pairing (`@northtalk/ts` and the `north_talk` commit) and the storage format (format 2, [ADR 0002](adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md)).
+2. **The tag:** on the merge commit, `git tag -a v<version> -m v<version>`, then push it (`git push origin v<version>`).
+3. **Approve and publish:** pushing the tag starts **[Publish](../.github/workflows/publish.yml)** automatically. Its jobs:
+   - **`verify`:** rehearses the tag once and uploads the checked artifacts (`rehearsal.md` and tarballs);
+   - **`npm` & `hex`** pause at the `release` environment for maintainer approval:
+     - **`npm`:** publishes `@odgn/ecs`, `@odgn/ecs-sqlite`, then `@odgn/ecs-talk`, with provenance;
+     - **`hex`:** publishes `odgn_ecs` followed by `odgn_ecs_sqlite`, posting the clickable staged-release approval links in the workflow run summary;
+   - **`published`:** packs all three packages from npm, compares their SHA-256 with the checked tarballs, installs and verifies them outside the workspace, then installs the Elixir release from hex.pm and the tag (`PUBLIC=1 sh tools/elixir/rehearse.sh`);
+   - **`github-release`:** creates the GitHub Release for `v<version>` automatically via [`tools/release/notes.ts`](../tools/release/notes.ts), including the `CHANGELOG.md` section, npm SHA-256 values, Hex checksums, NorthTalk pairing, and storage format.
+
+Historical releases up to 0.3.0 are recorded below; from 0.4.0 onward, per-release checksums and notes live on [GitHub Releases](https://github.com/odogono/odgn-ecs/releases) with no separate post-release PR required.
 
 ## When publication stops partway
 

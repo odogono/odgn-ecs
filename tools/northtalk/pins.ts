@@ -19,7 +19,7 @@ const TS_DIRS = ['impl/ts', 'examples'];
 export const EXPECTED = [
   'impl/elixir/odgn_ecs_talk/mix.exs',
   'impl/ts/ecs-talk/package.json'
-];
+] as const;
 
 /** The `north_talk` ref a mix.exs pins, or undefined if it has none */
 export const mixRef = (source: string): string | undefined =>
@@ -96,6 +96,22 @@ export const pinErrors = (
     }
   }
   return errors;
+};
+
+/** Reads the pinned `@northtalk/ts` version and Elixir `north_talk` ref */
+export const readNorthTalkPins = (
+  root: string = ROOT
+): { northTalkRef: string; northTalkTsVersion: string } => {
+  const [mixPath, tsPath] = EXPECTED;
+  const northTalkRef = mixRef(readFileSync(join(root, mixPath), 'utf8'));
+  const northTalkTsVersion = tsRange(readFileSync(join(root, tsPath), 'utf8'));
+  if (!northTalkRef) {
+    throw new Error(`${mixPath} does not pin a north_talk ref`);
+  }
+  if (!northTalkTsVersion) {
+    throw new Error(`${tsPath} does not pin @northtalk/ts`);
+  }
+  return { northTalkRef, northTalkTsVersion };
 };
 
 const fetchGitHead = async (version: string) => {

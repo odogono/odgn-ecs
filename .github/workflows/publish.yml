@@ -1,17 +1,20 @@
 name: Publish
 
-# Publish three packages to npm and the core and SQLite packages to Hex.
-# The release tag provides odgn_ecs_talk as a Git dependency.
-# Run it by hand, only after the release check passed on the tag
-# (docs/release.md). The `release` environment holds the credentials and
-# asks for approval.
+# Rehearses and publishes all six libraries on every pushed `v*` release tag
+# (and by hand via workflow_dispatch for reruns). The `verify` job runs once
+# and uploads the checked tarballs; `npm` and `hex` pause at the `release`
+# environment for maintainer approval before anything is published, then
+# `published` verifies public installs and `github-release` creates the
+# GitHub Release (docs/release.md).
 #
 # A rerun after a partial publication skips what is already published.
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "The release tag, such as v0.1.0"
+        description: "The release tag, such as v0.4.0"
         required: true
       confirm:
         description: "The tag again, to confirm"
@@ -29,24 +32,33 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - name: The tag, confirmed
+        id: tag
         run: |
-          [ "$TAG" = "$CONFIRM" ] || { echo "::error::confirm must repeat the tag"; exit 1; }
-          [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" = "$TAG" ] ||
-            { echo "::error::run Publish from the tag $TAG, chosen under 'Use workflow from'"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            [ "$INPUT_TAG" = "$INPUT_CONFIRM" ] || { echo "::error::confirm must repeat the tag"; exit 1; }
+            [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" = "$INPUT_TAG" ] ||
+              { echo "::error::run Publish from the tag $INPUT_TAG, chosen under 'Use workflow from'"; exit 1; }
+            TAG="$INPUT_TAG"
+          else
+            TAG="$GITHUB_REF_NAME"
+          fi
           case "$TAG" in v[0-9]*) ;; *) echo "::error::$TAG isn't a release tag"; exit 1 ;; esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
         env:
-          TAG: ${{ inputs.tag }}
-          CONFIRM: ${{ inputs.confirm }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_CONFIRM: ${{ inputs.confirm }}
       - uses: actions/checkout@v4
         with:
-          ref: refs/tags/${{ inputs.tag }}
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
           fetch-depth: 0
       - uses: ./.github/actions/setup
       - run: bun tools/release/versions.ts --tag "$TAG" --released
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ steps.tag.outputs.tag }}
       # The very artifacts the next jobs publish, built and checked here.
       # It fails if any of them is already published, so a rerun after a
       # partial publication sets the variable SKIP_PUBLISHED_CHECK=1.
@@ -57,13 +69,19 @@ jobs:
             bun tools/release/rehearse.ts --tag "$TAG"
           fi
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ steps.tag.outputs.tag }}
           SKIP_PUBLISHED_CHECK: ${{ vars.SKIP_PUBLISHED_CHECK }}
       - uses: actions/upload-artifact@v4
         with:
           name: release
           path: dist/release
           if-no-files-found: error
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-rehearsal-failed
+          path: dist/release
+          if-no-files-found: ignore
 
   npm:
     needs: verify
@@ -93,7 +111,7 @@ jobs:
             npm publish "release/npm/odgn-$name-$version.tgz" --access public --provenance
           done
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.verify.outputs.tag }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   hex:
@@ -103,12 +121,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: refs/tags/${{ inputs.tag }}
+          ref: refs/tags/${{ needs.verify.outputs.tag }}
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
           elixir-version: "1.20"
-      # Wait for a package owner to approve the staged Hex release.
+      # Wait for a package owner to approve each staged Hex release.
       - name: Publish
         timeout-minutes: 150
         run: |
@@ -119,30 +137,34 @@ jobs:
             echo "::error::Hex doesn't serve $1 $version. Approve it at https://hex.pm/dashboard/staged-releases/hexpm/$1/$version, then re-run the failed jobs"
             return 1
           }
+          echo "### Hex staged releases ($version)" >> "$GITHUB_STEP_SUMMARY"
           for app in odgn_ecs odgn_ecs_sqlite; do
+            url="https://hex.pm/dashboard/staged-releases/hexpm/$app/$version"
             if published "$app"; then
               echo "$app $version is already published; skipping it"
+              echo "- \`$app\` $version: already published" >> "$GITHUB_STEP_SUMMARY"
               continue
             fi
             (cd "impl/elixir/$app" && (mix deps.get || (sleep 30 && mix deps.get)) && mix hex.publish package --yes)
-            echo "::notice::Approve $app $version at https://hex.pm/dashboard/staged-releases/hexpm/$app/$version"
+            echo "::notice::Approve $app $version at $url"
+            echo "- Approve [\`$app\` $version]($url)" >> "$GITHUB_STEP_SUMMARY"
             served "$app"
           done
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.verify.outputs.tag }}
           ODGN_ECS_DEPS: release
           HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
 
   # Installs what was published, from the public registries and the tag, as
   # a stranger would
   published:
-    needs: [npm, hex]
+    needs: [verify, npm, hex]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: refs/tags/${{ inputs.tag }}
+          ref: refs/tags/${{ needs.verify.outputs.tag }}
           fetch-depth: 0
       - uses: ./.github/actions/setup
       - uses: actions/download-artifact@v4
@@ -164,5 +186,40 @@ jobs:
           done
           bun tools/pack/verify.ts published
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.verify.outputs.tag }}
       - run: PUBLIC=1 sh tools/elixir/rehearse.sh
+
+  github-release:
+    needs: [verify, published]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.verify.outputs.tag }}
+          fetch-depth: 0
+      # Skips ./.github/actions/setup intentionally (no bun install or BEAM needed).
+      # Keep bun-version in sync with .github/actions/setup/action.yml.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+      - name: Create GitHub Release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "GitHub Release $TAG already exists; skipping it"
+            exit 0
+          fi
+          bun tools/release/notes.ts \
+            --tag "$TAG" \
+            --artifacts release \
+            --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            --out release-notes.md
+          gh release create "$TAG" --title "$TAG" --notes-file release-notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
