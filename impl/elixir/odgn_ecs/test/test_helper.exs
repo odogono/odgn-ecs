@@ -200,8 +200,10 @@ defmodule OdgnEcs.CorpusBackends do
 
   @doc "Opens a fresh, empty World on the backend."
   def open("memory"), do: OdgnEcs.open()
-  def open("portable"), do: OdgnEcs.open(backend: OdgnEcs.PortableBackend)
+  def open("portable"), do: open_portable([])
   def open("mnesia"), do: OdgnEcs.open(backend: OdgnEcs.Mnesia)
+
+  def open_portable(opts), do: OdgnEcs.open(Keyword.put(opts, :backend, OdgnEcs.PortableBackend))
 
   @doc "Opens an empty destination World isolated from a simultaneously open source."
   def open_destination("mnesia"),

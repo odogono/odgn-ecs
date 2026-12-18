@@ -100,12 +100,27 @@ export const createFrameLoop = <
       world.store.transactions.remember(capture);
       world.advanceTime(frameMs);
       const now = world.time;
+      world.store.transactions.recordContext('frame', now);
 
       for (const system of systems) {
         if (due(system, now)) {
+          const end = world.store.transactions.startSystem(
+            system,
+            'frame',
+            now,
+            null
+          );
           const t0 = performance.now();
-          system.run(world, frameMs);
-          timing.systems[system.name] = performance.now() - t0;
+          let result;
+          try {
+            result = system.run(world, frameMs);
+          } catch (error) {
+            end?.('threw');
+            throw error;
+          }
+          const elapsed = performance.now() - t0;
+          end?.('returned', result);
+          timing.systems[system.name] = elapsed;
         }
       }
 

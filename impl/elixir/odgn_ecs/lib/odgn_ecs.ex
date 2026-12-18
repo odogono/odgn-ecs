@@ -876,8 +876,10 @@ defmodule OdgnEcs do
         :ok
 
       {:error, _} = err ->
-        if not backend.in_transaction?(state) do
-          Recording.boundary(world, {:rollback, :transaction})
+        active = backend.in_transaction?(state)
+        Recording.boundary(world, {:unconfirmed, active})
+
+        unless active do
           rollback_gen_frame(cache)
           notify_entities(cache, :rollback)
           refresh_definitions(world)
@@ -923,9 +925,11 @@ defmodule OdgnEcs do
         :ok
 
       {:error, _} = err ->
-        if not backend.in_transaction?(state) do
+        active = backend.in_transaction?(state)
+        Recording.boundary(world, {:unconfirmed_release, name, active})
+
+        unless active do
           # The backend ended the whole transaction, including outer savepoints.
-          Recording.boundary(world, {:rollback, :transaction})
           rollback_gen_frame(cache)
           notify_entities(cache, :rollback)
           refresh_definitions(world)
@@ -935,7 +939,7 @@ defmodule OdgnEcs do
     end
   catch
     kind, reason ->
-      Recording.boundary(world, :unconfirmed)
+      Recording.boundary(world, {:unconfirmed_release, name})
       :erlang.raise(kind, reason, __STACKTRACE__)
   end
 

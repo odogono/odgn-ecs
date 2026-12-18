@@ -20,7 +20,21 @@ type EntityObserver = {
 // Only the Store knows when an atomic operation has succeeded. Preparation
 // returns a completion function, discarded on failure.
 type Complete = (() => void) | undefined;
+
+export type SystemContextType = 'step' | 'frame';
+export type SystemOutcome = 'returned' | 'threw' | 'fulfilled' | 'rejected';
+export type SystemSource = 'caller' | 'engine' | 'frame';
+export type SystemMatches = readonly (Eid | readonly [Eid, unknown])[] | null;
+
+type EndSystem = (outcome: SystemOutcome, result?: unknown) => void;
+type CaptureOutcome = (
+  durationMs: number,
+  outcome: SystemOutcome,
+  result?: unknown
+) => void;
+
 type ChangeRecorder = {
+  context(type: SystemContextType, at: number): void;
   deletion(id: Eid): Complete;
   detach(): void;
   fail(error: unknown): void;
@@ -28,6 +42,13 @@ type ChangeRecorder = {
   open(replacement: boolean): void;
   removal(id: Eid, name: string): Complete;
   rollback(count?: number): void;
+  system(
+    name: string | { name: string },
+    source: SystemSource,
+    at: number,
+    matches: SystemMatches
+  ): CaptureOutcome | undefined;
+  unconfirmed(active: boolean): void;
   write(
     component: Component,
     rows: Parameters<StoreBackend['write']>[1]
@@ -133,16 +154,58 @@ export class StoreTransactions {
     return this.recorders?.prepare(r => r.deletion(id));
   }
 
+  recordContext(type: SystemContextType, at: number) {
+    this.recorders?.each(r => r.context(type, at));
+  }
+
+  startSystem(
+    name: string | { name: string },
+    source: SystemSource,
+    at: number,
+    matches: SystemMatches
+  ): EndSystem | undefined {
+    const recorders = this.recorders;
+    if (!recorders) {
+      return;
+    }
+    const ends = new Map<ChangeRecorder, CaptureOutcome>();
+    let start = 0;
+    recorders.each(recorder => {
+      const capture = recorder.system(name, source, at, matches);
+      if (capture) {
+        // Share the last start and first finish across recorders, excluding
+        // the cost of collecting matches and publishing outcomes.
+        start = performance.now();
+        ends.set(recorder, capture);
+      }
+    });
+    if (ends.size) {
+      return (outcome, result) => {
+        let duration: number | undefined;
+        recorders.each(recorder =>
+          ends.get(recorder)?.(
+            (duration ??= performance.now() - start),
+            outcome,
+            result
+          )
+        );
+      };
+    }
+  }
+
   detachRecorders() {
     this.recorders?.each(r => r.detach());
   }
 
   // A backend can finish a commit and then lose its acknowledgement.
   // Keep notes only if the Host can still retry or roll back the transaction.
-  private unconfirmed() {
-    this.recorders?.each(recorder => {
-      if (!this.backend.inTransaction()) {
-        recorder.rollback();
+  private unconfirmed(release?: string) {
+    this.recorders?.each(r => {
+      const active = this.backend.inTransaction();
+      // Only an outermost release attempts a commit. A failed inner
+      // release leaves the enclosing transaction's executions tentative.
+      if (!active || release === undefined || this.target(release) === 0) {
+        r.unconfirmed(active);
       }
     });
   }
@@ -320,7 +383,7 @@ export class StoreTransactions {
     try {
       this.backend.release(name);
     } catch (error) {
-      this.unconfirmed();
+      this.unconfirmed(name);
       throw error;
     }
     const index = this.target(name);

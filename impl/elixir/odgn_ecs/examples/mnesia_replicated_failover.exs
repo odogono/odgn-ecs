@@ -277,11 +277,10 @@ try do
   )
 
   # 2. Partition [node_a] | [node_b, node_c]: isolated Writer A loses majority.
+  # Only A changes its cookies so the two sides cannot reconnect early.
   part_cookie = :"part_#{tok}"
   :peer.call(peer_a, :erlang, :set_cookie, [node_b, part_cookie])
   :peer.call(peer_a, :erlang, :set_cookie, [node_c, part_cookie])
-  :peer.call(peer_b, :erlang, :set_cookie, [node_a, part_cookie])
-  :peer.call(peer_c, :erlang, :set_cookie, [node_a, part_cookie])
   :peer.call(peer_a, Node, :disconnect, [node_b])
   :peer.call(peer_a, Node, :disconnect, [node_c])
   wait_for_node_down.(wait_for_node_down, peer_b, node_a, 200)
@@ -317,12 +316,11 @@ try do
 
   # 4. Reconnect Node A and explicitly resync from majority [node_b, node_c].
   shared = List.to_atom(cookie)
-  :peer.call(peer_a, :erlang, :set_cookie, [node_b, shared])
-  :peer.call(peer_a, :erlang, :set_cookie, [node_c, shared])
-  :peer.call(peer_b, :erlang, :set_cookie, [node_a, shared])
-  :peer.call(peer_c, :erlang, :set_cookie, [node_a, shared])
-  true = :peer.call(peer_a, Node, :connect, [node_b])
-  true = :peer.call(peer_a, Node, :connect, [node_c])
+
+  for peer <- [node_b, node_c] do
+    true = :peer.call(peer_a, :erlang, :set_cookie, [peer, shared])
+    true = :peer.call(peer_a, Node, :connect, [peer])
+  end
 
   :ok = :peer.call(peer_gw, Router, :call, [router, world_id, :stop_writer])
   :ok = :peer.call(peer_a, Mnesia, :prepare_resync, [table, [node_b, node_c]])

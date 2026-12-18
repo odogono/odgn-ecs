@@ -18,54 +18,25 @@ defmodule OdgnEcs.MnesiaReplicatedFailoverTest do
       columns: [%Column{name: "gold", type: :int, default: 0}]
     }
 
-    def start_inconsistent_watcher do
-      parent = self()
+    # Subscribe on A before allowing either connection. The same process
+    # receives events even if they arrive while Node.connect/1 is running.
+    def reconnect(nodes, cookie) do
+      {:ok, _} = :mnesia.subscribe(:system)
 
-      pid =
-        spawn(fn ->
-          {:ok, _} = :mnesia.subscribe(:system)
-          send(parent, {:subscribed, self()})
-          inconsistent_watcher_loop(nil, nil)
-        end)
+      try do
+        for peer <- nodes do
+          true = :erlang.set_cookie(peer, cookie)
+          true = Node.connect(peer)
+        end
 
-      receive do
-        {:subscribed, ^pid} -> pid
+        receive do
+          {:mnesia_system_event, {:inconsistent_database, :running_partitioned_network, peer}} ->
+            {:ok, peer}
+        after
+          5_000 -> {:error, :timeout}
+        end
       after
-        5_000 -> raise "Timed out subscribing to Mnesia system events"
-      end
-    end
-
-    def await_inconsistent_database(watcher_pid, timeout \\ 5_000) do
-      ref = make_ref()
-      send(watcher_pid, {:await, self(), ref})
-
-      receive do
-        {^ref, result} -> result
-      after
-        timeout -> {:error, :timeout}
-      end
-    end
-
-    defp inconsistent_watcher_loop(event, waiter) do
-      case {event, waiter} do
-        {{:ok, _, _} = ev, {pid, ref}} ->
-          send(pid, {ref, ev})
-          :ok
-
-        _ ->
-          receive do
-            {:mnesia_system_event, {:inconsistent_database, context, other_node}} ->
-              inconsistent_watcher_loop({:ok, context, other_node}, waiter)
-
-            {:await, pid, ref} ->
-              inconsistent_watcher_loop(event, {pid, ref})
-
-            _ ->
-              inconsistent_watcher_loop(event, waiter)
-          after
-            10_000 ->
-              :ok
-          end
+        :mnesia.unsubscribe(:system)
       end
     end
 
@@ -419,27 +390,17 @@ defmodule OdgnEcs.MnesiaReplicatedFailoverTest do
   end
 
   defp partition_node_a!(%{a: {pa, na, _}, b: {pb, nb, _}, c: {pc, nc, _}}) do
+    # Change only A's cookies. Matching overrides on both sides would
+    # let Erlang automatically reconnect before the test heals the split.
     part_cookie = :"partitioned_#{random_token()}"
     :peer.call(pa, :erlang, :set_cookie, [nb, part_cookie])
     :peer.call(pa, :erlang, :set_cookie, [nc, part_cookie])
-    :peer.call(pb, :erlang, :set_cookie, [na, part_cookie])
-    :peer.call(pc, :erlang, :set_cookie, [na, part_cookie])
     :peer.call(pa, Node, :disconnect, [nb])
     :peer.call(pa, Node, :disconnect, [nc])
     wait_for_node_down!(pb, na)
     wait_for_node_down!(pc, na)
     wait_for_node_down!(pa, nb)
     wait_for_node_down!(pa, nc)
-  end
-
-  defp reconnect_node_a!(%{cookie: cookie, a: {pa, na, _}, b: {pb, nb, _}, c: {pc, nc, _}}) do
-    shared = List.to_atom(cookie)
-    :peer.call(pa, :erlang, :set_cookie, [nb, shared])
-    :peer.call(pa, :erlang, :set_cookie, [nc, shared])
-    :peer.call(pb, :erlang, :set_cookie, [na, shared])
-    :peer.call(pc, :erlang, :set_cookie, [na, shared])
-    assert true == :peer.call(pa, Node, :connect, [nb])
-    assert true == :peer.call(pa, Node, :connect, [nc])
   end
 
   # -- Replicated table majority enforcement ----------------------------------
@@ -702,11 +663,16 @@ defmodule OdgnEcs.MnesiaReplicatedFailoverTest do
     # Heal network partition (reconnect node_a to node_b and node_c) without resync yet:
     # wait on Mnesia's real :inconsistent_database system event on node_a to prove
     # Mnesia observed the reconnect, then assert former Writer A STILL cannot serve or write.
-    watcher = :peer.call(pa, @helper_mod, :start_inconsistent_watcher, [])
-    reconnect_node_a!(cluster)
+    assert {:ok, reconnected} =
+             :peer.call(
+               pa,
+               @helper_mod,
+               :reconnect,
+               [[nb, nc], List.to_atom(cluster.cookie)],
+               10_000
+             )
 
-    assert {:ok, :running_partitioned_network, _} =
-             :peer.call(pa, @helper_mod, :await_inconsistent_database, [watcher, 5_000])
+    assert reconnected in [nb, nc]
 
     assert {:error, %Error{kind: :no_majority}} =
              :peer.call(pgw, Router, :call, [router, world_id, {:authoritative_get_wallet, 1, []}])

@@ -1,6 +1,6 @@
 defmodule OdgnEcs.Recording do
   @moduledoc """
-  A bounded history of committed Component changes. Attach through
+  A bounded history of committed Component changes and optional System executions. Attach through
   `OdgnEcs.Inspect.start_recording/2` between executions. Serialise access
   through the Writer. The attaching process owns the history until it exits
   or calls `dispose/1`, even if the World closes first.
@@ -23,6 +23,34 @@ defmodule OdgnEcs.Recording do
             %{required(:lifetime) => String.t(), optional(:data) => OdgnEcs.data()} | nil,
           required(:omitted) => [:data | :previous]
         }
+  @type recorded_system :: %{
+          optional(:name) => String.t(),
+          optional(:matches) => [OdgnEcs.Inspect.identity()],
+          type: :system,
+          sequence: pos_integer(),
+          at: integer(),
+          time_source: :caller | :engine,
+          context: nil | %{type: :step, at: integer(), attempt: pos_integer()},
+          transactional: boolean(),
+          matched: non_neg_integer(),
+          omitted: [:name | :matches]
+        }
+  @type recorded_outcome :: %{
+          type: :outcome,
+          sequence: pos_integer(),
+          execution: pos_integer(),
+          duration_ms: float(),
+          outcome: :returned | :threw
+        }
+  @type recorded_transaction :: %{
+          type: :transaction,
+          sequence: pos_integer(),
+          execution: pos_integer(),
+          outcome: :committed | :rolled_back | :unknown,
+          commit: pos_integer() | nil
+        }
+  @type entry ::
+          recorded_change() | recorded_system() | recorded_outcome() | recorded_transaction()
   @type page :: %{
           optional(:error_kind) => String.t(),
           status: :active | :detached | :failed,
@@ -30,7 +58,7 @@ defmodule OdgnEcs.Recording do
           latest: non_neg_integer(),
           evicted: non_neg_integer(),
           bytes: non_neg_integer(),
-          records: [recorded_change()]
+          records: [entry()]
         }
 
   @max_safe 9_007_199_254_740_991
@@ -41,9 +69,12 @@ defmodule OdgnEcs.Recording do
     max_records = Keyword.get(opts, :max_records, 1000)
     max_bytes = Keyword.get(opts, :max_bytes, 1_048_576)
     previous = Keyword.get(opts, :previous, false)
+    systems = Keyword.get(opts, :systems, false)
+    max_matched_ids = Keyword.get(opts, :max_matched_ids, 0)
 
-    unless valid?(max_records) and max_records > 0 and valid?(max_bytes) and is_boolean(previous),
-      do: raise(ArgumentError, "Invalid Recording options")
+    unless valid?(max_records) and max_records > 0 and valid?(max_bytes) and is_boolean(previous) and
+             is_boolean(systems) and valid?(max_matched_ids) and (systems or max_matched_ids == 0),
+           do: raise(ArgumentError, "Invalid Recording options")
 
     table = :ets.new(:odgn_ecs_recording, [:set, :public])
     handle = %__MODULE__{table: table, cache: world.cache}
@@ -56,6 +87,11 @@ defmodule OdgnEcs.Recording do
       evicted: 0,
       bytes: 0,
       commits: 0,
+      attempts: 0,
+      # Keep ordered links outside the state row. Reading or saving the
+      # recorder must not copy all pending executions on each callback.
+      links: if(systems, do: :ets.new(:execution_links, [:ordered_set, :public])),
+      max_matched_ids: max_matched_ids,
       previous: previous,
       max_records: max_records,
       max_bytes: max_bytes
@@ -111,7 +147,13 @@ defmodule OdgnEcs.Recording do
 
       if s.status == :active do
         error = if status == :failed, do: :capture_failed
-        save(handle, Map.merge(%{s | status: status, error: error, frames: []}, diagnostic))
+
+        save(
+          handle,
+          Map.merge(%{s | status: status, error: error, frames: [], links: nil}, diagnostic)
+        )
+
+        if s.links, do: :ets.delete(s.links)
       end
     rescue
       ArgumentError -> :ok
@@ -145,6 +187,146 @@ defmodule OdgnEcs.Recording do
   defp error_kind(kind, _), do: Atom.to_string(kind)
 
   @doc false
+  def system(world, name, source, now, entities, run) do
+    executions =
+      for handle <- attached(world.cache),
+          id =
+            guard_capture(handle, fn s ->
+              if s.links, do: start_system(world, handle, s, name, source, now, entities)
+            end),
+          do: {handle, id}
+
+    if executions == [] do
+      run.()
+    else
+      started = System.monotonic_time()
+
+      try do
+        result = run.()
+        finish_system(executions, started, :returned)
+        result
+      catch
+        kind, reason ->
+          finish_system(executions, started, :threw)
+          :erlang.raise(kind, reason, __STACKTRACE__)
+      end
+    end
+  end
+
+  defp start_system(world, handle, s, name, source, now, entities) do
+    id = s.latest + 1
+    depth = length(s.frames)
+
+    entry = %{
+      type: :system,
+      sequence: id,
+      at: now,
+      time_source: source,
+      context: context(s.frames),
+      transactional: depth > 0,
+      matched: length(entities),
+      omitted: []
+    }
+
+    bytes = size(name)
+
+    {entry, bytes} =
+      if bytes <= s.max_bytes,
+        do: {Map.put(entry, :name, name), bytes},
+        else: {%{entry | omitted: [:name]}, 0}
+
+    {entry, bytes} = matches(world, s, entry, entities, bytes)
+
+    if depth > 0 do
+      :ets.insert(s.links, {id, depth})
+
+      if :ets.info(s.links, :size) > s.max_records do
+        :ets.delete(s.links, :ets.first(s.links))
+      end
+    end
+
+    append(handle, s, entry, bytes)
+    id
+  end
+
+  defp matches(_, %{max_matched_ids: 0}, entry, _, bytes), do: {entry, bytes}
+
+  defp matches(world, s, entry, entities, bytes) do
+    {matches, cost} =
+      entities
+      |> Stream.take(s.max_matched_ids)
+      |> Enum.reduce_while({[], 2}, fn row, {items, cost} = acc ->
+        id = if is_tuple(row), do: elem(row, 0), else: row
+        match = %{id: id, lifetime: lifetime(world, id)}
+        next = cost + size(match) + if(items == [], do: 0, else: 1)
+        if bytes + next <= s.max_bytes, do: {:cont, {[match | items], next}}, else: {:halt, acc}
+      end)
+
+    fit = bytes + cost <= s.max_bytes
+
+    entry =
+      if fit and length(matches) == entry.matched,
+        do: entry,
+        else: %{entry | omitted: entry.omitted ++ [:matches]}
+
+    if fit,
+      do: {Map.put(entry, :matches, Enum.reverse(matches)), bytes + cost},
+      else: {entry, bytes}
+  end
+
+  defp finish_system(executions, started, outcome) do
+    duration =
+      System.convert_time_unit(System.monotonic_time() - started, :native, :microsecond) / 1000
+
+    for {handle, id} <- executions do
+      guard_capture(handle, fn s ->
+        append(
+          handle,
+          s,
+          %{
+            type: :outcome,
+            sequence: s.latest + 1,
+            execution: id,
+            duration_ms: duration,
+            outcome: outcome
+          },
+          0
+        )
+      end)
+    end
+  end
+
+  defp context([]), do: nil
+  defp context([current | _]), do: current.context
+
+  # An ordered_set traverses in execution order. Snapshot only at a boundary.
+  defp links(%{links: nil}), do: []
+  defp links(s), do: :ets.tab2list(s.links)
+
+  defp resolve(handle, s, depth, outcome, commit \\ nil) do
+    Enum.reduce(links(s), s, fn
+      {execution, level}, acc when level > depth ->
+        if outcome != :unknown, do: :ets.delete(s.links, execution)
+
+        append(
+          handle,
+          acc,
+          %{
+            type: :transaction,
+            sequence: acc.latest + 1,
+            execution: execution,
+            outcome: outcome,
+            commit: commit
+          },
+          0
+        )
+
+      _, acc ->
+        acc
+    end)
+  end
+
+  @doc false
   def boundary(world, event) do
     for handle <- attached(world.cache) do
       guard_capture(handle, fn s -> boundary(world, handle, s, event) end)
@@ -158,11 +340,52 @@ defmodule OdgnEcs.Recording do
   # A commit can succeed before its acknowledgement is lost. Keep notes
   # only when the Host can still retry or roll back the transaction.
   defp boundary(world, handle, s, :unconfirmed) do
-    unless world.backend.in_transaction?(world.state), do: save(handle, %{s | frames: []})
+    boundary(world, handle, s, {:unconfirmed, world.backend.in_transaction?(world.state)})
+  end
+
+  defp boundary(world, handle, s, {:unconfirmed_release, name}) do
+    boundary(
+      world,
+      handle,
+      s,
+      {:unconfirmed_release, name, world.backend.in_transaction?(world.state)}
+    )
+  end
+
+  defp boundary(world, handle, s, {:unconfirmed_release, name, active}) do
+    # Only an outermost release attempts a commit. A failed inner release
+    # leaves the enclosing transaction's executions tentative.
+    remaining = Enum.drop_while(s.frames, &(&1.name != {:savepoint, name}))
+
+    if not active or match?([_outermost], remaining) do
+      boundary(world, handle, s, {:unconfirmed, active})
+    end
+  end
+
+  defp boundary(_, handle, s, {:unconfirmed, active}) do
+    s = resolve(handle, s, 0, :unknown)
+
+    unless active do
+      if s.links, do: :ets.delete_all_objects(s.links)
+      save(handle, %{s | frames: []})
+    end
+  end
+
+  defp boundary(_, handle, s, {:step, at}) do
+    if s.links do
+      [current | rest] = s.frames
+      context = %{type: :step, attempt: s.attempts + 1, at: at}
+
+      save(handle, %{
+        s
+        | frames: [%{current | context: context} | rest],
+          attempts: context.attempt
+      })
+    end
   end
 
   defp boundary(_, handle, s, {:open, name}) do
-    save(handle, %{s | frames: [frame(name) | s.frames]})
+    save(handle, %{s | frames: [%{frame(name) | context: context(s.frames)} | s.frames]})
   end
 
   # Memory accepts a commit without an open transaction.
@@ -177,6 +400,7 @@ defmodule OdgnEcs.Recording do
 
     cond do
       action == :rollback ->
+        s = resolve(handle, s, length(rest), :rolled_back)
         save(handle, %{s | frames: rest})
 
       target.name == :replacement ->
@@ -184,11 +408,24 @@ defmodule OdgnEcs.Recording do
 
       true ->
         merged = Enum.reduce(inner, target, &merge/2)
-        accept(world, handle, %{s | frames: rest}, merged)
+
+        if rest == [] do
+          published = accept(world, handle, %{s | frames: []}, merged)
+          commit = if published.commits > s.commits, do: published.commits
+          resolve(handle, published, 0, :committed, commit)
+        else
+          depth = length(rest)
+
+          for {id, level} <- links(s), level > depth do
+            :ets.insert(s.links, {id, depth})
+          end
+
+          accept(world, handle, %{s | frames: rest}, merged)
+        end
     end
   end
 
-  defp frame(name), do: %{name: name, notes: %{}, bytes: 0}
+  defp frame(name), do: %{name: name, notes: %{}, bytes: 0, context: nil}
 
   defp merge(child, parent) do
     %{parent | notes: Map.merge(child.notes, parent.notes), bytes: child.bytes + parent.bytes}

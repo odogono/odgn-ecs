@@ -9,12 +9,20 @@ import {
 } from '../store';
 import { checkJsonValue } from '../store/json';
 import { colEqual, compareCodePoints } from '../store/query-eval';
+import type {
+  SystemContextType,
+  SystemMatches,
+  SystemOutcome,
+  SystemSource
+} from '../store/transactions';
 import { identity, type EntityIdentity } from './identity';
 
 export type RecordingOptions = {
   maxBytes?: number;
+  maxMatchedIds?: number;
   maxRecords?: number;
   previous?: boolean;
+  systems?: boolean;
 };
 
 export type RecordedChange = EntityIdentity & {
@@ -28,19 +36,54 @@ export type RecordedChange = EntityIdentity & {
   type: 'change';
 };
 
-export type RecordingPage = {
+type Context = { at: number; attempt: number; type: SystemContextType };
+
+export type RecordedSystem = {
+  at: number;
+  context: Context | null;
+  matched: number | null;
+  matches?: EntityIdentity[];
+  name?: string;
+  omitted: ('name' | 'matches')[];
+  sequence: number;
+  timeSource: SystemSource;
+  transactional: boolean;
+  type: 'system';
+};
+
+export type RecordedOutcome = {
+  durationMs: number;
+  execution: number;
+  outcome: SystemOutcome;
+  promise?: true;
+  sequence: number;
+  type: 'outcome';
+};
+
+export type RecordedTransaction = {
+  commit: number | null;
+  execution: number;
+  outcome: 'committed' | 'rolled_back' | 'unknown';
+  sequence: number;
+  type: 'transaction';
+};
+
+export type RecordingEntry =
+  RecordedChange | RecordedSystem | RecordedOutcome | RecordedTransaction;
+
+export type RecordingPage<R extends RecordingEntry = RecordedChange> = {
   bytes: number;
   error: 'capture_failed' | null;
   errorKind?: string;
   evicted: number;
   latest: number;
-  records: RecordedChange[];
+  records: R[];
   status: 'active' | 'detached' | 'failed';
 };
 
-export type Recording = {
+export type Recording<R extends RecordingEntry = RecordedChange> = {
   detach(): void;
-  read(options?: { after?: number; limit?: number }): RecordingPage;
+  read(options?: { after?: number; limit?: number }): RecordingPage<R>;
 };
 
 type OriginalRow = { before: Data | undefined; id: Eid; name: string };
@@ -52,6 +95,7 @@ const order = (a: PendingChange, b: PendingChange) =>
   a.id - b.id || compareCodePoints(a.name, b.name);
 type PendingChanges = {
   bytes: number;
+  context?: Context;
   notes: Map<string, PendingChange>;
   replacement: boolean;
 };
@@ -60,6 +104,16 @@ const newPending = (replacement = false): PendingChanges => ({
   notes: new Map(),
   replacement
 });
+// A native brand check leaves rejected Promises untouched. Cache the
+// browser fallback too. Never read .then or use instanceof on Host values.
+let checkPromise: ((value: unknown) => boolean) | undefined;
+const isPromise = (value: unknown) => {
+  checkPromise ??=
+    globalThis.process?.getBuiltinModule?.('node:util')?.types.isPromise ??
+    (() => false);
+  return checkPromise(value);
+};
+
 const encoder = new TextEncoder();
 const size = (data: Data) => {
   checkJsonValue(data);
@@ -87,7 +141,7 @@ class Recorder {
   private readonly options: Required<RecordingOptions>;
   private readonly history = new Map<
     number,
-    { bytes: number; record: RecordedChange }
+    { bytes: number; record: RecordingEntry }
   >();
   private readonly pending: PendingChanges[] = [];
   private status: RecordingPage['status'] = 'active';
@@ -96,15 +150,29 @@ class Recorder {
   private evicted = 0;
   private bytes = 0;
   private commits = 0;
+  private attempts = 0;
+  // Execution sequence -> transaction depth. Never retain callbacks, match
+  // lists or a growing log of all the Systems in a long transaction.
+  private readonly unresolved = new Map<number, number>();
 
   constructor(store: Store, options: Required<RecordingOptions>) {
     this.options = options;
     this.unsubscribe = store.transactions.observeChanges({
+      context: (type, at) => {
+        if (options.systems) {
+          this.pending.at(-1)!.context = { at, attempt: ++this.attempts, type };
+        }
+      },
       deletion: id => this.stage(store, deletions(store, id)),
       detach: () => this.stop('detached'),
       fail: error => this.fail(error),
       finish: count => this.finish(store, count),
-      open: replacement => this.pending.push(newPending(replacement)),
+      open: replacement => {
+        this.pending.push({
+          ...newPending(replacement),
+          context: this.pending.at(-1)?.context
+        });
+      },
       removal: (id, name) => {
         if (this.replacing) {
           return;
@@ -115,6 +183,37 @@ class Recorder {
       rollback: (count = this.pending.length) => {
         if (count) {
           this.pending.splice(-count);
+          this.resolve(this.pending.length, 'rolled_back');
+        }
+      },
+      system: (system, timeSource, at, rows) => {
+        if (!options.systems || this.replacing) {
+          return;
+        }
+        // A Frame normally reads the name for timing after the callback.
+        // Never run a Host accessor early just to describe the execution.
+        const name: unknown =
+          typeof system === 'string'
+            ? system
+            : Object.getOwnPropertyDescriptor(system, 'name')?.value;
+        const execution = this.start(store, name, timeSource, at, rows);
+        return (durationMs, outcome, result) => {
+          const promise = outcome === 'returned' && isPromise(result);
+          this.append({
+            durationMs,
+            execution,
+            outcome,
+            sequence: this.latest + 1,
+            type: 'outcome',
+            ...(promise ? { promise: true } : {})
+          });
+        };
+      },
+      unconfirmed: active => {
+        this.resolve(0, 'unknown');
+        if (!active) {
+          this.pending.length = 0;
+          this.unresolved.clear();
         }
       },
       write: (component, rows) => {
@@ -140,6 +239,7 @@ class Recorder {
       this.unsubscribe();
       this.unsubscribe = undefined;
       this.pending.length = 0;
+      this.unresolved.clear();
       this.status = status;
     }
   }
@@ -149,14 +249,14 @@ class Recorder {
     this.errorKind = errorKind(error);
   }
 
-  handle(): Recording {
+  handle(): Recording<RecordingEntry> {
     return {
       detach: () => this.stop('detached'),
       read: ({ after = 0, limit = 100 } = {}) => {
         if (!valid(after) || !valid(limit)) {
           throw new TypeError('Invalid Recording cursor or limit');
         }
-        const records: RecordedChange[] = [];
+        const records: RecordingEntry[] = [];
         for (
           let i = Math.max(this.evicted, after) + 1;
           i <= this.latest && records.length < limit;
@@ -186,7 +286,17 @@ class Recorder {
       this.stop('detached');
       return;
     }
+    const before = this.commits;
     this.accept(store, closed);
+    if (this.pending.length) {
+      for (const [id, depth] of this.unresolved) {
+        if (depth > this.pending.length) {
+          this.unresolved.set(id, this.pending.length);
+        }
+      }
+    } else {
+      this.resolve(0, 'committed', this.commits > before ? this.commits : null);
+    }
   }
 
   private accept(store: Store, batches: PendingChanges[]) {
@@ -274,16 +384,105 @@ class Recorder {
           }
         }
       }
-      while (
-        this.history.size >= this.options.maxRecords ||
-        this.bytes + bytes > this.options.maxBytes
-      ) {
-        this.bytes -= this.history.get(++this.evicted)!.bytes;
-        this.history.delete(this.evicted);
-      }
-      this.history.set(++this.latest, { bytes, record });
-      this.bytes += bytes;
+      this.append(record, bytes);
     }
+  }
+
+  private start(
+    store: Store,
+    name: unknown,
+    timeSource: SystemSource,
+    at: number,
+    rows: SystemMatches
+  ) {
+    const sequence = this.latest + 1;
+    const record: RecordedSystem = {
+      at,
+      context: this.pending.at(-1)?.context ?? null,
+      matched: rows?.length ?? null,
+      omitted: [],
+      sequence,
+      timeSource,
+      transactional: this.pending.length > 0,
+      type: 'system'
+    };
+    let bytes =
+      typeof name === 'string'
+        ? encoder.encode(JSON.stringify(name)).length
+        : 0;
+    if (typeof name === 'string' && bytes <= this.options.maxBytes) {
+      record.name = name;
+    } else {
+      record.omitted.push('name');
+      bytes = 0;
+    }
+    if (rows && this.options.maxMatchedIds) {
+      const matches: EntityIdentity[] = [];
+      let cost = 2; // []
+      for (const row of rows) {
+        if (matches.length === this.options.maxMatchedIds) {
+          break;
+        }
+        const match = identity(store, typeof row === 'number' ? row : row[0]);
+        const next =
+          cost +
+          (matches.length ? 1 : 0) +
+          encoder.encode(JSON.stringify(match)).length;
+        if (bytes + next > this.options.maxBytes) {
+          break;
+        }
+        matches.push(match);
+        cost = next;
+      }
+      if (bytes + cost <= this.options.maxBytes) {
+        record.matches = matches;
+        bytes += cost;
+      }
+      if (record.matches?.length !== rows.length) {
+        record.omitted.push('matches');
+      }
+    }
+    this.append(record, bytes);
+    if (record.transactional) {
+      this.unresolved.set(sequence, this.pending.length);
+      if (this.unresolved.size > this.options.maxRecords) {
+        this.unresolved.delete(this.unresolved.keys().next().value!);
+      }
+    }
+    return sequence;
+  }
+
+  private resolve(
+    depth: number,
+    outcome: RecordedTransaction['outcome'],
+    commit: number | null = null
+  ) {
+    for (const [execution, level] of this.unresolved) {
+      if (level > depth) {
+        this.append({
+          commit,
+          execution,
+          outcome,
+          sequence: this.latest + 1,
+          type: 'transaction'
+        });
+        if (outcome !== 'unknown') {
+          this.unresolved.delete(execution);
+        }
+      }
+    }
+  }
+
+  private append(record: RecordingEntry, bytes = 0) {
+    while (
+      this.history.size >= this.options.maxRecords ||
+      this.bytes + bytes > this.options.maxBytes
+    ) {
+      this.bytes -= this.history.get(++this.evicted)!.bytes;
+      this.history.delete(this.evicted);
+    }
+    this.history.set(++this.latest, { bytes, record });
+    this.bytes += bytes;
   }
 }
 
@@ -376,11 +575,16 @@ export const attach = (
   store: Store,
   {
     maxBytes = 1_048_576,
+    maxMatchedIds = 0,
     maxRecords = 1000,
-    previous = false
+    previous = false,
+    systems = false
   }: RecordingOptions
 ) => {
   if (
+    typeof systems !== 'boolean' ||
+    !valid(maxMatchedIds) ||
+    (!systems && maxMatchedIds > 0) ||
     !valid(maxRecords) ||
     !maxRecords ||
     !valid(maxBytes) ||
@@ -388,5 +592,11 @@ export const attach = (
   ) {
     throw new TypeError('Invalid Recording options');
   }
-  return new Recorder(store, { maxBytes, maxRecords, previous }).handle();
+  return new Recorder(store, {
+    maxBytes,
+    maxMatchedIds,
+    maxRecords,
+    previous,
+    systems
+  }).handle();
 };

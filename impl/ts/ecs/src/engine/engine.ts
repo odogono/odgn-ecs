@@ -5,7 +5,6 @@ import {
   dueSystems,
   nextDue,
   rollback,
-  runSystem,
   takeChanges,
   type ChangeSetEntry,
   type Eid,
@@ -13,6 +12,7 @@ import {
   type System
 } from '../store';
 import { checkJsonValue } from '../store/json';
+import { runScheduledSystem } from '../store/system';
 import type { EngineAdapter, EngineOutcome, EnginePending } from './adapter';
 import {
   checkIdempotencyKey,
@@ -341,10 +341,12 @@ export const createEngine = <V = unknown>(
     input: Input<R, V>,
     stepOptions: StepOptions<R> = {}
   ): Promise<StepResult<R>> =>
-    store.transactions.duringAsyncExecution(() => runStep(input, stepOptions));
+    store.transactions.duringAsyncExecution(() =>
+      runStep(h => runInput(h, input), stepOptions)
+    );
 
   const runStep = async <R>(
-    input: Input<R, V>,
+    execute: (h: Step<V>) => Promise<R>,
     stepOptions: StepOptions<R>
   ): Promise<StepResult<R>> => {
     ensureRunning();
@@ -392,6 +394,7 @@ export const createEngine = <V = unknown>(
       worldTime = stepOptions.at;
     }
     const now = worldTime;
+    store.transactions.recordContext('step', now);
     const before = new Map(
       [...waiting].map(([key, w]) => [key, { ...w }] as const)
     );
@@ -409,7 +412,7 @@ export const createEngine = <V = unknown>(
       putWorldTime(store, now);
       talk?.beginStep?.();
       stepOpen = true;
-      value = await runInput(h, input);
+      value = await execute(h);
       pump(now);
       await settleWaiting(h, () => {
         consumedCommittedWaiting = true;
@@ -521,7 +524,9 @@ export const createEngine = <V = unknown>(
       await step(() => undefined);
     }
     for (const system of dueSystems(store, systems, ms)) {
-      await step(s => runSystem(store, system, s.now, s));
+      await store.transactions.duringAsyncExecution(() =>
+        runStep(s => runScheduledSystem(store, system, s.now, s), {})
+      );
     }
   };
 

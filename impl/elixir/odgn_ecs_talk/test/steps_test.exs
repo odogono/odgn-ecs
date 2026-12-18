@@ -3,7 +3,7 @@
 defmodule OdgnEcsEngine.StepsTest do
   use ExUnit.Case, async: true
 
-  alias OdgnEcs.{Column, Component}
+  alias OdgnEcs.{Column, Component, Recording}
   alias OdgnEcsEngine.Delivery
 
   for {file, label, spec} <- OdgnEcsEngine.Corpus.suite!("steps"),
@@ -22,9 +22,41 @@ defmodule OdgnEcsEngine.StepsTest do
   # The case's Steps, each checked as it runs
   defp run_case(spec, c, backend) do
     engine = engine(spec, backend)
+    if c["fail_first_output"], do: Process.put(:fail_first_output, true)
+
+    history =
+      if c["execution_log"] do
+        {:ok, history} = OdgnEcs.Inspect.start_recording(engine.world, systems: true)
+        history
+      end
+
     Enum.reduce(c["steps"], engine, &run_step/2)
     OdgnEcs.close(engine.world)
+
+    if history do
+      %{status: :detached, evicted: 0, records: records} =
+        Recording.read(history, limit: length(c["execution_log"]) + 1)
+
+      rows = Enum.map(records, &execution_row/1)
+      assert rows |> JSON.encode!() |> JSON.decode!() == c["execution_log"]
+    end
   end
+
+  defp execution_row(%{type: :system, transactional: true} = r),
+    do: [r.sequence, :system, r.name, r.time_source, r.at, r.context, r.matched]
+
+  defp execution_row(%{type: :outcome} = r),
+    do: [
+      r.sequence,
+      :outcome,
+      r.execution,
+      if(r.outcome == :returned, do: :success, else: r.outcome)
+    ]
+
+  defp execution_row(%{type: :transaction} = r),
+    do: [r.sequence, :transaction, r.execution, r.outcome, r.commit]
+
+  defp execution_row(%{type: :change} = r), do: [r.sequence, :change, r.component, r.commit]
 
   defp run_step(%{"step" => input} = s, engine) do
     {result, engine} = OdgnEcsEngine.step(engine, input(engine, input), step_opts(s))
@@ -109,6 +141,7 @@ defmodule OdgnEcsEngine.StepsTest do
     end
 
     take_shown = fn ->
+      if Process.delete(:fail_first_output), do: raise("The case rejects the first Step output")
       {:ok, rows} = OdgnEcs.host_scan(world, "step_output")
 
       for {key, _} <- rows do

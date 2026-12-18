@@ -138,7 +138,9 @@ test('retrying a failed Frame and Step records only successful work and preserve
     onTestFinished(() => world.close());
     const entity = world.create({ info: { tags: [] } });
     world.flush();
-    const recording = enabled ? ok(startRecording(world)) : undefined;
+    const recording = enabled
+      ? ok(startRecording(world, { systems: true }))
+      : undefined;
     const order: string[] = [];
     let fail = true;
     const loop = createFrameLoop(
@@ -186,10 +188,12 @@ test('retrying a failed Frame and Step records only successful work and preserve
     expect((await step(true)).ok).toBe(false);
     const result = await step(false);
     if (recording) {
-      expect(recording.read().records.map(r => r.data?.tags)).toEqual([
-        ['second'],
-        ['ok']
-      ]);
+      expect(
+        recording
+          .read()
+          .records.filter(r => r.type === 'change')
+          .map(r => r.data?.tags)
+      ).toEqual([['second'], ['ok']]);
     }
     return {
       changes: takeChanges(world.store),

@@ -5,7 +5,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, onTestFinished, test } from 'bun:test';
 import { chromium, type Browser } from 'playwright';
 
 import { bundle } from '../scripts/bundle';
@@ -37,8 +37,16 @@ afterAll(async () => {
   server?.stop(true);
 }, 30_000);
 
+// A missed assertion must not leave a live Worker and WebGL renderer
+// competing with the next test for CPU on the software-rendered CI runner.
+const openPage = async (options?: Parameters<Browser['newPage']>[0]) => {
+  const page = await browser.newPage(options);
+  onTestFinished(() => page.close());
+  return page;
+};
+
 test('the ship breaches the shields and destroys the castle in the Worker', async () => {
-  const page = await browser.newPage({
+  const page = await openPage({
     viewport: { height: 720, width: 1280 }
   });
   const errors: string[] = [];
@@ -94,20 +102,23 @@ test('the ship breaches the shields and destroys the castle in the Worker', asyn
     () => Number(document.querySelector('#score')!.textContent) > 0
   );
   expect(Number(await page.textContent('#shields'))).toBeLessThan(42);
-  await page.waitForFunction(
-    () =>
-      document.querySelector('#shields')!.textContent === '0' &&
-      !document.querySelector('#banner')!.textContent
-  );
-  await page.keyboard.up('Space');
-  // The banner lasts 600 ms. Check each rendered frame so a locator
-  // retry interval cannot skip the whole announcement.
-  await page.waitForFunction(() => {
-    const banner = document.querySelector('#banner')!;
-    return (
-      banner.textContent === 'Castle destroyed' && banner.checkVisibility()
-    );
-  });
+  // Watch the 600 ms banner before releasing fire. On a busy runner the
+  // key-up round trip can outlast the entire announcement.
+  await Promise.all([
+    page.waitForFunction(() => {
+      const banner = document.querySelector('#banner')!;
+      return (
+        banner.textContent === 'Castle destroyed' && banner.checkVisibility()
+      );
+    }),
+    page
+      .waitForFunction(
+        () =>
+          document.querySelector('#shields')!.textContent === '0' &&
+          !document.querySelector('#banner')!.textContent
+      )
+      .then(() => page.keyboard.up('Space'))
+  ]);
   await page.waitForFunction(
     () => document.querySelector('#wave')!.textContent === '02'
   );
@@ -128,11 +139,10 @@ test('the ship breaches the shields and destroys the castle in the Worker', asyn
   expect(
     await page.locator('#records tr:first-child td:last-child').textContent()
   ).toBe('-----');
-  await page.close();
 }, 90_000);
 
 test('a completed run saves initials and score across reloads', async () => {
-  const page = await browser.newPage();
+  const page = await openPage();
   await page.goto(server.url.href);
   await page.locator('#start').click();
   await page.locator('[aria-label="2 lives"]').waitFor();
@@ -154,11 +164,10 @@ test('a completed run saves initials and score across reloads', async () => {
   expect(
     await page.locator('#records tr:first-child td').allTextContents()
   ).toEqual(['01', 'MRD', '01', score!]);
-  await page.close();
 }, 90_000);
 
 test('Sector patrol keeps flying after the first core falls and restarts in the same mode', async () => {
-  const page = await browser.newPage();
+  const page = await openPage();
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(server.url.href);
@@ -192,11 +201,10 @@ test('Sector patrol keeps flying after the first core falls and restarts in the 
   await page.locator('#radar').waitFor();
   expect(await page.textContent('#castle-name')).toBe('2 castles');
   expect(errors).toEqual([]);
-  await page.close();
 }, 100_000);
 
 test('linked practice starts at the fortress and leaves classic play unchanged', async () => {
-  const page = await browser.newPage();
+  const page = await openPage();
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(server.url.href);
@@ -230,11 +238,10 @@ test('linked practice starts at the fortress and leaves classic play unchanged',
   expect(await page.textContent('#stage-label')).toBe('WAVE');
   expect(await page.locator('#links').isVisible()).toBe(false);
   expect(errors).toEqual([]);
-  await page.close();
 }, 100_000);
 
 test('swarm practice launches Hive in classic space and restarts there', async () => {
-  const page = await browser.newPage();
+  const page = await openPage();
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(server.url.href);
@@ -253,5 +260,4 @@ test('swarm practice launches Hive in classic space and restarts there', async (
   expect(await page.textContent('#stage-label')).toBe('PRACTICE');
   expect(await page.locator('#radar').isVisible()).toBe(false);
   expect(errors).toEqual([]);
-  await page.close();
 }, 60_000);

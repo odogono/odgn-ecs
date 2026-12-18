@@ -1,0 +1,70 @@
+{
+  "components": [
+    { "name": "mark", "columns": [{ "name": "n", "type": "int" }] }
+  ],
+  "edl": "entity bell { mark { n: 0 } }",
+  "scripts": [
+    {
+      "entity": "bell",
+      "source": "on beat\n  change the target, \"mark\", {n: 1}\nend beat\n"
+    }
+  ],
+  "systems": [
+    {
+      "name": "pulse",
+      "every": 5,
+      "query": { "with": ["mark"] },
+      "deliver": "beat"
+    }
+  ],
+  "cases": [
+    {
+      "name": "a scheduled System succeeds before output rolls back its Step, then retries at the same World time",
+      "fail_first_output": true,
+      "steps": [
+        {
+          "advance": 7,
+          "expect": [
+            { "error": true, "world": { "bell": { "mark": { "n": 0 } } } }
+          ],
+          "next_deadline": 5
+        },
+        {
+          "advance": 7,
+          "expect": [
+            {
+              "world_time": 7,
+              "changes": [["bell", "mark", "changed", { "n": 1 }]]
+            }
+          ],
+          "next_deadline": 12
+        }
+      ],
+      "execution_log": [
+        [
+          1,
+          "system",
+          "pulse",
+          "engine",
+          7,
+          { "type": "step", "at": 7, "attempt": 1 },
+          1
+        ],
+        [2, "outcome", 1, "success"],
+        [3, "transaction", 1, "rolled_back", null],
+        [
+          4,
+          "system",
+          "pulse",
+          "engine",
+          7,
+          { "type": "step", "at": 7, "attempt": 2 },
+          1
+        ],
+        [5, "outcome", 4, "success"],
+        [6, "change", "mark", 1],
+        [7, "transaction", 4, "committed", 1]
+      ]
+    }
+  ]
+}

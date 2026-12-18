@@ -14,6 +14,7 @@ import {
   startRecording,
   type Page,
   type Recording,
+  type RecordingEntry,
   type ReferenceDirection
 } from '../../inspect';
 import {
@@ -140,7 +141,7 @@ const build = async (backend: CorpusBackend, spec: Omit<Spec, 'cases'>) => {
   return {
     ids,
     lifetimes: new Map<string, string>(),
-    recordings: new Map<string, Recording>(),
+    recordings: new Map<string, Recording<RecordingEntry>>(),
     store
   };
 };
@@ -317,13 +318,17 @@ const runOp = (context: Awaited<ReturnType<typeof build>>, op: unknown[]) => {
     case 'start_recording': {
       const opts = op[2] as {
         max_bytes?: number;
+        max_matched_ids?: number;
         max_records?: number;
         previous?: boolean;
+        systems?: boolean;
       };
       const result = startRecording(store, {
         maxBytes: opts.max_bytes,
+        maxMatchedIds: opts.max_matched_ids,
         maxRecords: opts.max_records,
-        previous: opts.previous
+        previous: opts.previous,
+        systems: opts.systems
       });
       if (result.status !== 'ok') {
         throw new Error('Unexpected busy recorder');
@@ -334,6 +339,51 @@ const runOp = (context: Awaited<ReturnType<typeof build>>, op: unknown[]) => {
     case 'detach':
       context.recordings.get(a)!.detach();
       break;
+    case 'execution_log': {
+      const page = context.recordings.get(a)!.read({ after: op[2] as number });
+      expect(page.status).toBe('active');
+      const rows = page.records.map(record => {
+        const { sequence, type } = record;
+        switch (record.type) {
+          case 'system': {
+            expect(record.timeSource).toBe('caller');
+            expect(record.context).toBeNull();
+            const matches = record.matches?.map(match => {
+              const label = [...ids].find(([, id]) => match.id === id)![0];
+              expect(match.lifetime).toBe(lifetimes.get(label)!);
+              return label;
+            });
+            return [
+              sequence,
+              type,
+              record.name ?? null,
+              record.at,
+              record.transactional,
+              record.matched,
+              matches ?? null,
+              record.omitted
+            ];
+          }
+          case 'outcome':
+            expect(
+              Number.isFinite(record.durationMs) && record.durationMs >= 0
+            ).toBe(true);
+            return [sequence, type, record.execution, record.outcome];
+          case 'transaction':
+            return [
+              sequence,
+              type,
+              record.execution,
+              record.outcome,
+              record.commit
+            ];
+          case 'change':
+            return [sequence, type, record.component, record.commit];
+        }
+      });
+      expect(rows).toEqual(op[3] as never);
+      break;
+    }
     case 'recording': {
       const page = context.recordings
         .get(a)!

@@ -20,7 +20,13 @@ import { compareCodePoints } from '../store/query-eval';
 import type { Components } from '../types';
 import type { World } from '../world';
 import { identity, type EntityIdentity } from './identity';
-import { attach, type Recording, type RecordingOptions } from './recording';
+import {
+  attach,
+  type RecordedChange,
+  type Recording,
+  type RecordingEntry,
+  type RecordingOptions
+} from './recording';
 
 export type Inspection<T> = { status: 'busy' } | { status: 'ok'; value: T };
 export type Page = { limit?: number; offset?: number };
@@ -29,6 +35,10 @@ export type {
   Recording,
   RecordingOptions,
   RecordedChange,
+  RecordedSystem,
+  RecordedOutcome,
+  RecordedTransaction,
+  RecordingEntry,
   RecordingPage
 } from './recording';
 export type InspectedEntity = EntityIdentity & {
@@ -104,11 +114,21 @@ const page = ({ limit = 100, offset = 0 }: Page) => {
   return { limit, offset };
 };
 
-/** Start an independent history of committed Component changes. */
-export const startRecording = <T extends Components>(
+/** Record committed changes and, with `systems: true`, System executions. */
+export function startRecording<T extends Components>(
+  source: Source<T>,
+  options?: RecordingOptions & { systems?: false }
+): Inspection<Recording<RecordedChange>>;
+export function startRecording<T extends Components>(
+  source: Source<T>,
+  options?: RecordingOptions
+): Inspection<Recording<RecordingEntry>>;
+export function startRecording<T extends Components>(
   source: Source<T>,
   options: RecordingOptions = {}
-): Inspection<Recording> => read(source, ({ store }) => attach(store, options));
+): Inspection<Recording<RecordingEntry>> {
+  return read(source, ({ store }) => attach(store, options));
+}
 
 /** Detached Component Definitions in ascending name order. */
 export const inspectDefinitions = <T extends Components>(

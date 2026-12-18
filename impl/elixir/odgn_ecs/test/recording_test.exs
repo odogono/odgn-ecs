@@ -1,3 +1,5 @@
+Code.require_file("support/system_recording_cases.exs", __DIR__)
+
 defmodule OdgnEcs.RecordingTest do
   use ExUnit.Case, async: true
   alias OdgnEcs.{Column, Component, Recording}
@@ -26,6 +28,26 @@ defmodule OdgnEcs.RecordingTest do
     assert %{status: :detached, records: [%{omitted: [:data]}]} = Recording.read(handle, after: 1)
     assert %{records: []} = Recording.read(handle, limit: 0)
     :ok = Recording.dispose(handle)
+  end
+
+  test "long transactions keep only the newest links and release them on detach" do
+    {world, _} = setup_world()
+    {:ok, history} = Inspection.start_recording(world, systems: true, max_records: 3)
+    links = :ets.lookup_element(history.table, :state, 2).links
+    system = %OdgnEcs.System{name: "tick", every: 1, run: fn _, _ -> :ok end}
+
+    :ok = OdgnEcs.begin(world)
+    for at <- 1..100, do: :ok = OdgnEcs.System.run(world, system, at, nil)
+    assert :ets.info(links, :size) == 3
+    :ok = OdgnEcs.commit(world)
+    assert :ets.info(links, :size) == 0
+    assert %{latest: 203, evicted: 200, records: records} = Recording.read(history)
+    assert Enum.map(records, & &1.execution) == [195, 197, 199]
+
+    :ok = Task.async(fn -> Recording.detach(history) end) |> Task.await()
+    assert :ets.info(links) == :undefined
+    assert Recording.read(history).records == records
+    :ok = OdgnEcs.close(world)
   end
 
   test "a capture fault stops only the affected Recording and preserves the Host error" do
@@ -137,7 +159,15 @@ defmodule OdgnEcs.RecordingTest do
       :ok = OdgnEcs.put(world, id, "label", %{"v" => "before"})
 
       {:ok, history} =
-        if enabled, do: Inspection.start_recording(world, previous: true), else: {:ok, nil}
+        if enabled,
+          do: Inspection.start_recording(world, previous: true, systems: true),
+          else: {:ok, nil}
+
+      system = %OdgnEcs.System{
+        name: "write",
+        every: 1,
+        run: fn _, value -> OdgnEcs.put(world, id, "label", %{"v" => value}) end
+      }
 
       engine = OdgnEcsEngine.new(world)
 
@@ -145,7 +175,7 @@ defmodule OdgnEcs.RecordingTest do
         OdgnEcsEngine.step(
           engine,
           fn _ ->
-            :ok = OdgnEcs.put(world, id, "label", %{"v" => "failed"})
+            :ok = OdgnEcs.System.run(world, system, 1, "failed")
             raise "retry"
           end,
           at: 25
@@ -155,14 +185,14 @@ defmodule OdgnEcs.RecordingTest do
         OdgnEcsEngine.step(
           engine,
           fn _ ->
-            OdgnEcs.put(world, id, "label", %{"v" => "ok"})
+            OdgnEcs.System.run(world, system, 1, "ok")
           end,
           at: 25
         )
 
       if history do
-        assert %{records: [%{data: %{"v" => "ok"}, previous: %{data: %{"v" => "before"}}}]} =
-                 Recording.read(history)
+        assert [%{data: %{"v" => "ok"}, previous: %{data: %{"v" => "before"}}}] =
+                 Enum.filter(Recording.read(history).records, &(&1.type == :change))
       end
 
       outcome = {result, OdgnEcsEngine.world_time(engine), OdgnEcs.take_changes(world)}
@@ -206,6 +236,94 @@ defmodule OdgnEcs.RecordingTest do
              records: [%{commit: 1, kind: :added, data: %{"v" => "three"}}]
            } = Recording.read(history)
 
+    :ok = OdgnEcs.close(world)
+  end
+
+  test "direct Systems retain entry order and standalone writes when the outer callback fails" do
+    {world, id} = setup_world()
+    {:ok, history} = Inspection.start_recording(world, systems: true, max_matched_ids: 1)
+
+    inner = %OdgnEcs.System{
+      name: "inner",
+      every: 1,
+      run: fn _, _ ->
+        OdgnEcs.put(world, id, "label", %{"v" => "new"})
+      end
+    }
+
+    outer = %OdgnEcs.System{
+      name: "outer",
+      every: 1,
+      run: fn _, _ ->
+        :ok = OdgnEcs.System.run(world, inner, 99, nil)
+        throw(:original)
+      end
+    }
+
+    assert :original = catch_throw(OdgnEcs.System.run(world, outer, 7, nil))
+
+    assert %{
+             records: [
+               %{
+                 type: :system,
+                 name: "outer",
+                 sequence: 1,
+                 transactional: false,
+                 matches: [%{id: ^id}]
+               },
+               %{type: :system, name: "inner", sequence: 2},
+               %{type: :change, data: %{"v" => "new"}},
+               %{type: :outcome, execution: 2, outcome: :returned},
+               %{type: :outcome, execution: 1, outcome: :threw}
+             ]
+           } = Recording.read(history)
+
+    :ok = OdgnEcs.close(world)
+  end
+
+  test "a missing savepoint does not resolve an open transaction" do
+    {world, _} = setup_world(backend: OdgnEcs.Memory)
+    {:ok, history} = Inspection.start_recording(world, systems: true)
+    :ok = OdgnEcs.begin(world)
+    system = %OdgnEcs.System{name: "tick", every: 1, run: fn _, _ -> 42 end}
+    assert 42 = OdgnEcs.System.run(world, system, 1, nil)
+    assert {:error, _} = OdgnEcs.release(world, "missing")
+    :ok = OdgnEcs.commit(world)
+
+    assert [%{sequence: 3, type: :transaction, execution: 1, outcome: :committed, commit: nil}] =
+             Recording.read(history, after: 2).records
+
+    :ok = OdgnEcs.close(world)
+  end
+
+  test "a recorder can detach mid-callback independently of another recorder's budget" do
+    {world, _} = setup_world()
+
+    assert_raise ArgumentError, fn ->
+      Inspection.start_recording(world, systems: true, max_matched_ids: -1)
+    end
+
+    assert_raise ArgumentError, fn -> Inspection.start_recording(world, max_matched_ids: 1) end
+
+    {:ok, short} =
+      Inspection.start_recording(world, systems: true, max_matched_ids: 1, max_bytes: 6)
+
+    {:ok, early} = Inspection.start_recording(world, systems: true)
+    system = %OdgnEcs.System{name: "tick", every: 1, run: fn _, _ -> Recording.detach(early) end}
+    :ok = OdgnEcs.begin(world)
+    :ok = OdgnEcs.System.run(world, system, 0, nil)
+    :ok = OdgnEcs.rollback(world)
+
+    assert %{
+             bytes: 6,
+             records: [
+               %{name: "tick", omitted: [:matches]},
+               %{outcome: :returned},
+               %{outcome: :rolled_back}
+             ]
+           } = Recording.read(short)
+
+    assert %{status: :detached, records: [%{name: "tick"}]} = Recording.read(early)
     :ok = OdgnEcs.close(world)
   end
 end
