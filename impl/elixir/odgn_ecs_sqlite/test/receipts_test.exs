@@ -37,7 +37,8 @@ defmodule OdgnEcsEngine.ReceiptsTest do
         )
       end)
 
-    assert_receive {:DOWN, ^ref, :process, ^pid, :killed}
+    # The worker opens a file, creates the schema and commits before crashing.
+    assert_receive {:DOWN, ^ref, :process, ^pid, :killed}, 5_000
     assert :atomics.get(runs, 1) == 1
 
     # Reopen the SQLite World and retry with the same Idempotency key
