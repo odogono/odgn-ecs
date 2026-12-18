@@ -76,6 +76,12 @@ jobs:
           name: release
           path: dist/release
           if-no-files-found: error
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-rehearsal-failed
+          path: dist/release
+          if-no-files-found: ignore
 
   npm:
     needs: verify
@@ -193,6 +199,8 @@ jobs:
         with:
           ref: refs/tags/${{ needs.verify.outputs.tag }}
           fetch-depth: 0
+      # Skips ./.github/actions/setup intentionally (no bun install or BEAM needed).
+      # Keep bun-version in sync with .github/actions/setup/action.yml.
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.4.5"

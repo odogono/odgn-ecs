@@ -8,7 +8,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { mixRef, tsRange } from '../northtalk/pins';
+import { STORAGE_FORMAT } from '../../impl/ts/ecs/src/store/format';
+import { readNorthTalkPins } from '../northtalk/pins';
 import { tarballName } from '../pack/pack';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -37,6 +38,7 @@ export type ReleaseNotesInput = {
   northTalkTsVersion: string;
   npmShas: Readonly<Record<string, string>>;
   publishRunUrl?: string;
+  storageFormat?: number;
   tag: string;
 };
 
@@ -49,6 +51,7 @@ export const formatReleaseNotes = ({
   northTalkTsVersion,
   npmShas,
   publishRunUrl,
+  storageFormat = STORAGE_FORMAT,
   tag
 }: ReleaseNotesInput): string => {
   const version = tag.replace(/^v/, '');
@@ -60,7 +63,7 @@ export const formatReleaseNotes = ({
   return [
     `All six libraries are released together as ${version}, from [\`${shortCommit}\`](https://github.com/odogono/odgn-ecs/commit/${commit}).`,
     '',
-    `World files use **storage format 2** ([ADR 0002](https://github.com/odogono/odgn-ecs/blob/${tag}/docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md)).`,
+    `World files use **storage format ${storageFormat}** ([ADR 0002](https://github.com/odogono/odgn-ecs/blob/${tag}/docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md)).`,
     '',
     '| Library | From | Checked |',
     '| --- | --- | --- |',
@@ -128,14 +131,20 @@ if (import.meta.main) {
     process.exit(1);
   }
   const version = tag.replace(/^v/, '');
-  const commit =
-    values.commit ??
-    Bun.spawnSync(['git', 'rev-parse', `${tag}^{commit}`], {
+  let commit = values.commit;
+  if (!commit) {
+    const rev = Bun.spawnSync(['git', 'rev-parse', `${tag}^{commit}`], {
       cwd: ROOT,
+      stderr: 'pipe',
       stdout: 'pipe'
-    })
-      .stdout.toString()
-      .trim();
+    });
+    if (rev.exitCode !== 0) {
+      throw new Error(
+        `git rev-parse ${tag}^{commit} failed: ${rev.stderr.toString().trim()}`
+      );
+    }
+    commit = rev.stdout.toString().trim();
+  }
 
   const npmNames = ['@odgn/ecs', '@odgn/ecs-sqlite', '@odgn/ecs-talk'] as const;
   const npmShas = Object.fromEntries(
@@ -148,15 +157,7 @@ if (import.meta.main) {
     odgn_ecs: await fetchHexChecksum('odgn_ecs', version),
     odgn_ecs_sqlite: await fetchHexChecksum('odgn_ecs_sqlite', version)
   };
-  const northTalkTsVersion = tsRange(
-    readFileSync(join(ROOT, 'impl/ts/ecs-talk/package.json'), 'utf8')
-  );
-  const northTalkRef = mixRef(
-    readFileSync(join(ROOT, 'impl/elixir/odgn_ecs_talk/mix.exs'), 'utf8')
-  );
-  if (!northTalkTsVersion || !northTalkRef) {
-    throw new Error('Could not read NorthTalk pins from ecs-talk manifests');
-  }
+  const { northTalkRef, northTalkTsVersion } = readNorthTalkPins(ROOT);
   const changelogSection = extractChangelogSection(
     readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8'),
     version

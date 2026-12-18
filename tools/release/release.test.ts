@@ -89,6 +89,9 @@ test('bumps package.json, mix.exs, and SQLite README versions', () => {
       '0.4.0'
     )
   ).toBe('Adding `{:odgn_ecs_sqlite, "~> 0.4.0"}` enables it.');
+  expect(() => bumpSqliteReadme('no version snippet here', '0.4.0')).toThrow(
+    'could not find {:odgn_ecs_sqlite, "~> x.y.z"}'
+  );
 });
 
 test('inserts the release intro under the changelog heading', () => {

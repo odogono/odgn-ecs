@@ -15,12 +15,13 @@ import {
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { STORAGE_FORMAT } from '../../impl/ts/ecs/src/store/format';
 import {
   changelogSection,
   parseFragment,
   type Fragment
 } from '../commits/fragment';
-import { mixRef, tsRange } from '../northtalk/pins';
+import { readNorthTalkPins } from '../northtalk/pins';
 import { MANIFESTS, versionOf } from './versions';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -54,23 +55,29 @@ export const bumpManifest = (
 };
 
 /** Updates `{:odgn_ecs_sqlite, "~> x.y.z"}` in the Elixir SQLite README */
-export const bumpSqliteReadme = (text: string, version: string): string =>
-  text.replace(
-    /(\{:odgn_ecs_sqlite,\s*"~>\s*)\d+\.\d+\.\d+("\})/,
-    `$1${version}$2`
-  );
+export const bumpSqliteReadme = (text: string, version: string): string => {
+  const pattern = /(\{:odgn_ecs_sqlite,\s*"~>\s*)\d+\.\d+\.\d+("\})/;
+  if (!pattern.test(text)) {
+    throw new Error(
+      `${SQLITE_README}: could not find {:odgn_ecs_sqlite, "~> x.y.z"}`
+    );
+  }
+  return text.replace(pattern, `$1${version}$2`);
+};
 
 /** Renders the one-line summary inserted under `## <version> (<date>)` */
 export const releaseIntro = ({
   northTalkRef,
   northTalkTsVersion,
+  storageFormat = STORAGE_FORMAT,
   version
 }: {
   northTalkRef: string;
   northTalkTsVersion: string;
+  storageFormat?: number;
   version: string;
 }): string =>
-  `All six libraries share v${version}. The adapters pair \`@northtalk/ts\` ${northTalkTsVersion} with Elixir \`north_talk\` at \`${northTalkRef}\`, and World files use storage format 2.`;
+  `All six libraries share v${version}. The adapters pair \`@northtalk/ts\` ${northTalkTsVersion} with Elixir \`north_talk\` at \`${northTalkRef}\`, and World files use storage format ${storageFormat}.`;
 
 /** Inserts `intro` between the section's `## ...` heading and its body */
 export const withIntro = (section: string, intro: string): string => {
@@ -131,12 +138,10 @@ if (import.meta.main) {
       );
     }
     const sqliteReadmePath = join(ROOT, SQLITE_README);
-    if (existsSync(sqliteReadmePath)) {
-      writeFileSync(
-        sqliteReadmePath,
-        bumpSqliteReadme(readFileSync(sqliteReadmePath, 'utf8'), requested)
-      );
-    }
+    writeFileSync(
+      sqliteReadmePath,
+      bumpSqliteReadme(readFileSync(sqliteReadmePath, 'utf8'), requested)
+    );
     const install = Bun.spawnSync(['bun', 'install'], {
       cwd: ROOT,
       stderr: 'inherit',
@@ -155,20 +160,12 @@ if (import.meta.main) {
     process.exit(1);
   }
 
-  const northTalkTsVersion = tsRange(
-    readFileSync(join(ROOT, 'impl/ts/ecs-talk/package.json'), 'utf8')
-  );
-  const northTalkRef = mixRef(
-    readFileSync(join(ROOT, 'impl/elixir/odgn_ecs_talk/mix.exs'), 'utf8')
-  );
+  const { northTalkRef, northTalkTsVersion } = readNorthTalkPins(ROOT);
   const rawSection = changelogSection(`${version} (${date})`, fragments);
-  const section =
-    northTalkTsVersion && northTalkRef
-      ? withIntro(
-          rawSection,
-          releaseIntro({ northTalkRef, northTalkTsVersion, version })
-        )
-      : rawSection;
+  const section = withIntro(
+    rawSection,
+    releaseIntro({ northTalkRef, northTalkTsVersion, version })
+  );
 
   writeFileSync(
     CHANGELOG,
