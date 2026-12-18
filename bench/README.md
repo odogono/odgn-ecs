@@ -56,6 +56,49 @@ Times are milliseconds. **Over** counts frames over budget out of 4,000 per row.
 
 In Chromium, the memory store reduced the classic median by 23%, but increased the linked median by 15% relative to SQLite. The same direction held in all four pairs in each runtime. In linked play, memory saved about 1 ms building a browser snapshot, while its median flush took 3.33 ms longer. The flush is the first place to profile if optimising this workload. Neither store exceeded the simulation budget in any measured linked frame on this machine.
 
+## Inspection in a browser Worker
+
+Use the same setup as the store comparison, with Git and `tar` installed. Both revisions must be available locally. For example, to compare the last commit before inspection with the first one supporting both Change and System recording, run
+
+```sh
+bun run bench:stores --compare 0d064df --candidate 9a79d4c --pairs 4 --json > inspection.json
+```
+
+Omit `--candidate` to use `HEAD`. The runner archives `@odgn/ecs` and `@odgn/ecs-sqlite` from each commit into temporary directories. Both builds use the current checkout’s Arcade game, replay code and installed SQLite WASM distribution. Local library edits are excluded. Use trusted commits compatible with those dependencies. The candidate must support `startRecording(world, { systems: true })`. This mode runs only in Chromium and accepts the same `--swarm` and `--debris` options.
+
+Each trial starts a fresh module Worker and World with the usual 200 warm-up and 1,000 timed frames. The runner makes two comparisons for each workload and backend.
+
+1. **Inspection disabled.** Alternate the baseline and candidate, reversing their order every pair. Neither Worker imports the inspection API.
+2. **Recording enabled.** After all disabled comparisons, pair a fresh disabled candidate with the same candidate recording Component changes and Frame Systems. Reverse the order every pair again. The recorder attaches before warm-up with the default limits, previous values off and matched IDs off. The runner checks for an active, nonempty Recording after timing. The JSON field `recorded` gives its last sequence number, including evicted entries.
+
+The runner stops on a different replay fingerprint anywhere in a workload, a different SQLite version or an unexpected recording state. JSON includes both commit IDs and each pair in execution order. The text report gives the median of the individual pairs’ percentage changes in p50 frame time (simulation plus snapshot). Positive means slower. The first comparison uses the baseline as its denominator and the second uses the disabled candidate.
+
+The runner flags a disabled median slowdown above 2% for investigation (`investigate` in JSON). Check how many pairs crossed 2% and whether the slowdown appeared in both orders before calling it sustained. Use an even number of pairs, at least four, to give each order equal weight. An odd count gives the first order one extra pair. One pair is useful for a smoke test. This threshold is diagnostic and runs outside CI.
+
+### Inspection results, 2026-12-18
+
+[All 64 trials and replay digests](results/2026-12-18/inspection.json) from the comparison above on an Apple M5 running macOS 27.2.1, Bun 1.4.5, Chromium 156.0.8078.4 and SQLite WASM 3.54.1. Each workload had one fingerprint across both backends, revisions and recording states.
+
+**Inspection disabled.** No sustained slowdown appeared. One Classic pair on each backend exceeded 2%, with a maximum of 6.47% on memory. The other three pairs on each backend stayed below the threshold. No Linked pair exceeded it. The revisions also span changes to EDL and the engine, so this measures the combined change between commits.
+
+| Replay  | Store  | Baseline p50 (ms) | Disabled p50 (ms) | Paired change |
+| ------- | ------ | ----------------: | ----------------: | ------------: |
+| Classic | memory |             0.514 |             0.508 |        −0.90% |
+| Classic | SQLite |             2.436 |             2.449 |        +0.06% |
+| Linked  | memory |             1.377 |             1.375 |        −0.18% |
+| Linked  | SQLite |             4.865 |             4.855 |        −0.72% |
+
+**Recording enabled.** The second comparison used its own disabled trials. Recording added time in every pair. The largest increase was on Linked with SQLite, where the median flush rose from 0.255 to 1.392 ms. Snapshot time stayed close to 0.84 ms. The recorder produced 57,369 entries in Classic and 81,304 in Linked on each backend, including warm-up.
+
+| Replay  | Store  | Disabled p50 (ms) | Recording p50 (ms) | Paired change |
+| ------- | ------ | ----------------: | -----------------: | ------------: |
+| Classic | memory |             0.521 |              0.591 |       +13.70% |
+| Classic | SQLite |             2.511 |              3.070 |       +22.82% |
+| Linked  | memory |             1.390 |              1.600 |       +14.70% |
+| Linked  | SQLite |             4.968 |              6.608 |       +33.08% |
+
+Both tables show the median of each column’s four trials. The paired percentages are calculated before taking the median, so they can differ from the percentage between the two displayed times.
+
 ## Asteroid benchmark
 
 ```sh

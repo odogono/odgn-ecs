@@ -1,4 +1,5 @@
 import { sqliteDb, type DatabaseType } from '@odgn/ecs-sqlite';
+import type { startRecording } from '@odgn/ecs/inspect';
 
 import { DEMO_SEED, demoInput } from './browser/demo';
 import { FRAME_MS, createSim, type InputState } from './sim/sim';
@@ -39,12 +40,10 @@ export type Trial = {
   workload: Workload;
 };
 
-export const replay = async ({
-  backend,
-  driver,
-  swarmSize,
-  workload
-}: Trial) => {
+export const replay = async (
+  { backend, driver, swarmSize, workload }: Trial,
+  record?: typeof startRecording
+) => {
   const linked = workload === 'linked';
   const breakup = workload === 'debris';
   const sim = await createSim({
@@ -68,6 +67,10 @@ export const replay = async ({
             }[]
           )[0]!.version
         : undefined;
+    const attached = record?.(sim.world, { systems: true });
+    if (attached?.status === 'busy') {
+      throw new Error('Could not attach the recorder');
+    }
     const input = workload === 'classic' || breakup ? demoInput : linkedInput;
     let peakDebris = 0;
     let breakupMaxMs = 0;
@@ -128,6 +131,10 @@ export const replay = async ({
     const fingerprint = Array.from(new Uint8Array(digest), b =>
       b.toString(16).padStart(2, '0')
     ).join('');
+    const page = attached?.value.read({ limit: 1 });
+    if (page && (page.status !== 'active' || !page.records.length)) {
+      throw new Error(`Recording failed: ${page.error ?? page.status}`);
+    }
     const { lives, score, wave } = sim.snapshot();
     totals.sort((a, b) => a - b);
     return {
@@ -137,6 +144,7 @@ export const replay = async ({
         meanDrones: droneFrames / FRAMES,
         swarmSize
       }),
+      ...(page && { recorded: page.latest }),
       fingerprint,
       flush: median(flush),
       lives,
