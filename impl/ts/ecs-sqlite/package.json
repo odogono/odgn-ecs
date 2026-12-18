@@ -1,7 +1,7 @@
 {
   "name": "@odgn/ecs-sqlite",
   "description": "SQLite storage backend, Bun/WASM drivers and SQL APIs for @odgn/ecs",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "license": "MIT",
   "type": "module",
   "repository": {

@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.4.0 (2026-12-18)
+
+All six libraries share v0.4.0. The adapters pair `@northtalk/ts` 0.19.0 with Elixir `north_talk` at `4c4d32e0f3416ca8902a517ab6458123061ec41f` (reactor 0.43.0), and World files stay at storage format 2.
+
+### Breaking
+
+- **edl:** Compose EDL without a World using `composeEDL` or `OdgnEdl.compose/2`. Inspect the origins of Component blocks and properties and pass the same result to Build or Migration.
+  
+  Replace repeated Entity declarations with a single declaration and explicit `override name { ... }` blocks. Give each Atom and named Entity a distinct non-empty name, declare every base Atom and consolidate repeated Component blocks and property assignments. Fix paths through null or numeric steps into maps. Source checks now precede the already-built check and pending writes. Failed source validation spends no Entity IDs. TypeScript preserves blank lines and `#` inside quoted strings.
+- **store:** Keep automatic Entity IDs increasing until the Store closes. A live Script Group can now give a fresh Handle to an Entity created after deletion or rollback. Hosts that relied on reusing the highest ID should use the ID returned by creation. Reopening starts from the largest surviving ID and requires no World file upgrade.
+  
+  Failed Builds and dry-run Migrations also consume IDs. A retry can assign different IDs, so look up named Entities by Definition name after the Build or Migration succeeds.
+  
+  Backend authors should use `entityAllocation(largestLiveId, insert)` from `@odgn/ecs/experimental/store` once per open TypeScript backend. It supplies `createEntity` and `insertEntity`, replacing `ensureEntity` and keeping the counter outside rollback. Elixir backends now implement `largest_entity_id/1` and `insert_entity/2` in place of `create/1` and `ensure_entity/2`. Both Stores report `invalid_value` when IDs run out.
+  
+  The exported SQLite `Database` interface no longer has `addEntity()`. Use the Store’s `createEntity` so allocation and Handle tracking stay in sync.
+
+### Added
+
+- **talk:** Add versioned adapter checkpoints (`save`, `restoreEcsTalk`/`OdgnEcsTalk.restore/3`), Pending call settlement (`settle`), and Store Entity ID allocation floor (`advanceEntityIdFloor`/`OdgnEcs.Store.advance_entity_id_floor/2`) across TypeScript and Elixir.
+- **talk:** Export `@odgn/ecs-talk/lean` importing exclusively from `@northtalk/ts/lean` with zero NorthTalk stdlib registration side effects, verify both `@odgn/ecs-talk` entry points in browser bundles, and document NorthTalk compatibility and browser entry points.
+- **edl:** Preview EDL edits against a running World with `@odgn/ecs/reload` or `OdgnEcs.Reload`. Inspect proposed changes and conflicts with play without writing to the World or spending Entity IDs.
+- **edl:** Apply approved EDL edits to a running World in TypeScript and Elixir. Reload preserves independent changes made in play and rejects stale previews. Hosts using custom adapters now need to expose a code revision through `reloadRevision` or `reload_revision/1` for Preflight to succeed.
+- **talk:** Add `worldAccess` (`full`, `read-only`, `none`), `loadScript`, `broadcast`, `deliverService`, `deliverScript`, `deliverTo`, `deliverBatch`, and `onReport` to both NorthTalk adapters.
+- **talk:** Inspect loaded Scripts and Active Runs through the TypeScript and Elixir NorthTalk adapters. See the actual Receiver of a nested send, including Runs that suspended before inspection began, and identify Service Scripts by name.
+- **store:** Inspect the current Change set without consuming it and read System schedules without arming them. See stored engine World time and TypeScript Frame time separately.
+  
+  Experimental Store backends must implement `peekChanges` in TypeScript or `peek_changes/1` in Elixir. Return the same ordered notes as a take and leave them intact.
+- **store:** Follow incoming and outgoing References with `inspectReferences` in TypeScript and `OdgnEcs.Inspect.references` in Elixir. Each result identifies both Entities, the Component property and its deletion rule. TypeScript World reads also flag pending writes and targets marked for deletion.
+- **store:** Add explicit Host-controlled multi-node placement and routing (`OdgnEcs.Router`), local-copy diagnostics and crash-safe `:mnesia.sync_log/0` durability on `OdgnEcs.Mnesia`, repeatable OTP `:peer` multi-node tests, and a runnable two-World/two-Writer example.
+- **store:** Add replicated Mnesia table support (`replicas:` with mandatory `majority: true` and `:mnesia.sync_transaction/1`), distinct `:no_majority` and `:stale_writer` error kinds, explicit failover and partition-recovery helpers (`quorum_status/1`, `check_authority/2`, `retire_world/2`, `prepare_resync/3`, `complete_resync/2`, `min_generation:`), 3-node partition/failover/older-backup tests, ADR 0009, and a runnable failover example.
+- **store:** Add single-node Mnesia persistence (`OdgnEcs.Mnesia`) to `odgn_ecs` with Host-controlled setup, disk-backed default and RAM-only opt-in, World ID isolation, single-Writer enforcement, dirty-tracked retry-safe commits, and SQLite interchange.
+- **store:** Record committed Component changes in TypeScript and Elixir without consuming the Store's Change set. Limit history by record count and payload bytes, and opt in to previous values.
+- **store:** Record System executions, elapsed time and optional matched Entity identities alongside committed changes. Track callback outcomes separately from transaction commits and rollbacks.
+- **talk:** Bump NorthTalk to 0.19.0 (`reactor-v0.43.0`) and add shared Run budgets (`withBudget`/`with_budget`, `deliverBatch`/`deliver_batch` `budget`), structured fault propagation with unconditional stop latching, and preempted Segment unwind ordering across TypeScript and Elixir.
+- **store:** Hosts can now inspect Component Definitions, query Entity identities and read an Entity's Components, Definition name and Lineage through `@odgn/ecs/inspect` and `OdgnEcs.Inspect`. Reads leave the Store's Change set and pending TypeScript writes untouched.
+
+### Fixed
+
+- **store:** Refuse to snapshot a SQLite World whose custom table is named like a JavaScript built-in, such as `constructor`, unless the Host maps or ignores it explicitly, instead of silently leaving its rows out.
+- **engine:** Discard queued Deliveries, suspended Runs, and descendant Script work admitted by a rolled-back Step without disturbing previously committed Waiting inputs on the same Receiver.
+- **store:** Apply pending World component writes, additions, and removals to query selection, ordering, offset, and limit before flush.
+- **repo:** Stop the packer and the release rehearsal from deleting their output directory: they now refuse, before changing anything, a directory holding anything but an earlier run's artifacts for this version, the checkout or a folder around it, and replace only those artifacts on a rerun.
+- **store:** Capturing a SQLite World with no recorded System runs now works in query-only mode and leaves the source schema unchanged.
+- **engine:** Report a Script's fractional deadline, such as after `wait 0.5 ms`, as the next whole millisecond of World time, so a Host that advances to `nextDeadline()` / `next_deadline/1` resumes the Script there instead of being handed the same millisecond again.
+- **store:** Keep pending component removals intact when reading a World through the TypeScript SQLite query helpers.
+
 ## 0.3.0 (2026-12-17)
 
 All six libraries share v0.3.0. Read the [storage migration guide](docs/storage-migration.md) and back up World files before opening them. The core defaults to private memory. SQLite and NorthTalk are independent options. The adapters pair `@northtalk/ts` 0.17.0 with Elixir `north_talk` 0.4.0 at `f72b44b7961784d4b4867d463a06ea22f8e6175e` (reactor 0.41.0).
