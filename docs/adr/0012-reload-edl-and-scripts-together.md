@@ -28,6 +28,8 @@ Freeze the candidate sources and their resolved dependencies at Preflight. Refer
 
 The Host gives application exclusive access through the active Writer. Finish fallible preparation in isolation, including preparing any replacement Script Group. Make the World changes in one outer transaction. Publish the prepared result only after confirmed commit and before gameplay can resume. A Store rollback cannot undo changes already made to a live Group.
 
+Consider two idle Scripts changing while a third waits for an answer. Replacing the first Script in place leaves the Group partly updated if the second replacement fails. Restoring a copy of the Group can preserve the waiting Run's Delivery ID while leaving its caller waiting on the original Group. The Host must be able to abandon both replacements before commit or publish them together after confirmed commit without another fallible operation. The original caller must still receive the reply exactly once.
+
 A confirmed rollback restores the playable session. Allocated IDs stay spent, so retry from a new Preflight. A backend can report failure after committing. When commit or rollback is uncertain, stop and recover from committed state under [ADR 0006](0006-retry-storage-without-repeating-a-step.md). Continuing with the old Group could run it against the new World.
 
 ## Keeping play intact

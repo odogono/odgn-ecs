@@ -157,6 +157,19 @@ Suspend a Run at a prompt and buffer an answer in the Host. After successful Rel
 - Keep a second Run waiting while a prompt has a buffered answer. Distinguish an answer still held by the Host from one already queued in NorthTalk. Reload twice before pumping. Verify one callback, one answer and no repeated external effect, including after a refused attempt.
 - Preserve World time, absolute deadlines, remaining waits, timer ownership and destinations, random generator state, work order and execution budgets. Confirm that no timer fires during Reload and each is still due at the original instant. Compare subsequent execution with an uninterrupted session.
 
+### Coordinating Script replacements with the World commit
+
+[NorthTalk #2617](https://github.com/odogono/odgn-talk/issues/2617) tracks the atomic Script replacement needed for stage 3. In TypeScript and Elixir, send a Request that suspends at a prompt. Buffer the answer in the Host. Propose changes to two other, idle Scripts and an EDL property. Start each attempt with a fresh `ready` Preflight for the same candidate.
+
+1. During application, inject a failure while preparing the second replacement after the first has been prepared. Expect `failed`. Verify the first Script retains its original code, variables and mailbox, the World property is unchanged and the Request is still pending.
+2. Let both replacements prepare, then force a World write to fail. Expect `failed` after confirmed rollback. Verify the Request is still pending and the answer remains buffered. In the next Step, invoke both Scripts and verify that both run their original code against the original property value.
+3. Retry without an injected failure. Keep gameplay paused from the final compatibility check through confirmed commit and publication. Verify the first subsequent Step sees both new Scripts and the new property together.
+4. Have the Host deliver the buffered answer and verify the original caller receives one reply. Compare the callback count, delivery order and timer deadlines with uninterrupted play.
+
+Repeat the successful attempt with the answer already queued in NorthTalk. Verify that Reload leaves it queued and the next Pump delivers it once without a second send from the Host.
+
+Run a separate case where commit acknowledgement is lost. Keep input buffered and follow [commit recovery](../adr/0012-reload-edl-and-scripts-together.md#commit-and-recovery) before resuming either version.
+
 ### Runtime requirements
 
 Check both pinned runtimes for a read-only way to establish current Group state, validate any existing checkpoint and account for Host state outside it. Compare Trace records and counters before and after successful and refused Preflight. Calling Save during Preflight changes the Trace. A [State Fingerprint](https://github.com/odogono/odgn-talk/blob/f72b44b7961784d4b4867d463a06ea22f8e6175e/spec/10-save-and-restore.md#the-state-fingerprint) covers only the runtime's saved state and the pinned Elixir public API lacks the equivalent live query.
