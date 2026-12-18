@@ -22,6 +22,7 @@ import type {
   StoreOrder,
   StoreQuery
 } from './backend';
+import { changeEntry, type ChangeSetEntry } from './changes';
 import {
   changes,
   defaultValue,
@@ -36,6 +37,7 @@ import { checkJsonValue } from './json';
 import { memoryBackend } from './memory';
 import { StoreTransactions } from './transactions';
 
+export type { ChangeSetEntry } from './changes';
 export * from './component';
 export { StoreError } from './error';
 export * from './format';
@@ -205,7 +207,7 @@ export const ensureEntity = (store: Store, eid: Eid): void => {
   }
   if (!store.backend.exists(eid)) {
     store.backend.insertEntity(eid);
-    store.transactions.recordCreation(eid);
+    store.transactions.recordExplicitCreation(eid);
   }
 };
 
@@ -304,17 +306,6 @@ export const components = (store: Store, eid: Eid): Record<string, Data> =>
 // -- Change sets ------------------------------------------------------------------
 
 /**
- * A component that changed: `added` and `changed` carry its data now,
- * `removed` carries null.
- */
-export type ChangeSetEntry = [
-  eid: Eid,
-  name: string,
-  kind: 'added' | 'changed' | 'removed',
-  data: Data | null
-];
-
-/**
  * The components added, changed or removed since the change set was last
  * taken, in entity then component order, and starts a new one. Taking it
  * after a transaction commits gives that transaction's change set; see
@@ -328,12 +319,10 @@ export type ChangeSetEntry = [
  */
 export const takeChanges = (store: Store): ChangeSetEntry[] => {
   const out: ChangeSetEntry[] = [];
-  for (const { eid, existed, name } of store.backend.takeChanges()) {
-    const data = store.components.has(name) ? get(store, eid, name) : undefined;
-    if (data) {
-      out.push([eid, name, existed ? 'changed' : 'added', data]);
-    } else if (existed) {
-      out.push([eid, name, 'removed', null]);
+  for (const note of store.transactions.takeChangeNotes()) {
+    const entry = changeEntry(store, note, get);
+    if (entry) {
+      out.push(entry);
     }
   }
   return out;
@@ -341,7 +330,7 @@ export const takeChanges = (store: Store): ChangeSetEntry[] => {
 
 /** Starts a new change set without reading the one so far */
 export const discardChanges = (store: Store) => {
-  store.backend.takeChanges();
+  store.transactions.takeChangeNotes();
 };
 
 // -- Queries ----------------------------------------------------------------------

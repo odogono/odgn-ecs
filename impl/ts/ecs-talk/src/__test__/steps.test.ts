@@ -202,6 +202,7 @@ const portable = (inner: StoreBackend): StoreBackend => ({
   insertEntity: eid => inner.insertEntity(eid),
   inTransaction: () => inner.inTransaction(),
   name: 'portable',
+  peekChanges: () => inner.peekChanges(),
   presentState: () => inner.presentState(),
   recordSystemRun: (name, at) => inner.recordSystemRun(name, at),
   release: name => inner.release(name),

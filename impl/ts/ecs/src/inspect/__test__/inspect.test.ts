@@ -14,10 +14,13 @@ import {
 } from '../../store';
 import { createWorld } from '../../world';
 import {
+  inspectChanges,
+  inspectClocks,
   inspectDefinitions,
   inspectEntities,
   inspectEntity,
   inspectReferences,
+  inspectSchedules,
   type Inspection
 } from '../index';
 
@@ -88,6 +91,64 @@ test('detached reads preserve pending writes, query order, caches and stored dat
   expect(ok(inspectEntity(world.store, c.id))).toBeNull();
 });
 
+test('Change set reads detach nested data and leave pending edits for the next flush', async () => {
+  const world = await createWorld([stats]);
+  onTestFinished(() => world.close());
+  const a = world.create({ stats: { hp: 10, tags: ['safe'] } });
+  world.flush();
+  a.stats.hp = 30;
+  const changes = ok(inspectChanges(world));
+  const change = changes.find(
+    row => row.id === a.id && row.component === 'stats'
+  )!;
+  expect(change.data?.hp).toBe(10);
+  (change.data!.tags as string[]).push('bad');
+  expect(ok(inspectChanges(world.store))[0]!.data?.tags).toEqual(['safe']);
+  expect(takeChanges(world.store)).toEqual([
+    [a.id, 'stats', 'added', { hp: 10, tags: ['safe'] }]
+  ]);
+  expect(ok(inspectChanges(world))).toEqual([]);
+  world.flush();
+  expect(ok(inspectChanges(world))[0]!.data?.hp).toBe(30);
+});
+
+test('the engine, Frame loop and direct Systems keep separate time sources', async () => {
+  const world = await createWorld([]);
+  onTestFinished(() => world.close());
+  const pulse = { every: 10, name: 'pulse', run: () => {} };
+  const direct = { ...pulse, name: 'direct' };
+  const engine = createEngine(world.store, undefined, { systems: [pulse] });
+  await engine.advance(42);
+  createFrameLoop(world, [], { frameMs: 6.25 }).frame();
+  runSystem(world.store, direct, 3, null);
+  expect(ok(inspectClocks(world))).toEqual({
+    engineWorldTimeMs: 42,
+    frameTimeMs: 6.25
+  });
+  const schedules = ok(inspectSchedules(world, [pulse], 'engine'));
+  expect(schedules).toEqual([
+    {
+      every: 10,
+      name: 'pulse',
+      nextDue: 52,
+      recordedAt: 42,
+      timeSource: 'engine'
+    }
+  ]);
+  schedules[0]!.recordedAt = 0;
+  expect(ok(inspectSchedules(world, [direct], 'caller'))).toEqual([
+    {
+      every: 10,
+      name: 'direct',
+      nextDue: 13,
+      recordedAt: 3,
+      timeSource: 'caller'
+    }
+  ]);
+  expect(engine.nextDeadline()).toBe(52);
+  expect(world.time).toBe(6.25);
+});
+
 test('EDL metadata follows the live Entity and is detached', async () => {
   const world = await createWorld([]);
   onTestFinished(() => world.close());
@@ -109,6 +170,12 @@ test('EDL metadata follows the live Entity and is detached', async () => {
 test('malformed pages raise an argument error', () => {
   const store = openStore();
   onTestFinished(() => closeStore(store));
+  expect(() => inspectChanges(store, { limit: -1 })).toThrow(TypeError);
+  expect(() => inspectSchedules(store, [], 'engine', { offset: -1 })).toThrow(
+    TypeError
+  );
+  // @ts-expect-error Runtime validation for untyped callers.
+  expect(() => inspectSchedules(store, [], 'frame')).toThrow(TypeError);
   expect(() => inspectEntities(store, { offset: -1 })).toThrow(TypeError);
   expect(() => inspectDefinitions(store, { limit: 1.5 })).toThrow(TypeError);
   expect(() => inspectReferences(store, 1, 'incoming', { limit: -1 })).toThrow(
@@ -158,7 +225,13 @@ test('a nested direct System and a throwing System release only their own guards
 test('inspection is busy throughout a Frame and an awaiting Step, including its hook', async () => {
   const world = await createWorld([]);
   onTestFinished(() => world.close());
-  const read = () => inspectEntities(world).status;
+  const read = () => {
+    const status = inspectEntities(world).status;
+    expect(inspectChanges(world).status).toBe(status);
+    expect(inspectClocks(world).status).toBe(status);
+    expect(inspectSchedules(world, [], 'caller').status).toBe(status);
+    return status;
+  };
   const loop = createFrameLoop(world, [
     {
       name: 'frame',

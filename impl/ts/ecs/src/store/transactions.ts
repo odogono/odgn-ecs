@@ -133,6 +133,41 @@ export class StoreTransactions {
     return this.generations.get(eid) ?? 0;
   }
 
+  // Deletion leaves the generation in place. Only an explicit insertion
+  // can overwrite it before the next take. Retain the earliest one for
+  // removed Components, including across nested releases and rollbacks.
+  private changeGenerations = new Map<Eid, number>();
+
+  private readonly captureChangeGenerations = () => {
+    const saved = new Map(this.changeGenerations);
+    return {
+      restore: () => {
+        this.changeGenerations = saved;
+      }
+    };
+  };
+
+  removalGeneration(eid: Eid) {
+    return this.changeGenerations.get(eid) ?? this.generation(eid);
+  }
+
+  recordExplicitCreation(eid: Eid) {
+    if (!this.changeGenerations.has(eid)) {
+      this.remember(this.captureChangeGenerations);
+      this.changeGenerations.set(eid, this.generation(eid));
+    }
+    this.recordCreation(eid);
+  }
+
+  takeChangeNotes() {
+    const notes = this.backend.takeChanges();
+    if (this.changeGenerations.size) {
+      this.remember(this.captureChangeGenerations);
+      this.changeGenerations.clear();
+    }
+    return notes;
+  }
+
   recordCreation(eid: Eid) {
     const tx = this.stack.at(-1);
     if (tx && !tx.generations.has(eid)) {

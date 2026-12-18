@@ -48,6 +48,8 @@ defmodule OdgnEcs.PortableBackend do
   @impl true
   def select(%{inner: s}, query, selected), do: Memory.select(s, query, selected)
   @impl true
+  def peek_changes(%{inner: s}), do: Memory.peek_changes(s)
+  @impl true
   def take_changes(%{inner: s}), do: Memory.take_changes(s)
   @impl true
   def begin(%{inner: s}), do: Memory.begin(s)

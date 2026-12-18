@@ -172,7 +172,7 @@ const install = (dir: string) => {
 
 const SCENARIO = `
 import * as ecs from '@odgn/ecs';
-import { inspectReferences, type ReferenceDirection } from '@odgn/ecs/inspect';
+import { inspectClocks, inspectReferences, type InspectedClocks, type ReferenceDirection } from '@odgn/ecs/inspect';
 import { defineComponent, s } from '@odgn/ecs/component';
 import { createWorld } from '@odgn/ecs/world';
 import { DatabaseType, registerSqliteBackend } from '@odgn/ecs-sqlite';
@@ -198,6 +198,10 @@ for (const direction of directions) {
 }
 const engine = createEngine(world.store, talk);
 const result = await engine.step([{ args: [toValue(5)], message: 'arm', to: tower }], { at: 1000 });
+const clocks = inspectClocks(world);
+if (clocks.status !== 'ok') throw new Error('clock inspection busy');
+const stored: InspectedClocks = clocks.value;
+if (stored.engineWorldTimeMs !== 1000 || stored.frameTimeMs !== 0) throw new Error('unexpected clocks');
 const timers = timersOf(world.store, 'bell');
 if (!result.ok || timers.length !== 1) throw new Error('the Step set no timer');
 if (typeof ecs.createWorld !== 'function') throw new Error('no createWorld at the root');
@@ -433,7 +437,7 @@ const aloneSite = join(alone, 'site');
 const browserScript = `
 import { composeEDL } from '@odgn/ecs/edl';
 import { createReloadSession, preflightReload } from '@odgn/ecs/reload';
-import { inspectEntities, inspectEntity, inspectReferences } from '@odgn/ecs/inspect';
+import { inspectChanges, inspectClocks, inspectEntities, inspectEntity, inspectReferences, inspectSchedules } from '@odgn/ecs/inspect';
 import { defineComponent, s } from '@odgn/ecs/component';
 import { createWorld } from '@odgn/ecs/world';
 const position = defineComponent({ id: 'position', schema: { x: s.int(), anchor: s.entityId() } });
@@ -456,6 +460,12 @@ export const runMemory = async () => {
   if (outgoing.status !== 'ok' || outgoing.value[0]?.target.id !== anchor.id ||
       !outgoing.value[0].componentPending) throw new Error('pending Reference inspection failed');
   world.flush();
+  const changes = inspectChanges(world);
+  const clocks = inspectClocks(world);
+  const schedule = inspectSchedules(world, [{ name: 'pulse', every: 10 }], 'caller');
+  if (changes.status !== 'ok' || !changes.value.some(change => change.component === 'position' && change.lifetime === hit.value.lifetime) ||
+      clocks.status !== 'ok' || clocks.value.frameTimeMs !== 0 ||
+      schedule.status !== 'ok' || schedule.value[0]?.recordedAt !== null) throw new Error('Store inspection failed');
   const incoming = inspectReferences(world, anchor.id, 'incoming');
   if (incoming.status !== 'ok' || incoming.value[0]?.holder.lifetime !== hit.value.lifetime ||
       incoming.value[0].componentPending) throw new Error('stored Reference inspection failed');

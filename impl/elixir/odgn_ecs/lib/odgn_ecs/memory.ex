@@ -657,16 +657,20 @@ defmodule OdgnEcs.Memory do
   # -- Change sets ------------------------------------------------------------
 
   @impl true
+  def peek_changes(%__MODULE__{table: table}), do: change_notes(get_state!(table))
+
+  @impl true
   def take_changes(%__MODULE__{table: table}) do
     data = get_state!(table)
-
-    notes =
-      data.change_notes
-      |> Enum.map(fn {{eid, name}, existed?} -> {eid, name, existed?} end)
-      |> Enum.sort_by(fn {eid, name, _} -> {eid, name} end)
-
+    notes = change_notes(data)
     put_state!(table, %{data | change_notes: %{}})
     notes
+  end
+
+  defp change_notes(data) do
+    data.change_notes
+    |> Enum.map(fn {{eid, name}, existed?} -> {eid, name, existed?} end)
+    |> Enum.sort()
   end
 
   # -- Transactions -----------------------------------------------------------

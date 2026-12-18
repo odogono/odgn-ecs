@@ -49,6 +49,25 @@ defmodule OdgnEcs.ConformanceTest do
     # Ops may define components and create entities, so each System op uses
     # the World and labels as they are now
     Enum.reduce(c["ops"], {world, ids}, fn
+      ["inspect_schedules", names, source, page, expected], {world, ids} = acc ->
+        time_source = String.to_existing_atom(source)
+
+        {:ok, entries} =
+          OdgnEcs.Inspect.schedules(world, named.(names), time_source, options(page, ids))
+
+        assert entries ==
+                 Enum.map(expected, fn [name, recorded_at, next_due] ->
+                   %{
+                     name: name,
+                     every: systems[name].every,
+                     time_source: time_source,
+                     recorded_at: recorded_at,
+                     next_due: next_due
+                   }
+                 end)
+
+        acc
+
       ["arm", names, now], {world, _} = acc ->
         :ok = System.arm(world, named.(names), now)
         acc
@@ -191,7 +210,27 @@ defmodule OdgnEcs.ConformanceTest do
     acc
   end
 
+  defp op(["inspect_changes", page, expected], {world, ids} = acc) do
+    {:ok, entries} = OdgnEcs.Inspect.changes(world, options(page, ids))
+
+    assert entries ==
+             Enum.map(expected, fn [label, component, kind, data, lifetime] ->
+               %{
+                 id: Map.fetch!(ids, label),
+                 component: component,
+                 kind: String.to_existing_atom(kind),
+                 data: resolve(data, ids),
+                 lifetime: Map.fetch!(ids, {:lifetime, lifetime})
+               }
+             end)
+
+    acc
+  end
+
   defp op(["inspect_busy", label], {world, ids} = acc) do
+    assert {:error, :busy} = OdgnEcs.Inspect.changes(world, offset: -1)
+    assert {:error, :busy} = OdgnEcs.Inspect.clocks(world)
+    assert {:error, :busy} = OdgnEcs.Inspect.schedules(world, [], :caller, limit: -1)
     id = Map.fetch!(ids, label)
     assert {:error, :busy} = OdgnEcs.Inspect.references(world, id, :incoming)
     assert {:error, :busy} = OdgnEcs.Inspect.references(world, id, :outgoing, limit: -1)
@@ -210,6 +249,11 @@ defmodule OdgnEcs.ConformanceTest do
 
   defp op(["exists", l, expected], {world, ids} = acc) do
     assert OdgnEcs.exists?(world, ids[l]) == expected
+    acc
+  end
+
+  defp op(["discard_changes"], {world, _} = acc) do
+    :ok = OdgnEcs.discard_changes(world)
     acc
   end
 

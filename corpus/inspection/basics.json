@@ -10,6 +10,120 @@
   ],
   "cases": [
     {
+      "name": "inspection and take order an Entity's changes by Component name",
+      "ops": [
+        ["inspect_lifetime", "a", "original"],
+        ["put", "a", "stats", { "hp": 8 }],
+        ["put", "a", "info", { "data": 1 }],
+        [
+          "inspect_changes",
+          {},
+          [
+            ["a", "info", "added", { "data": 1 }, "original"],
+            ["a", "stats", "changed", { "hp": 8 }, "original"]
+          ]
+        ]
+      ],
+      "expect": [
+        ["a", "info", "added", { "data": 1 }],
+        ["a", "stats", "changed", { "hp": 8 }]
+      ]
+    },
+    {
+      "name": "repeated pages skip cancelled changes and preserve the Host's next take",
+      "ops": [
+        ["inspect_lifetime", "a", "a"],
+        ["inspect_lifetime", "b", "b"],
+        ["inspect_lifetime", "empty", "empty"],
+        ["put", "a", "info", { "data": 1 }],
+        ["remove", "a", "info"],
+        ["put", "a", "stats", { "hp": 7 }],
+        ["delete", "b"],
+        ["put", "empty", "info", { "data": { "tags": ["ok"] } }],
+        ["begin"],
+        ["remove", "a", "stats"],
+        ["rollback"],
+        ["inspect_changes", { "limit": 0 }, []],
+        [
+          "inspect_changes",
+          { "offset": 1, "limit": 1 },
+          [["b", "stats", "removed", null, "b"]]
+        ],
+        [
+          "inspect_changes",
+          {},
+          [
+            ["a", "stats", "changed", { "hp": 7 }, "a"],
+            ["b", "stats", "removed", null, "b"],
+            ["empty", "info", "added", { "data": { "tags": ["ok"] } }, "empty"]
+          ]
+        ],
+        [
+          "changes",
+          [
+            ["a", "stats", "changed", { "hp": 7 }],
+            ["b", "stats", "removed", null],
+            ["empty", "info", "added", { "data": { "tags": ["ok"] } }]
+          ]
+        ],
+        ["inspect_changes", {}, []]
+      ],
+      "expect": []
+    },
+    {
+      "name": "a removal never identifies a replacement under the same ID",
+      "ops": [
+        ["import", "item", 42],
+        ["put", "item", "stats", { "hp": 3 }],
+        ["changes", [["item", "stats", "added", { "hp": 3 }]]],
+        ["inspect_lifetime", "item", "original"],
+        ["begin"],
+        ["delete", "item"],
+        ["import", "item", 42],
+        ["commit"],
+        ["inspect_lifetime", "item", "replacement"],
+        [
+          "inspect_changes",
+          {},
+          [["item", "stats", "removed", null, "original"]]
+        ],
+        ["begin"],
+        ["savepoint", "inner"],
+        ["changes", [["item", "stats", "removed", null]]],
+        ["savepoint", "nested"],
+        ["delete", "item"],
+        ["import", "item", 42],
+        ["release", "inner"],
+        ["rollback"],
+        [
+          "inspect_changes",
+          {},
+          [["item", "stats", "removed", null, "original"]]
+        ],
+        ["put", "item", "stats", { "hp": 5 }],
+        [
+          "inspect_changes",
+          {},
+          [["item", "stats", "changed", { "hp": 5 }, "replacement"]]
+        ],
+        ["changes", [["item", "stats", "changed", { "hp": 5 }]]],
+        ["delete", "item"],
+        ["import", "item", 42],
+        [
+          "inspect_changes",
+          {},
+          [["item", "stats", "removed", null, "replacement"]]
+        ],
+        ["inspect_lifetime", "item", "third"],
+        ["put", "item", "stats", { "hp": 7 }],
+        ["discard_changes"],
+        ["inspect_changes", {}, []],
+        ["remove", "item", "stats"],
+        ["inspect_changes", {}, [["item", "stats", "removed", null, "third"]]]
+      ],
+      "expect": [["item", "stats", "removed", null]]
+    },
+    {
       "name": "pages follow name and query order, reads preserve the Change set",
       "ops": [
         ["put", "b", "info", { "data": { "tags": ["x"] } }],

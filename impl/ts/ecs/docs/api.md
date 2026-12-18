@@ -96,6 +96,30 @@ The exported `ReferenceDirection` type accepts `'incoming'` or `'outgoing'`. Eac
 
 With a World, `componentPending` marks a pending write to the holder's Component. A pending Reference to an absent ID has `target.lifetime === null`. If the room is marked for deletion, existing References to it retain its lifetime and set `targetPendingDeletion` in both directions. You can still ask for incoming References by room ID. The deletion rule takes effect only on a successful flush. Pass `world.store` to compare stored References. Both pending flags are false on Store reads.
 
+### Reading changes, clocks and schedules
+
+```ts
+import {
+  inspectChanges,
+  inspectClocks,
+  inspectSchedules
+} from '@odgn/ecs/inspect';
+
+const changes = inspectChanges(world, { limit: 20 });
+const clocks = inspectClocks(world);
+const schedules = inspectSchedules(
+  world,
+  [{ name: 'pulse', every: 10 }],
+  'caller'
+);
+```
+
+`inspectChanges` pages through the Store's next `takeChanges` in Entity ID then Component name order without consuming anything. Pending writes appear after flush. Each `InspectedChange` has `id`, `lifetime`, `component`, `kind` and `data`. A removal has null data and retains the original lifetime across ID reuse. Additions and changes identify the Entity holding the resulting Component.
+
+`inspectClocks` returns an `InspectedClocks` value with separate stored `engineWorldTimeMs` and `frameTimeMs` fields. The engine's in-memory time may be ahead after a failed Step. The Frame clock can be fractional.
+
+Pass Store Systems in scheduling order, with `'engine'` for engine World milliseconds or `'caller'` for direct Systems in your own units. The Store saves only names and times. The optional fourth argument is a page. Each `InspectedSchedule` contains `name`, `every`, `timeSource`, `recordedAt` and `nextDue`. Arming sets a recorded time even before the first execution. Unseen Systems keep both times null until armed or run. Frame Systems have a separate in-memory schedule in each loop.
+
 ## Queries: `src/entity/index.ts`
 
 `QueryOptions`: `with`, `without`, `maybe` (included only when present), `where`, `orderBy`, `limit`, `offset`, `entity`, `asProxy`.
