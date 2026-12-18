@@ -436,7 +436,7 @@ check(
 const aloneSite = join(alone, 'site');
 const browserScript = `
 import { composeEDL } from '@odgn/ecs/edl';
-import { createReloadSession, preflightReload } from '@odgn/ecs/reload';
+import { applyReload, createReloadSession, preflightReload } from '@odgn/ecs/reload';
 import { runSystem } from '@odgn/ecs/store';
 import { inspectChanges, inspectClocks, inspectEntities, inspectEntity, inspectReferences, inspectSchedules, startRecording } from '@odgn/ecs/inspect';
 import { defineComponent, s } from '@odgn/ecs/component';
@@ -450,6 +450,9 @@ export const runMemory = async () => {
   const preview = preflightReload(session, { edl: 'entity gate {} entity switch {}' });
   if (preview.status !== 'ready' || preview.plan.entities[1].action !== 'created' ||
       world.getDefinitionNames().has('switch')) throw new Error('Preflight failed');
+  const applied = applyReload(session, preview.plan);
+  if (applied.status !== 'applied' || world.getDefinitionNames().get('switch') !== applied.report.ids.switch)
+    throw new Error('Reload failed');
   const anchor = world.create();
   const { id } = world.create({ position: { x: 7, anchor: anchor.id } });
   const page = inspectEntities(world, { with: ['position'] });

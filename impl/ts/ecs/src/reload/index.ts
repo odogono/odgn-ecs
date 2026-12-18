@@ -14,6 +14,7 @@ import { select } from '../store';
 import { compareCodePoints } from '../store/query-eval';
 import type { Components } from '../types';
 import type { World } from '../world';
+import { busy, openSession, remember, sessionIssue } from './apply';
 import {
   equal,
   issue,
@@ -24,8 +25,10 @@ import {
 } from './reconcile';
 import { constraints, materialise, schemas } from './validate';
 
+export { applyReload, type ApplyResult, type ReloadReport } from './apply';
 export type { ReloadDiagnostic, ReloadChange };
 export type ReloadOptions = {
+  /** A Talk adapter provides its current code revision through reloadRevision. */
   adapter?: unknown;
   /** Verified original Build for a reopened World or skipped anonymous Entities. */
   buildComposition?: EDLComposition;
@@ -66,16 +69,7 @@ export type PreflightResult =
   | { diagnostics: readonly ReloadDiagnostic[]; status: Refusal | 'busy' };
 
 /** The Host supplies the composition in use, not a fresh read of its files. */
-export const createReloadSession = <T extends Components>(
-  world: World<T>,
-  options: ReloadOptions
-): ReloadSession<T> =>
-  Object.freeze({
-    ...options,
-    id: Symbol('reload'),
-    scriptSources: Object.freeze({ ...options.scriptSources }),
-    world
-  });
+export const createReloadSession = openSession;
 
 const cmp = (a = '', b = '') => compareCodePoints(a, b);
 const refused = (errors: ReloadDiagnostic[]): PreflightResult => {
@@ -254,13 +248,19 @@ export const preflightReload = <T extends Components>(
   candidate: ReloadCandidate
 ): PreflightResult => {
   const { composition: original, scriptSources = {}, world } = session;
-  if (
-    world.store.transactions.busy ||
-    world.activeChanges ||
-    world.openChangeScopes ||
-    world.dirtyEntities.size ||
-    world.entitiesToDelete.size
-  ) {
+  const problem = sessionIssue(session);
+  if (problem) {
+    return refused([
+      issue(
+        'restart_required',
+        problem,
+        problem === 'unsupported_adapter'
+          ? 'Adapter must expose a code revision.'
+          : 'Reload session is no longer current.'
+      )
+    ]);
+  }
+  if (busy(world)) {
     return { diagnostics: [], status: 'busy' };
   }
   let composition: EDLComposition;
@@ -423,15 +423,13 @@ export const preflightReload = <T extends Components>(
   if (errors.length) {
     return refused(errors);
   }
-  return freeze({
-    diagnostics: [],
-    plan: {
-      affectedScripts: affectedScripts(owners, composition, projections),
-      composition,
-      entities: [...entities, ...gone],
-      scriptSources: sources,
-      sessionId: session.id
-    },
-    status: 'ready'
+  const plan = freeze({
+    affectedScripts: affectedScripts(owners, composition, projections),
+    composition,
+    entities: [...entities, ...gone],
+    scriptSources: sources,
+    sessionId: session.id
   });
+  remember(session, plan, defs);
+  return freeze({ diagnostics: [], plan, status: 'ready' });
 };

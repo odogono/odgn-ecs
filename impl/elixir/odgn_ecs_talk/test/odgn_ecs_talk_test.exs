@@ -63,7 +63,9 @@ defmodule OdgnEcsTalkTest do
   end
 
   test "Preflight is busy inside a Pump and leaves a suspended Request usable" do
-    source = "def script { src: string }\nentity hero { script { src: 'hero.talk' } }"
+    source =
+      "def script { src: string }\natom parent {} atom other {} atom child: parent {} entity hero: child { stats {hp:10} script { src: 'hero.talk' } }"
+
     {:ok, composition} = OdgnEdl.compose(source)
     world = world(source)
     host = self()
@@ -72,7 +74,7 @@ defmodule OdgnEcsTalkTest do
     on linger
       show the target, "ok"
       wait 2 s
-      return "late"
+      pass linger
     end linger
     """
 
@@ -94,6 +96,9 @@ defmodule OdgnEcsTalkTest do
       )
 
     hero = id(world, "hero")
+    :ok = OdgnEcsTalk.load_atom_script(talk, "parent", ~S(on linger
+      return "late"
+    end linger))
     :ok = OdgnEcsTalk.load_entity_script(talk, hero, script)
     assert {:restart_required, [%{kind: :missing_script_source}]} = Reload.preflight(missing, %{})
     {:ok, pending} = OdgnEcsTalk.request(talk, hero, "linger", [], now())
@@ -104,6 +109,17 @@ defmodule OdgnEcsTalkTest do
     assert {:restart_required, _} =
              Reload.preflight(session, %{scripts: %{"hero.talk" => "changed"}})
 
+    assert {:restart_required, _} =
+             Reload.preflight(session, %{
+               edl: String.replace(source, "child: parent", "child: other")
+             })
+
+    edit = %{edl: String.replace(source, "hp:10", "hp:15")}
+    assert {:ready, first} = Reload.preflight(session, edit)
+    :ok = OdgnEcsTalk.load_service_script(talk, "extra", "on hello\n return 1\nend hello")
+    assert {:stale, _} = Reload.apply(session, first)
+    assert {:ready, fresh} = Reload.preflight(session, edit)
+    assert {:applied, _, %{affected_scripts: ["hero.talk"]}} = Reload.apply(session, fresh)
     assert OdgnEcsTalk.outcome(pending) == :waiting
     assert {:ok, _} = OdgnEcsTalk.pump_until_idle(talk, now(2000))
     assert OdgnEcsTalk.outcome(pending) == {:replied, "late"}

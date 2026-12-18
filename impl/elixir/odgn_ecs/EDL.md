@@ -27,6 +27,21 @@ session = OdgnEcs.Reload.new(world, composition: original)
 
 Supply text with optional `:options` for includes, or a Composition. Supply the verified original `:build_composition` after reopening, after a Build inside an outer transaction, or when Migration changed the source and either Composition includes anonymous Entities. For a World with Scripts, supply `:adapter` and verified `:script_sources` by resolved path when starting the session. [Preflight](../../../spec/edl.md#preflight) returns `{:ready, plan}` or `{reason, diagnostics}` with `:busy`, `:invalid`, `:restart_required` or `:conflict`. The plan’s `:affected_scripts` lists resolved paths for edited Entities and their base Atoms. Script edits that need continuity checks require restart. The preview never spends Entity IDs or writes to the World.
 
+A custom adapter must implement `reload_revision/1` and return a safe integer that changes with its loaded code. Otherwise Preflight returns `:restart_required` with `:unsupported_adapter`. The Talk adapter already implements this function. Omit the adapter for an EDL-only World.
+
+## Applying a Reload plan
+
+After approving a ready plan, give the operation exclusive access through the active Writer.
+
+```elixir
+{:applied, next, report} = OdgnEcs.Reload.apply(session, plan)
+15 = OdgnEcs.get(next.world, report.ids["gate"], "p")["x"]
+```
+
+Continue with `next`. The report includes `:ids` by projected Definition name, `:entities` with changes and resolved IDs, `:affected_scripts`, `:hash` and `:noop`. A successful no-op also supersedes earlier previews, including plans held with a copy of the previous session.
+
+Handle `{:busy, []}` by retrying between executions. Obtain a new preview after `{:stale, reason}` or `{:failed, reason}`. A rolled-back write can spend Entity IDs. On `{:recovery_required, reason}`, stop and recover from committed state. See [EDL Reload](../../../spec/edl.md#edl-reload).
+
 ## Composition and Overrides
 
 `OdgnEdl.compose/2` checks source without a World. It accepts the same paths and roots as `OdgnEdl.read/2`. Keep the result to apply exactly what you inspected, even when the included files change. `build/3`, `migrate/3`, `load/3` and `changed?/3` all accept it in place of source text.

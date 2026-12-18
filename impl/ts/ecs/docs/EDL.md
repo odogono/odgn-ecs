@@ -45,7 +45,11 @@ Inspect an EDL edit against a running World between executions. First finish any
 
 ```ts
 import { composeEDL, createWorld } from '@odgn/ecs';
-import { createReloadSession, preflightReload } from '@odgn/ecs/reload';
+import {
+  applyReload,
+  createReloadSession,
+  preflightReload
+} from '@odgn/ecs/reload';
 
 const composition = composeEDL('def p { x: int }\nentity gate { p { x: 10 } }');
 const world = await createWorld(composition);
@@ -63,6 +67,25 @@ if (preview.status === 'ready') {
 The gate still has x = 10. [Preflight](../../../../spec/edl.md#preflight) stops at a preview. It never spends Entity IDs or flushes writes. Script edits that need continuity checks return `restart_required`.
 
 Check the first preview even with unchanged source. A TypeScript Build can [fill an omitted optional integer with zero](../../../../spec/discrepancies.md#edl). Preflight keeps that recorded zero as the baseline and proposes `null` for the omission when the column has no declared default.
+
+## Applying an approved plan
+
+Once the Host approves the preview, apply it between executions with exclusive access to the Writer.
+
+```ts
+if (preview.status === 'ready') {
+  const result = applyReload(session, preview.plan);
+  if (result.status === 'applied') {
+    console.log(result.report.ids.gate, result.report.hash);
+    // The session now uses the approved Composition.
+  } else {
+    console.log(result.status);
+    // Handle this outcome before continuing play.
+  }
+}
+```
+
+Application uses the inspected files even if they have since changed. On success the gate has x = 15. Later edits compare against that authored value. See [application outcomes](api.md#applying-a-reload-plan) for retry and recovery.
 
 ## Composition and Overrides
 

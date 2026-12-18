@@ -1,23 +1,27 @@
 defmodule OdgnEcs.Reload do
   @moduledoc """
-  Read-only Preflight for a running World. The Host serialises previews with
+  Preflight and atomic EDL Reload for a running World. The Host serialises previews with
   gameplay through the active Writer. No code runs in the live Script Group.
   """
-  alias OdgnEdl.{Composition, Record, Ref, References}
-  alias OdgnEcs.Reload.{Reconcile, Validate}
+  alias OdgnEdl.{Composition, Migrate, Record, Ref, References}
+  alias OdgnEcs.Reload.{Apply, Reconcile, Validate}
   import Reconcile, only: [issue: 3, issue: 4, issue: 5]
 
-  defstruct [:world, :composition, :build_composition, :adapter, :script_sources, :id]
+  defstruct [:world, :composition, :build_composition, :adapter, :script_sources, :id, :version]
 
   @doc """
   Associate the World with its verified :composition and optional :adapter,
   :build_composition and :script_sources (loaded source by resolved path).
   """
   def new(world, opts) do
+    original = Keyword.fetch!(opts, :composition)
+    build = if world.edl_build && world.edl_build.hash == original.hash, do: original
+
     %__MODULE__{
       world: world,
-      composition: Keyword.fetch!(opts, :composition),
-      build_composition: opts[:build_composition],
+      version: Apply.version(world),
+      composition: original,
+      build_composition: opts[:build_composition] || build,
       adapter: opts[:adapter],
       script_sources: Keyword.get(opts, :script_sources, %{}),
       id: make_ref()
@@ -25,11 +29,19 @@ defmodule OdgnEcs.Reload do
   end
 
   @doc """
+  Apply a ready plan under the active Writer. Continue with the session
+  returned in `{:applied, session, report}`. On `:recovery_required` stop
+  and recover from committed World state.
+  """
+  defdelegate apply(session, plan), to: Apply, as: :run
+
+  @doc """
   Preview %{edl: text_or_composition, options: read_options}. Returns
   {:ready, plan} or {reason, diagnostics}. Script replacements require restart.
   """
   def preflight(%__MODULE__{world: world} = session, candidate) do
-    with {:ok, identities} <- OdgnEcs.Inspect.entities(world, limit: 9_007_199_254_740_991),
+    with :ok <- Apply.current(session),
+         {:ok, identities} <- OdgnEcs.Inspect.entities(world, limit: 9_007_199_254_740_991),
          {:ok, composition} <-
            prepare(Map.get(candidate, :edl, session.composition), candidate[:options] || []) do
       live = Map.new(identities, &{&1.id, &1.lifetime})
@@ -37,6 +49,11 @@ defmodule OdgnEcs.Reload do
     else
       {:error, :busy} ->
         {:busy, []}
+
+      {:error, :unsupported_adapter} ->
+        refused([
+          issue(:restart_required, :unsupported_adapter, "Adapter must expose a code revision.")
+        ])
 
       {:error, %OdgnEdl.Error{} = e} ->
         errors = if e.diagnostics == [], do: [e], else: e.diagnostics
@@ -102,15 +119,16 @@ defmodule OdgnEcs.Reload do
     errors = Validate.constraints(defs, projected, retained, live) ++ errors
 
     if errors == [] do
-      {:ready,
-       %{
-         session_id: session.id,
-         composition: composition,
-         entities: rows ++ gone,
-         affected_scripts: affected_scripts(owners, composition, projected),
-         script_sources: session.script_sources,
-         diagnostics: []
-       }}
+      plan = %{
+        session_id: session.id,
+        composition: composition,
+        entities: rows ++ gone,
+        affected_scripts: affected_scripts(owners, composition, projected),
+        script_sources: session.script_sources,
+        diagnostics: []
+      }
+
+      {:ready, Apply.seal(session, plan, defs)}
     else
       refused(errors)
     end
@@ -351,18 +369,8 @@ defmodule OdgnEcs.Reload do
   end
 
   defp dispatch(composition) do
-    for e <- composition.atoms ++ composition.entities do
-      src =
-        case get_in(e.own, ["script", "src"]) do
-          path when is_binary(path) and path != "" ->
-            if composition.path, do: Path.expand(path, Path.dirname(composition.path)), else: path
-
-          _ ->
-            nil
-        end
-
-      {e.name, e.extends, src}
-    end
+    for e <- composition.atoms ++ composition.entities,
+        do: {e.name, e.extends, Migrate.script_src(e.own, composition.path)}
   end
 
   defp refused(errors) do

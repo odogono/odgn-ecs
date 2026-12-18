@@ -39,7 +39,7 @@ Source validation precedes the already-built check, flushing pending writes, def
 
 ## Preflight
 
-[Preflight](../docs/adr/0012-reload-edl-and-scripts-together.md) checks a development candidate against one running World. [Shared cases](../corpus/edl/preflight.json) cover EDL previews. This stage stops at a plan. Migration, its dry run and the World file format keep their existing rules.
+[Preflight](../docs/adr/0012-reload-edl-and-scripts-together.md) checks a development candidate against one running World. [Shared cases](../corpus/edl/preflight.json) cover EDL previews. Only a ready plan can proceed to [EDL Reload](#edl-reload). Migration, its dry run and the World file format keep their existing rules.
 
 The Host serialises Preflight with gameplay through the active Writer. Return `busy` before reading candidate files during a Step, Frame, System, Pump, transaction or savepoint. An open TypeScript Change Scope or pending write also makes Preflight busy. Suspended Runs alone do not. A preview leaves Entity allocation, stored data, schema, proxies, pending writes, the Change set, time, schedules, Runs, Trace and queued inputs untouched. It invokes no gameplay or pruning callbacks.
 
@@ -66,11 +66,27 @@ Check new Component Definitions in isolation, including unused defaults and decl
 
 Check References and uniqueness on the complete projection, including play-only and retained Entities. A swap of unique values is valid when the final values are unique. A duplicate within the candidate is invalid. A collision introduced by merging with play is a conflict. If uniqueness depends on an unknown future numeric ID, including one nested in JSON, require restart.
 
+A Host may omit the adapter for an EDL-only World. A supplied adapter must expose its code revision through `reloadRevision` in TypeScript or `reload_revision/1` in Elixir. Return a safe integer that changes whenever the loaded code changes. Both Talk adapters provide this. A missing or invalid revision gives `restart_required` with `unsupported_adapter` at Preflight. A changed or unavailable revision makes an approved plan `stale`.
+
 Until Script continuity is available, require restart for Script replacements and changes that could affect the active adapter's dispatch or exposed schema. Never use a live Group to test a candidate.
 
 A ready plan lists the resolved paths of Scripts owned by Entities with `apply` or `agree` changes and by their direct and transitive base Atoms. List each path once in recorded Script owner order. A value preserved from play alone does not affect a Script. This list tells the Host which Scripts can observe an authored edit. Preflight never reloads them.
 
 After the busy check, return the first applicable outcome among `invalid`, `restart_required`, `conflict` and `ready`. Only `ready` gives a session-bound immutable plan. Report independent diagnostics in source, line, column and kind order, breaking ties by Definition name and path. Preserve distinct conflicts for each affected Entity even at one inherited source location. Include all three values for competing edits, distinguishing absence from explicit null, and supply candidate Provenance and related locations where available.
+
+## EDL Reload
+
+The Host approves a specific ready plan and serialises application with gameplay through the active Writer. Use the [Preflight](#preflight) busy conditions. Return `busy` without consuming approval while work is in progress. Never reread a source, reevaluate a default, flush a pending write or drive gameplay to apply the edit.
+
+Bind approval to the session, open World and Writer. Immediately before writing, check the inspected assumptions again under exclusive access. Check the schema, Authored baseline, Entity lifetimes, relevant stored values, Definition names, Lineage, Script ownership and adapter code revision. Include retained rows in uniqueness checks. Check lifetimes for projected Entities and numeric Reference targets in the authored or merged values. Retain the identities and values of rows holding unique keys, including Definition names. Play may create, remove or replace unrelated Entities without invalidating approval when they hold no such keys. Independent non-unique edits on retained Entities may proceed. A changed assumption, replaced Writer, reopened World, Restore, Fork or superseded plan gives `stale`. A matching World ID and source hash alone are insufficient. Request a new preview instead of repeating reconciliation during application.
+
+Use one outer transaction for new Component Definitions, Entity creation, the projected changes and EDL history. Allocate all new IDs before binding symbolic References, including nested ones. Preserve lifetimes through renames. Keep `gone` Entities and leave `missing` Entities absent, including when renaming a deleted name. Apply unique-value swaps as a unit. Write only Components with an `apply` change. Record the candidate's authored values separately from preserved play values, including `agree` changes. A change in Provenance alone updates the Composition without rewriting the live Component.
+
+- On confirmed commit, publish the new session and refresh surviving TypeScript proxies in place before play resumes. Return `applied` with the candidate hash, actual IDs by projected Definition name, Entity decisions and changes with bound References, affected Script paths and a `noop` flag. An unchanged candidate that needs no authored or live updates succeeds as a no-op. Every success invalidates earlier plans for the opening, including copies held with an older session.
+- Success contributes ordinary net changes to the existing Change set. Confirmed rollback restores the original Change set, schema, history and playable session. Return `failed` for a failed write with confirmed rollback. Allocated IDs stay spent. Retry from fresh Preflight.
+- Return `recovery_required` when commit or rollback is uncertain, including a lost acknowledgement. Stop gameplay on this opening. The Host must recover from committed state before resuming.
+
+[Shared application cases](../corpus/edl/reload.json) cover the merge and identity rules. Reload leaves the Script Group, pending Requests, clocks, schedules and buffered input alone. The Host retains responsibility for delivering input once. An edit that could redirect a suspended `pass` still requires restart.
 
 ## References
 

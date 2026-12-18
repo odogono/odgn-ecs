@@ -229,20 +229,20 @@ defmodule OdgnEcs.Inspect do
   end
 
   defp read(world, fun) do
-    with :ok <- check_executors(world.executors) do
-      cond do
-        world.backend.in_transaction?(world.state) ->
-          {:error, :busy}
-
-        world.backend == Mnesia ->
-          with :ok <- Mnesia.check_authority(world), do: {:ok, fun.()}
-
-        true ->
-          {:ok, fun.()}
-      end
-    end
+    with :ok <- check_ready(world), do: {:ok, fun.()}
   catch
     {__MODULE__, :unavailable} -> {:error, :unavailable}
+  end
+
+  @doc false
+  def check_ready(world) do
+    with :ok <- check_executors(world.executors) do
+      cond do
+        world.backend.in_transaction?(world.state) -> {:error, :busy}
+        world.backend == Mnesia -> Mnesia.check_authority(world)
+        true -> :ok
+      end
+    end
   end
 
   defp check_executors(table) do

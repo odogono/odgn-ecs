@@ -340,8 +340,12 @@ defmodule OdgnEcsTalk do
   def put_service_script(%__MODULE__{} = talk, service, source, opts \\ []) do
     if :ets.member(talk.table, {:service, service}) do
       case NorthTalk.reload(talk.group, "service:" <> service, source, variables: :reset) do
-        {:ok, reports} -> forget_ended(talk, reports)
-        {:error, _} = error -> error
+        {:ok, reports} ->
+          bump_revision(talk)
+          forget_ended(talk, reports)
+
+        {:error, _} = error ->
+          error
       end
     else
       load_service_script(talk, service, source, opts)
@@ -407,6 +411,7 @@ defmodule OdgnEcsTalk do
              capabilities: Enum.uniq(Map.keys(talk.grants) ++ capabilities)
            ),
          :ok <- NorthTalk.add_library(talk.group, library) do
+      bump_revision(talk)
       {:ok, library}
     end
   end
@@ -422,12 +427,24 @@ defmodule OdgnEcsTalk do
          scripted_path(talk, OdgnEdl.entity_lineage(talk.world, eid)) != [])
   end
 
+  @doc false
+  def reload_revision(talk) do
+    :ets.lookup_element(talk.table, :reload_revision, 2, 0)
+  rescue
+    ArgumentError -> :closed
+  end
+
+  defp bump_revision(talk) do
+    :ets.update_counter(talk.table, :reload_revision, {2, 1}, {:reload_revision, 0})
+    :ok
+  end
+
   defp load_owned(talk, name, obj, source, opts) do
     grants = Map.merge(talk.grants, Keyword.get(opts, :grants, %{}))
     limits = Keyword.merge(talk.limits, Keyword.get(opts, :limits, []))
 
     case NorthTalk.load(talk.group, name, source, owner: obj, grants: grants, limits: limits) do
-      {:ok, _} -> :ok
+      {:ok, _} -> bump_revision(talk)
       {:error, _} = error -> error
     end
   end

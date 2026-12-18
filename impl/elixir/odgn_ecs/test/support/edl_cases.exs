@@ -30,6 +30,7 @@ defmodule OdgnEdl.CorpusTest do
       spec: spec,
       world: world,
       labels: %{},
+      applying: Enum.any?(c["steps"], & &1["apply"]),
       preview: Enum.any?(c["steps"], &Map.has_key?(&1, "preflight"))
     }
 
@@ -87,6 +88,25 @@ defmodule OdgnEdl.CorpusTest do
 
     {run, plan, error} =
       case s do
+        %{"apply" => true} ->
+          result = OdgnEcs.Reload.apply(run.session, run.ready)
+          want = s["expect"]
+          assert Atom.to_string(elem(result, 0)) == want["status"]
+
+          case result do
+            {:applied, session, report} ->
+              assert session.composition == run.ready.composition
+              assert report.hash == run.ready.composition.hash
+              if want["ids"], do: assert(report.ids == want["ids"])
+              if Map.has_key?(want, "noop"), do: assert(report.noop == want["noop"])
+
+              {%{run | world: session.world, original: session.composition, session: session},
+               nil, nil}
+
+            _ ->
+              {run, nil, nil}
+          end
+
         %{"preflight" => source} ->
           sources =
             Map.new(s["script_sources"] || %{}, fn {path, text} ->
@@ -94,11 +114,12 @@ defmodule OdgnEdl.CorpusTest do
             end)
 
           session =
-            OdgnEcs.Reload.new(run.world,
-              composition: run.original,
-              build_composition: if(s["build_evidence"], do: run.build),
-              script_sources: sources
-            )
+            run[:session] ||
+              OdgnEcs.Reload.new(run.world,
+                composition: run.original,
+                build_composition: if(s["build_evidence"], do: run.build),
+                script_sources: sources
+              )
 
           {status, result} =
             OdgnEcs.Reload.preflight(session, %{edl: source, options: edl_opts(run)})
@@ -158,6 +179,11 @@ defmodule OdgnEdl.CorpusTest do
                 Enum.map(result.entities, fn r -> [r.name, to_string(r.action), r.eid] end) ==
                   want["identities"]
               )
+
+          run =
+            if run.applying && status == :ready,
+              do: Map.merge(run, %{session: session, ready: result}),
+              else: run
 
           {run, nil, nil}
 
