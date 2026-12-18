@@ -10,7 +10,7 @@ import {
   num,
   text,
   type HostObject
-} from '@northtalk/ts';
+} from '@northtalk/ts/lean';
 import type { Component } from '@odgn/ecs/store';
 
 /**

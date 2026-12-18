@@ -8,7 +8,7 @@ import {
   shape,
   type Call,
   type Value
-} from '@northtalk/ts';
+} from '@northtalk/ts/lean';
 import {
   cancelTimer,
   scheduleTimer,
