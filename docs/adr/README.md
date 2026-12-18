@@ -13,3 +13,4 @@ Architecture decisions about the libraries, numbered in order. Decisions made wh
 - [0009](0009-mnesia-replication-majority-and-explicit-failover.md): Mnesia replication requires majority and explicit Host failover
 - [0010](0010-keep-inspection-independent-of-gameplay.md) explains why inspection records System executions and committed changes independently of the Store's Change set
 - [0011](0011-compose-edl-before-allocating-entity-ids.md) explains why EDL Composition precedes Entity ID allocation
+- [0012](0012-reload-edl-and-scripts-together.md) explains why a running World accepts or refuses a Reload as a whole

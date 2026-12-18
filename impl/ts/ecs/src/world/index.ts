@@ -267,6 +267,8 @@ export class World<TComponents extends Components> {
    * by `advanceTime`, never by the wall clock. Events are due by it.
    */
   time = 0;
+  /** @internal Includes open scopes before their first write. */
+  openChangeScopes = 0;
   /** The Change Scope that writes join, while one is running */
   activeChanges: ChangeScope<TComponents> | undefined;
   /** The open Change Scope holding each entity it has touched */

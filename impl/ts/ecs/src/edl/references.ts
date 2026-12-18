@@ -10,7 +10,11 @@ import {
 import { isReference, type EDLReference } from './grammar-types';
 
 type Visit = (ref: EDLReference, path: string[]) => unknown;
-const walk = (value: unknown, visit: Visit, path: string[] = []): unknown => {
+export const walk = (
+  value: unknown,
+  visit: Visit,
+  path: string[] = []
+): unknown => {
   if (isReference(value)) {
     return visit(value, path);
   }

@@ -173,6 +173,26 @@ _Avoid_: runtime data, dynamic components
 Bringing an existing World up to date with a changed EDL while keeping what play has done to it.
 _Avoid_: rebuild, reset, sync
 
+**Reload**:
+A development-time change to a running **World** that applies revised **EDL**, **Scripts** or both together while preserving compatible **Play state** and **Active Runs**.
+_Avoid_: Migration, Restore, restart
+
+**Preflight**:
+A read-only assessment of whether a proposed **Reload** can safely apply to the current **World** and its **Active Runs**.
+_Avoid_: Migration dry run, Composition
+
+**Reload session**:
+The development context in which a **Host** tracks the authored sources and **Scripts** in use by one running **World** across successive **Reloads**.
+_Avoid_: Script Group, gameplay session
+
+**Authored baseline**:
+The last effective values and **Component** presence supplied by **EDL** for an **Entity**, independent of subsequent changes during play.
+_Avoid_: live values, initial values
+
+**Reload plan**:
+An immutable description of the changes **Preflight** found safe for one candidate in a **Reload session**.
+_Avoid_: Migration plan, Change set
+
 **Build**:
 The first Migration of a World: from empty to what the EDL describes.
 _Avoid_: execute, load (for EDL)
@@ -190,6 +210,10 @@ The optional connection between the engine and a Script runtime. It sends Delive
 **Script**:
 NorthTalk code attached to an atom or entity that decides how it behaves.
 _Avoid_: behaviour (for the code), handler
+
+**Script Group**:
+The **Scripts** a **Host** runs together under NorthTalk, with their shared clock, queued messages and **Runs**.
+_Avoid_: World, engine
 
 **Service Script**:
 A named Script that belongs to no entity, which a Host loads for the whole World.

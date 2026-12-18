@@ -43,6 +43,7 @@ export class ChangeScope<TComponents extends Components = Components> {
 
   constructor(world: World<TComponents>) {
     this.world = world;
+    world.openChangeScopes++;
   }
 
   get isOpen() {
@@ -98,6 +99,7 @@ export class ChangeScope<TComponents extends Components = Components> {
       return;
     }
     this.open = false;
+    this.world.openChangeScopes--;
     for (const eid of this.snapshots.keys()) {
       if (this.world.changeHolders.get(eid) === this) {
         this.world.changeHolders.delete(eid);

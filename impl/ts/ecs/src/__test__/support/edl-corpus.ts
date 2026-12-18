@@ -18,6 +18,8 @@ import {
   type MigrationPlan
 } from '../../edl';
 import { isReference } from '../../edl/grammar-types';
+import { edlRecord } from '../../edl/record';
+import { createReloadSession, preflightReload } from '../../reload';
 import {
   components as componentsOf,
   ensureEntity,
@@ -40,15 +42,21 @@ type ColumnSpec = {
 };
 
 type Expect = {
+  affected_scripts?: string[];
+  changes?: Json;
   /** The World's components, less `edl_definition` */
   components?: string[];
   definitions?: unknown[];
-
+  details?: unknown[];
   diagnostics?: unknown[];
   error?: string;
+  identities?: unknown[];
+  issues?: unknown[];
+
   lineage?: Record<string, string[]>;
   names?: Record<string, number>;
   plan?: Json;
+  projected?: Json;
   provenance?: {
     component: string;
     entity: string;
@@ -58,11 +66,13 @@ type Expect = {
   }[];
   pruned_eids?: number[];
   scripts?: ({ atom: string; src: string } | { entity: number; src: string })[];
+  status?: string;
   world?: Record<string, Json>;
 };
 
 type Step = {
   build?: string;
+  build_evidence?: boolean;
   compose?: string;
   dry_run?: boolean;
   expect?: Expect;
@@ -70,7 +80,10 @@ type Step = {
   migrate?: string;
   parse?: string;
   play?: unknown[][];
+  preflight?: string;
   prune?: boolean;
+  recorded?: Record<string, Record<string, Json>>;
+  script_sources?: Record<string, string>;
 };
 
 type Spec = {
@@ -181,8 +194,11 @@ const expectedPlan = (p: Json) =>
   } as unknown as MigrationPlan);
 
 type Run = {
+  build?: ReturnType<typeof composeEDL>;
   dir: string;
   labels: Map<string, Eid>;
+  original?: ReturnType<typeof composeEDL>;
+  preview: boolean;
   spec: Spec;
   world: World<Components>;
 };
@@ -314,6 +330,12 @@ const definition = (node: Json): Json => {
 
 const runStep = (run: Run, step: Step) => {
   writeFiles(run.dir, step.files);
+  if (step.recorded) {
+    for (const [label, values] of Object.entries(step.recorded)) {
+      edlRecord(run.world).setEDLValues(entity(run, label).id, values);
+    }
+    return;
+  }
   if (step.play) {
     for (const op of step.play) {
       play(run, op);
@@ -331,7 +353,80 @@ const runStep = (run: Run, step: Step) => {
   let error: string | undefined;
   const prunedEids: number[] = [];
   try {
-    if (step.compose !== undefined) {
+    if (step.preflight !== undefined) {
+      const session = createReloadSession(run.world, {
+        buildComposition: step.build_evidence ? run.build : undefined,
+        composition: run.original!,
+        scriptSources: Object.fromEntries(
+          Object.entries(step.script_sources ?? {}).map(([path, text]) => [
+            join(run.dir, path),
+            text
+          ])
+        )
+      });
+      const result = preflightReload(session, {
+        edl: step.preflight,
+        ...edlOptions(run)
+      });
+      const want = step.expect!;
+      expect(String(result.status)).toBe(want.status!);
+      expect(
+        result.diagnostics.map(d => [d.kind, d.name ?? null, d.path ?? []])
+      ).toEqual(want.issues as never);
+      if (want.details) {
+        expect(
+          result.diagnostics.map(d => ({
+            history:
+              d.provenance?.history.map(a => [
+                a.kind,
+                a.name ?? null,
+                neutral(a.value),
+                ...loc(a.location)
+              ]) ?? [],
+            location: loc(d),
+            related: d.related.map(loc),
+            values: neutral(d.values ?? null)
+          }))
+        ).toEqual(want.details as never);
+      }
+      if (result.status === 'ready') {
+        const rows = result.plan.entities;
+        if (want.changes) {
+          expect(
+            neutral(
+              Object.fromEntries(
+                rows.flatMap(row =>
+                  row.components ? [[row.name, row.changes]] : []
+                )
+              )
+            )
+          ).toEqual(want.changes);
+        }
+        if (want.affected_scripts) {
+          expect(
+            result.plan.affectedScripts.map(src =>
+              src.slice(run.dir.length + 1)
+            )
+          ).toEqual(want.affected_scripts);
+        }
+        if (want.projected) {
+          expect(
+            neutral(
+              Object.fromEntries(
+                rows
+                  .filter(row => row.components)
+                  .map(row => [row.name, row.components])
+              )
+            )
+          ).toEqual(want.projected);
+        }
+        if (want.identities) {
+          expect(
+            rows.map(row => [row.name, row.action, row.eid ?? null])
+          ).toEqual(want.identities as never);
+        }
+      }
+    } else if (step.compose !== undefined) {
       const result = composeEDL(step.compose, edlOptions(run));
       for (const probe of step.expect?.provenance ?? []) {
         const entity = result.entities.find(e => e.name === probe.entity)!;
@@ -362,9 +457,19 @@ const runStep = (run: Run, step: Step) => {
         definition(n as unknown as Json)
       );
     } else if (step.build !== undefined) {
-      executeEDL(run.world, step.build, edlOptions(run));
+      if (run.preview) {
+        const composition = composeEDL(step.build, edlOptions(run));
+        executeEDL(run.world, composition);
+        run.build = composition;
+        run.original = composition;
+      } else {
+        executeEDL(run.world, step.build, edlOptions(run));
+      }
     } else {
-      plan = migrateEDL(run.world, step.migrate!, {
+      const input = run.preview
+        ? composeEDL(step.migrate!, edlOptions(run))
+        : step.migrate!;
+      plan = migrateEDL(run.world, input, {
         ...edlOptions(run),
         dryRun: step.dry_run === true,
         ...(step.prune
@@ -375,6 +480,9 @@ const runStep = (run: Run, step: Step) => {
             }
           : {})
       });
+      if (!step.dry_run && typeof input !== 'string') {
+        run.original = input;
+      }
     }
   } catch (error_) {
     error = kindOf(error_);
@@ -467,6 +575,7 @@ export const edlCases = (backend: CorpusBackend) => {
             const run: Run = {
               dir,
               labels: new Map(),
+              preview: c.steps.some(step => step.preflight !== undefined),
               spec,
               world: world as unknown as World<Components>
             };
