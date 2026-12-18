@@ -29,9 +29,23 @@ test('points exports at dist, with their declarations', () => {
     }
   });
   expect(manifest.files).toEqual(['dist']);
+  expect(manifest.sideEffects).toBe(false);
   expect('dependencies' in manifest).toBe(false);
   // a scoped package is private on npm unless it says so
   expect(manifest.publishConfig).toEqual({ access: 'public' });
+});
+
+test('maps sideEffects entries to dist when declared', () => {
+  const manifest = publishManifest(
+    {
+      exports: { '.': './src/index.ts', './lean': './src/lean.ts' },
+      name: '@odgn/ecs-talk',
+      sideEffects: ['./src/index.ts'],
+      version: '0.1.0'
+    },
+    versions
+  );
+  expect(manifest.sideEffects).toEqual(['./dist/index.js']);
 });
 
 test("names a scoped package's tarball as npm and Bun pack it", () => {

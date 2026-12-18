@@ -35,7 +35,7 @@ import {
   type Settlement,
   type TsGroup,
   type Value
-} from '@northtalk/ts';
+} from '@northtalk/ts/lean';
 import { defineComponent, s } from '@odgn/ecs/component';
 import type { EngineOutcome, EnginePending } from '@odgn/ecs/engine';
 import type { EntityIdentity, Inspection, Page } from '@odgn/ecs/inspect';

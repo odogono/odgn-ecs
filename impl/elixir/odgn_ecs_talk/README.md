@@ -50,4 +50,4 @@ Both adapter reads default to offset 0 and limit 100. They return `{:error, :bus
 
 - **Read-only properties:** components can't be set as properties. Scripts change the World through `change`, `remove`, `moveTo` and `destroy`, so every write can roll back with its Segment (Hero World ADR 0015).
 - **Handles made outside a Pump:** callbacks can't make Host Objects, so an entity made during play needs `handle/2` before a Script can reach it.
-- **NorthTalk pin:** the adapter needs a NorthTalk with Elixir Host Commands and Library declarations (odogono/odgn-talk#1993).
+- **NorthTalk compatibility:** `mix.exs` pins `north_talk` to `odogono/odgn-talk` commit `4c4d32e0f3416ca8902a517ab6458123061ec41f`, matching `@northtalk/ts` `0.19.0` in `@odgn/ecs-talk` (verified in CI by `bun run check:northtalk`). This revision provides Elixir Host Commands, Library declarations, Target Holds, Target retirement, Live Runs, causal-work cancellation by root, Group checkpoints (`save`/`restore`), and Group-wide `fuel_cap`.

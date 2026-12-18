@@ -10,8 +10,12 @@
   },
   "homepage": "https://github.com/odogono/odgn-ecs",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./lean": "./src/lean.ts"
   },
+  "sideEffects": [
+    "./src/index.ts"
+  ],
   "scripts": {
     "format": "prettier --write .",
     "format:check": "prettier --check .",

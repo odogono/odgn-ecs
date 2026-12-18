@@ -47,6 +47,7 @@ type Manifest = {
   license?: string;
   name: string;
   repository?: unknown;
+  sideEffects?: boolean | readonly string[];
   type?: string;
   version: string;
 };
@@ -76,6 +77,9 @@ export const publishManifest = (
       return [name, version];
     })
   );
+  const sideEffects = Array.isArray(manifest.sideEffects)
+    ? manifest.sideEffects.map(src => `${distBase(src)}.js`)
+    : (manifest.sideEffects ?? false);
   return {
     // a scoped package is private on npm unless it says otherwise
     publishConfig: { access: 'public' },
@@ -93,7 +97,7 @@ export const publishManifest = (
       ])
     ),
     files: ['dist'],
-    sideEffects: false,
+    sideEffects,
     ...(Object.keys(dependencies).length > 0 ? { dependencies } : {})
   };
 };

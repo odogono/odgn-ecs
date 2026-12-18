@@ -63,6 +63,7 @@ type Manifest = {
   dependencies?: Record<string, string>;
   exports: Record<string, { import: string; types: string }>;
   name: string;
+  sideEffects?: boolean | readonly string[];
   version: string;
 };
 
@@ -106,6 +107,32 @@ for (const name of NAMES) {
     check(
       sqliteRefs.length === 0,
       `${name}: built dist/ has no SQLite driver or WASM references`
+    );
+  }
+  if (name === '@odgn/ecs-talk') {
+    check(
+      JSON.stringify(manifest.sideEffects) === '["./dist/index.js"]',
+      `${name}: declares sideEffects only on ./dist/index.js (${JSON.stringify(manifest.sideEffects)})`
+    );
+    const nonIndexJs = files.filter(
+      f => /^\.\/dist\/.*\.js$/.test(f) && f !== './dist/index.js'
+    );
+    const nonIndexTexts = await Promise.all(
+      nonIndexJs.map(
+        async f => [f, await Bun.file(join(pkg, f)).text()] as const
+      )
+    );
+    const rootNorthTalkImports = nonIndexTexts.filter(([, text]) =>
+      /['"]@northtalk\/ts['"]/.test(text)
+    );
+    check(
+      rootNorthTalkImports.length === 0,
+      `${name}: dist/lean.js and shared chunks never import root @northtalk/ts`
+    );
+    const indexText = await Bun.file(join(pkg, 'dist/index.js')).text();
+    check(
+      /['"]@northtalk\/ts['"]/.test(indexText),
+      `${name}: dist/index.js preserves root @northtalk/ts import`
     );
   }
   check(
@@ -634,6 +661,184 @@ check(
   talkMem.ok,
   `@odgn/ecs-talk runs on memory alone without SQLite: ${talkMem.out.trim()}`
 );
+
+await Bun.write(
+  join(talkOnly, 'talk-lean.mjs'),
+  `
+import { defineComponent, s } from '@odgn/ecs/component';
+import { createEngine, ensureTables, timersOf } from '@odgn/ecs/engine';
+import { createWorld } from '@odgn/ecs/world';
+import { createEcsTalk, location, timerCapability, toValue } from '@odgn/ecs-talk/lean';
+
+const meta = defineComponent({ id: 'meta', schema: { props: s.json().optional() } });
+const world = await createWorld([location, meta]);
+world.executeEDL('atom bell {}\\nentity tower: bell { meta { props: { id: "tower" } } }');
+world.flush();
+ensureTables(world.store);
+const talk = createEcsTalk(world, { capabilities: [timerCapability(world.store)] });
+let stdlibRegistered = true;
+try {
+  talk.loadScript('stdlib-check', 'use trim from text\\non go\\n  return trim(" hi ")\\nend go');
+} catch {
+  stdlibRegistered = false;
+}
+if (stdlibRegistered) throw new Error('lean import registered NorthTalk stdlib');
+talk.loadAtomScript('bell', \`on arm secs
+  ask clock for now
+  tell timer to schedule "bell", it + secs * 1 s, "ring", [secs]
+end arm\`);
+const tower = world.getDefinitionNames().get('tower');
+const engine = createEngine(world.store, talk);
+const result = await engine.step([{ args: [toValue(5)], message: 'arm', to: tower }], { at: 1000 });
+if (!result.ok || timersOf(world.store, 'bell').length !== 1) throw new Error('lean talk step failed');
+await world.close();
+console.log('talk lean ok');
+`
+);
+const talkLean = sh(['bun', 'talk-lean.mjs'], talkOnly);
+check(
+  talkLean.ok,
+  `@odgn/ecs-talk/lean runs without stdlib side effects: ${talkLean.out.trim()}`
+);
+
+// Browser bundles for both @odgn/ecs-talk and @odgn/ecs-talk/lean
+const talkSite = join(talkOnly, 'site');
+await Bun.write(
+  join(talkOnly, 'browser-lean.ts'),
+  `
+import { createWorld } from '@odgn/ecs/world';
+import { createEcsTalk, location, toValue } from '@odgn/ecs-talk/lean';
+
+const run = async () => {
+  const world = await createWorld([location]);
+  const shown: string[] = [];
+  const talk = createEcsTalk(world, { onShow: (_eid, text) => shown.push(text) });
+  let stdlibLoaded = true;
+  try {
+    talk.loadScript('stdlib-check', 'use trim from text\\non go\\n  return trim(" hi ")\\nend go');
+  } catch {
+    stdlibLoaded = false;
+  }
+  const entity = world.create();
+  world.flush();
+  talk.loadEntityScript(entity.id, 'on ping who\\n  tell world to show me, "pong " & who\\nend ping');
+  talk.deliver(entity.id, 'ping', [toValue('lean')]);
+  talk.pumpUntilIdle(0n);
+  await world.close();
+  return { shown, stdlibLoaded };
+};
+(globalThis as { leanResult?: unknown }).leanResult = await run();
+`
+);
+await Bun.write(
+  join(talkOnly, 'browser-full.ts'),
+  `
+import { createWorld } from '@odgn/ecs/world';
+import { createEcsTalk, location, toValue } from '@odgn/ecs-talk';
+
+const run = async () => {
+  const world = await createWorld([location]);
+  const shown: string[] = [];
+  const talk = createEcsTalk(world, { onShow: (_eid, text) => shown.push(text) });
+  talk.loadScript('stdlib-check', 'use trim from text\\non go\\n  return trim(" hi ")\\nend go');
+  const entity = world.create();
+  world.flush();
+  talk.loadEntityScript(entity.id, 'on ping who\\n  tell world to show me, "pong " & who\\nend ping');
+  talk.deliver(entity.id, 'ping', [toValue('full')]);
+  talk.pumpUntilIdle(0n);
+  await world.close();
+  return { shown, stdlibLoaded: true };
+};
+(globalThis as { fullResult?: unknown }).fullResult = await run();
+`
+);
+const leanBundle = await Bun.build({
+  entrypoints: [join(talkOnly, 'browser-lean.ts')],
+  format: 'esm',
+  outdir: join(talkSite, 'lean'),
+  target: 'browser'
+});
+const fullTalkBundle = await Bun.build({
+  entrypoints: [join(talkOnly, 'browser-full.ts')],
+  format: 'esm',
+  outdir: join(talkSite, 'full'),
+  target: 'browser'
+});
+check(
+  leanBundle.success && fullTalkBundle.success,
+  'browser bundles of @odgn/ecs-talk/lean and @odgn/ecs-talk build'
+);
+const leanBundleSize = (await leanBundle.outputs[0]!.text()).length;
+const fullBundleSize = (await fullTalkBundle.outputs[0]!.text()).length;
+check(
+  leanBundleSize < fullBundleSize,
+  `@odgn/ecs-talk/lean browser bundle (${leanBundleSize} B) is smaller than full (${fullBundleSize} B)`
+);
+const talkServer = Bun.serve({
+  fetch: req => {
+    const path = new URL(req.url).pathname;
+    if (path === '/lean') {
+      return new Response(
+        '<!doctype html><script type="module" src="/lean/browser-lean.js"></script>',
+        { headers: { 'Content-Type': 'text/html' } }
+      );
+    }
+    if (path === '/full') {
+      return new Response(
+        '<!doctype html><script type="module" src="/full/browser-full.js"></script>',
+        { headers: { 'Content-Type': 'text/html' } }
+      );
+    }
+    return new Response(Bun.file(join(talkSite, path)));
+  },
+  port: 0
+});
+try {
+  type Page = {
+    evaluate: <T>(fn: () => T) => Promise<T>;
+    goto: (url: string) => Promise<unknown>;
+    waitForFunction: (
+      fn: () => unknown,
+      arg: null,
+      options: { timeout: number }
+    ) => Promise<unknown>;
+  };
+  const { chromium } = (await import(
+    Bun.resolveSync('playwright', join(ROOT, 'examples/arcade'))
+  )) as {
+    chromium: {
+      launch: () => Promise<{
+        close: () => Promise<void>;
+        newPage: () => Promise<Page>;
+      }>;
+    };
+  };
+  const browser = await chromium.launch();
+  const leanPage = await browser.newPage();
+  await leanPage.goto(`${talkServer.url.href}lean`);
+  const readLean = () => (globalThis as { leanResult?: unknown }).leanResult;
+  await leanPage.waitForFunction(readLean, null, { timeout: 30_000 });
+  const leanBrowserResult = await leanPage.evaluate(readLean);
+
+  const fullPage = await browser.newPage();
+  await fullPage.goto(`${talkServer.url.href}full`);
+  const readFull = () => (globalThis as { fullResult?: unknown }).fullResult;
+  await fullPage.waitForFunction(readFull, null, { timeout: 30_000 });
+  const fullBrowserResult = await fullPage.evaluate(readFull);
+  await browser.close();
+  check(
+    JSON.stringify(leanBrowserResult) ===
+      '{"shown":["pong lean"],"stdlibLoaded":false}',
+    `Chromium runs @odgn/ecs-talk/lean with zero stdlib side effects: ${JSON.stringify(leanBrowserResult)}`
+  );
+  check(
+    JSON.stringify(fullBrowserResult) ===
+      '{"shown":["pong full"],"stdlibLoaded":true}',
+    `Chromium runs @odgn/ecs-talk with stdlib registered: ${JSON.stringify(fullBrowserResult)}`
+  );
+} finally {
+  talkServer.stop(true);
+}
 
 // -- 8. Persistent SQLite without NorthTalk -----------------------------------
 const sqliteOnly = consumer(['@odgn/ecs', '@odgn/ecs-sqlite']);

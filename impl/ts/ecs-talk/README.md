@@ -42,10 +42,18 @@ The same as from `odgn_ecs_talk`:
 - **`clock`:** `now`, the Pump's Clock reading.
 - **Libraries, Service Scripts, Deliveries:** `addLibrary`, `loadServiceScript`, `putServiceScript`, `requestService` and `decideService`, and the `host` send option that a Capability reads back with `delivery(call)`.
 
-The engine stores timers. Pass `capabilities: [timerCapability(world.store)]` to give Scripts the timer Capability. Import `timerCapability`, `scheduleScriptTimer` and `timerArgs` from `@odgn/ecs-talk` for NorthTalk Values.
+The engine stores timers. Pass `capabilities: [timerCapability(world.store)]` to give Scripts the timer Capability. Import `timerCapability`, `scheduleScriptTimer` and `timerArgs` from `@odgn/ecs-talk` (or `@odgn/ecs-talk/lean`) for NorthTalk Values.
+
+## Browser and lean entry point
+
+Both `@odgn/ecs-talk` and `@odgn/ecs-talk/lean` run in browsers and server runtimes with `@odgn/ecs`'s pure-memory backend or `@odgn/ecs-sqlite`:
+
+- **`@odgn/ecs-talk/lean`** exports the exact same adapter API while importing exclusively from `@northtalk/ts/lean` with zero stdlib registration side effects. Use it in browser bundles where you want to omit unused NorthTalk stdlib libraries or register only the `@northtalk/ts/stdlib/*` libraries your Scripts need via `registerStdlib`.
+- **`@odgn/ecs-talk`** imports `@northtalk/ts` to register NorthTalk's full stdlib on load, preserving backwards compatibility for callers that expect stdlib libraries to be available automatically.
 
 ## How it differs from `odgn_ecs_talk`
 
 - **Outcomes are async:** NorthTalk's TypeScript Core settles a Request's promise when the Pump answers it, so `outcome(pending)` returns a promise. It still never Pumps.
 - **Errors throw:** a Script that fails to load throws, and `loadScripts` throws a `ScriptLoadError` naming its path.
-- **NorthTalk pin:** `@northtalk/ts` is an exact version, published from the commit every `mix.exs` pins. `bun run check:northtalk` checks that in CI.
+- **External-source checkpoints and lean entry point:** `save({ sources: 'external' })` / `scriptSources` on `restoreEcsTalk` and the `@odgn/ecs-talk/lean` subpath are TypeScript-only extensions (listed in [`spec/README.md`](../../../spec/README.md#language-specific-extensions)).
+- **NorthTalk compatibility:** `@northtalk/ts` is pinned to exact version `0.19.0`, matching the `odogono/odgn-talk` commit (`4c4d32e0f3416ca8902a517ab6458123061ec41f`) pinned in `impl/elixir/odgn_ecs_talk/mix.exs`. `bun run check:northtalk` verifies this parity in CI.
