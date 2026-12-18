@@ -58,6 +58,36 @@ defmodule OdgnEcsEngine.StepsTest do
 
   defp execution_row(%{type: :change} = r), do: [r.sequence, :change, r.component, r.commit]
 
+  defp run_step(%{"inspect" => expected}, engine) do
+    labels = labels(engine.world)
+
+    if scripts = expected["scripts"] do
+      {:ok, rows} = OdgnEcsTalk.inspect_scripts(engine.talk)
+
+      assert Enum.map(rows, fn %{script: script, owner: owner} ->
+               name = if owner.kind == :entity, do: labels[owner.id], else: owner.name
+               [script, Atom.to_string(owner.kind), name]
+             end) == scripts
+    end
+
+    if runs = expected["runs"] do
+      {:ok, rows} = OdgnEcsTalk.inspect_active_runs(engine.talk)
+      assert {:ok, ^rows} = OdgnEcsTalk.inspect_active_runs(engine.talk)
+
+      assert Enum.map(rows, fn run ->
+               [
+                 run.id,
+                 run.script,
+                 run.status,
+                 run.receiver && labels[run.receiver.id],
+                 run.service
+               ]
+             end) == runs
+    end
+
+    engine
+  end
+
   defp run_step(%{"step" => input} = s, engine) do
     {result, engine} = OdgnEcsEngine.step(engine, input(engine, input), step_opts(s))
     emitted = take(:steps)
@@ -273,7 +303,11 @@ defmodule OdgnEcsEngine.StepsTest do
 
   defp delivery(engine, d) do
     %Delivery{
-      to: id(engine.world, d["to"]),
+      to:
+        case d["to"] do
+          %{"service" => name} -> {:service, name}
+          label -> id(engine.world, label)
+        end,
       message: d["message"],
       args: Enum.map(d["args"] || [], &arg(engine, &1)),
       asks: String.to_existing_atom(d["asks"] || "deliver")

@@ -17,6 +17,20 @@ The caller drives it: it Pumps with `pump/2` inside its own transaction, as Mua'
 
 Before rebuilding, call `OdgnEcsTalk.close(talk)` from the process that started the adapter. This removes the World listener and closes the Group. The adapter stops only an owner it started itself.
 
+## Inspecting Scripts and Active Runs
+
+Read through the Writer between Steps and Pumps. The World lists EDL declarations and their source paths. The adapter lists loaded Scripts and unfinished Runs separately.
+
+```elixir
+declarations = OdgnEdl.script_owners(world)
+{:ok, loaded} = OdgnEcsTalk.inspect_scripts(talk, offset: 0, limit: 20)
+{:ok, runs} = OdgnEcsTalk.inspect_active_runs(talk, limit: 20)
+```
+
+Each loaded Script has a full name and an Atom, Entity or Service owner. Each Active Run has its own ID, Script name, status and actual NorthTalk target. An Entity Receiver carries the same `%{id: id, lifetime: lifetime}` as World inspection, even when two Entities share one Atom. A Service Script carries its service name and a `nil` Receiver.
+
+Both adapter reads default to offset 0 and limit 100. They return `{:error, :busy}` during execution or an open transaction or savepoint, and propagate Mnesia authority errors. The Group must support NorthTalk's `live-runs-v1`. No prior recording is needed. Reading leaves a suspended Run and its deadline intact.
+
 ## What Scripts get
 
 - **Entity lifetime:** the Group remembers the first creation of every ID, including Entities created after startup. Automatic creation always gets a fresh ID while the Store stays open, even after deletion or rollback. If a creation rolls back without a Handle, the Group can accept an explicit import at that ID. Deletion holds queued and suspended work until rollback or commit. Rollback restores the same Handle and Script. Commit cancels outstanding work and makes the engine due now for Waiting inputs. Only a fresh Group can use a replacement explicitly imported at a retired ID. Rebuilding abandons all Waiting inputs, so revalidate external IDs before using them again.

@@ -339,7 +339,7 @@ const delivery = (built: Built, d: Json): Delivery<Value> => ({
   ),
   asks: (d.asks as Delivery['asks']) ?? 'deliver',
   message: d.message as string,
-  to: built.id(d.to as string)
+  to: typeof d.to === 'string' ? built.id(d.to) : (d.to as { service: string })
 });
 
 /** The answer a waiting input was given, for `answered` */
@@ -393,6 +393,40 @@ const input = (built: Built, i: Json): Input<unknown, Value> => {
     };
   }
   throw new Error(`Unknown input ${JSON.stringify(i)}`);
+};
+
+const checkInspection = (built: Built, expected: Json) => {
+  const labels = labelsOf(built.store);
+  const talk = built.talk!;
+  if ('scripts' in expected) {
+    const scripts = talk.inspectScripts();
+    if (scripts.status !== 'ok') {
+      throw new Error('Script inspection busy between Steps');
+    }
+    expect(
+      scripts.value.map(({ owner, script }) => [
+        script,
+        owner.kind,
+        owner.kind === 'entity' ? labels.get(owner.id) : owner.name
+      ])
+    ).toEqual(expected.scripts as never);
+  }
+  if ('runs' in expected) {
+    const runs = talk.inspectActiveRuns();
+    if (runs.status !== 'ok') {
+      throw new Error('Run inspection busy between Steps');
+    }
+    expect(talk.inspectActiveRuns()).toEqual(runs);
+    expect(
+      runs.value.map(({ id, receiver, script, service, status }) => [
+        id,
+        script,
+        status,
+        receiver ? labels.get(receiver.id) : null,
+        service
+      ])
+    ).toEqual(expected.runs as never);
+  }
 };
 
 const checkStep = (built: Built, exp: Json, result: StepResult) => {
@@ -495,7 +529,9 @@ for (const kind of ['sqlite', 'memory', 'portable'] as const) {
             c.execution_log && startRecording(built.store, { systems: true });
           answered = undefined;
           for (const s of c.steps) {
-            if ('step' in s) {
+            if ('inspect' in s) {
+              checkInspection(built, s.inspect as Json);
+            } else if ('step' in s) {
               const stepOpts: StepOptions = {};
               if (s.at !== undefined) {
                 stepOpts.at = s.at as number;

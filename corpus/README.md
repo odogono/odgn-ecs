@@ -122,7 +122,7 @@ Cases for the [engine](../spec/engine.md). Each file builds one World, fresh for
 - **`scripts`** is `null` to start the engine without an adapter. Otherwise each is `{"atom": name, "source": ...}`, `{"entity": label, ...}` or `{"service": name, ...}`. Scripts get the `world`, `clock` and `timer` Capabilities, with 5000 fuel per Run.
 - **`systems`** (optional): each has a `name`, an interval `every`, a `query` (`with` only), and `deliver`, the message it delivers to each entity it selects ([Hero World ADR 0020](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0020-systems-schedule-and-scripts-decide.md)). Every System is armed at World time 0.
 
-World time starts at 0, in milliseconds. A case's `steps` run in order. Each entry is one of two kinds.
+World time starts at 0, in milliseconds. A case's `steps` run in order. The entries below describe actions and checks.
 
 **`{"step": input, "at"?: ms, "idempotency_key"?: key, "receipt_result"?: json, "expect": {...}}`** runs one Step. `at` moves World time first. `idempotency_key` deduplicates retries against committed Step receipts, with an optional JSON-compatible `receipt_result`. `input` is one of these fixture shapes:
 
@@ -131,7 +131,9 @@ World time starts at 0, in milliseconds. A case's `steps` run in order. Each ent
 - **`ask`**: one Request or Decision. The `result` is its outcome now, or `"waiting"`. A waiting one is answered in the Step that sees its Run end, as `answered`.
 - **`fail`**: sends the Deliveries, Pumps, then fails, so the whole Step rolls back.
 
-A Delivery is `{"to": label, "message": ..., "args"?: [...], "asks"?: "deliver" | "request" | "decide"}`. In `args`, `{"$ref": label}` is that entity's Handle.
+A Delivery is `{"to": label, "message": ..., "args"?: [...], "asks"?: "deliver" | "request" | "decide"}`. For a Service Request or Decision, use `{"service": name}` in place of the `to` label. In `args`, `{"$ref": label}` is that entity's Handle.
+
+**`{"inspect": {"scripts"?: [...], "runs"?: [...]}}`** checks the adapter between Steps without driving it. Each loaded Script row is `[script, owner_kind, owner_name_or_entity_label]`. Each Active Run row is `[id, script, status, receiver_label_or_null, service_name_or_null]`. The runner repeats the Run read and checks the complete result stays equal. See [the nested send and Service cases](steps/active-runs.json).
 
 **`{"prune_receipts": {"keys"?: [...], "before_world_time"?: ms}, "expect"?: count}`** prunes committed Step receipts and checks the count removed.
 

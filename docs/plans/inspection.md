@@ -34,6 +34,6 @@ The [browser Worker benchmark](../../bench/README.md) compares memory and SQLite
 
 ## 3. Inspect Active Runs
 
-This stage depends on [NorthTalk #2597](https://github.com/odogono/odgn-talk/issues/2597), a public read-only query in both upstream implementations. It must report Runs already suspended when inspection begins and identify the actual target of each Run. The [pinned NorthTalk Run accounting reports](https://github.com/odogono/odgn-talk/blob/f72b44b7961784d4b4867d463a06ea22f8e6175e/spec/09-embedding.md#run-accounting) alone cannot establish that target.
+[NorthTalk #2597](https://github.com/odogono/odgn-talk/issues/2597) shipped the [read-only Live Runs query](https://github.com/odogono/odgn-talk/blob/21f8870a481a7d3d236d02eb89223957eb3fdbf0/spec/embedding/live-runs.md) in both pinned implementations. Use the actual target returned for each Run, including Runs already suspended when inspection begins. Run accounting alone cannot establish that target.
 
 Expose loaded Scripts and Active Runs through the optional adapters. Show the difference between an EDL declaration, a loaded Script and an unfinished Run. Test a nested send between Entities sharing an Atom, a suspended Run observed after attachment and a Service Script with no Entity Receiver.

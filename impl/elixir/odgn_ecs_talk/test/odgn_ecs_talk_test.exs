@@ -35,10 +35,19 @@ defmodule OdgnEcsTalkTest do
   test "World inspection stays busy during a standalone Pump" do
     world = world(@edl)
     host = self()
+    ref = :ets.new(:adapter, [:set])
 
     talk =
       talk(world,
         on_show: fn _, _ ->
+          adapter = :ets.lookup_element(ref, :talk, 2)
+
+          send(
+            host,
+            {:scripts, OdgnEcsTalk.inspect_scripts(adapter),
+             OdgnEcsTalk.inspect_active_runs(adapter)}
+          )
+
           send(
             host,
             {:inspection, OdgnEcs.Inspect.entities(world), OdgnEcs.Inspect.start_recording(world)}
@@ -46,6 +55,7 @@ defmodule OdgnEcsTalkTest do
         end
       )
 
+    :ets.insert(ref, {:talk, talk})
     hero = id(world, "hero")
 
     :ok =
@@ -56,10 +66,120 @@ defmodule OdgnEcsTalkTest do
       """)
 
     ask(talk, hero, "probe")
+    assert_received {:scripts, {:error, :busy}, {:error, :busy}}
     assert_received {:inspection, {:error, :busy}, {:error, :busy}}
     assert {:ok, _} = OdgnEcs.Inspect.entities(world)
     OdgnEcsTalk.close(talk)
     OdgnEcs.close(world)
+  end
+
+  test "Script inspection separates declarations, loaded copies and queued work" do
+    world =
+      world("""
+      def script { src: string }
+      atom a { script { src: "a.talk" } }
+      atom b {}
+      entity mixed: b a {}
+      entity plain {}
+      """)
+
+    talk = talk(world)
+    assert [%{kind: :atom, name: "a", src: "a.talk"}] = OdgnEdl.script_owners(world)
+    assert {:ok, []} = OdgnEcsTalk.inspect_scripts(talk)
+
+    slow = ~S"""
+    on ring
+      wait 100 ms
+      show the target, "rang"
+    end ring
+    """
+
+    :ok = OdgnEcsTalk.load_scripts(talk, fn _ -> slow end)
+    :ok = OdgnEcsTalk.load_atom_script(talk, "b", slow)
+    :ok = OdgnEcsTalk.load_entity_script(talk, id(world, "plain"), slow)
+    {:ok, [mixed, plain]} = OdgnEcs.Inspect.entities(world)
+    copy = %{script: "a@a b", owner: %{kind: :atom, name: "a"}}
+
+    assert {:ok,
+            [
+              %{script: "a", owner: %{kind: :atom, name: "a"}},
+              copy,
+              %{script: "b", owner: %{kind: :atom, name: "b"}},
+              %{script: "entity:#{plain.id}", owner: Map.put(plain, :kind, :entity)}
+            ]} == OdgnEcsTalk.inspect_scripts(talk)
+
+    assert {:ok, [^copy]} = OdgnEcsTalk.inspect_scripts(talk, offset: 1, limit: 1)
+    {:ok, _} = OdgnEcsTalk.deliver(talk, plain.id, "ring")
+    {:ok, _} = OdgnEcsTalk.deliver(talk, mixed.id, "ring")
+    assert {:ok, []} = OdgnEcsTalk.inspect_active_runs(talk)
+    {:ok, deadline} = OdgnEcsTalk.pump_until_idle(talk, now())
+    assert DateTime.compare(deadline, now(100)) == :eq
+
+    first = %{
+      script: "a@a b",
+      id: "a@a b/r1",
+      receiver: mixed,
+      status: "suspended",
+      service: nil,
+      target: {"entity", Integer.to_string(mixed.id)}
+    }
+
+    assert {:ok, [^first]} = OdgnEcsTalk.inspect_active_runs(talk, limit: 1)
+    assert {:ok, [%{receiver: ^plain}]} = OdgnEcsTalk.inspect_active_runs(talk, offset: 1)
+    assert {:ok, []} = OdgnEcsTalk.inspect_scripts(talk, limit: 0)
+    assert_raise ArgumentError, fn -> OdgnEcsTalk.inspect_active_runs(talk, offset: -1) end
+    :ok = OdgnEcs.savepoint(world, "busy")
+    assert {:error, :busy} = OdgnEcsTalk.inspect_active_runs(talk, offset: -1)
+    assert {:error, :busy} = OdgnEcsTalk.inspect_scripts(talk, limit: -1)
+    :ok = OdgnEcs.delete(world, plain.id)
+    :ok = OdgnEcs.rollback_to(world, "busy")
+    assert {:ok, [%{receiver: ^plain}]} = OdgnEcsTalk.inspect_active_runs(talk, offset: 1)
+    :ok = OdgnEcs.delete(world, plain.id)
+    assert {:ok, []} = OdgnEcsTalk.inspect_scripts(talk, offset: 3)
+    :ok = OdgnEcs.restore_entity(world, plain.id)
+    {:ok, [replacement]} = OdgnEcs.Inspect.entities(world, eids: [plain.id])
+    refute replacement.lifetime == plain.lifetime
+    assert {:ok, [^first, %{receiver: ^plain}]} = OdgnEcsTalk.inspect_active_runs(talk)
+    assert {:ok, nil} = OdgnEcsTalk.pump_until_idle(talk, now(100))
+    assert {:ok, []} = OdgnEcsTalk.inspect_active_runs(talk)
+    assert_received {:show, _, "rang"}
+    refute_received {:show, _, _}
+    OdgnEcsTalk.close(talk)
+    OdgnEcs.close(world)
+  end
+
+  test "inspecting a suspended Service leaves the next Pump and reply unchanged" do
+    replay = fn inspect? ->
+      world = world("entity hero {}")
+      talk = talk(world)
+
+      :ok =
+        OdgnEcsTalk.load_service_script(
+          talk,
+          "probe",
+          "on ping\n  wait 100 ms\n  return 7\nend ping"
+        )
+
+      {:ok, pending} = OdgnEcsTalk.request_service(talk, "probe", "ping", [], now())
+
+      if inspect? do
+        assert {:ok, [%{script: "service:probe", owner: %{kind: :service, name: "probe"}}]} =
+                 OdgnEcsTalk.inspect_scripts(talk)
+
+        assert {:ok, [%{receiver: nil, service: "probe", target: {"atom", "service:probe"}}]} =
+                 OdgnEcsTalk.inspect_active_runs(talk)
+      end
+
+      {:ok, deadline} = OdgnEcsTalk.pump_until_idle(talk, now())
+      waiting = OdgnEcsTalk.outcome(pending)
+      {:ok, pump} = OdgnEcsTalk.pump(talk, now(100))
+      reply = OdgnEcsTalk.outcome(pending)
+      OdgnEcsTalk.close(talk)
+      OdgnEcs.close(world)
+      {deadline, waiting, pump, reply}
+    end
+
+    assert replay.(true) == replay.(false)
   end
 
   test "Preflight is busy inside a Pump and leaves a suspended Request usable" do

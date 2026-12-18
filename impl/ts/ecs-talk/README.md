@@ -12,6 +12,25 @@ const result = await outcome(pending);
 
 The caller drives it: it Pumps with `pump(now)` or `pumpUntilIdle(now)` inside its own transaction, with the Clock as epoch microseconds. The World must define `location` (exported here) before its Build.
 
+## Inspecting Scripts and Active Runs
+
+Read through the Writer between Steps and Pumps. These three views answer different questions.
+
+```ts
+const declarations = world.getScriptOwners();
+const loaded = talk.inspectScripts({ offset: 0, limit: 20 });
+const runs = talk.inspectActiveRuns({ limit: 20 });
+if (runs.status === 'ok') {
+  for (const { id, script, status, receiver, service } of runs.value) {
+    console.log(id, script, status, receiver, service);
+  }
+}
+```
+
+EDL declarations have source paths. Each `LoadedScript` gives a full Script name and an Atom, Entity or Service owner. Each `ActiveRun` gives the full Script name, Run ID, status and actual NorthTalk target. An Entity Receiver carries the same `{ id, lifetime }` as World inspection, including when a nested send reaches a different Entity through a shared Atom. A Service Script carries its service name and a null Receiver.
+
+Both adapter methods return detached pages, defaulting to offset 0 and limit 100. They return `{ status: 'busy' }` during execution or an open transaction or savepoint. No prior recording is needed. Reading leaves a suspended Run and its deadline intact.
+
 ## What Scripts get
 
 The same as from `odgn_ecs_talk`:

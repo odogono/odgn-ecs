@@ -172,7 +172,7 @@ const install = (dir: string) => {
 
 const SCENARIO = `
 import * as ecs from '@odgn/ecs';
-import { inspectClocks, inspectReferences, type InspectedClocks, type ReferenceDirection } from '@odgn/ecs/inspect';
+import { inspectClocks, inspectEntities, inspectReferences, type InspectedClocks, type ReferenceDirection } from '@odgn/ecs/inspect';
 import { defineComponent, s } from '@odgn/ecs/component';
 import { createWorld } from '@odgn/ecs/world';
 import { DatabaseType, registerSqliteBackend } from '@odgn/ecs-sqlite';
@@ -204,6 +204,16 @@ const stored: InspectedClocks = clocks.value;
 if (stored.engineWorldTimeMs !== 1000 || stored.frameTimeMs !== 0) throw new Error('unexpected clocks');
 const timers = timersOf(world.store, 'bell');
 if (!result.ok || timers.length !== 1) throw new Error('the Step set no timer');
+talk.loadEntityScript(tower, 'on pauseHere\\n  wait 1 s\\nend pauseHere');
+const paused = await engine.step([{ message: 'pauseHere', to: tower }], { at: 2000 });
+const entities = inspectEntities(world);
+const scripts = talk.inspectScripts();
+const runs = talk.inspectActiveRuns();
+if (!paused.ok || scripts.status !== 'ok' || scripts.value.length !== 2 ||
+    entities.status !== 'ok' || runs.status !== 'ok' || runs.value.length !== 1 ||
+    runs.value[0]!.receiver?.lifetime !== entities.value[0]!.lifetime) {
+  throw new Error('adapter inspection lost the Receiver identity');
+}
 if (typeof ecs.createWorld !== 'function') throw new Error('no createWorld at the root');
 console.log('scenario ok');
 `;

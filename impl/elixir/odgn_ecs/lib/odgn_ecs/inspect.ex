@@ -216,7 +216,8 @@ defmodule OdgnEcs.Inspect do
     end)
   end
 
-  defp page(opts) do
+  @doc false
+  def page(opts) do
     offset = Keyword.get(opts, :offset, 0)
     limit = Keyword.get(opts, :limit, 100)
 

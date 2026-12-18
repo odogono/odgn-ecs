@@ -18,6 +18,7 @@ import {
   type HostObject,
   type Library,
   type Limits,
+  type LiveRun,
   type ObjectKind,
   type PropDef,
   type PumpResult,
@@ -27,6 +28,13 @@ import {
 } from '@northtalk/ts';
 import { defineComponent, s } from '@odgn/ecs/component';
 import type { EngineOutcome, EnginePending } from '@odgn/ecs/engine';
+import {
+  identityAtGeneration,
+  inspectionPage,
+  type EntityIdentity,
+  type Inspection,
+  type Page
+} from '@odgn/ecs/inspect';
 import {
   StoreError,
   deleteEntity,
@@ -53,6 +61,20 @@ import { timerArgs } from './timers';
 import { componentValue, fromScript, type EntityNative } from './values';
 
 export type { EntityNative } from './values';
+
+type NamedOwner = { kind: 'atom' | 'service'; name: string };
+export type LoadedScript = {
+  owner: NamedOwner | ({ kind: 'entity' } & EntityIdentity);
+  script: string;
+};
+export type ActiveRun = {
+  id: string;
+  receiver: EntityIdentity | null;
+  script: string;
+  service: string | null;
+  status: LiveRun['status'];
+  target: [kind: string, id: string] | null;
+};
 
 export const ENTITY_KIND = 'entity';
 export const ATOM_KIND = 'atom';
@@ -214,7 +236,7 @@ export const createEcsTalk = <TComponents extends Components>(
 
   const handles = new Map<Eid, HostObject<EntityNative>>();
   /** First creation seen by this Group, even before a Handle is requested */
-  const generations = new Map<Eid, number | 'retired'>();
+  const generations = new Map<Eid, number | { retired: number }>();
   const atomObjects = new Map<string, HostObject<AtomNative>>();
   const atomSources = new Map<
     string,
@@ -575,7 +597,11 @@ export const createEcsTalk = <TComponents extends Components>(
       // Cancel first so retirement's owner Stop cannot discard pending replies.
       group.cancelTarget(obj);
       group.retireTarget(obj);
-      generations.set(eid, 'retired');
+      // Cancellation is queued. The old Run can still be visible until a Pump.
+      const generation = generations.get(eid);
+      if (typeof generation === 'number') {
+        generations.set(eid, { retired: generation });
+      }
       handles.delete(eid);
       entityScripts.delete(eid);
       wake ||= deliveries.size > 0;
@@ -768,6 +794,82 @@ export const createEcsTalk = <TComponents extends Components>(
    */
   const scriptName = (script: string) => copies.get(script) ?? script;
 
+  // Never create a Handle here. Doing so could load a Script copy.
+  const handleIdentity = (id: Eid) => {
+    const gen = generations.get(id);
+    if (gen === undefined || (typeof gen === 'number' && !handles.has(id))) {
+      return null;
+    }
+    return identityAtGeneration(
+      store,
+      id,
+      typeof gen === 'number' ? gen : gen.retired
+    );
+  };
+
+  /** Scripts loaded through this adapter, including distinct Message Path copies. */
+  const inspectScripts = (options: Page = {}): Inspection<LoadedScript[]> => {
+    if (store.transactions.busy) {
+      return { status: 'busy' };
+    }
+    const { limit, offset } = inspectionPage(options);
+    const owners = new Map<string, Eid | NamedOwner>();
+    for (const name of atomObjects.keys()) {
+      owners.set(name, { kind: 'atom', name });
+    }
+    for (const [script, name] of copies) {
+      owners.set(script, { kind: 'atom', name });
+    }
+    for (const name of services.keys()) {
+      owners.set(`service:${name}`, { kind: 'service', name });
+    }
+    for (const id of entityScripts) {
+      owners.set(`entity:${id}`, id);
+    }
+    const scripts = [...owners.keys()].sort().slice(offset, offset + limit);
+    return {
+      status: 'ok',
+      value: scripts.map(script => {
+        const owner = owners.get(script)!;
+        return {
+          owner:
+            typeof owner === 'number'
+              ? { kind: 'entity', ...handleIdentity(owner)! }
+              : owner,
+          script
+        };
+      })
+    };
+  };
+
+  /** Unfinished Runs in NorthTalk order, including those already suspended. */
+  const inspectActiveRuns = (options: Page = {}): Inspection<ActiveRun[]> => {
+    if (store.transactions.busy) {
+      return { status: 'busy' };
+    }
+    const { limit, offset } = inspectionPage(options);
+    const runs = group.liveRuns().slice(offset, offset + limit);
+    return {
+      status: 'ok',
+      value: runs.map(({ id, script, status, target }) => {
+        const eid = target?.[0] === ENTITY_KIND ? Number(target[1]) : null;
+        const name = script.slice('service:'.length);
+        return {
+          id,
+          receiver:
+            eid !== null && String(eid) === target?.[1]
+              ? handleIdentity(eid)
+              : null,
+          script,
+          service:
+            script.startsWith('service:') && services.has(name) ? name : null,
+          status,
+          target: target ?? null
+        };
+      })
+    };
+  };
+
   // -- Sending --------------------------------------------------------------
 
   let stepRoots: Set<string> | undefined;
@@ -956,6 +1058,8 @@ export const createEcsTalk = <TComponents extends Components>(
     entityKind,
     group,
     handle,
+    inspectActiveRuns,
+    inspectScripts,
     isScripted,
     loadAtomScript,
     loadEntityScript,

@@ -22,6 +22,31 @@ defmodule OdgnEcsTalk.MnesiaTalkTest do
     world
   end
 
+  test "Script inspection checks Writer authority before validating pages" do
+    world = open_mnesia_world("entity hero {}")
+    wid = OdgnEcs.world_id(world)
+    {:ok, talk} = OdgnEcsTalk.start(world)
+    :ok = OdgnEcs.begin(world)
+
+    {:atomic, :ok} =
+      :mnesia.transaction(fn ->
+        :mnesia.write({:odgn_ecs_mnesia, {wid, :meta}, %{format: 1, writer_generation: 2}})
+      end)
+
+    assert {:error, :busy} = OdgnEcsTalk.inspect_active_runs(talk, limit: -1)
+    :ok = OdgnEcs.rollback(world)
+
+    assert {:error, %OdgnEcs.Error{kind: :stale_writer}} =
+             OdgnEcsTalk.inspect_scripts(talk, limit: -1)
+
+    assert {:error, %OdgnEcs.Error{kind: :stale_writer}} =
+             OdgnEcsTalk.inspect_active_runs(talk, limit: -1)
+
+    :ok = OdgnEcsTalk.close(talk)
+    :ok = OdgnEcs.close(world)
+    :ok = Mnesia.delete_world(wid)
+  end
+
   test "forced Mnesia transaction retry executes a NorthTalk Script exactly once" do
     world = open_mnesia_world("entity hero { stats { hp: 10 } }")
     wid = OdgnEcs.world_id(world)

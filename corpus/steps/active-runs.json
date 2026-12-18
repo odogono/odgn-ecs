@@ -1,0 +1,51 @@
+{
+  "components": [],
+  "edl": "atom door {}\nentity front: door {}\nentity back: door {}",
+  "scripts": [
+    {
+      "atom": "door",
+      "source": "on forward dest\n  send ring to dest\nend forward\non ring\n  wait 100 ms\n  show the target, \"rang\"\nend ring"
+    },
+    {
+      "service": "bell",
+      "source": "on ring\n  wait 100 ms\n  return 7\nend ring"
+    }
+  ],
+  "cases": [
+    {
+      "name": "late inspection finds the nested Receiver in a shared Atom and leaves its deadline intact",
+      "steps": [
+        {
+          "step": { "deliver": [{ "to": "front", "message": "forward", "args": [{ "$ref": "back" }] }] },
+          "expect": { "next_deadline": 100, "output": [] }
+        },
+        {
+          "inspect": {
+            "scripts": [["door", "atom", "door"], ["service:bell", "service", "bell"]],
+            "runs": [["door/r2", "door", "suspended", "back", null]]
+          }
+        },
+        {
+          "step": { "fail": [{ "to": "front", "message": "ring" }] },
+          "expect": { "error": true, "next_deadline": 100 }
+        },
+        { "inspect": { "runs": [["door/r2", "door", "suspended", "back", null]] } },
+        { "advance": 100, "expect": [{ "output": [["back", "rang"]] }], "next_deadline": null },
+        { "inspect": { "runs": [] } }
+      ]
+    },
+    {
+      "name": "a suspended Service Request has a service identity and no Entity Receiver",
+      "steps": [
+        { "inspect": { "runs": [] } },
+        {
+          "step": { "ask": { "to": { "service": "bell" }, "message": "ring", "asks": "request" } },
+          "expect": { "result": "waiting", "next_deadline": 100 }
+        },
+        { "inspect": { "runs": [["service:bell/r1", "service:bell", "suspended", null, "bell"]] } },
+        { "advance": 100, "expect": [{ "answered": { "replied": 7 } }], "next_deadline": null },
+        { "inspect": { "runs": [] } }
+      ]
+    }
+  ]
+}

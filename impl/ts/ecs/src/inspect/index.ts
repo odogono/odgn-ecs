@@ -114,6 +114,16 @@ const page = ({ limit = 100, offset = 0 }: Page) => {
   return { limit, offset };
 };
 
+/** @internal Shared with optional adapters after their busy check. */
+export { page as inspectionPage };
+
+/** @internal Identify a Handle by its original generation, even after retirement. */
+export const identityAtGeneration = (
+  store: Store,
+  id: Eid,
+  generation: number
+) => identity(store, id, generation);
+
 /** Record committed changes and, with `systems: true`, System executions. */
 export function startRecording<T extends Components>(
   source: Source<T>,

@@ -34,4 +34,14 @@ Use [NorthTalk Target Holds](https://github.com/odogono/odgn-talk/blob/21f8870a4
 
 Only the Host may rebuild the Group from committed state to access replacements. This abandons all remaining Waiting inputs, including unrelated ones. The Host must revalidate external IDs across rebuilds, including the actors of abandoned inputs.
 
+## Inspecting Scripts and Active Runs
+
+The optional NorthTalk adapters expose two detached, paginated reads under the [World inspection rules](store.md#read-only-inspection). Read between executions through the active Writer. During a Pump, Step, System, Frame, transaction or savepoint, return `busy` before validating arguments or calling NorthTalk. A read leaves the Group, Clock, pending work, deadlines, Waiting inputs and Trace unchanged. It creates no Handle, loads no Script and drives no Pump.
+
+- **EDL declarations** remain available from the World's Script owners, with their source paths. A declaration can exist before loading. The Host can also load a Script without a declaration.
+- **Loaded Scripts** list each successful adapter load under its full Group name, in ascending UTF-16 code unit order. Each row has `script` and `owner`. An Atom or Service owner has a `kind` and `name`. An Entity owner has `kind` and its inspected `id` and `lifetime`. Each Message Path copy retains its distinct `atom@path` name and identifies the original Atom. Replacing a Service Script keeps one entry. Retiring an Entity removes its Script from this list.
+- **Active Runs** use [NorthTalk Live Runs](https://github.com/odogono/odgn-talk/blob/21f8870a481a7d3d236d02eb89223957eb3fdbf0/spec/embedding/live-runs.md) in Script load order, then Run start order, before paging. Include Runs already suspended at the first read. Omit messages awaiting dispatch and Runs that ended or were discarded. Propagate a failed query to the Host.
+
+Each Run carries its Group-local `id`, full `script`, `status` and NorthTalk `target` (Object Kind and ID, or null). For an Entity Handle target, `receiver` gives the identity of that Handle's original Entity. A nested send has its own target even when both Entities share one Atom. A Service Script reports its `service` name and has no Entity Receiver. Absent service or Receiver fields are null. Preserve the original lifetime while cancellation is queued, even if the World has already reused the ID. Once NorthTalk discards the Run, it disappears from the next read.
+
 The [Step cases](../corpus/steps) specify ordering, Waiting inputs, rollback and Script outcomes.
