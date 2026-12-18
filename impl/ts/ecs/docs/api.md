@@ -153,9 +153,40 @@ if (started.status === 'ok') {
 
 `startRecording(worldOrStore, options?)` returns `Inspection<Recording>` with the usual busy check. Each recorder starts empty and collects the net Component changes of each committed transaction or standalone write. Pending edits wait for flush. Taking or discarding the Store's Change set leaves the history intact.
 
-`RecordingOptions` defaults to `{ maxRecords: 1000, maxBytes: 1048576, previous: false }`. The byte limit covers UTF-8 JSON for retained Component data. Set it to zero for summaries. Each `RecordedChange` includes `sequence`, `commit`, `type: 'change'` and the fields of an inspected change. Enable `previous` for the original lifetime and data, or null on addition. Check `omitted` for `'data'` or `'previous'` when a value did not fit. Lifetimes remain available.
+`RecordingOptions` defaults to `{ maxRecords: 1000, maxBytes: 1048576, previous: false, systems: false, maxMatchedIds: 0 }`. The byte limit covers UTF-8 JSON for retained Component data. Set it to zero for summaries. Each `RecordedChange` includes `sequence`, `commit`, `type: 'change'` and the fields of an inspected change. Enable `previous` for the original lifetime and data, or null on addition. Check `omitted` for `'data'` or `'previous'` when a value did not fit. Lifetimes remain available.
 
 `read()` returns a detached `RecordingPage` with up to 100 records by default. Pass the last record's `sequence` as `after` to continue. A cursor below `evicted` means records were lost. `latest` and `bytes` report the latest sequence and retained payload size across all pages. A recorder stays `active` until detached, the Store closes or Restore or Fork replaces its World. An internal capture error leaves it `failed` with `error: 'capture_failed'` and an `errorKind` such as `'TypeError'`. Older runtimes without `Error.isError` report the thrown value's type. You can still read the retained records in either case.
+
+### Recording System execution
+
+Enable `systems` to follow direct Store Systems, engine Steps and Frame Systems. For example, log the callback result and transaction outcome separately for each execution in the next Frame.
+
+```ts
+const recording = startRecording(world, { systems: true, maxMatchedIds: 10 });
+if (recording.status === 'ok') {
+  const history = recording.value;
+  try {
+    loop.frame();
+  } finally {
+    history.detach();
+    for (const entry of history.read().records) {
+      if (entry.type === 'system') {
+        console.log(entry.sequence, entry.name, entry.context, entry.matched);
+      } else if (entry.type !== 'change') {
+        console.log(entry.execution, entry.outcome);
+      }
+    }
+  }
+}
+```
+
+With `systems: true`, `Recording<RecordingEntry>` returns a `RecordingPage<RecordingEntry>`. Narrow each entry by `type`. Alongside `RecordedChange`, the union includes three records.
+
+- `RecordedSystem` marks entry. Its `sequence` identifies this execution. Check `timeSource` before comparing `at` values. A direct call uses caller units even inside a Step. The optional enclosing Step or Frame has its own `context.at` and `context.attempt`. A retry gets a new attempt.
+- `RecordedOutcome` gives the `execution` sequence, `durationMs` and callback outcome. Direct calls return the original value or throw the original error. A safe native check can add `promise: true` without handling rejection. Scheduled Steps record the awaited outcome.
+- `RecordedTransaction` links a transactional execution to `committed`, `rolled_back` or `unknown`. Match its non-null `commit` to the net changes. Two Systems in a Frame can share a commit. A link can outlive an evicted entry. Only the newest `maxRecords` unresolved links are kept.
+
+Store Systems report the match count. A positive `maxMatchedIds` requests a prefix of `matches` in query order, each with `id` and `lifetime`. Frame Systems have `matched: null`. Names and match lists share the byte budget with Component data. Check `omitted` for missing names or incomplete lists.
 
 ## Queries: `src/entity/index.ts`
 

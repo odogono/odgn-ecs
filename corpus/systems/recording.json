@@ -1,0 +1,152 @@
+{
+  "components": [{ "name": "hp", "columns": [{ "name": "v", "type": "int" }] }],
+  "entities": [
+    { "id": "a", "components": { "hp": { "v": 1 } } },
+    { "id": "b", "components": { "hp": { "v": 2 } } }
+  ],
+  "systems": [
+    { "name": "tick", "every": 5, "query": {} },
+    {
+      "name": "view",
+      "every": 5,
+      "select": ["hp"],
+      "query": { "with": ["hp"], "order_by": [["hp", "v", "desc"]] }
+    }
+  ],
+  "cases": [
+    {
+      "name": "record only executed Systems and capture selected identities in query order on request",
+      "ops": [
+        ["inspect_lifetime", "b", "b"],
+        ["start_recording", "changes", {}],
+        ["start_recording", "counts", { "systems": true }],
+        ["start_recording", "ids", { "systems": true, "max_matched_ids": 1 }],
+        ["arm", ["view"], 0],
+        ["due", ["view"], 5, ["view"]],
+        [
+          "run",
+          "view",
+          5,
+          [
+            ["b", { "hp": { "v": 2 } }],
+            ["a", { "hp": { "v": 1 } }]
+          ]
+        ],
+        ["execution_log", "changes", 0, []],
+        [
+          "execution_log",
+          "counts",
+          0,
+          [
+            [1, "system", "view", 5, false, 2, null, []],
+            [2, "outcome", 1, "returned"]
+          ]
+        ],
+        [
+          "execution_log",
+          "ids",
+          0,
+          [
+            [1, "system", "view", 5, false, 2, ["b"], ["matches"]],
+            [2, "outcome", 1, "returned"]
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "inner release is tentative and outer rollback resolves both attempts",
+      "ops": [
+        ["start_recording", "r", { "systems": true }],
+        ["begin"],
+        ["run", "tick", 6, ["a", "b"]],
+        ["savepoint", "s"],
+        ["run", "tick", 7, ["a", "b"]],
+        ["release", "s"],
+        [
+          "execution_log",
+          "r",
+          0,
+          [
+            [1, "system", "tick", 6, true, 2, null, []],
+            [2, "outcome", 1, "returned"],
+            [3, "system", "tick", 7, true, 2, null, []],
+            [4, "outcome", 3, "returned"]
+          ]
+        ],
+        ["rollback"],
+        [
+          "execution_log",
+          "r",
+          4,
+          [
+            [5, "transaction", 1, "rolled_back", null],
+            [6, "transaction", 3, "rolled_back", null]
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "inner rollback cannot inherit an outer commit, even at identical times",
+      "ops": [
+        ["start_recording", "r", { "systems": true }],
+        ["begin"],
+        ["run", "tick", 6, ["a", "b"]],
+        ["savepoint", "s"],
+        ["run", "tick", 6, ["a", "b"]],
+        ["rollback_to", "s"],
+        ["put", "a", "hp", { "v": 4 }],
+        ["commit"],
+        [
+          "execution_log",
+          "r",
+          4,
+          [
+            [5, "transaction", 3, "rolled_back", null],
+            [6, "change", "hp", 1],
+            [7, "transaction", 1, "committed", 1]
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "outermost release resolves bounded links without reviving evicted records",
+      "ops": [
+        ["start_recording", "r", { "systems": true, "max_records": 2 }],
+        ["savepoint", "s"],
+        ["run", "tick", 1, ["a", "b"]],
+        ["run", "tick", 2, ["a", "b"]],
+        ["run", "tick", 3, ["a", "b"]],
+        ["release", "s"],
+        [
+          "execution_log",
+          "r",
+          0,
+          [
+            [7, "transaction", 3, "committed", null],
+            [8, "transaction", 5, "committed", null]
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "zero payload budget keeps an identifiable System summary",
+      "ops": [
+        [
+          "start_recording",
+          "r",
+          { "systems": true, "max_bytes": 0, "max_matched_ids": 1 }
+        ],
+        ["run", "tick", 7, ["a", "b"]],
+        [
+          "execution_log",
+          "r",
+          0,
+          [
+            [1, "system", null, 7, false, 2, null, ["name", "matches"]],
+            [2, "outcome", 1, "returned"]
+          ]
+        ]
+      ]
+    }
+  ]
+}

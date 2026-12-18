@@ -81,8 +81,13 @@ Each case builds the World from `components` and `entities`, as the query cases 
   - `["inspect_lifetime", label, name]` checks that the Entity and query agree on identity. Equal names must have equal lifetime identifiers within a case, different names must have different identifiers.
   - `["inspect_references", label, direction, page, expected]` checks one page of `incoming` or `outgoing` References. Each expected row is `[holder_label, component, property, on_delete, target_label]`. Both endpoint identities must match the corresponding Entity reads.
   - `["inspect_changes", page, expected]` checks net changes without taking them. Each row is `[label, component, kind, data, lifetime_name]`. The name comes from an earlier `inspect_lifetime` and identifies the original Entity for a removal.
-  - `["start_recording", name, options]` attaches an independent recorder. Options are `max_records`, `max_bytes` and `previous`.
+  - `["start_recording", name, options]` attaches an independent recorder. Options are `max_records`, `max_bytes`, `previous`, `systems` and `max_matched_ids`.
   - `["recording", name, page, expected]` reads strictly after `after` with an optional `limit`. Check `status`, `latest`, `evicted`, `bytes` and `records`. The byte count includes all retained payloads, even on an empty page. Each change uses an Entity label for `id` and an earlier `inspect_lifetime` name for each lifetime, including in `previous`. The runner supplies `type: "change"` and checks for a null error.
+  - `["execution_log", name, after, rows]` checks an active Recording after a sequence number. The [System cases](systems/recording.json) use direct calls with caller time and no enclosing Step or Frame.
+    - `[sequence, "system", name, at, transactional, matched, matches, omitted]` uses null for missing names and match lists. Each match is an Entity label with its lifetime saved under that label by `inspect_lifetime`.
+    - `[sequence, "outcome", execution, outcome]` also checks that elapsed milliseconds are finite and non-negative.
+    - `[sequence, "transaction", execution, outcome, commit]` uses null when there are no committed changes.
+    - `[sequence, "change", component, commit]` links a change to its commit.
   - `["detach", name]` stops collection and keeps the history readable.
   - `["inspect_busy", label]` expects all inspection reads and recording attachment to return `busy`, including invalid pages and recording limits.
   - `["get", label, component, data]`: the entity's component, or `null` when it hasn't one.

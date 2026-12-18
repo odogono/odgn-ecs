@@ -84,6 +84,22 @@ export const nextDue = (
   return times.length === 0 ? undefined : Math.min(...times);
 };
 
+const prepareSystem = <C, R>(
+  store: Store,
+  system: System<C, R>,
+  now: number,
+  source: 'engine' | 'caller'
+) => {
+  const options = system.query ?? {};
+  const entities = system.select
+    ? select(store, system.select, options)
+    : query(store, options);
+  const name = system.name;
+  record(store, name, now);
+  const end = store.transactions.startSystem(name, source, now, entities);
+  return { end, entities };
+};
+
 /**
  * Runs a System over its entities with `context`, and records that it ran
  * at `now`. Returns what its `run` function returns.
@@ -94,12 +110,38 @@ export const runSystem = <C, R>(
   now: number,
   context: C
 ): R => {
-  const options = system.query ?? {};
-  const entities = system.select
-    ? select(store, system.select, options)
-    : query(store, options);
-  record(store, system.name, now);
-  return store.transactions.duringExecution(() =>
-    system.run(entities, context)
-  );
+  const { end, entities } = prepareSystem(store, system, now, 'caller');
+  return store.transactions.duringExecution(() => {
+    try {
+      const result = system.run(entities, context);
+      end?.('returned', result);
+      return result;
+    } catch (error) {
+      end?.('threw');
+      throw error;
+    }
+  });
+};
+
+/** @internal The engine already awaits the input of a scheduled Step. */
+export const runScheduledSystem = async <C>(
+  store: Store,
+  system: System<C>,
+  now: number,
+  context: C
+) => {
+  const { end, entities } = prepareSystem(store, system, now, 'engine');
+  let returned = false;
+  try {
+    const result = store.transactions.duringExecution(() =>
+      system.run(entities, context)
+    );
+    returned = true;
+    const value = await result;
+    end?.('fulfilled');
+    return value;
+  } catch (error) {
+    end?.(returned ? 'rejected' : 'threw');
+    throw error;
+  }
 };

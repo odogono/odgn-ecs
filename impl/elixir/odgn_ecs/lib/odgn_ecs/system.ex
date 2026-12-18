@@ -77,7 +77,13 @@ defmodule OdgnEcs.System do
   at `now`. Returns what its `run` function returns.
   """
   @spec run(OdgnEcs.t(), t(), integer(), term()) :: term()
-  def run(%OdgnEcs{} = world, %__MODULE__{} = system, now, context) do
+  def run(world, system, now, context), do: execute(world, system, now, context, :caller)
+
+  @doc false
+  def run_scheduled(world, system, now, context),
+    do: execute(world, system, now, context, :engine)
+
+  defp execute(%OdgnEcs{} = world, %__MODULE__{} = system, now, context, source) do
     entities =
       case system.select do
         nil -> OdgnEcs.query(world, system.query)
@@ -85,6 +91,11 @@ defmodule OdgnEcs.System do
       end
 
     :ok = OdgnEcs.record_system_run(world, system.name, now)
-    OdgnEcs.during_execution(world, fn -> system.run.(entities, context) end)
+
+    OdgnEcs.during_execution(world, fn ->
+      OdgnEcs.Recording.system(world, system.name, source, now, entities, fn ->
+        system.run.(entities, context)
+      end)
+    end)
   end
 end

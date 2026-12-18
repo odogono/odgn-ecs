@@ -237,6 +237,50 @@ defmodule OdgnEcs.ConformanceTest do
     acc
   end
 
+  defp op(["execution_log", name, cursor, expected], {_, ids} = acc) do
+    handle = Map.fetch!(ids, {:recording, name})
+    %{status: :active, records: records} = OdgnEcs.Recording.read(handle, after: cursor)
+
+    rows =
+      for record <- records do
+        case record do
+          %{type: :system, time_source: :caller, context: nil} ->
+            matches =
+              if record[:matches] do
+                for match <- record.matches do
+                  {label, _} = Enum.find(ids, fn {_label, id} -> id == match.id end)
+                  assert match.lifetime == Map.fetch!(ids, {:lifetime, label})
+                  label
+                end
+              end
+
+            [
+              record.sequence,
+              :system,
+              record[:name],
+              record.at,
+              record.transactional,
+              record.matched,
+              matches,
+              record.omitted
+            ]
+
+          %{type: :outcome} ->
+            assert is_float(record.duration_ms) and record.duration_ms >= 0
+            [record.sequence, :outcome, record.execution, record.outcome]
+
+          %{type: :transaction} ->
+            [record.sequence, :transaction, record.execution, record.outcome, record.commit]
+
+          %{type: :change} ->
+            [record.sequence, :change, record.component, record.commit]
+        end
+      end
+
+    assert rows |> JSON.encode!() |> JSON.decode!() == expected
+    acc
+  end
+
   defp op(["recording", name, opts, expected], {_, ids} = acc) do
     handle = Map.fetch!(ids, {:recording, name})
     page = OdgnEcs.Recording.read(handle, recording_opts(opts))

@@ -79,6 +79,25 @@ Read up to 100 records by default. Pass the last record's `:sequence` as `:after
 
 Keep the attaching process alive and serialise access through the Writer. Its ETS table remains readable after manual detach, World closure or successful Restore or Fork into the World. A capture fault stops just that recorder with `status: :failed` and `error: :capture_failed`. The failed page retains a short `:error_kind` diagnostic such as `"ArithmeticError"`. Call `Recording.dispose/1` in the attaching process to release the history, or let that process exit.
 
+### Recording System execution
+
+Set `systems: true` to include System calls in the same sequence as changes. This example captures at most ten matched identities per call.
+
+```elixir
+{:ok, history} = Inspection.start_recording(world, systems: true, max_matched_ids: 10)
+try do
+  OdgnEcs.System.run(world, system, now, context)
+after
+  Recording.detach(history)
+  IO.inspect(Recording.read(history).records)
+  Recording.dispose(history)
+end
+```
+
+Each `:system` entry gives its name, `:at`, `:time_source`, `:matched` count, `:transactional` flag and enclosing Step `:context` or nil. Direct calls use caller time. Within a Step, `context.at` uses World time and `context.attempt` distinguishes retries. By default `:systems` is false and `:max_matched_ids` is zero. A positive limit requires System recording. The `:matches` list holds Entity IDs and lifetimes in query order. Names and match lists share the byte budget with Component data. Check `:omitted` for missing names or incomplete lists.
+
+Use the entry's `:sequence` to find later records with that `:execution`. The `:outcome` record gives `:duration_ms` and `:returned` or `:threw`. A System entered inside a transaction or savepoint also gets a `:transaction` record with `:committed`, `:rolled_back` or `:unknown`. A non-nil `:commit` links it to the net changes. Only the newest `:max_records` unresolved links are kept, and an outcome may refer to an evicted entry.
+
 ## How it works
 
 - **Storage** defaults to private memory. Use `OdgnEcs.open(backend: OdgnEcs.Mnesia)` for OTP-only persistence, replication and explicit failover, and `OdgnEcs.Router` to route Worlds across OTP nodes ([`MNESIA.md`](MNESIA.md)), or add `odgn_ecs_sqlite` and use `OdgnEcs.open("world.db")` for portable SQLite World files. Whoever holds a World is its only writer, as Mua's World process is in [Hero World ADR 0015](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0015-the-world-process-drives-northtalk-and-commits-once-per-step.md).

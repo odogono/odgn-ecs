@@ -51,7 +51,7 @@ defmodule OdgnEcs.Inspect do
         }
   @type result(value) :: {:ok, value} | {:error, :busy | :unavailable | Error.t()}
 
-  @doc "Start an independent history of committed Component changes."
+  @doc "Record committed Component changes and optionally System executions with `systems: true`."
   @spec start_recording(OdgnEcs.t(), keyword()) :: result(OdgnEcs.Recording.t())
   def start_recording(world, opts \\ []) do
     read(world, fn -> OdgnEcs.Recording.attach(world, opts) end)

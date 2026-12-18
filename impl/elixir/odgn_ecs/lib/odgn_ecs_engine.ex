@@ -241,6 +241,7 @@ defmodule OdgnEcsEngine do
           end
 
         step = handle(engine)
+        OdgnEcs.Recording.boundary(world, {:step, step.now})
         before = waiting(engine)
         before_deadline = stored_deadline(engine)
         :ets.delete(engine.table, :consumed_waiting)
@@ -662,7 +663,7 @@ defmodule OdgnEcsEngine do
     engine.world
     |> OdgnEcs.System.due(engine.systems, world_time)
     |> Enum.reduce(engine, fn system, engine ->
-      elem(step(engine, &OdgnEcs.System.run(&1.world, system, &1.now, &1)), 1)
+      elem(step(engine, &OdgnEcs.System.run_scheduled(&1.world, system, &1.now, &1)), 1)
     end)
   end
 

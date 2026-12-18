@@ -4,6 +4,8 @@ A Host can run Steps, advance World time, schedule Systems and handle its own ti
 
 The engine stores World time, timers and Waiting inputs through the [Store contract](store.md#engine-state). A Host handler registered for a timer's script name receives the timer and decides when to remove it. Otherwise the engine delivers the timer to its owner through the adapter. Without an adapter that Step fails and the timer stays in the World.
 
+When [System execution recording](store.md#recording-system-execution) is enabled, each System scheduled by `advance` runs in its own Step context. A callback can succeed before another part of its Step fails. Report the callback outcome and the eventual transaction outcome separately.
+
 When `advance` runs due timers for a cutoff time, it rechecks each scheduled timer by `id` before running its Step: a timer cancelled, replaced, or removed via owner deletion by an earlier Step in the same `advance` is skipped, and a newly scheduled timer waits for the next `advance`.
 
 - **Deadlines:** World time counts whole milliseconds, while NorthTalk reports its deadline in microseconds. The engine converts the adapter's deadline, like a timer's, to the earliest World millisecond at which it can run: the ceiling of its offset from World time zero, so `wait 0.5 ms` at 0 is due at 1 and `wait 1.5 ms` at 17 is due at 19. An absent deadline stays absent, and an adapter that needs a Pump is due at the current World time.
