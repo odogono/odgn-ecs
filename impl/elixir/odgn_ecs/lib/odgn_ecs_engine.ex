@@ -32,11 +32,14 @@ defmodule OdgnEcsEngine do
   ## Failure
 
   If the input raises or exits, or a listed Delivery can't be sent, the
-  whole Step rolls back: nothing is committed, `:on_step` gets
-  `{:error, reason}`, and inputs that were already waiting carry on. A
-  Script whose Segment fails is not a failed Step: only its Segment rolls
-  back. A failed `COMMIT` exits the Host's process so it can restart from
-  the last commit, even if the adapter has already advanced.
+  whole Step rolls back: nothing is committed, Script work admitted during
+  that Step is discarded when the adapter implements `rollback_step/1`,
+  `:on_step` gets `{:error, reason}`, and inputs that were already waiting
+  carry on. A Script whose Segment fails is not a failed Step: only its
+  Segment rolls back. A failed `COMMIT`, a failed rollback cleanup, or a
+  rollback after consuming a previously committed Waiting input's reply
+  stops the engine and exits the Host's process so it can restart from the
+  last commit.
 
   ## Timers
 
@@ -239,12 +242,15 @@ defmodule OdgnEcsEngine do
 
         step = handle(engine)
         before = waiting(engine)
+        before_deadline = stored_deadline(engine)
         :ets.delete(engine.table, :consumed_waiting)
+        :ets.delete(engine.table, :step_open)
 
         case run(engine, step, input, key, opts) do
           {:ok, result, output, receipt} ->
             fault(engine, :before_commit)
             commit!(engine, world)
+            commit_step(engine)
             changes = OdgnEcs.take_changes(world)
 
             :telemetry.execute(
@@ -277,6 +283,7 @@ defmodule OdgnEcsEngine do
 
           {:error, reason} ->
             consumed_waiting? = :ets.lookup(engine.table, :consumed_waiting) != []
+            step_open? = :ets.lookup(engine.table, :step_open) != []
 
             if consumed_waiting? do
               # The adapter already released the reply to a previously committed
@@ -292,6 +299,7 @@ defmodule OdgnEcsEngine do
               exit({:engine_stopped, reason})
             end
 
+            rollback_step!(engine, step_open?, before_deadline)
             restore_waiting(engine, before)
             Logger.error("Step failed and rolled back: #{inspect(reason)}", event: :step_failed)
             hook(engine, {:error, reason})
@@ -322,6 +330,8 @@ defmodule OdgnEcsEngine do
       # Changes made since the last Step, outside one, are not this Step's
       OdgnEcs.discard_changes(engine.world)
       Tables.put_world_time(engine.world, engine.world_time)
+      begin_step(engine)
+      :ets.insert(engine.table, {:step_open, true})
 
       with {:ok, result} <- run_input(step, input) do
         pump(step)
@@ -499,14 +509,68 @@ defmodule OdgnEcsEngine do
   def pump(%Step{talk: %adapter{} = talk, now: now} = step) do
     between = step.between || fn -> false end
     {:ok, next} = adapter.pump_until_idle(talk, instant(now), between: between)
+    put_deadline(step.table, next)
+    :ok
+  end
+
+  defp put_deadline(table, next) do
     # Round up: a fractional deadline can only resume at the next whole millisecond
     :ets.insert(
-      step.table,
+      table,
       {:deadline, next && ceil_ms(DateTime.diff(next, @epoch, :microsecond))}
     )
+  end
+
+  defp begin_step(%{talk: %adapter{} = talk}) do
+    if function_exported?(adapter, :begin_step, 1), do: :ok = adapter.begin_step(talk), else: :ok
+  end
+
+  defp begin_step(_engine), do: :ok
+
+  defp commit_step(%{talk: %adapter{} = talk}) do
+    if function_exported?(adapter, :commit_step, 1),
+      do: :ok = adapter.commit_step(talk),
+      else: :ok
+  end
+
+  defp commit_step(_engine), do: :ok
+
+  defp rollback_step!(%{talk: %adapter{} = talk, table: table} = engine, true, before_deadline) do
+    if function_exported?(adapter, :rollback_step, 1) do
+      result =
+        try do
+          adapter.rollback_step(talk)
+        rescue
+          e ->
+            mark_stopped!(engine, e)
+            reraise e, __STACKTRACE__
+        catch
+          :exit, reason ->
+            mark_stopped!(engine, {:exit, reason})
+            exit(reason)
+
+          :throw, value ->
+            mark_stopped!(engine, {:throw, value})
+            throw(value)
+        end
+
+      case result do
+        {:ok, next} ->
+          put_deadline(table, next)
+
+        :unchanged ->
+          :ets.insert(table, {:deadline, before_deadline})
+
+        {:error, reason} ->
+          mark_stopped!(engine, reason)
+          exit({:engine_stopped, reason})
+      end
+    end
 
     :ok
   end
+
+  defp rollback_step!(_engine, _step_open?, _before_deadline), do: :ok
 
   defp waiting(%{table: table}), do: :ets.match_object(table, {{:waiting, :_}, :_})
 
