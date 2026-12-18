@@ -457,10 +457,17 @@ const buildEcsTalk = <TComponents extends Components>(
   /** Metadata for every loaded Script, used by `save` / `restore` */
   const scriptMeta = new Map<string, CheckpointScriptMeta>();
   const deliveries = new Map<string, DeliveryEntry>();
+  const deliveryMessages = new Map<string, string>();
   const unsettledPending = new Set<string>();
   let inPump = 0;
   let activeSegments = 0;
   let latchedStopReason: string | undefined;
+
+  type PendingBudgetFault = {
+    detail?: string;
+    messageName?: string;
+    reason: RunBudgetFaultReason;
+  };
 
   type ActiveBudget = {
     fuel: number | undefined;
@@ -469,7 +476,7 @@ const buildEcsTalk = <TComponents extends Components>(
     hostSendsUsed: number;
     lastMessage: string | undefined;
     parent: ActiveBudget | undefined;
-    pendingFault: RunBudgetError | undefined;
+    pendingFault: PendingBudgetFault | undefined;
     recentSends: string[];
     roots: Set<string>;
     scriptsRan: string[];
@@ -551,7 +558,12 @@ const buildEcsTalk = <TComponents extends Components>(
       delivery: extra.delivery,
       detail: extra.detail,
       fuelUsed: budget.fuelUsed,
-      messageName: extra.messageName ?? budget.lastMessage,
+      messageName:
+        extra.messageName ??
+        (extra.delivery !== undefined
+          ? deliveryMessages.get(extra.delivery)
+          : undefined) ??
+        budget.lastMessage,
       reason,
       recentSends: budget.recentSends,
       script: extra.script,
@@ -573,15 +585,17 @@ const buildEcsTalk = <TComponents extends Components>(
         cur.hostSends !== undefined &&
         cur.hostSendsUsed + count > cur.hostSends
       ) {
-        const err = makeBudgetError(
-          activeBudget,
-          'budget_host_sends_exhausted',
-          {
-            detail: `hostSends limit ${cur.hostSends} exceeded (${cur.hostSendsUsed} + ${count})`,
-            messageName: lastMessage
-          }
-        );
-        activeBudget.pendingFault = err;
+        const detail = `hostSends limit ${cur.hostSends} exceeded (${cur.hostSendsUsed} + ${count})`;
+        const fault: PendingBudgetFault = {
+          detail,
+          messageName: lastMessage,
+          reason: 'budget_host_sends_exhausted'
+        };
+        activeBudget.pendingFault = fault;
+        const err = makeBudgetError(activeBudget, fault.reason, {
+          detail: fault.detail,
+          messageName: fault.messageName
+        });
         stop(err.reason);
         throw err;
       }
@@ -600,13 +614,55 @@ const buildEcsTalk = <TComponents extends Components>(
     }
   };
 
+  const observeReportsSafe = (reports: readonly Report[]): unknown => {
+    forgetEnded(reports);
+    if (!onReport) {
+      return undefined;
+    }
+    let firstError: unknown;
+    for (const report of reports) {
+      try {
+        onReport(report);
+      } catch (error) {
+        if (firstError === undefined) {
+          firstError = error;
+        }
+      }
+    }
+    return firstError;
+  };
+
+  const collectReportRoots = (
+    budget: ActiveBudget,
+    reports: readonly Report[]
+  ) => {
+    for (const report of reports) {
+      if ('rootDelivery' in report && typeof report.rootDelivery === 'string') {
+        recordBudgetRoot(budget, report.rootDelivery);
+      }
+      if ('delivery' in report && typeof report.delivery === 'string') {
+        recordBudgetRoot(budget, report.delivery);
+      }
+      if ('broadcast' in report && typeof report.broadcast === 'string') {
+        recordBudgetRoot(budget, report.broadcast);
+      }
+    }
+  };
+
   const unwindBudgetSegments = (budget: ActiveBudget) => {
-    if (activeSegments > 0 && budget.roots.size > 0) {
-      const ids = [...budget.roots];
-      const cancelResult = group.cancelCausalWork(ids);
-      observeReports(cancelResult.reports);
-      for (const id of ids) {
-        deliveries.delete(id);
+    if (activeSegments > 0) {
+      const ids = new Set<string>(budget.roots);
+      for (const id of deliveries.keys()) {
+        ids.add(id);
+      }
+      if (ids.size > 0) {
+        const listIds = [...ids];
+        const cancelResult = group.cancelCausalWork(listIds);
+        observeReportsSafe(cancelResult.reports);
+        for (const id of listIds) {
+          deliveries.delete(id);
+          deliveryMessages.delete(id);
+        }
       }
     }
   };
@@ -622,28 +678,36 @@ const buildEcsTalk = <TComponents extends Components>(
     }
     for (const report of reports) {
       if (report.kind === 'run end') {
+        const msgName =
+          (report.delivery !== undefined
+            ? deliveryMessages.get(report.delivery)
+            : undefined) ?? report.handler;
         switch (report.outcome) {
           case 'errored':
             return makeBudgetError(budget, 'errored', {
               delivery: report.delivery,
               detail: report.error?.message,
+              messageName: msgName,
               script: report.script
             });
           case 'limit fault':
             return makeBudgetError(budget, 'limit_fault', {
               delivery: report.delivery,
               detail: report.limit,
+              messageName: msgName,
               script: report.script
             });
           case 'effect failed':
             return makeBudgetError(budget, 'effect_failed', {
               delivery: report.delivery,
               detail: report.effect?.detail,
+              messageName: msgName,
               script: report.script
             });
           case 'dropped':
             return makeBudgetError(budget, 'dropped', {
               delivery: report.delivery,
+              messageName: msgName,
               script: report.script
             });
           default:
@@ -1467,12 +1531,21 @@ const buildEcsTalk = <TComponents extends Components>(
     observeReports(result.reports);
     for (const id of ids) {
       deliveries.delete(id);
+      deliveryMessages.delete(id);
     }
     return { nextDeadline: result.nextDeadline };
   };
 
-  const note = (id: string, receiver: Eid | undefined, send: SendOptions) => {
+  const note = (
+    id: string,
+    receiver: Eid | undefined,
+    send: SendOptions,
+    message?: string
+  ) => {
     deliveries.set(id, { host: send.host, receiver });
+    if (message !== undefined) {
+      deliveryMessages.set(id, message);
+    }
     stepRoots?.add(id);
     if (inPump > 0) {
       wake = true;
@@ -1491,6 +1564,7 @@ const buildEcsTalk = <TComponents extends Components>(
         report.queuedMessages === 0
       ) {
         deliveries.delete(report.rootDelivery);
+        deliveryMessages.delete(report.rootDelivery);
         stepRoots?.delete(report.rootDelivery);
       }
     }
@@ -1513,7 +1587,7 @@ const buildEcsTalk = <TComponents extends Components>(
     }
   };
 
-  /** Latches the adapter stopped, refusing further Pumps, settles and saves */
+  /** Latches the adapter stopped, refusing further Host sends, Pumps, settles and saves */
   const stop = (reason = 'stopped') => {
     if (latchedStopReason === undefined) {
       latchedStopReason = reason;
@@ -1639,44 +1713,63 @@ const buildEcsTalk = <TComponents extends Components>(
     wake = false;
     inPump++;
     let result: PumpResult;
+    let observerError: unknown;
     try {
       result = store.transactions.duringExecution(() => {
         const pumped = group.pump(now, {
           ...(fuelCap !== undefined ? { fuelCap } : {}),
           fuelSlice: 0
         });
-        observeReports(pumped.reports);
+        if (budget) {
+          // Record accounting and fault detection before observer callbacks so a
+          // throwing onReport can never bypass unwind or unconditional latching.
+          recordBudgetFuel(budget, pumped.fuelUsed);
+          collectReportRoots(budget, pumped.reports);
+          for (const report of pumped.reports) {
+            if ('script' in report && typeof report.script === 'string') {
+              recordBudgetScript(budget, report.script);
+            }
+          }
+          // Inspect faults BEFORE forgetEnded clears deliveryMessages for completed roots
+          const fault = inspectBudgetFault(budget, pumped.reports);
+          observerError = observeReportsSafe(pumped.reports);
+          if (budget.pendingFault) {
+            const pending = budget.pendingFault;
+            budget.pendingFault = undefined;
+            unwindBudgetSegments(budget);
+            const err = makeBudgetError(budget, pending.reason, {
+              detail: pending.detail,
+              messageName: pending.messageName
+            });
+            stop(err.reason);
+            throw err;
+          }
+          if (pumped.state === 'sliced') {
+            unwindBudgetSegments(budget);
+            const err =
+              fault ??
+              makeBudgetError(budget, 'budget_fuel_exhausted', {
+                detail: `fuel budget ${budget.fuel} exhausted`
+              });
+            stop(err.reason);
+            throw err;
+          }
+          if (fault) {
+            unwindBudgetSegments(budget);
+            stop(fault.reason);
+            throw fault;
+          }
+        } else {
+          observeReports(pumped.reports);
+        }
         return pumped;
       });
     } finally {
       inPump--;
     }
 
-    if (budget) {
-      recordBudgetFuel(budget, result.fuelUsed);
-      if (budget.pendingFault) {
-        const err = budget.pendingFault;
-        budget.pendingFault = undefined;
-        unwindBudgetSegments(budget);
-        stop(err.reason);
-        throw err;
-      }
-      const fault = inspectBudgetFault(budget, result.reports);
-      if (result.state === 'sliced') {
-        unwindBudgetSegments(budget);
-        const err =
-          fault ??
-          makeBudgetError(budget, 'budget_fuel_exhausted', {
-            detail: `fuel budget ${budget.fuel} exhausted`
-          });
-        stop(err.reason);
-        throw err;
-      }
-      if (fault) {
-        unwindBudgetSegments(budget);
-        stop(fault.reason);
-        throw fault;
-      }
+    if (observerError !== undefined) {
+      throw observerError;
     }
 
     return result;
@@ -1725,7 +1818,7 @@ const buildEcsTalk = <TComponents extends Components>(
       message
     );
     const requested = group.request(to, { args: [...args], name: message });
-    note(requested.id, receiver, send);
+    note(requested.id, receiver, send, message);
     const pending = track(
       requested.id,
       requested.result.then(fromReply, fromRejection)
@@ -1744,7 +1837,7 @@ const buildEcsTalk = <TComponents extends Components>(
     assertNotStopped('decide');
     chargeHostSends(1, [`decide:${to.kind.name}:${to.id}:${message}`], message);
     const deciding = group.decide(to, { args: [...args], name: message });
-    note(deciding.id, receiver, send);
+    note(deciding.id, receiver, send, message);
     return track(
       deciding.id,
       deciding.decided.then(fromDecided, fromRejection)
@@ -1762,7 +1855,7 @@ const buildEcsTalk = <TComponents extends Components>(
     const obj = handle(eid);
     chargeHostSends(1, [`entity:${eid}:${message}`], message);
     const id = group.deliver(obj, { args: [...args], name: message });
-    note(id, eid, send);
+    note(id, eid, send, message);
     return id;
   };
 
@@ -1775,7 +1868,7 @@ const buildEcsTalk = <TComponents extends Components>(
     assertNotStopped('broadcast');
     chargeHostSends(1, [`broadcast:${message}`], message);
     const id = group.broadcast({ args: [...args], name: message });
-    note(id, undefined, send);
+    note(id, undefined, send, message);
     return id;
   };
 
@@ -1793,7 +1886,7 @@ const buildEcsTalk = <TComponents extends Components>(
       args: [...args],
       name: message
     });
-    note(id, undefined, send);
+    note(id, undefined, send, message);
     return id;
   };
 
@@ -1816,7 +1909,7 @@ const buildEcsTalk = <TComponents extends Components>(
     const target = scriptHandle(script);
     chargeHostSends(1, [`script:${script}:${message}`], message);
     const id = target.deliver({ args: [...args], name: message });
-    note(id, undefined, send);
+    note(id, undefined, send, message);
     return id;
   };
 
@@ -1845,7 +1938,7 @@ const buildEcsTalk = <TComponents extends Components>(
       message
     );
     const id = group.deliver(target, { args: [...args], name: message });
-    note(id, receiver, send);
+    note(id, receiver, send, message);
     return id;
   };
 
@@ -1877,7 +1970,7 @@ const buildEcsTalk = <TComponents extends Components>(
           labels.push(`broadcast:${item.message}`);
           return () => {
             const id = group.broadcast({ args, name: item.message });
-            note(id, undefined, send);
+            note(id, undefined, send, item.message);
             return id;
           };
         }
@@ -1887,7 +1980,7 @@ const buildEcsTalk = <TComponents extends Components>(
           labels.push(`entity:${eid}:${item.message}`);
           return () => {
             const id = group.deliver(obj, { args, name: item.message });
-            note(id, eid, send);
+            note(id, eid, send, item.message);
             return id;
           };
         }
@@ -1896,7 +1989,7 @@ const buildEcsTalk = <TComponents extends Components>(
           labels.push(`service:${item.service}:${item.message}`);
           return () => {
             const id = group.deliver(obj, { args, name: item.message });
-            note(id, undefined, send);
+            note(id, undefined, send, item.message);
             return id;
           };
         }
@@ -1905,7 +1998,7 @@ const buildEcsTalk = <TComponents extends Components>(
           labels.push(`script:${item.script}:${item.message}`);
           return () => {
             const id = target.deliver({ args, name: item.message });
-            note(id, undefined, send);
+            note(id, undefined, send, item.message);
             return id;
           };
         }
@@ -1918,7 +2011,7 @@ const buildEcsTalk = <TComponents extends Components>(
         );
         return () => {
           const id = group.deliver(item.target, { args, name: item.message });
-          note(id, receiver, send);
+          note(id, receiver, send, item.message);
           return id;
         };
       });
