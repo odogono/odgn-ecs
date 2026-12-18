@@ -32,11 +32,14 @@ defmodule OdgnEcsEngine do
   ## Failure
 
   If the input raises or exits, or a listed Delivery can't be sent, the
-  whole Step rolls back: nothing is committed, `:on_step` gets
-  `{:error, reason}`, and inputs that were already waiting carry on. A
-  Script whose Segment fails is not a failed Step: only its Segment rolls
-  back. A failed `COMMIT` exits the Host's process so it can restart from
-  the last commit, even if the adapter has already advanced.
+  whole Step rolls back: nothing is committed, Script work admitted during
+  that Step is discarded when the adapter implements `rollback_step/1`,
+  `:on_step` gets `{:error, reason}`, and inputs that were already waiting
+  carry on. A Script whose Segment fails is not a failed Step: only its
+  Segment rolls back. A failed `COMMIT`, a failed rollback cleanup, or a
+  rollback after consuming a previously committed Waiting input's reply
+  stops the engine and exits the Host's process so it can restart from the
+  last commit.
 
   ## Timers
 
@@ -562,17 +565,12 @@ defmodule OdgnEcsEngine do
           mark_stopped!(engine, reason)
           exit({:engine_stopped, reason})
       end
-    else
-      :ets.insert(table, {:deadline, before_deadline})
     end
 
     :ok
   end
 
-  defp rollback_step!(%{table: table}, _step_open?, before_deadline) do
-    :ets.insert(table, {:deadline, before_deadline})
-    :ok
-  end
+  defp rollback_step!(_engine, _step_open?, _before_deadline), do: :ok
 
   defp waiting(%{table: table}), do: :ets.match_object(table, {{:waiting, :_}, :_})
 

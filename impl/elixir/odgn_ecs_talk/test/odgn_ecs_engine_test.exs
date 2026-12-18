@@ -985,16 +985,19 @@ defmodule OdgnEcsEngineTest do
 
   defmodule MinimalAdapter do
     @behaviour OdgnEcsEngine.Adapter
-    defstruct [:world]
-    def deliver(_, _, _, _, _), do: {:ok, "d1"}
-    def request(_, _, _, _, _, _), do: {:ok, :p}
-    def request_service(_, _, _, _, _, _), do: {:ok, :p}
-    def decide(_, _, _, _, _), do: {:ok, :p}
-    def decide_service(_, _, _, _, _), do: {:ok, :p}
-    def pump_until_idle(_, _, _), do: {:ok, nil}
-    def outcome(_), do: :passed
-    def abandon(_), do: :ok
-    def timer_args(_), do: []
+    defstruct [:world, :inner]
+    def deliver(%{inner: t}, e, m, a, o), do: OdgnEcsTalk.deliver(t, e, m, a, o)
+    def request(%{inner: t}, e, m, a, n, o), do: OdgnEcsTalk.request(t, e, m, a, n, o)
+
+    def request_service(%{inner: t}, s, m, a, n, o),
+      do: OdgnEcsTalk.request_service(t, s, m, a, n, o)
+
+    def decide(%{inner: t}, e, m, a, o), do: OdgnEcsTalk.decide(t, e, m, a, o)
+    def decide_service(%{inner: t}, s, m, a, o), do: OdgnEcsTalk.decide_service(t, s, m, a, o)
+    def pump_until_idle(%{inner: t}, n, o), do: OdgnEcsTalk.pump_until_idle(t, n, o)
+    def outcome(p), do: OdgnEcsTalk.outcome(p)
+    def abandon(p), do: OdgnEcsTalk.abandon(p)
+    def timer_args(a), do: OdgnEcsTalk.timer_args(a)
   end
 
   defmodule CountingAdapter do
@@ -1232,13 +1235,43 @@ defmodule OdgnEcsEngineTest do
       assert OdgnEcsEngine.stopped?(ce) == true
       assert {:engine_stopped, :cleanup_failed} = catch_exit(OdgnEcsEngine.step(ce, []))
 
-      # Minimal adapter without optional lifecycle callbacks & engine without adapter
-      {:ok, mem_w} = OdgnEcs.open()
-      min_e = OdgnEcsEngine.new(mem_w, %MinimalAdapter{world: mem_w})
+      # Minimal adapter without optional lifecycle callbacks keeps Pump deadline after rollback
+      %{talk: bare_talk, world: bare_w} = bare = engine()
+      bare_id = bell(bare)
+
+      :ok =
+        OdgnEcsTalk.load_entity_script(bare_talk, bare_id, """
+        on later
+          wait 1 s
+          show me, "Hookless resumed."
+        end later
+        """)
+
+      min_e =
+        OdgnEcsEngine.new(
+          bare_w,
+          %MinimalAdapter{world: bare_w, inner: bare_talk},
+          output: bare.output,
+          on_step: bare.on_step
+        )
+
       {{:ok, _}, min_e} = OdgnEcsEngine.step(min_e, [])
-      {{:error, _}, min_e} = OdgnEcsEngine.step(min_e, fn _ -> raise "recoverable" end)
+      assert_received {:step, {:ok, %{output: []}}}
+
+      {{:error, _}, min_e} =
+        OdgnEcsEngine.step(min_e, fn step ->
+          {:ok, _} = OdgnEcsEngine.deliver(step, %Delivery{to: bare_id, message: "later"})
+          OdgnEcsEngine.pump(step)
+          raise "recoverable"
+        end)
+
+      assert_received {:step, {:error, _}}
+      assert OdgnEcsEngine.next_deadline(min_e) == 1_000
+      min_e = OdgnEcsEngine.advance(min_e, 1_000)
+      assert_received {:step, {:ok, %{output: ["Hookless resumed."]}}}
       {{:ok, _}, _} = OdgnEcsEngine.step(min_e, [])
 
+      {:ok, mem_w} = OdgnEcs.open()
       no_a = OdgnEcsEngine.new(mem_w)
       {{:ok, _}, no_a} = OdgnEcsEngine.step(no_a, [])
       {{:error, _}, no_a} = OdgnEcsEngine.step(no_a, fn _ -> raise "no adapter" end)

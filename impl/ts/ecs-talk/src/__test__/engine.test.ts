@@ -1004,8 +1004,20 @@ describe('selective rollback', () => {
     expect(engine.isStopped).toBe(true);
     await expect(engine.step([])).rejects.toThrow(/stopped/);
 
-    // Custom adapter without optional lifecycle hooks & engine without adapter
-    const { store: bareStore, talk: bareTalk } = await setup();
+    // Custom adapter without optional lifecycle hooks keeps Pump deadline after rollback
+    const {
+      shown: bareShown,
+      store: bareStore,
+      talk: bareTalk,
+      tower: bareTower
+    } = await setup();
+    bareTalk.loadEntityScript(
+      bareTower,
+      `on later
+      wait 1 s
+      show me, "Hookless resumed."
+    end later`
+    );
     const minimalAdapter: EngineAdapter<Value> = {
       abandon: bareTalk.abandon,
       decide: bareTalk.decide,
@@ -1021,11 +1033,16 @@ describe('selective rollback', () => {
     expect((await minimalEngine.step([])).ok).toBe(true);
     expect(
       (
-        await minimalEngine.step(() => {
+        await minimalEngine.step(step => {
+          step.deliver({ message: 'later', to: bareTower });
+          step.pump();
           throw new Error('recoverable');
         })
       ).ok
     ).toBe(false);
+    expect(minimalEngine.nextDeadline()).toBe(1000);
+    await minimalEngine.advance(1000);
+    expect(bareShown).toEqual([[bareTower, 'Hookless resumed.']]);
     expect((await minimalEngine.step([])).ok).toBe(true);
 
     const noAdapter = createEngine(bareStore);

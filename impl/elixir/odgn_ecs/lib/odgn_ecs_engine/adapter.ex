@@ -24,6 +24,10 @@ defmodule OdgnEcsEngine.Adapter do
   commit succeeds (before post-commit callbacks), or rolls it back on a
   recoverable Step failure.
 
+  `commit_step/1` must only clear in-memory Step tracking and return `:ok`;
+  if a custom implementation raises, it propagates with the commit preserved
+  like other post-commit hooks.
+
   `rollback_step/1` discards Script work rooted in the failed Step without
   Pumping user code and returns `{:ok, DateTime.t() | nil}` (the surviving
   deadline), `:unchanged` when the Step admitted no Script work, or

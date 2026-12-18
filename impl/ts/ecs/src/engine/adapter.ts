@@ -34,7 +34,9 @@ export type EngineAdapter<V> = {
   beginStep?(): void;
   /**
    * Optional per-Step lifecycle: called once after the Store commit succeeds
-   * and before post-commit callbacks.
+   * and before post-commit callbacks. Must only clear in-memory Step tracking
+   * and not throw; if a custom implementation throws, the error propagates
+   * with the commit preserved like other post-commit hooks.
    */
   commitStep?(): void;
   decide(

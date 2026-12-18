@@ -14,7 +14,7 @@ engine = OdgnEcsEngine.advance(engine, now_ms)
 OdgnEcsEngine.next_deadline(engine)
 ```
 
-The engine has no process and keeps no clock: the Host owns both, and gives it World time. See `OdgnEcsEngine`'s module doc for the hook, Waiting inputs, how a failed Step rolls back, and the order `advance/2` runs things due at the same World time.
+The engine has no process and keeps no clock: the Host owns both, and gives it World time. See `OdgnEcsEngine`'s module doc for the hook, Waiting inputs, how a failed Step rolls back, and the order `advance/2` runs things due at the same World time. Custom adapters may implement the optional `begin_step/1`, `commit_step/1`, and `rollback_step/1` callbacks on `OdgnEcsEngine.Adapter` (as `OdgnEcsTalk` does) so a rolled-back Step discards Script work it admitted.
 
 ## Tables
 

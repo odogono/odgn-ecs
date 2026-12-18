@@ -177,7 +177,9 @@ const runInput = async <R, V>(step: Step<V>, input: Input<R, V>) => {
  * - `step` runs one input as one Step: begin, the input, Pumps until the
  *   Group is idle, the Waiting inputs it settles, then one `COMMIT`. If the
  *   input throws or a listed Delivery can't be sent, the whole Step rolls
- *   back, and inputs already waiting carry on.
+ *   back, Script work admitted during that Step is discarded when the adapter
+ *   implements `rollbackStep`, and inputs already waiting carry on. If
+ *   rollback cleanup fails, the engine marks itself stopped.
  * - `advance` moves World time on and runs, each as its own Step: the due
  *   timers, earliest first; one Step for the adapter if its deadline has
  *   come or it needs a Pump after commit or rollback; then the due Systems,
@@ -251,9 +253,12 @@ export const createEngine = <V = unknown>(
     }
   };
 
-  const pump = (now: number) => {
-    const next = talk?.pumpUntilIdle(clock(now), { between });
+  const setDeadline = (next: bigint | undefined) => {
     deadline = next === undefined ? undefined : ceilWorldMs(next);
+  };
+
+  const pump = (now: number) => {
+    setDeadline(talk?.pumpUntilIdle(clock(now), { between }));
   };
 
   const handle = (now: number): Step<V> => {
@@ -449,17 +454,15 @@ export const createEngine = <V = unknown>(
       if (stepOpen && talk?.rollbackStep) {
         try {
           const rolledBack = talk.rollbackStep();
-          deadline = rolledBack
-            ? rolledBack.nextDeadline === undefined
-              ? undefined
-              : ceilWorldMs(rolledBack.nextDeadline)
-            : beforeDeadline;
+          if (rolledBack) {
+            setDeadline(rolledBack.nextDeadline);
+          } else {
+            deadline = beforeDeadline;
+          }
         } catch (cleanupError) {
           stopped = { reason: cleanupError };
           throw cleanupError;
         }
-      } else {
-        deadline = beforeDeadline;
       }
       restoreWaiting(before);
       const failed: StepResult<R> = { error, ok: false };

@@ -26,6 +26,8 @@ The engine keeps no clock: the Host gives it World time, in milliseconds. It kee
 
 `scheduleTimer` from `@odgn/ecs/engine` takes encoded arguments and defaults to the empty list. When passing NorthTalk Values, use `scheduleScriptTimer` from `@odgn/ecs-talk`. That package also exports `timerArgs` to decode them.
 
+Custom adapters can implement optional `beginStep`, `commitStep`, and `rollbackStep` hooks on `EngineAdapter` (as `@odgn/ecs-talk` does) so a rolled-back Step discards Script work it admitted without disturbing previously committed Waiting inputs.
+
 ## How it differs from `OdgnEcsEngine`
 
 - **Async Steps:** `step` and `advance` return promises, because a Request's outcome settles as a promise (see `@odgn/ecs-talk`). Run one Step at a time: the engine is the World's single writer (Hero World ADR 0011).
