@@ -14,7 +14,7 @@ import { select } from '../store';
 import { compareCodePoints } from '../store/query-eval';
 import type { Components } from '../types';
 import type { World } from '../world';
-import { busy, openSession, remember, sessionCurrent } from './apply';
+import { busy, openSession, remember, sessionIssue } from './apply';
 import {
   equal,
   issue,
@@ -248,12 +248,15 @@ export const preflightReload = <T extends Components>(
   candidate: ReloadCandidate
 ): PreflightResult => {
   const { composition: original, scriptSources = {}, world } = session;
-  if (!sessionCurrent(session)) {
+  const problem = sessionIssue(session);
+  if (problem) {
     return refused([
       issue(
         'restart_required',
-        'unavailable',
-        'Reload session is no longer current.'
+        problem,
+        problem === 'unsupported_adapter'
+          ? 'Adapter must expose a code revision.'
+          : 'Reload session is no longer current.'
       )
     ]);
   }
@@ -427,6 +430,6 @@ export const preflightReload = <T extends Components>(
     scriptSources: sources,
     sessionId: session.id
   });
-  remember(session, plan);
+  remember(session, plan, defs);
   return freeze({ diagnostics: [], plan, status: 'ready' });
 };

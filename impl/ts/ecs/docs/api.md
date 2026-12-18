@@ -42,7 +42,7 @@ const stats = defineComponent({
 
 ## Read-only Preflight
 
-Import `createReloadSession` and `preflightReload` from `@odgn/ecs/reload`. Pass the live World and its last successful `composition`. Pass the verified original `buildComposition` after reopening, after a Build inside an outer transaction, or when Migration changed the source and either Composition includes anonymous Entities. Pass the optional `adapter` and verified `scriptSources` keyed by resolved path for a World with Scripts. An EDL-only Host needs no NorthTalk dependency.
+Import `createReloadSession` and `preflightReload` from `@odgn/ecs/reload`. Pass the live World and its last successful `composition`. Pass the verified original `buildComposition` after reopening, after a Build inside an outer transaction, or when Migration changed the source and either Composition includes anonymous Entities. Pass the optional `adapter` and verified `scriptSources` keyed by resolved path for a World with Scripts. An EDL-only Host needs no NorthTalk dependency. A custom adapter must expose a safe integer `reloadRevision` that changes with its loaded code. Otherwise Preflight returns `restart_required` with `unsupported_adapter`.
 
 Supply `{ edl, ...readOptions }` with text or a Composition. A `ready` result carries an immutable `plan`. Its `entities` list reports `created`, `existing`, `renamed`, `missing` and `gone`, with `from` for renames. Projected Entities include `components`, `authored` and `changes`. The plan’s `affectedScripts` lists resolved paths for edited Entities and their base Atoms. Other outcomes give `busy`, `invalid`, `restart_required` or `conflict` and a `diagnostics` array. See [the example](EDL.md#preflight).
 
@@ -50,7 +50,7 @@ Supply `{ edl, ...readOptions }` with text or a Composition. A `ready` result ca
 
 Import `applyReload` from `@odgn/ecs/reload`. Give `applyReload(session, plan)` exclusive access through the active Writer. Pass the exact ready plan. A successful call returns `{ status: 'applied', session, report }` and advances the same session. The report includes `ids` by projected Definition name, `entities` with changes and resolved IDs, `affectedScripts`, `hash` and `noop`. Even a no-op supersedes all earlier plans on this opening. The Change set remains available and held proxies for surviving Components see the committed values.
 
-Retry `busy` after pending work settles. Obtain a new preview for `stale` or `failed`. A failed write rolls back but can spend Entity IDs. On `recovery_required`, stop and recover from committed state. Both failure outcomes include `error`. The Talk adapter exposes `reloadRevision` so a code change can invalidate a preview. See [EDL Reload](../../../../spec/edl.md#edl-reload).
+Retry `busy` after pending work settles. Obtain a new preview for `stale` or `failed`. A failed write rolls back but can spend Entity IDs. On `recovery_required`, stop and recover from committed state. Both failure outcomes include `error`. An unexpected proxy refresh exception after a confirmed commit stops play and reports that the edit committed. Reopen the World before resuming. See [EDL Reload](../../../../spec/edl.md#edl-reload).
 
 ## Storage: `src/store/`
 

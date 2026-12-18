@@ -3,7 +3,7 @@ defmodule OdgnEcs.Reload do
   Preflight and atomic EDL Reload for a running World. The Host serialises previews with
   gameplay through the active Writer. No code runs in the live Script Group.
   """
-  alias OdgnEdl.{Composition, Record, Ref, References}
+  alias OdgnEdl.{Composition, Migrate, Record, Ref, References}
   alias OdgnEcs.Reload.{Apply, Reconcile, Validate}
   import Reconcile, only: [issue: 3, issue: 4, issue: 5]
 
@@ -49,6 +49,11 @@ defmodule OdgnEcs.Reload do
     else
       {:error, :busy} ->
         {:busy, []}
+
+      {:error, :unsupported_adapter} ->
+        refused([
+          issue(:restart_required, :unsupported_adapter, "Adapter must expose a code revision.")
+        ])
 
       {:error, %OdgnEdl.Error{} = e} ->
         errors = if e.diagnostics == [], do: [e], else: e.diagnostics
@@ -123,7 +128,7 @@ defmodule OdgnEcs.Reload do
         diagnostics: []
       }
 
-      {:ready, Apply.seal(session, plan)}
+      {:ready, Apply.seal(session, plan, defs)}
     else
       refused(errors)
     end
@@ -364,18 +369,8 @@ defmodule OdgnEcs.Reload do
   end
 
   defp dispatch(composition) do
-    for e <- composition.atoms ++ composition.entities do
-      src =
-        case get_in(e.own, ["script", "src"]) do
-          path when is_binary(path) and path != "" ->
-            if composition.path, do: Path.expand(path, Path.dirname(composition.path)), else: path
-
-          _ ->
-            nil
-        end
-
-      {e.name, e.extends, src}
-    end
+    for e <- composition.atoms ++ composition.entities,
+        do: {e.name, e.extends, Migrate.script_src(e.own, composition.path)}
   end
 
   defp refused(errors) do

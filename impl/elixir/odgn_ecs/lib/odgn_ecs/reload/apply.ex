@@ -2,7 +2,7 @@ defmodule OdgnEcs.Reload.Apply do
   @moduledoc false
   alias OdgnEdl.{Migrate, Record, References}
 
-  # The generation belongs to one open Writer. Old immutable session values
+  # The Reload version belongs to one open Writer. Old immutable session values
   # see the same counter, including after a successful no-op.
   def version(world) do
     :ets.lookup_element(world.cache, :reload_version, 2, 0)
@@ -14,58 +14,89 @@ defmodule OdgnEcs.Reload.Apply do
     version = version(session.world)
 
     cond do
-      version == :closed -> {:error, :closed}
-      version != session.version -> {:error, :superseded}
-      OdgnEcs.recovery_required?(session.world) -> {:error, :recovery_required}
-      revision(session.adapter) == :closed -> {:error, :adapter_closed}
-      true -> :ok
+      version == :closed ->
+        {:error, :closed}
+
+      version != session.version ->
+        {:error, :superseded}
+
+      OdgnEcs.recovery_required?(session.world) ->
+        {:error, :recovery_required}
+
+      true ->
+        case revision(session.adapter) do
+          :closed -> {:error, :adapter_closed}
+          :unsupported -> {:error, :unsupported_adapter}
+          _ -> :ok
+        end
     end
   end
 
   defp revision(nil), do: nil
 
   defp revision(%module{} = adapter) do
-    if function_exported?(module, :reload_revision, 1),
-      do: module.reload_revision(adapter),
-      else: :closed
+    if function_exported?(module, :reload_revision, 1) do
+      case module.reload_revision(adapter) do
+        :closed -> :closed
+        n when is_integer(n) and abs(n) <= 9_007_199_254_740_991 -> n
+        _ -> :unsupported
+      end
+    else
+      :unsupported
+    end
   end
 
-  defp revision(_), do: :closed
+  defp revision(_), do: :unsupported
 
   # Keep the validity check with the plan, without retaining abandoned
   # previews in the World. The single-use flag is shared by copied terms.
-  def seal(session, plan) do
+  def seal(session, plan, defs) do
+    # Use the validated schema, including definitions that have yet to be installed.
+    targets =
+      for row <- plan.entities,
+          row.components,
+          data <- [row.components, row.authored],
+          {name, fields} <- data,
+          %{type: :eid, name: key} <- defs[name].columns,
+          id = fields[key],
+          is_integer(id),
+          into: MapSet.new(),
+          do: id
+
     flag = :atomics.new(1, [])
-    snapshot = fingerprint(session, plan)
+    snapshot = {targets, snapshot(session, plan, targets)}
     binding = digest({session, plan, flag, snapshot})
     Map.put(plan, :token, {flag, snapshot, binding})
   end
 
-  defp fingerprint(%{world: world} = session, plan) do
+  defp snapshot(%{world: world} = session, plan, targets) do
     defs = OdgnEcs.definitions(world)
     projected = for row <- plan.entities, row.components, row.eid, into: MapSet.new(), do: row.eid
     unique = for {name, c} <- defs, col <- c.columns, col.unique, do: [name, col.name]
 
     rows =
-      for {id, data} <- OdgnEcs.select(world, Map.keys(defs)) do
+      for {id, data} <- OdgnEcs.select(world, Map.keys(defs)),
+          values = Enum.map(unique, &get_in(data, &1)),
+          MapSet.member?(projected, id) or MapSet.member?(targets, id) or
+            Enum.any?(values, &(not is_nil(&1))),
+          into: %{} do
+        generation = OdgnEcs.entity_generation(world, id)
+
         if MapSet.member?(projected, id) do
-          {id, data, Record.edl_value_maps(world, id), Record.entity_lineage(world, id)}
+          {id,
+           {generation, data, Record.edl_value_maps(world, id), Record.entity_lineage(world, id)}}
         else
-          {id, Enum.map(unique, &get_in(data, &1))}
+          {id, {generation, values}}
         end
       end
-
-    generations =
-      for id <- OdgnEcs.entities(world), do: {id, OdgnEcs.entity_generation(world, id)}
 
     atoms = for name <- Record.atom_names(world), do: {name, Record.atom_lineage(world, name)}
 
     writer = if world.backend == OdgnEcs.Mnesia, do: OdgnEcs.Mnesia.writer_generation(world)
 
     digest(
-      {writer, revision(session.adapter), OdgnEcs.world_id(world), Record.hash(world), defs,
-       generations, rows, Record.deleted_definition_names(world), atoms,
-       Record.script_owners(world)}
+      {writer, revision(session.adapter), OdgnEcs.world_id(world), Record.hash(world), defs, rows,
+       Record.deleted_definition_names(world), atoms, Record.script_owners(world)}
     )
   end
 
@@ -87,12 +118,12 @@ defmodule OdgnEcs.Reload.Apply do
     end
   end
 
-  defp transaction(%{world: world} = session, plan, digest) do
+  defp transaction(%{world: world} = session, plan, snapshot) do
     # Keep commit outside the rollback handler. A failed acknowledgement
     # cannot establish whether the backend made the writes durable.
     case start(world) do
       :ok ->
-        case prepare(session, plan, digest) do
+        case prepare(session, plan, snapshot) do
           {:prepared, next, report} -> publish(next, report)
           refusal -> rollback(world, refusal)
         end
@@ -112,8 +143,8 @@ defmodule OdgnEcs.Reload.Apply do
     kind, reason -> {:error, {kind, reason}}
   end
 
-  defp prepare(session, plan, digest) do
-    if fingerprint(session, plan) == digest do
+  defp prepare(session, plan, {targets, digest}) do
+    if snapshot(session, plan, targets) == digest do
       stage(session, plan)
     else
       {:stale, :changed}
@@ -186,11 +217,17 @@ defmodule OdgnEcs.Reload.Apply do
     previous = session.composition
 
     if bases(previous) != bases(composition) do
-      # Preflight rejects dispatch edits while any Script is active.
       :ok =
         Record.replace_atoms(
           world,
-          Enum.map(composition.atoms, &%{name: &1.name, bases: &1.extends, src: nil})
+          Enum.map(
+            composition.atoms,
+            &%{
+              name: &1.name,
+              bases: &1.extends,
+              src: Migrate.script_src(&1.own, composition.path)
+            }
+          )
         )
     end
 

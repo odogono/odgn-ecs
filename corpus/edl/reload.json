@@ -596,6 +596,88 @@
           }
         }
       ]
+    },
+    {
+      "name": "unrelated spawns, removals and ID reuse leave approval valid",
+      "steps": [
+        { "build": "entity gate {p {x:10}}" },
+        {
+          "play": [
+            ["create", "particle"],
+            ["create", "vanishing"]
+          ]
+        },
+        {
+          "preflight": "entity gate {p {x:15}} entity new {}",
+          "expect": { "status": "ready", "issues": [] }
+        },
+        {
+          "play": [
+            ["delete", "vanishing"],
+            ["delete", "particle"],
+            ["import", "particle", 2],
+            ["create", "projectile"],
+            ["put", "projectile", "p", { "x": 1, "y": 2 }]
+          ]
+        },
+        {
+          "apply": true,
+          "expect": {
+            "status": "applied",
+            "ids": { "gate": 1, "new": 5 },
+            "world": {
+              "gate": { "p": { "x": 15, "y": 0 } },
+              "particle": {},
+              "projectile": { "p": { "x": 1, "y": 2 } },
+              "new": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a replaced numeric Reference target invalidates approval even when its ID is reused",
+      "steps": [
+        { "build": "entity gate {}" },
+        { "play": [["create", "target"]] },
+        {
+          "preflight": "entity gate {link {to:2}}",
+          "expect": { "status": "ready", "issues": [] }
+        },
+        {
+          "play": [
+            ["delete", "target"],
+            ["import", "target", 2]
+          ]
+        },
+        {
+          "apply": true,
+          "expect": { "status": "stale", "world": { "gate": {}, "target": {} } }
+        }
+      ]
+    },
+    {
+      "name": "a play-only spawn occupying a unique value invalidates approval",
+      "steps": [
+        { "build": "def code {v: string is_unique} entity gate {}" },
+        {
+          "preflight": "entity gate {code {v:'taken'}}",
+          "expect": { "status": "ready", "issues": [] }
+        },
+        {
+          "play": [
+            ["create", "other"],
+            ["put", "other", "code", { "v": "taken" }]
+          ]
+        },
+        {
+          "apply": true,
+          "expect": {
+            "status": "stale",
+            "world": { "gate": {}, "other": { "code": { "v": "taken" } } }
+          }
+        }
+      ]
     }
   ]
 }

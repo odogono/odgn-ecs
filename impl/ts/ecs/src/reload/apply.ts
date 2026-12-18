@@ -8,13 +8,13 @@ import {
   begin,
   commit,
   createEntity,
-  entities,
   entityGeneration,
   put,
   remove,
   rollback,
   select,
   worldId,
+  type Component,
   type Store
 } from '../store';
 import type { Components } from '../types';
@@ -47,7 +47,7 @@ const versions = new WeakMap<Store, number>();
 const sessions = new WeakMap<object, State>();
 const plans = new WeakMap<
   ReloadPlan,
-  { snapshot: string; state: State; version: number }
+  { snapshot: string; state: State; targets: Set<number>; version: number }
 >();
 const version = (store: Store) => versions.get(store) ?? 0;
 
@@ -83,28 +83,32 @@ const revision = (adapter: unknown) => {
   if (adapter == null) {
     return null;
   }
-  if (
-    typeof adapter === 'object' &&
-    'reloadRevision' in adapter &&
-    Number.isSafeInteger(adapter.reloadRevision)
-  ) {
-    return adapter.reloadRevision;
+  if (typeof adapter === 'object' && 'reloadRevision' in adapter) {
+    const value = adapter.reloadRevision;
+    if (typeof value === 'number' && Number.isSafeInteger(value)) {
+      return value;
+    }
   }
-  return undefined;
+  return 'unsupported';
 };
 
-export const sessionCurrent = <T extends Components>(
+export const sessionIssue = <T extends Components>(
   session: ReloadSession<T>
 ) => {
   const state = sessions.get(session);
   const { store } = session.world;
-  return (
-    state?.store === store &&
-    state.version === version(store) &&
-    !store.transactions.closed &&
-    !store.transactions.recoveryRequired &&
-    revision(session.adapter) !== undefined
-  );
+  if (
+    state?.store !== store ||
+    state.version !== version(store) ||
+    store.transactions.closed ||
+    store.transactions.recoveryRequired
+  ) {
+    return 'unavailable';
+  }
+  if (revision(session.adapter) === 'unsupported') {
+    return 'unsupported_adapter';
+  }
+  return undefined;
 };
 
 export const busy = <T extends Components>(world: World<T>) =>
@@ -114,11 +118,12 @@ export const busy = <T extends Components>(world: World<T>) =>
   world.dirtyEntities.size > 0 ||
   world.entitiesToDelete.size > 0;
 
-// Recheck all identities (including numeric Reference targets), schema and
-// dispatch. Retained rows only participate through uniqueness constraints.
+// An unrelated play-only Entity may appear or disappear. Include retained
+// rows only for numeric Reference targets or occupied unique values.
 const snapshot = <T extends Components>(
   { adapter, world }: ReloadSession<T>,
-  plan: ReloadPlan
+  plan: ReloadPlan,
+  targets: Set<number>
 ) => {
   const { store } = world;
   const record = edlRecord(world);
@@ -131,18 +136,29 @@ const snapshot = <T extends Components>(
   const unique = definitions.flatMap(c =>
     c.columns.filter(col => col.unique).map(col => [c.name, col.name] as const)
   );
-  const rows = select(store, [...store.components.keys()]).map(([id, data]) =>
-    projected.has(id)
-      ? [id, data, record.getEDLValues(id), record.getEntityLineage(id)]
-      : [id, unique.map(([c, k]) => data[c]?.[k])]
-  );
+  const rows = [];
+  for (const [id, data] of select(store, [...store.components.keys()])) {
+    if (projected.has(id)) {
+      rows.push([
+        id,
+        entityGeneration(store, id),
+        data,
+        record.getEDLValues(id),
+        record.getEntityLineage(id)
+      ]);
+    } else {
+      const values = unique.map(([c, k]) => data[c]?.[k]);
+      if (targets.has(id) || values.some(value => value != null)) {
+        rows.push([id, entityGeneration(store, id), values]);
+      }
+    }
+  }
   return JSON.stringify({
     atoms: record.atomNames().map(name => [name, record.getAtomLineage(name)]),
     definitions,
     deleted: [...record.getDeletedDefinitionNames()].sort(([a], [b]) =>
       a < b ? -1 : a > b ? 1 : 0
     ),
-    generations: entities(store).map(id => [id, entityGeneration(store, id)]),
     hash: record.getEDLHash(),
     id: worldId(store),
     owners: record.getScriptOwners(),
@@ -153,12 +169,31 @@ const snapshot = <T extends Components>(
 
 export const remember = <T extends Components>(
   session: ReloadSession<T>,
-  plan: ReloadPlan
+  plan: ReloadPlan,
+  defs: Map<string, Component>
 ) => {
   const state = sessions.get(session)!;
+  // Include candidate-only definitions before they have been installed.
+  const targets = new Set<number>();
+  for (const row of plan.entities) {
+    if (!row.components) {
+      continue;
+    }
+    for (const data of [row.components, row.authored]) {
+      for (const [name, fields] of Object.entries(data)) {
+        for (const col of defs.get(name)!.columns) {
+          const id = fields[col.name];
+          if (col.type === 'eid' && typeof id === 'number') {
+            targets.add(id);
+          }
+        }
+      }
+    }
+  }
   plans.set(plan, {
-    snapshot: snapshot(session, plan),
+    snapshot: snapshot(session, plan, targets),
     state,
+    targets,
     version: state.version
   });
 };
@@ -327,7 +362,7 @@ export const applyReload = <T extends Components>(
   if (store.transactions.recoveryRequired) {
     return recovery(store, new Error('World requires recovery'));
   }
-  if (!sessionCurrent(session)) {
+  if (sessionIssue(session)) {
     return { status: 'stale' };
   }
   if (busy(world)) {
@@ -348,7 +383,7 @@ export const applyReload = <T extends Components>(
   try {
     begin(store);
     started = true;
-    if (snapshot(session, plan) === saved.snapshot) {
+    if (snapshot(session, plan, saved.targets) === saved.snapshot) {
       staged = stage(session, plan);
     }
   } catch (error) {
@@ -370,11 +405,21 @@ export const applyReload = <T extends Components>(
   // acknowledgement was lost. Never try to roll back a published result.
   try {
     commit(store);
-    staged.publish();
-    saved.state.composition = plan.composition;
-    versions.set(store, ++saved.state.version);
-    return { report: staged.report, session, status: 'applied' };
   } catch (error) {
     return recovery(store, error);
   }
+  saved.state.composition = plan.composition;
+  versions.set(store, ++saved.state.version);
+  try {
+    staged.publish();
+  } catch (error) {
+    // A broken proxy after confirmed commit is an unexpected Host error.
+    // Stop gameplay without misreporting the outcome of the transaction.
+    store.transactions.recoveryRequired = true;
+    throw new Error(
+      'Reload committed but proxy refresh failed. Reopen the World.',
+      { cause: error }
+    );
+  }
+  return { report: staged.report, session, status: 'applied' };
 };

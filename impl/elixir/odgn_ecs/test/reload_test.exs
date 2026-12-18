@@ -2,6 +2,7 @@ defmodule OdgnEcs.ReloadTest do
   use ExUnit.Case, async: true
   @moduletag :tmp_dir
   alias OdgnEcs.Reload
+  alias OdgnEcsEngine.{Tables, Timers}
   @source "def p { x: int }\nentity gate { p { x: 10 } }"
 
   for backend <- OdgnEcs.CorpusBackends.names() do
@@ -50,6 +51,36 @@ defmodule OdgnEcs.ReloadTest do
     end
   end
 
+  test "successful Reload leaves clocks, schedules and queued input for the Host" do
+    OdgnEcs.Corpus.with_world("memory", fn world ->
+      {:ok, original} = OdgnEdl.compose(@source)
+      {:ok, world} = OdgnEdl.build(world, original)
+      session = Reload.new(world, composition: original)
+      :ok = Tables.ensure(world)
+      {:ready, plan} = Reload.preflight(session, %{edl: "entity gate {p {x:17}}"})
+      :ok = Tables.put_world_time(world, 42)
+      :ok = OdgnEcs.record_system_run(world, "pulse", 40)
+
+      :ok =
+        Timers.schedule(world, %{
+          owner: 1,
+          script: "host",
+          name: "ring",
+          message: "bell",
+          at: 50000
+        })
+
+      timers = Timers.owned_by(world, 1)
+      Tables.insert_waiting(world, 1, "open gate")
+      assert {:applied, _, _} = Reload.apply(session, plan)
+      assert Tables.world_time(world) == 42
+      assert OdgnEcs.system_runs(world)["pulse"] == 40
+      assert Timers.owned_by(world, 1) == timers
+      assert Tables.take_waiting(world) == [%{actor: 1, input: "open gate"}]
+      assert Tables.take_waiting(world) == []
+    end)
+  end
+
   test "busy precedes source parsing in transactions, Systems and Steps" do
     OdgnEcs.Corpus.with_world("memory", fn world ->
       {:ok, original} = OdgnEdl.compose(@source)
@@ -90,6 +121,11 @@ defmodule OdgnEcs.ReloadTest do
                Reload.preflight(session, %{edl: "atom parent {} entity gate: parent {}"})
 
       assert {:ready, _} = Reload.preflight(session, %{edl: "entity gate {p {x:2}}"})
+      unsupported = Reload.new(world, composition: original, adapter: %{})
+
+      assert {:restart_required, [%{kind: :unsupported_adapter}]} =
+               Reload.preflight(unsupported, %{})
+
       plain = Reload.new(world, composition: original)
 
       assert {:ready, %{entities: [row]} = plan} =
@@ -130,7 +166,10 @@ defmodule OdgnEcs.ReloadTest do
       assert {:applied, next, _} = Reload.apply(next, rename)
       assert life == OdgnEcs.entity_generation(world, 1)
       {:ok, id} = OdgnEcs.create(world)
-      {:ready, pending} = Reload.preflight(next, %{})
+
+      {:ready, pending} =
+        Reload.preflight(next, %{edl: "def link {to: eid} entity door {link {to:2}}"})
+
       :ok = OdgnEcs.delete(world, id)
       :ok = OdgnEcs.restore_entity(world, id)
       assert {:stale, _} = Reload.apply(next, pending)

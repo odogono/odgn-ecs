@@ -4,15 +4,26 @@ import { applyReload, createReloadSession, preflightReload } from '..';
 import { defineComponent, s } from '../../component';
 import { composeEDL, isEDLChanged } from '../../edl';
 import { edlRecord } from '../../edl/record';
-import { createEngine } from '../../engine';
+import {
+  createEngine,
+  ensureTables,
+  insertWaiting,
+  putWorldTime,
+  scheduleTimer,
+  storedWorldTime,
+  takeWaiting,
+  timersOwnedBy
+} from '../../engine';
 import { startRecording } from '../../inspect';
 import { createFrameLoop } from '../../loop';
 import {
+  armSystems,
   createEntity,
   deleteEntity,
   ensureEntity,
   entityGeneration,
   get,
+  nextDue,
   put,
   rollbackTo,
   runSystem,
@@ -79,6 +90,52 @@ test('Reload uses the frozen include and refreshes a held proxy without taking c
   expect(edlRecord(world).getEDLValues(1).p).toEqual({ x: 15, y: 20 });
 });
 
+test('successful Reload leaves clocks, schedules and queued input for the Host', async () => {
+  const { session, world } = await open();
+  const { store } = world;
+  ensureTables(store);
+  const plan = ready(session, 'entity gate {p {x:17 y:20}}');
+  world.setTime(12.5);
+  putWorldTime(store, 42);
+  const systems = [{ every: 10, name: 'pulse' }];
+  armSystems(store, systems, 40);
+  scheduleTimer(store, {
+    at: 50_000,
+    message: 'bell',
+    name: 'ring',
+    owner: 1,
+    script: 'host'
+  });
+  const timers = timersOwnedBy(store, 1);
+  insertWaiting(store, 1, 'open gate');
+  expect(applyReload(session, plan).status).toBe('applied');
+  expect(world.time).toBe(12.5);
+  expect(storedWorldTime(store)).toBe(42);
+  expect(nextDue(store, systems)).toBe(50);
+  expect(timersOwnedBy(store, 1)).toEqual(timers);
+  expect(takeWaiting(store)).toEqual([{ actor: 1, input: 'open gate' }]);
+  expect(takeWaiting(store)).toEqual([]);
+});
+
+test('an unexpected proxy failure after acknowledged commit advances the session and stops play', async () => {
+  const { session, world } = await open();
+  const held = world.query({ entity: world.get(1)!, with: ['p'] })!.p!;
+  const plan = ready(session, 'entity gate {p {x:17 y:20}}');
+  const engine = createEngine(world.store);
+  const { backend } = world.store;
+  const commit = backend.commit.bind(backend);
+  backend.commit = () => {
+    commit();
+    Object.freeze(held);
+  };
+  expect(() => applyReload(session, plan)).toThrow(
+    /Reload committed but proxy refresh failed/
+  );
+  expect(session.composition).toBe(plan.composition);
+  expect(get(world.store, 1, 'p')?.x).toBe(17);
+  expect(engine.isStopped).toBe(true);
+});
+
 test('busy precedes reading source, including untouched scopes, writes, deletes and execution', async () => {
   const { session, world } = await open();
   const plan = ready(session);
@@ -143,7 +200,10 @@ test('missing baseline and Script changes cannot produce a ready plan', async ()
   });
   expect(preflightReload(mismatch, {}).status).toBe('restart_required');
   const unavailable = createReloadSession(world, { adapter: {}, composition });
-  expect(preflightReload(unavailable, {}).status).toBe('restart_required');
+  expect(preflightReload(unavailable, {})).toMatchObject({
+    diagnostics: [{ kind: 'unsupported_adapter' }],
+    status: 'restart_required'
+  });
   const scripts = { 'gate.talk': 'loaded' };
   const session = createReloadSession(world, {
     composition,
@@ -245,7 +305,10 @@ test('plans belong to one session and opening, including no-ops and renames', as
   ).toBe('applied');
   expect(entityGeneration(world.store, 1)).toBe(life);
   const id = createEntity(world.store);
-  const pending = ready(session);
+  const pending = ready(
+    session,
+    'def link {to: eid} entity door {link {to:2}}'
+  );
   deleteEntity(world.store, id);
   ensureEntity(world.store, id);
   expect(applyReload(session, pending).status).toBe('stale');
