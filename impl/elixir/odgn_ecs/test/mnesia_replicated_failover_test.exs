@@ -20,13 +20,15 @@ defmodule OdgnEcs.MnesiaReplicatedFailoverTest do
 
     # Subscribe on A before allowing either connection. The same process
     # receives events even if they arrive while Node.connect/1 is running.
+    # Retry Node.connect/1 briefly: right after restoring cookies across peers,
+    # Erlang distribution can transiently reject a racing handshake.
     def reconnect(nodes, cookie) do
       {:ok, _} = :mnesia.subscribe(:system)
 
       try do
         for peer <- nodes do
           true = :erlang.set_cookie(peer, cookie)
-          true = Node.connect(peer)
+          true = connect_with_retry(peer, 20)
         end
 
         receive do
@@ -37,6 +39,20 @@ defmodule OdgnEcs.MnesiaReplicatedFailoverTest do
         end
       after
         :mnesia.unsubscribe(:system)
+      end
+    end
+
+    defp connect_with_retry(peer, attempts) do
+      case Node.connect(peer) do
+        true ->
+          true
+
+        false when attempts > 1 ->
+          Process.sleep(50)
+          connect_with_retry(peer, attempts - 1)
+
+        other ->
+          other
       end
     end
 

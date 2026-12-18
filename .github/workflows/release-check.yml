@@ -1,11 +1,9 @@
 name: Release check
 
-# Rehearses the release of all six libraries, publishing nothing
-# (docs/release.md): on a release tag as it is pushed, and by hand on any
-# branch or tag. Ordinary CI runs on Woodpecker (.woodpecker/).
+# Rehearses a release candidate on any branch by hand, publishing nothing
+# (docs/release.md). Pushed `v*` tags are rehearsed directly by Publish's
+# `verify` job before pausing for approval.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -20,7 +18,6 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup
-      # On a tag, it must be the libraries' version, with its changelog
       - if: github.ref_type == 'tag'
         run: bun tools/release/versions.ts --tag "$GITHUB_REF_NAME" --released
       - run: |

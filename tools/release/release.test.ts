@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test';
 
-import { withSection } from './prepare';
+import { extractChangelogSection, formatReleaseNotes } from './notes';
+import {
+  bumpManifest,
+  bumpSqliteReadme,
+  releaseIntro,
+  withIntro,
+  withSection
+} from './prepare';
 import { hasSection, problems, versionOf } from './versions';
 
 const agreeing = (v: string): [string, string][] => [
@@ -67,4 +74,60 @@ test('a new section goes above the earlier ones', () => {
   expect(
     withSection('# Changelog\n\n## 0.1.0\n\n- a\n', '## 0.2.0\n\n- b')
   ).toBe('# Changelog\n\n## 0.2.0\n\n- b\n\n## 0.1.0\n\n- a\n');
+});
+
+test('bumps package.json, mix.exs, and SQLite README versions', () => {
+  expect(
+    bumpManifest('a/package.json', '{\n  "version": "0.3.0"\n}\n', '0.4.0')
+  ).toBe('{\n  "version": "0.4.0"\n}\n');
+  expect(
+    bumpManifest('a/mix.exs', '  @version "0.3.0"\n  @source "x"\n', '0.4.0')
+  ).toBe('  @version "0.4.0"\n  @source "x"\n');
+  expect(
+    bumpSqliteReadme(
+      'Adding `{:odgn_ecs_sqlite, "~> 0.3.0"}` enables it.',
+      '0.4.0'
+    )
+  ).toBe('Adding `{:odgn_ecs_sqlite, "~> 0.4.0"}` enables it.');
+});
+
+test('inserts the release intro under the changelog heading', () => {
+  const intro = releaseIntro({
+    northTalkRef: '4c4d32e0f3416ca8902a517ab6458123061ec41f',
+    northTalkTsVersion: '0.19.0',
+    version: '0.4.0'
+  });
+  expect(
+    withIntro('## 0.4.0 (2026-12-18)\n\n### Added\n\n- item\n', intro)
+  ).toBe(`## 0.4.0 (2026-12-18)\n\n${intro}\n\n### Added\n\n- item\n`);
+});
+
+test('extracts a changelog section and formats GitHub release notes', () => {
+  const changelog =
+    '# Changelog\n\n## 0.4.0 (2026-12-18)\n\n### Added\n\n- feat A\n\n## 0.3.0 (2026-12-17)\n\n- old\n';
+  const section = extractChangelogSection(changelog, '0.4.0');
+  expect(section).toBe('### Added\n\n- feat A');
+
+  const notes = formatReleaseNotes({
+    changelogSection: section,
+    commit: 'efd1d3192aeea3f013245628feab7b51e717e15c',
+    hexChecksums: {
+      odgn_ecs: 'hex1',
+      odgn_ecs_sqlite: 'hex2'
+    },
+    northTalkRef: '4c4d32e0f3416ca8902a517ab6458123061ec41f',
+    northTalkTsVersion: '0.19.0',
+    npmShas: {
+      '@odgn/ecs': 'sha1',
+      '@odgn/ecs-sqlite': 'sha2',
+      '@odgn/ecs-talk': 'sha3'
+    },
+    publishRunUrl: 'https://example.com/runs/1',
+    tag: 'v0.4.0'
+  });
+  expect(notes).toContain('`efd1d31`');
+  expect(notes).toContain('SHA-256 `sha1`');
+  expect(notes).toContain('checksum `hex2`');
+  expect(notes).toContain('`@northtalk/ts` 0.19.0');
+  expect(notes).toContain('### Added\n\n- feat A');
 });

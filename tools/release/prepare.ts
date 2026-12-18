@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
-// Folds the unreleased changelog fragments into CHANGELOG.md, as the
-// release's section, and deletes them: the one changelog for all four
-// libraries (docs/release.md). Run it in the release PR, after the versions
-// are bumped.
+// Prepares a coordinated release PR for all six libraries (docs/release.md):
+// optionally bumps every manifest, updates the SQLite README snippet and
+// bun.lock, folds changelog/unreleased/*.md into CHANGELOG.md with the
+// NorthTalk pairing intro, and removes the folded fragments.
 //
-//   bun tools/release/prepare.ts [--date YYYY-MM-DD]
+//   bun tools/release/prepare.ts [<version>] [--date YYYY-MM-DD]
 import {
   existsSync,
   readFileSync,
@@ -20,12 +20,68 @@ import {
   parseFragment,
   type Fragment
 } from '../commits/fragment';
+import { mixRef, tsRange } from '../northtalk/pins';
 import { MANIFESTS, versionOf } from './versions';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const DIR = join(ROOT, 'changelog/unreleased');
 const CHANGELOG = join(ROOT, 'CHANGELOG.md');
+const SQLITE_README = 'impl/elixir/odgn_ecs_sqlite/README.md';
 const TITLE = '# Changelog';
+const SEMVER = /^\d+\.\d+\.\d+$/;
+
+/** Replaces the version in a package.json or mix.exs file */
+export const bumpManifest = (
+  path: string,
+  text: string,
+  version: string
+): string => {
+  if (path.endsWith('.json')) {
+    const replaced = text.replace(
+      /("version"\s*:\s*)"[^"]+"/,
+      `$1"${version}"`
+    );
+    if (replaced === text && versionOf(path, text) !== version) {
+      throw new Error(`${path}: could not find "version" field`);
+    }
+    return replaced;
+  }
+  const replaced = text.replace(/^(\s*@version\s+)"[^"]+"/m, `$1"${version}"`);
+  if (replaced === text && versionOf(path, text) !== version) {
+    throw new Error(`${path}: could not find @version attribute`);
+  }
+  return replaced;
+};
+
+/** Updates `{:odgn_ecs_sqlite, "~> x.y.z"}` in the Elixir SQLite README */
+export const bumpSqliteReadme = (text: string, version: string): string =>
+  text.replace(
+    /(\{:odgn_ecs_sqlite,\s*"~>\s*)\d+\.\d+\.\d+("\})/,
+    `$1${version}$2`
+  );
+
+/** Renders the one-line summary inserted under `## <version> (<date>)` */
+export const releaseIntro = ({
+  northTalkRef,
+  northTalkTsVersion,
+  version
+}: {
+  northTalkRef: string;
+  northTalkTsVersion: string;
+  version: string;
+}): string =>
+  `All six libraries share v${version}. The adapters pair \`@northtalk/ts\` ${northTalkTsVersion} with Elixir \`north_talk\` at \`${northTalkRef}\`, and World files use storage format 2.`;
+
+/** Inserts `intro` between the section's `## ...` heading and its body */
+export const withIntro = (section: string, intro: string): string => {
+  const nl = section.indexOf('\n');
+  if (nl === -1) {
+    return `${section}\n\n${intro}\n`;
+  }
+  const heading = section.slice(0, nl);
+  const body = section.slice(nl).replace(/^\n+/, '');
+  return `${heading}\n\n${intro}\n\n${body}`;
+};
 
 /** The changelog with `section` added above every earlier release */
 export const withSection = (changelog: string | undefined, section: string) => {
@@ -34,12 +90,19 @@ export const withSection = (changelog: string | undefined, section: string) => {
 };
 
 if (import.meta.main) {
-  const { values } = parseArgs({ options: { date: { type: 'string' } } });
+  const { positionals, values } = parseArgs({
+    allowPositionals: true,
+    options: { date: { type: 'string' } }
+  });
   const date = values.date ?? new Date().toISOString().slice(0, 10);
-  const version = versionOf(
-    MANIFESTS[0],
-    readFileSync(join(ROOT, MANIFESTS[0]), 'utf8')
-  );
+  const requested = positionals[0]?.replace(/^v/, '');
+  if (requested !== undefined && !SEMVER.test(requested)) {
+    console.error(
+      `release: version must be X.Y.Z (got ${JSON.stringify(positionals[0])})`
+    );
+    process.exit(1);
+  }
+
   const names = readdirSync(DIR)
     .filter(n => n.endsWith('.md'))
     .sort();
@@ -58,7 +121,55 @@ if (import.meta.main) {
     }
     fragments.push(parsed.fragment);
   }
-  const section = changelogSection(`${version} (${date})`, fragments);
+
+  if (requested) {
+    for (const rel of MANIFESTS) {
+      const full = join(ROOT, rel);
+      writeFileSync(
+        full,
+        bumpManifest(rel, readFileSync(full, 'utf8'), requested)
+      );
+    }
+    const sqliteReadmePath = join(ROOT, SQLITE_README);
+    if (existsSync(sqliteReadmePath)) {
+      writeFileSync(
+        sqliteReadmePath,
+        bumpSqliteReadme(readFileSync(sqliteReadmePath, 'utf8'), requested)
+      );
+    }
+    const install = Bun.spawnSync(['bun', 'install'], {
+      cwd: ROOT,
+      stderr: 'inherit',
+      stdout: 'inherit'
+    });
+    if (install.exitCode !== 0) {
+      process.exit(install.exitCode ?? 1);
+    }
+  }
+
+  const version =
+    requested ??
+    versionOf(MANIFESTS[0], readFileSync(join(ROOT, MANIFESTS[0]), 'utf8'));
+  if (!version) {
+    console.error(`release: ${MANIFESTS[0]} names no version`);
+    process.exit(1);
+  }
+
+  const northTalkTsVersion = tsRange(
+    readFileSync(join(ROOT, 'impl/ts/ecs-talk/package.json'), 'utf8')
+  );
+  const northTalkRef = mixRef(
+    readFileSync(join(ROOT, 'impl/elixir/odgn_ecs_talk/mix.exs'), 'utf8')
+  );
+  const rawSection = changelogSection(`${version} (${date})`, fragments);
+  const section =
+    northTalkTsVersion && northTalkRef
+      ? withIntro(
+          rawSection,
+          releaseIntro({ northTalkRef, northTalkTsVersion, version })
+        )
+      : rawSection;
+
   writeFileSync(
     CHANGELOG,
     withSection(
@@ -70,6 +181,6 @@ if (import.meta.main) {
     rmSync(join(DIR, name));
   }
   console.log(
-    `release: CHANGELOG.md has ${version}, from ${names.length} fragments`
+    `release: prepared ${version} (${MANIFESTS.length} manifests, ${names.length} fragments folded into CHANGELOG.md)`
   );
 }
