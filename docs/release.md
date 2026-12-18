@@ -93,10 +93,27 @@ The Git-released adapter lives only in the tag. Never move or delete a tag once 
 | 2026-12-15 | `v0.1.0` at `66bee85`, after publishing (`PUBLIC=1`) | macOS arm64: Bun 1.4.5, Elixir 1.20.5 | passed |
 | 2026-12-17 | `main` at `6f1e985`, the 0.3.0 candidate ([#32](https://github.com/odogono/odgn-ecs/issues/32)) | macOS arm64: Bun 1.4.5, npm 11.21.3, Elixir 1.20.5 | passed |
 | 2026-12-17 | `v0.3.0` at `6f1e985` | the Release check, Linux | passed. The npm tarballs' SHA-256 match the macOS run's. |
+| 2026-12-18 | `chore/release-0.4.0` at `058bf1c`, the 0.4.0 candidate ([#105](https://github.com/odogono/odgn-ecs/pull/105)) | macOS arm64: Bun 1.4.5, npm 11.21.3, Elixir 1.20.5 | passed |
+| 2026-12-18 | `v0.4.0` at `efd1d31` | the Release check, Linux | passed. The npm tarballs' SHA-256 match the macOS run's. |
 
 The 0.1.0 candidate was rehearsed again in [#8](https://github.com/odogono/odgn-ecs/issues/8).
 
 ## Releases
+
+### 0.4.0 (2026-12-18)
+
+The tag `v0.4.0` is at [`efd1d31`](https://github.com/odogono/odgn-ecs/commit/efd1d3192aeea3f013245628feab7b51e717e15c), with its [GitHub release](https://github.com/odogono/odgn-ecs/releases/tag/v0.4.0). It pairs with NorthTalk `@northtalk/ts` 0.19.0 and `north_talk` at `4c4d32e0f3416ca8902a517ab6458123061ec41f` (reactor 0.43.0), and stores Worlds in format 2.
+
+| Library | From | Checked |
+| --- | --- | --- |
+| `@odgn/ecs` | npm, with provenance | SHA-256 `4799743f63fac0c8bbcafe70fb770a394506a1b17c33e4cc881aec28eed3e96d`, the rehearsed tarball |
+| `@odgn/ecs-sqlite` | npm, with provenance | SHA-256 `4fbe86e8f1bc0fbe8faf51561838c2943ab7bd569af463b0d61130d5a260f624` |
+| `@odgn/ecs-talk` | npm, with provenance | SHA-256 `7951bd29bb7b7d5dd7fd465e3e75466c4e472e1151c8ce510d034fa941c6330a` |
+| `odgn_ecs` | Hex | checksum `d871207dc28d360215f5fa42e8f1764b76ae548e520e9de098a4971bcd4b7cc4` |
+| `odgn_ecs_sqlite` | Hex | checksum `57a69ab8c50c089beec184730658a5666a7c36b9971efd0be6b2e65b43ecc696` |
+| `odgn_ecs_talk` | Git, the tag, `subdir: "impl/elixir/odgn_ecs_talk"` | locked at `efd1d31` |
+
+Publish's [`published` job](https://github.com/odogono/odgn-ecs/actions/runs/50289997251) checked everything from the public sources on Linux, and the tarballs npm serves matched the macOS arm64 rehearsal SHA-256 values.
 
 ### 0.3.0 (2026-12-17)
 
