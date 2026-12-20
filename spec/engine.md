@@ -59,7 +59,7 @@ A Host may enforce a shared **Run budget** (`{ fuel?, hostSends? }` in TypeScrip
 
 ### NorthTalk compatibility and browser entry points
 
-- **Compatible NorthTalk version:** both adapters target one NorthTalk revision—`@northtalk/ts` `0.19.0` in TypeScript and `odogono/odgn-talk` commit `4c4d32e0f3416ca8902a517ab6458123061ec41f` in Elixir (`bun run check:northtalk` verifies in CI that the published `@northtalk/ts` `gitHead` matches every `mix.exs` pin). This revision provides Target Holds, Target retirement, Live Runs, causal-work cancellation by root, Group checkpoints (`save`/`restore`), Group-wide `fuelCap` / `fuel_cap`, and the `@northtalk/ts/lean` subpath.
+- **Compatible NorthTalk version:** The adapters pin `@northtalk/ts` `0.20.0` and Hex `north_talk` `0.7.0`. `bun run check:northtalk` verifies that the npm `gitHead` matches the commit tagged `elixir-v0.7.0`. This revision provides Target Holds, Target retirement, Live Runs, causal-work cancellation by root, Group checkpoints (`save`/`restore`), Group-wide `fuelCap` / `fuel_cap`, and the `@northtalk/ts/lean` subpath.
 - **Browser entry points (TypeScript):** `@odgn/ecs-talk` and `@odgn/ecs-talk/lean` both target browser and server runtimes. `@odgn/ecs-talk/lean` imports exclusively from `@northtalk/ts/lean` with zero stdlib registration side effects (allowing bundlers to omit unused stdlib libraries), while `@odgn/ecs-talk` keeps registering NorthTalk's full stdlib on import for backwards compatibility. Both entry points are verified for packaging and browser execution by `bun run check:packages`.
 
 ## Entity lifetime in a Script Group

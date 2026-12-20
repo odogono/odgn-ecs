@@ -96,8 +96,8 @@ test('bumps package.json, mix.exs, and SQLite README versions', () => {
 
 test('inserts the release intro under the changelog heading', () => {
   const intro = releaseIntro({
-    northTalkRef: '4c4d32e0f3416ca8902a517ab6458123061ec41f',
-    northTalkTsVersion: '0.19.0',
+    northTalkHexVersion: '0.7.0',
+    northTalkTsVersion: '0.20.0',
     version: '0.4.0'
   });
   expect(
@@ -118,8 +118,8 @@ test('extracts a changelog section and formats GitHub release notes', () => {
       odgn_ecs: 'hex1',
       odgn_ecs_sqlite: 'hex2'
     },
-    northTalkRef: '4c4d32e0f3416ca8902a517ab6458123061ec41f',
-    northTalkTsVersion: '0.19.0',
+    northTalkHexVersion: '0.7.0',
+    northTalkTsVersion: '0.20.0',
     npmShas: {
       '@odgn/ecs': 'sha1',
       '@odgn/ecs-sqlite': 'sha2',
@@ -131,6 +131,7 @@ test('extracts a changelog section and formats GitHub release notes', () => {
   expect(notes).toContain('`efd1d31`');
   expect(notes).toContain('SHA-256 `sha1`');
   expect(notes).toContain('checksum `hex2`');
-  expect(notes).toContain('`@northtalk/ts` 0.19.0');
+  expect(notes).toContain('`@northtalk/ts` 0.20.0');
+  expect(notes).toContain('https://hex.pm/packages/north_talk/0.7.0');
   expect(notes).toContain('### Added\n\n- feat A');
 });

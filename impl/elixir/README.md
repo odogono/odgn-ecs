@@ -20,9 +20,9 @@ For in-memory Worlds only, omit `odgn_ecs_sqlite`. For a World without Scripts, 
 
 ## Releases
 
-The [0.1.0 release](../../docs/release.md#010-2026-12-15) used separate packages. Starting with the next release, install the core and optional SQLite package from Hex and optionally add the adapter from the matching Git tag, with `subdir: "impl/elixir/odgn_ecs_talk"`. The adapter uses Git until [NorthTalk is on Hex](https://github.com/odogono/odgn-talk/issues/1983).
+The [0.1.0 release](../../docs/release.md#010-2026-12-15) used separate packages. Starting with the next release, install the core and optional SQLite package from Hex and optionally add the adapter from the matching Git tag, with `subdir: "impl/elixir/odgn_ecs_talk"`. The adapter installs `north_talk` from Hex.
 
-The adapter uses its sibling core by path in this workspace and resolves it from Hex for consumers or when `ODGN_ECS_DEPS=release` is set. `bun run check:northtalk` verifies that the adapter's Git pin matches the TypeScript adapter's NorthTalk release.
+The adapter uses its sibling core by path in this workspace and resolves it from Hex for consumers or when `ODGN_ECS_DEPS=release` is set. `bun run check:northtalk` verifies that the Hex release tag and the TypeScript adapter’s npm dependency point to the same NorthTalk commit.
 
 ## Rehearsing a release
 

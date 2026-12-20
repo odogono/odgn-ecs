@@ -22,7 +22,7 @@ variables:
     environment:
       HEX_HOME: /woodpecker-go-cache/${CI_REPO}/hex
     commands:
-      # The north_talk git dependency's first fetch can fail; a second works.
+      # Retry transient dependency fetch failures once, as in tools/elixir/deps.sh.
       - mix deps.get || mix deps.get
       - mix format --check-formatted
       - mix compile --warnings-as-errors

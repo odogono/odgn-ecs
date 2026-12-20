@@ -67,17 +67,17 @@ export const bumpSqliteReadme = (text: string, version: string): string => {
 
 /** Renders the one-line summary inserted under `## <version> (<date>)` */
 export const releaseIntro = ({
-  northTalkRef,
+  northTalkHexVersion,
   northTalkTsVersion,
   storageFormat = STORAGE_FORMAT,
   version
 }: {
-  northTalkRef: string;
+  northTalkHexVersion: string;
   northTalkTsVersion: string;
   storageFormat?: number;
   version: string;
 }): string =>
-  `All six libraries share v${version}. The adapters pair \`@northtalk/ts\` ${northTalkTsVersion} with Elixir \`north_talk\` at \`${northTalkRef}\`, and World files use storage format ${storageFormat}.`;
+  `All six libraries share v${version}. The adapters pair \`@northtalk/ts\` ${northTalkTsVersion} with Elixir \`north_talk\` ${northTalkHexVersion}, and World files use storage format ${storageFormat}.`;
 
 /** Inserts `intro` between the section's `## ...` heading and its body */
 export const withIntro = (section: string, intro: string): string => {
@@ -160,11 +160,11 @@ if (import.meta.main) {
     process.exit(1);
   }
 
-  const { northTalkRef, northTalkTsVersion } = readNorthTalkPins(ROOT);
+  const { northTalkHexVersion, northTalkTsVersion } = readNorthTalkPins(ROOT);
   const rawSection = changelogSection(`${version} (${date})`, fragments);
   const section = withIntro(
     rawSection,
-    releaseIntro({ northTalkRef, northTalkTsVersion, version })
+    releaseIntro({ northTalkHexVersion, northTalkTsVersion, version })
   );
 
   writeFileSync(

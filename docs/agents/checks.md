@@ -21,7 +21,7 @@ In a fresh clone or worktree, run `bun run setup` first. It runs `bun install`, 
 - **Bun:** `check:ts` needs no Elixir. On a machine without Elixir, run `CHECK_ELIXIR_SKIP=1 bun run check`, and push with `CHECK_ELIXIR_SKIP=1 git push`, since the `pre-push` hook runs `bun run check` too.
 - **Mix:** each project in `impl/elixir/` builds and tests with only Elixir and Mix: `cd impl/elixir/odgn_ecs && mix deps.get && mix test`. The multi-node Mnesia tests in `odgn_ecs` are tagged `:distributed` and require `epmd` and loopback (`127.0.0.1`) Erlang distribution; in sandboxes that disallow `epmd` or loopback sockets, skip them with `mix test --exclude distributed`.
 
-The `north_talk` git dependency sometimes fails on its first fetch in a fresh clone. `deps.sh` retries once.
+`deps.sh` retries each Mix dependency fetch once.
 
 ## The shared cases
 

@@ -18,18 +18,11 @@ defmodule OdgnEcsTalk.MixProject do
 
   def application, do: [extra_applications: [:logger]]
 
-  # NorthTalk's Elixir Host isn't on Hex yet (odogono/odgn-talk#1983), so it
-  # is pinned to the commit @northtalk/ts 0.19.0 was released from, which
-  # @odgn/ecs-talk uses too. It includes Target retirement (odogono/odgn-talk#2573)
-  # and causal-work cancellation by root (odogono/odgn-talk#2596).
   defp deps do
     [
       sibling(:odgn_ecs),
       sibling(:odgn_ecs_sqlite, only: [:dev, :test]),
-      {:north_talk,
-       github: "odogono/odgn-talk",
-       sparse: "impl/elixir",
-       ref: "4c4d32e0f3416ca8902a517ab6458123061ec41f"}
+      {:north_talk, "== 0.7.0"}
     ]
   end
 

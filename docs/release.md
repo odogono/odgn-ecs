@@ -6,7 +6,7 @@ All six libraries are released together, under one version, one tag and one chan
 | --- | --- | --- |
 | `@odgn/ecs`, `@odgn/ecs-sqlite`, `@odgn/ecs-talk` | npm | packages built by [`tools/pack`](../tools/pack/pack.ts) |
 | `odgn_ecs`, `odgn_ecs_sqlite` | Hex | the core and SQLite packages ([`impl/elixir/README.md`](../impl/elixir/README.md)) |
-| `odgn_ecs_talk` | Git | the tag `v<version>`, in `impl/elixir/odgn_ecs_talk`, until [NorthTalk is on Hex](https://github.com/odogono/odgn-talk/issues/1983) |
+| `odgn_ecs_talk` | Git | the tag `v<version>`, in `impl/elixir/odgn_ecs_talk`, with `north_talk` from Hex |
 
 Ordinary CI runs on Woodpecker ([`tools/ci`](../tools/ci/README.md)). Releasing runs on GitHub Actions:
 
