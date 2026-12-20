@@ -1,10 +1,6 @@
 #!/usr/bin/env bun
-// Checks that every package using NorthTalk uses one odgn-talk commit:
-// each mix.exs pins `north_talk` to a ref, and each TypeScript package that
-// depends on `@northtalk/ts` names the same exact release, whose registry
-// `gitHead` is the commit it was published from.
-//
-//   bun tools/northtalk/pins.ts
+// Compare npm's gitHead with the commit tagged for the exact Hex release.
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -21,12 +17,12 @@ export const EXPECTED = [
   'impl/ts/ecs-talk/package.json'
 ] as const;
 
-/** The `north_talk` ref a mix.exs pins, or undefined if it has none */
-export const mixRef = (source: string): string | undefined =>
-  /\{:north_talk,[^}]*?ref:\s*"([0-9a-f]+)"/s.exec(source)?.[1];
+/** Only accept an exact Hex requirement, with no source overrides. */
+export const mixVersion = (source: string): string | undefined =>
+  /^\s*\{:north_talk,\s*"==\s*(\d+\.\d+\.\d+)"\s*\}/m.exec(source)?.[1];
 
 /** The problems with which files pin NorthTalk: a missing expected pin, or a
- * mix.exs that names `north_talk` without a ref */
+ * mix.exs that names `north_talk` without an exact Hex version */
 export const missingPins = (
   pinned: ReadonlySet<string>,
   unpinnedMix: readonly string[]
@@ -34,7 +30,9 @@ export const missingPins = (
   ...EXPECTED.filter(file => !pinned.has(file)).map(
     file => `${file} must pin NorthTalk, and doesn't`
   ),
-  ...unpinnedMix.map(file => `${file} names north_talk without a ref`)
+  ...unpinnedMix.map(
+    file => `${file} names north_talk without an exact Hex version`
+  )
 ];
 
 /** What a package.json asks for `@northtalk/ts`, or undefined if nothing */
@@ -76,7 +74,8 @@ export const tsVersion = (
 export const pinErrors = (
   mix: ReadonlyMap<string, string>,
   ts: ReadonlyMap<string, string>,
-  gitHead: string | undefined
+  gitHead: string | undefined,
+  hexCommit: string | undefined
 ): string[] => {
   const errors: string[] = [];
   if (mix.size === 0) {
@@ -88,30 +87,38 @@ export const pinErrors = (
   if (version && !gitHead) {
     errors.push(`@northtalk/ts ${version} has no gitHead in the registry`);
   }
-  for (const [file, ref] of mix) {
-    if (gitHead && ref !== gitHead) {
-      errors.push(
-        `${file} pins odgn-talk ${ref}, but @northtalk/ts ${version} is ${gitHead}`
-      );
-    }
+  if (new Set(mix.values()).size > 1) {
+    errors.push(
+      `different north_talk versions: ${[...mix].map(([file, v]) => file + ' ' + v).join(', ')}`
+    );
+  }
+  const [hexVersion] = mix.values();
+  if (hexVersion && !hexCommit) {
+    errors.push(`missing release tag elixir-v${hexVersion}`);
+  } else if (hexCommit && gitHead && hexCommit !== gitHead) {
+    errors.push(
+      `north_talk ${hexVersion} is ${hexCommit}, but @northtalk/ts ${version} is ${gitHead}`
+    );
   }
   return errors;
 };
 
-/** Reads the pinned `@northtalk/ts` version and Elixir `north_talk` ref */
+/** Reads the pinned `@northtalk/ts` version and Elixir `north_talk` version */
 export const readNorthTalkPins = (
   root: string = ROOT
-): { northTalkRef: string; northTalkTsVersion: string } => {
+): { northTalkHexVersion: string; northTalkTsVersion: string } => {
   const [mixPath, tsPath] = EXPECTED;
-  const northTalkRef = mixRef(readFileSync(join(root, mixPath), 'utf8'));
+  const northTalkHexVersion = mixVersion(
+    readFileSync(join(root, mixPath), 'utf8')
+  );
   const northTalkTsVersion = tsRange(readFileSync(join(root, tsPath), 'utf8'));
-  if (!northTalkRef) {
-    throw new Error(`${mixPath} does not pin a north_talk ref`);
+  if (!northTalkHexVersion) {
+    throw new Error(`${mixPath} does not pin a north_talk version`);
   }
   if (!northTalkTsVersion) {
     throw new Error(`${tsPath} does not pin @northtalk/ts`);
   }
-  return { northTalkRef, northTalkTsVersion };
+  return { northTalkHexVersion, northTalkTsVersion };
 };
 
 const fetchGitHead = async (version: string) => {
@@ -122,6 +129,30 @@ const fetchGitHead = async (version: string) => {
     throw new Error(`registry: @northtalk/ts ${version}: ${response.status}`);
   }
   return ((await response.json()) as { gitHead?: string }).gitHead;
+};
+
+/** Annotated tags have a separate peeled commit. Lightweight tags point to it directly. */
+export const releaseCommit = (tag: string, output: string) => {
+  const refs = new Map(
+    output
+      .trim()
+      .split('\n')
+      .map(line => {
+        const [sha, ref] = line.split('\t');
+        return [ref, sha] as const;
+      })
+  );
+  return refs.get(tag + '^{}') ?? refs.get(tag);
+};
+
+const hexReleaseCommit = (version: string) => {
+  const tag = `refs/tags/elixir-v${version}`;
+  const refs = execFileSync(
+    'git',
+    ['ls-remote', 'https://github.com/odogono/odgn-talk.git', tag, tag + '^{}'],
+    { encoding: 'utf8' }
+  );
+  return releaseCommit(tag, refs);
 };
 
 const read = (file: string) => {
@@ -135,9 +166,9 @@ if (import.meta.main) {
   for (const dir of readdirSync(join(ROOT, 'impl/elixir'))) {
     const file = `impl/elixir/${dir}/mix.exs`;
     const source = read(file) ?? '';
-    const ref = mixRef(source);
-    if (ref) {
-      mix.set(file, ref);
+    const hexVersion = mixVersion(source);
+    if (hexVersion) {
+      mix.set(file, hexVersion);
     } else if (source.includes(':north_talk')) {
       unpinnedMix.push(file);
     }
@@ -155,16 +186,18 @@ if (import.meta.main) {
   }
   const { version } = tsVersion(ts);
   const gitHead = version ? await fetchGitHead(version) : undefined;
+  const [hexVersion] = mix.values();
+  const hexCommit = hexVersion ? hexReleaseCommit(hexVersion) : undefined;
   const errors = [
     ...missingPins(new Set([...mix.keys(), ...ts.keys()]), unpinnedMix),
-    ...pinErrors(mix, ts, gitHead)
+    ...pinErrors(mix, ts, gitHead, hexCommit)
   ];
   for (const error of errors) {
     console.error(`northtalk pins: ${error}`);
   }
   if (errors.length === 0) {
     console.log(
-      `northtalk pins: @northtalk/ts ${version} in ${ts.size} package.json files and ${mix.size} mix.exs files at ${gitHead}`
+      `northtalk pins: @northtalk/ts ${version} in ${ts.size} package.json files and north_talk ${hexVersion} in ${mix.size} mix.exs files at ${gitHead}`
     );
   }
   process.exit(errors.length === 0 ? 0 : 1);

@@ -7,14 +7,14 @@
 #                                          with the packages from hex.pm and
 #                                          the v<version> tag from GitHub
 #
-# It needs Mix, Git and OpenSSL, and network access for NorthTalk's Git
-# dependency; Bun isn't involved. Commit first: it rehearses HEAD.
+# It needs Mix, Git and OpenSSL, and network access for NorthTalk's
+# reactor; Bun isn't involved. Commit first: it rehearses HEAD.
 set -eu
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 version=$(sed -n 's/^  @version "\(.*\)"$/\1/p' "$root/impl/elixir/odgn_ecs/mix.exs")
 # the adapter's NorthTalk pin, which check:northtalk keeps in step
-northtalk=$(sed -n 's/^ *ref: "\([0-9a-f]*\)".*/\1/p' "$root/impl/elixir/odgn_ecs_talk/mix.exs")
+northtalk=$(sed -n 's/^ *{:north_talk, "== \([0-9.]*\)".*/\1/p' "$root/impl/elixir/odgn_ecs_talk/mix.exs")
 [ -n "$version" ] && [ -n "$northtalk" ] || { echo "can't read the version or NorthTalk pin" >&2; exit 1; }
 port=${PORT:-48731}
 work=$(mktemp -d "${TMPDIR:-/tmp}/odgn-ecs-rehearse-XXXXXX")
@@ -180,7 +180,7 @@ done
 talk_rev=$(sed -n 's/^ *"odgn_ecs_talk": {:git, "[^"]*", "\([0-9a-f]*\)".*/\1/p' "$work/engine/mix.lock")
 [ "$talk_rev" = "$commit" ] || fail "the adapter ($talk_rev) is not at $commit"
 lock_has engine '"odgn_ecs": {:hex, :odgn_ecs, "'"$version"'"' || fail "the adapter did not resolve odgn_ecs from Hex"
-lock_has engine "\"north_talk\": {:git, \"https://github.com/odogono/odgn-talk.git\", \"$northtalk\"" ||
+lock_has engine "\"north_talk\": {:hex, :north_talk, \"$northtalk\"" ||
   fail "NorthTalk isn't at $northtalk"
 say "ok: the adapter at $commit, ECS from Hex, NorthTalk at $northtalk"
 say "the release rehearsal passed"

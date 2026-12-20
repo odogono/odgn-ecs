@@ -34,7 +34,7 @@ export type ReleaseNotesInput = {
   changelogSection: string;
   commit: string;
   hexChecksums: Readonly<Record<string, string>>;
-  northTalkRef: string;
+  northTalkHexVersion: string;
   northTalkTsVersion: string;
   npmShas: Readonly<Record<string, string>>;
   publishRunUrl?: string;
@@ -47,7 +47,7 @@ export const formatReleaseNotes = ({
   changelogSection,
   commit,
   hexChecksums,
-  northTalkRef,
+  northTalkHexVersion,
   northTalkTsVersion,
   npmShas,
   publishRunUrl,
@@ -56,7 +56,6 @@ export const formatReleaseNotes = ({
 }: ReleaseNotesInput): string => {
   const version = tag.replace(/^v/, '');
   const shortCommit = commit.slice(0, 7);
-  const shortTalk = northTalkRef.slice(0, 7);
   const publishLink = publishRunUrl
     ? `[\`published\` job](${publishRunUrl})`
     : '`published` job';
@@ -74,7 +73,7 @@ export const formatReleaseNotes = ({
     `| \`odgn_ecs_sqlite\` | Hex | checksum \`${hexChecksums.odgn_ecs_sqlite}\` |`,
     `| \`odgn_ecs_talk\` | Git, this tag, \`subdir: "impl/elixir/odgn_ecs_talk"\` | locked at \`${shortCommit}\` |`,
     '',
-    `**NorthTalk pairing:** \`@northtalk/ts\` ${northTalkTsVersion} and \`north_talk\` at [\`${shortTalk}\`](https://github.com/odogono/odgn-talk/commit/${northTalkRef}).`,
+    `**NorthTalk pairing:** \`@northtalk/ts\` ${northTalkTsVersion} and \`north_talk\` [${northTalkHexVersion}](https://hex.pm/packages/north_talk/${northTalkHexVersion}).`,
     '',
     '```jsonc',
     '// package.json: add @odgn/ecs-sqlite and @odgn/ecs-talk only if you use them',
@@ -157,7 +156,7 @@ if (import.meta.main) {
     odgn_ecs: await fetchHexChecksum('odgn_ecs', version),
     odgn_ecs_sqlite: await fetchHexChecksum('odgn_ecs_sqlite', version)
   };
-  const { northTalkRef, northTalkTsVersion } = readNorthTalkPins(ROOT);
+  const { northTalkHexVersion, northTalkTsVersion } = readNorthTalkPins(ROOT);
   const changelogSection = extractChangelogSection(
     readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8'),
     version
@@ -166,7 +165,7 @@ if (import.meta.main) {
     changelogSection,
     commit,
     hexChecksums,
-    northTalkRef,
+    northTalkHexVersion,
     northTalkTsVersion,
     npmShas,
     publishRunUrl: values['run-url'],

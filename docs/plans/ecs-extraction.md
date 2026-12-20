@@ -112,7 +112,7 @@ Use one changelog, version and release tag, `v0.1.0`, for all seven packages. Co
 | --- | --- |
 | npm | Publish `odgn-ecs`, then `odgn-ecs-talk`, then `odgn-ecs-engine`. Use exact matching internal versions. Check the tarballs again from the registry. |
 | Hex | Publish `odgn_ecs`, then `odgn_edl` depending on the released store. Build and verify each from a clean consumer. |
-| Git for Elixir | Until [NorthTalk is available on Hex](https://github.com/odogono/odgn-talk/issues/1983), pin the adapter and engine to the same ECS release commit and their respective Mix subdirectories. Use the matching NorthTalk revision. |
+| Git for Elixir | Install the adapter from the matching ECS tag and its Mix subdirectory. Its NorthTalk dependency comes from Hex. |
 
 [Hex's production dependency rules](https://hex.pm/docs/publish#dependencies) exclude Git and path dependencies. Ensure the release configuration replaces sibling paths throughout the dependency graph. Use the same repository URL, tag and subdirectory wherever the adapter is declared. Lock the adapter and engine to the same commit in the consumer. Verify [Mix subdirectory resolution](https://hexdocs.pm/mix/Mix.Tasks.Deps.html) in a clean checkout. Keep local development overrides separate. Move the remaining two applications to Hex when their dependencies qualify.
 

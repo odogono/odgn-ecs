@@ -1,7 +1,7 @@
 # The TypeScript side of `bun run check` (docs/agents/checks.md): lint,
 # format, types and the Bun tests, the corpus runners among them. The Mix
 # projects run in elixir.yaml, so `check:elixir` is skipped here on purpose.
-# Then the NorthTalk pins, which ask the npm registry: every expected
+# Then the NorthTalk pins, which ask npm and GitHub: every expected
 # manifest must pin the one pairing.
 when:
   - event: pull_request

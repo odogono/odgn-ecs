@@ -56,4 +56,4 @@ Both `@odgn/ecs-talk` and `@odgn/ecs-talk/lean` run in browsers and server runti
 - **Outcomes are async:** NorthTalk's TypeScript Core settles a Request's promise when the Pump answers it, so `outcome(pending)` returns a promise. It still never Pumps.
 - **Errors throw:** a Script that fails to load throws, and `loadScripts` throws a `ScriptLoadError` naming its path.
 - **External-source checkpoints and lean entry point:** `save({ sources: 'external' })` / `scriptSources` on `restoreEcsTalk` and the `@odgn/ecs-talk/lean` subpath are TypeScript-only extensions (listed in [`spec/README.md`](../../../spec/README.md#language-specific-extensions)).
-- **NorthTalk compatibility:** `@northtalk/ts` is pinned to exact version `0.19.0`, matching the `odogono/odgn-talk` commit (`4c4d32e0f3416ca8902a517ab6458123061ec41f`) pinned in `impl/elixir/odgn_ecs_talk/mix.exs`. `bun run check:northtalk` verifies this parity in CI.
+- **NorthTalk compatibility:** The adapters pin `@northtalk/ts` `0.20.0` and Hex `north_talk` `0.7.0`. `bun run check:northtalk` verifies that the npm `gitHead` matches the commit tagged `elixir-v0.7.0`.
