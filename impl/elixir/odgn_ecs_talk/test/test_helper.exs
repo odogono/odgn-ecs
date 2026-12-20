@@ -137,7 +137,11 @@ defmodule OdgnEcsTalk.PortableBackend do
   @impl true
   def entities(%{mod: m, inner: s}), do: m.entities(s)
   @impl true
-  def write(%{mod: m, inner: s}, c, rows), do: m.write(s, c, rows)
+  def write(%{mod: m, inner: s}, c, rows) do
+    if Process.delete({__MODULE__, :fail_write}), do: raise("write failed")
+    m.write(s, c, rows)
+  end
+
   @impl true
   def remove(%{mod: m, inner: s}, c, eid), do: m.remove(s, c, eid)
   @impl true
@@ -153,7 +157,12 @@ defmodule OdgnEcsTalk.PortableBackend do
   @impl true
   def begin(%{mod: m, inner: s}), do: m.begin(s)
   @impl true
-  def commit(%{mod: m, inner: s}), do: m.commit(s)
+  def commit(%{mod: m, inner: s}) do
+    result = m.commit(s)
+    if Process.delete({__MODULE__, :lose_commit}), do: raise("lost acknowledgement")
+    result
+  end
+
   @impl true
   def rollback(%{mod: m, inner: s}), do: m.rollback(s)
   @impl true

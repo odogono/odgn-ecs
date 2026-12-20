@@ -38,8 +38,12 @@ const script = defineComponent({
 export const components = [location, meta, stats, item, link, script];
 
 /** A World built from `edl`, in memory */
-export const buildWorld = async (edl: string, path?: string) => {
-  const world = await createWorld(components);
+export const buildWorld = async (
+  edl: string,
+  path?: string,
+  options?: Parameters<typeof createWorld>[1]
+) => {
+  const world = await createWorld(components, options);
   world.executeEDL(edl, path ? { path } : undefined);
   world.flush();
   const names = world.getDefinitionNames();

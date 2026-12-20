@@ -37,7 +37,7 @@ defmodule OdgnEcs.Reload do
 
   @doc """
   Preview %{edl: text_or_composition, options: read_options}. Returns
-  {:ready, plan} or {reason, diagnostics}. Script replacements require restart.
+  {:ready, plan} or {reason, diagnostics}. Pass :scripts as a map of resolved paths to replacement sources.
   """
   def preflight(%__MODULE__{world: world} = session, candidate) do
     with :ok <- Apply.current(session),
@@ -82,7 +82,15 @@ defmodule OdgnEcs.Reload do
   defp preview(%{world: world, composition: original} = session, candidate, composition, live) do
     {defs, errors} = Validate.schemas(world, composition)
     owners = Record.script_owners(world)
-    errors = evidence(session, candidate, composition, defs, owners) ++ errors
+    errors = evidence(session, composition, defs, owners) ++ errors
+    sources = Map.merge(session.script_sources, candidate[:scripts] || %{})
+
+    edited =
+      for {path, source} <- sources,
+          Map.fetch(session.script_sources, path) != {:ok, source},
+          do: path
+
+    {review, errors} = review_scripts(session, owners, edited, sources, errors)
     names = Record.live_definition_names(world)
     deleted = Record.deleted_definition_names(world)
 
@@ -123,8 +131,9 @@ defmodule OdgnEcs.Reload do
         session_id: session.id,
         composition: composition,
         entities: rows ++ gone,
-        affected_scripts: affected_scripts(owners, composition, projected),
-        script_sources: session.script_sources,
+        affected_scripts: affected_scripts(owners, composition, projected, edited),
+        script_review: review,
+        script_sources: sources,
         diagnostics: []
       }
 
@@ -237,7 +246,7 @@ defmodule OdgnEcs.Reload do
     end
   end
 
-  defp affected_scripts(owners, composition, projected) do
+  defp affected_scripts(owners, composition, projected, paths) do
     atoms = Map.new(composition.atoms, &{&1.name, &1.extends})
 
     edited =
@@ -253,8 +262,11 @@ defmodule OdgnEcs.Reload do
         collect_bases(entity.extends, atoms, acc)
       end)
 
+    edited_paths = Map.from_keys(paths, true)
+
     owners
     |> Enum.filter(fn
+      %{src: src} when is_map_key(edited_paths, src) -> true
       %{kind: :entity, eid: eid} -> MapSet.member?(ids, eid)
       %{kind: :atom, name: name} -> MapSet.member?(bases, name)
     end)
@@ -270,9 +282,33 @@ defmodule OdgnEcs.Reload do
     end)
   end
 
+  defp review_scripts(_, _, [], _, errors), do: {nil, errors}
+
+  defp review_scripts(session, owners, edited, sources, errors) do
+    edits =
+      for o <- owners, o.src in edited, do: {o, session.script_sources[o.src], sources[o.src]}
+
+    with %module{} = adapter <- session.adapter,
+         true <- function_exported?(module, :review_scripts, 3),
+         true <- Enum.all?(edited, fn path -> Enum.any?(owners, &(&1.src == path)) end),
+         {:ok, review} <- module.review_scripts(adapter, session.world, edits) do
+      {review, errors}
+    else
+      _ ->
+        {nil,
+         [
+           issue(
+             :restart_required,
+             :script_changed,
+             "The loaded Group cannot safely replace these Scripts."
+           )
+           | errors
+         ]}
+    end
+  end
+
   defp evidence(
          %{world: world, composition: original} = session,
-         candidate,
          composition,
          defs,
          owners
@@ -346,7 +382,7 @@ defmodule OdgnEcs.Reload do
     new_script =
       Enum.any?(dispatch(composition), fn {_, _, src} -> src && not MapSet.member?(paths, src) end)
 
-    if Map.merge(sources, candidate[:scripts] || %{}) != sources or (active and changed) or
+    if (active and changed) or
          new_script,
        do: [
          issue(

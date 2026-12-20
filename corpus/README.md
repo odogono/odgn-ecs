@@ -17,6 +17,7 @@ This table is the one index of suites and runners; other docs point here rather 
 | [`transfer/`](transfer)       | lossless World snapshot, Restore and Fork                                         | `impl/ts/ecs/src/store/__test__/transfer.test.ts`, `impl/elixir/odgn_ecs/test/transfer_test.exs`       | `impl/ts/ecs-sqlite/src/__test__/transfer.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/transfer_test.exs`             |
 | [`edl/`](edl)                 | EDL Composition, includes, inheritance, References, Build, Migration, Preflight and Reload | `impl/ts/ecs/src/edl/__test__/corpus.test.ts`, `impl/elixir/odgn_ecs/test/corpus_test.exs`             | `impl/ts/ecs-sqlite/src/__test__/edl-corpus.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/corpus_test.exs`             |
 | [`format/`](format)           | a World file's storage format, on open                                            | none: memory has no file                                                                               | `impl/ts/ecs-sqlite/src/__test__/format.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/format_test.exs`                 |
+| [`reload/`](reload) | Script publication with the World commit and buffered prompt answers | `impl/ts/ecs-talk/src/__test__/reload.test.ts`, `impl/elixir/odgn_ecs_talk/test/reload_test.exs` | the same |
 | [`steps/`](steps)             | Steps without an adapter (`scripts: null`), including receipts                    | `impl/ts/ecs/src/engine/__test__/steps.test.ts`, `impl/elixir/odgn_ecs/test/steps_test.exs`            | none                                                                                                                 |
 | [`steps/`](steps)             | every Step, through the NorthTalk adapter                                         | `impl/ts/ecs-talk/src/__test__/steps.test.ts`, `impl/elixir/odgn_ecs_talk/test/steps_test.exs`         | the same                                                                                                             |
 | [`interchange/`](interchange) | World files passed between languages                                              | none                                                                                                   | [`tools/interchange`](../tools/interchange), across both, by `bun run check:interchange` rather than `bun run check` |
@@ -113,6 +114,10 @@ Each file builds the World from `components` and `entities`, as the query cases 
 - **`["next_due", names, expect]`**: when the first armed one is next due, or `null`.
 - **`["run", name, now, expect]`**: runs it at `now`. `expect` lists labels, or `[label, data]` with `select`.
 - Any store op, as in the store-op cases.
+
+## Script Reload cases (`reload/batch.json`)
+
+Build `edl` with the loaded `sources`. Suspend a prompt and an independent timed Run. Apply `scripts` while changing the gate’s hp from 10 to 20, then apply `again` before pumping. Each case specifies where the answer waits (`host` or `queued`) and the gate and lamp replies before and after publication. The native runners inject failures and check recovery separately.
 
 ## Step cases (`steps/*.json`)
 

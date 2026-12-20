@@ -124,8 +124,23 @@ defmodule OdgnEcs.Reload.Apply do
     case start(world) do
       :ok ->
         case prepare(session, plan, snapshot) do
-          {:prepared, next, report} -> publish(next, report)
-          refusal -> rollback(world, refusal)
+          {:ok, reservation} ->
+            case stage_safely(session, plan) do
+              {:prepared, next, report} ->
+                publish(next, report, reservation)
+
+              refusal ->
+                rollback(world, refusal)
+                if reservation, do: reservation.(:abort)
+                refusal
+            end
+
+          {:uncertain, reason} ->
+            rollback(world, :ok)
+            recovery(world, reason)
+
+          refusal ->
+            rollback(world, refusal)
         end
 
       {:error, reason} ->
@@ -144,11 +159,25 @@ defmodule OdgnEcs.Reload.Apply do
   end
 
   defp prepare(session, plan, {targets, digest}) do
-    if snapshot(session, plan, targets) == digest do
-      stage(session, plan)
-    else
-      {:stale, :changed}
+    cond do
+      snapshot(session, plan, targets) != digest ->
+        {:stale, :changed}
+
+      is_nil(plan.script_review) ->
+        {:ok, nil}
+
+      true ->
+        %module{} = adapter = session.adapter
+        module.prepare_scripts(adapter, plan.script_review)
     end
+  catch
+    # No World commit has started. Roll back the World but never guess
+    # whether a Group reservation survived an interrupted preparation.
+    kind, reason -> {:uncertain, {kind, reason}}
+  end
+
+  defp stage_safely(session, plan) do
+    stage(session, plan)
   rescue
     e in MatchError ->
       case e.term do
@@ -168,8 +197,9 @@ defmodule OdgnEcs.Reload.Apply do
     refusal
   end
 
-  defp publish(%{world: world} = next, report) do
+  defp publish(%{world: world} = next, report, reservation) do
     :ok = OdgnEcs.commit(world)
+    if reservation, do: reservation.(:publish)
     :ets.insert(world.cache, {:reload_version, next.version})
     {:applied, next, report}
   end
@@ -234,7 +264,7 @@ defmodule OdgnEcs.Reload.Apply do
     if previous.hash != composition.hash, do: :ok = Record.put_hash(world, composition.hash)
 
     noop =
-      previous == composition and added == [] and
+      is_nil(plan.script_review) and previous == composition and added == [] and
         Enum.all?(rows, fn row ->
           is_nil(row.components) or
             (row.action == :existing and Enum.all?(row.changes, &(&1.action == :preserve)))
@@ -248,7 +278,14 @@ defmodule OdgnEcs.Reload.Apply do
       noop: noop
     }
 
-    next = %{session | world: world, version: session.version + 1, composition: composition}
+    next = %{
+      session
+      | world: world,
+        version: session.version + 1,
+        composition: composition,
+        script_sources: plan.script_sources
+    }
+
     {:prepared, next, report}
   end
 

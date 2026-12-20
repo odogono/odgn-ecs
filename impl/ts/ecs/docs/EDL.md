@@ -64,7 +64,7 @@ if (preview.status === 'ready') {
 }
 ```
 
-The gate still has x = 10. [Preflight](../../../../spec/edl.md#preflight) stops at a preview. It never spends Entity IDs or flushes writes. Script edits that need continuity checks return `restart_required`.
+The gate still has x = 10. [Preflight](../../../../spec/edl.md#preflight) stops at a preview. It never spends Entity IDs or flushes writes. With the Talk adapter and verified `scriptSources`, pass `scripts: { "gate.talk": newSource }` alongside `edl` or on its own. Review `plan.scriptReview?.changes` before approval. A replacement affecting an Active Run or raising a compatibility warning returns `restart_required`.
 
 Check the first preview even with unchanged source. A TypeScript Build can [fill an omitted optional integer with zero](../../../../spec/discrepancies.md#edl). Preflight keeps that recorded zero as the baseline and proposes `null` for the omission when the column has no declared default.
 
