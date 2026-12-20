@@ -28,7 +28,9 @@ import { constraints, materialise, schemas } from './validate';
 export { applyReload, type ApplyResult, type ReloadReport } from './apply';
 export type { ReloadDiagnostic, ReloadChange };
 export type ReloadOptions = {
-  /** A Talk adapter provides its current code revision through reloadRevision. */
+  /** Expose the current code revision through reloadRevision. Script edits
+   * also require reviewScripts(store, edits) to return a ScriptBatch whose
+   * prepare callback reserves the reviewed Group before World writes. */
   adapter?: unknown;
   /** Verified original Build for a reopened World or skipped anonymous Entities. */
   buildComposition?: EDLComposition;
@@ -132,10 +134,12 @@ const checkScripts = <T extends Components>(
   }: ReloadSession<T>,
   composition: EDLComposition,
   {
+    edited,
     newDefinitions,
     owners,
     sources
   }: {
+    edited: ReadonlySet<string>;
     newDefinitions: boolean;
     owners: ScriptOwner[];
     sources: Readonly<Record<string, string>>;
@@ -156,9 +160,7 @@ const checkScripts = <T extends Components>(
   const active =
     adapter != null || paths.size > 0 || Object.keys(scriptSources).length > 0;
   if (
-    Object.keys(sources).some(
-      path => !paths.has(path) && sources[path] !== scriptSources[path]
-    ) ||
+    [...edited].some(path => !paths.has(path)) ||
     (active &&
       (!equal(dispatch(original), dispatch(composition)) || newDefinitions)) ||
     [...composition.atoms, ...composition.entities].some(
@@ -175,13 +177,13 @@ const checkScripts = <T extends Components>(
     return;
   }
   const edits = owners
-    .filter(o => sources[o.src] !== scriptSources[o.src])
+    .filter(o => edited.has(o.src))
     .map(owner => ({
       owner,
       previous: scriptSources[owner.src]!,
       source: sources[owner.src]!
     }));
-  if (!edits.length || errors.length) {
+  if (!edits.length || errors.some(e => e.kind === 'missing_script_source')) {
     return;
   }
   if (
@@ -393,10 +395,18 @@ export const preflightReload = <T extends Components>(
   const defs = schemas(world.store, composition, errors);
   const sources = { ...scriptSources, ...candidate.scripts };
   const owners = record.getScriptOwners();
+  const edited = new Set(
+    Object.keys(sources).filter(
+      path =>
+        !Object.hasOwn(scriptSources, path) ||
+        sources[path] !== scriptSources[path]
+    )
+  );
   const batch = checkScripts(
     session,
     composition,
     {
+      edited,
       newDefinitions: defs.size !== world.store.components.size,
       owners,
       sources
@@ -492,16 +502,7 @@ export const preflightReload = <T extends Components>(
   }
   const plan = freeze({
     ...(batch ? { scriptReview: batch.review } : {}),
-    affectedScripts: affectedScripts(
-      owners,
-      composition,
-      new Set(
-        Object.keys(sources).filter(
-          path => sources[path] !== scriptSources[path]
-        )
-      ),
-      projections
-    ),
+    affectedScripts: affectedScripts(owners, composition, edited, projections),
     composition,
     entities: [...entities, ...gone],
     scriptSources: sources,

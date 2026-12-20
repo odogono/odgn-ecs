@@ -50,7 +50,7 @@ defmodule OdgnEcs.Reload.Apply do
 
   # Keep the validity check with the plan, without retaining abandoned
   # previews in the World. The single-use flag is shared by copied terms.
-  def seal(session, plan, defs) do
+  def seal(session, plan, defs, review) do
     # Use the validated schema, including definitions that have yet to be installed.
     targets =
       for row <- plan.entities,
@@ -64,7 +64,7 @@ defmodule OdgnEcs.Reload.Apply do
           do: id
 
     flag = :atomics.new(1, [])
-    snapshot = {targets, snapshot(session, plan, targets)}
+    snapshot = {targets, snapshot(session, plan, targets), review}
     binding = digest({session, plan, flag, snapshot})
     Map.put(plan, :token, {flag, snapshot, binding})
   end
@@ -158,7 +158,7 @@ defmodule OdgnEcs.Reload.Apply do
     kind, reason -> {:error, {kind, reason}}
   end
 
-  defp prepare(session, plan, {targets, digest}) do
+  defp prepare(session, plan, {targets, digest, review}) do
     cond do
       snapshot(session, plan, targets) != digest ->
         {:stale, :changed}
@@ -168,12 +168,11 @@ defmodule OdgnEcs.Reload.Apply do
 
       true ->
         %module{} = adapter = session.adapter
-        module.prepare_scripts(adapter, plan.script_review)
+        module.prepare_scripts(adapter, review)
     end
   catch
-    # No World commit has started. Roll back the World but never guess
-    # whether a Group reservation survived an interrupted preparation.
-    kind, reason -> {:uncertain, {kind, reason}}
+    # The adapter explicitly marks failures after a possible reservation.
+    kind, reason -> {:failed, {kind, reason}}
   end
 
   defp stage_safely(session, plan) do

@@ -301,6 +301,8 @@ export type EcsTalkOptions = ScriptOptions & {
   onReport?: (report: Report) => void;
   /** Called for `show actor, text`, inside the caller's transaction */
   onShow?: (eid: Eid, text: string) => void;
+  /** Receives NorthTalk Trace lines from a newly created Group. */
+  trace?: (line: string) => void;
   /** Built-in `world` Capability policy (`'full'` by default) */
   worldAccess?: WorldAccess;
 };
@@ -2141,12 +2143,14 @@ const buildEcsTalk = <TComponents extends Components>(
       if (result.status !== 'ready' || result.findings.length) {
         return;
       }
+      let claimed: string | undefined;
       return {
         prepare() {
           if (latchedStopReason !== undefined || reloadAttemptId) {
             return;
           }
           const id = crypto.randomUUID();
+          claimed = id;
           reloadAttemptId = id;
           let attempt;
           try {
@@ -2198,7 +2202,7 @@ const buildEcsTalk = <TComponents extends Components>(
         },
         review: { changes: result.changes, findings: result.findings },
         get uncertain() {
-          return reloadAttemptId !== undefined;
+          return claimed !== undefined && reloadAttemptId === claimed;
         }
       };
     } catch {
@@ -2293,7 +2297,7 @@ const buildEcsTalk = <TComponents extends Components>(
   };
 
   if (!restoreConfig) {
-    group = newGroup({ name: options.name ?? 'world' });
+    group = newGroup({ name: options.name ?? 'world', trace: options.trace });
     attachObserver();
     for (const eid of query(store)) {
       remember(eid);

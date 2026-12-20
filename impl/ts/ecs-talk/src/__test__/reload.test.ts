@@ -27,6 +27,9 @@ const fixture = JSON.parse(
   scripts: Record<string, string>;
   sources: Record<string, string>;
 };
+if (!Array.isArray(fixture.cases) || fixture.cases.length === 0) {
+  throw new Error('corpus/reload/batch.json has no cases');
+}
 const candidate = {
   edl: fixture.edl.replace('hp:10', 'hp:20'),
   scripts: fixture.scripts
@@ -45,7 +48,8 @@ const setup = async (kind = 'memory') => {
         }
   );
   const answers: (() => void)[] = [];
-  const { talk } = startTalk(world, {
+  const trace: string[] = [];
+  const { shown, talk } = startTalk(world, {
     capabilities: [
       () =>
         defineCapability('io', {
@@ -59,7 +63,8 @@ const setup = async (kind = 'memory') => {
             }
           }
         })
-    ]
+    ],
+    trace: line => trace.push(line)
   });
   talk.loadScripts(path => fixture.sources[path]!);
   const session = createReloadSession(world, {
@@ -93,8 +98,10 @@ const setup = async (kind = 'memory') => {
     read,
     ready,
     session,
+    shown,
     talk,
     timer,
+    trace,
     world
   };
 };
@@ -241,5 +248,115 @@ test('lost preparation reply recovers the same reservation without a second prep
   expect(hp()).toBe(20);
   expect(calls).toBe(1);
   expect(talk.reloadAttemptId).toBeUndefined();
+  await world.close();
+});
+
+test('a failure staging the second replacement preserves the first Script and mailbox', async () => {
+  const { hp, id, pending, ready, session, talk, world } = await setup();
+  const gate = id('gate');
+  await ask(talk, gate, 'bump');
+  const plan = ready();
+  const queued = talk.group.request(talk.handle(gate), {
+    args: [],
+    name: 'inspect'
+  });
+  const prepare = talk.group.prepareReload.bind(talk.group);
+  // NorthTalk owns the indivisible batch. Model its internal failure with
+  // a real isolated first replacement, discarded before returning failure.
+  talk.group.prepareReload = (_, attempt) => {
+    const first = talk.group.preflightReload([
+      { name: 'entity:' + gate, source: fixture.scripts['gate.talk']! }
+    ]);
+    if (first.status !== 'ready') {
+      throw new Error('missing first plan');
+    }
+    const staged = prepare(first.plan, attempt);
+    if (staged.status !== 'prepared') {
+      throw new Error('not staged');
+    }
+    staged.abort();
+    talk.group.releaseReloadAttempt(attempt);
+    throw new Error('second replacement failed');
+  };
+  expect(applyReload(session, plan)).toMatchObject({
+    error: new Error('second replacement failed'),
+    status: 'failed'
+  });
+  expect(hp()).toBe(10);
+  expect(await outcome(pending)).toEqual({ kind: 'waiting' });
+  talk.pumpUntilIdle(now());
+  expect(value({ kind: 'replied', value: await queued.result })).toBe(14);
+  expect(talk.reloadAttemptId).toBeUndefined();
+  await world.close();
+});
+
+test('ready and refused reviews leave the Trace, counters and delivery order unchanged', async () => {
+  const replay = async (mode: 'control' | 'preview' | 'apply') => {
+    const { answers, id, pending, ready, session, shown, talk, trace, world } =
+      await setup();
+    const send = (name: string) =>
+      talk.group.request(talk.handle(id('hero')), {
+        args: [text(name)],
+        name: 'mark'
+      });
+    const first = send('gate');
+    answers[0]!();
+    const last = send('lamp');
+    if (mode !== 'control') {
+      const before = [...trace];
+      const revision = talk.reloadRevision;
+      const plan = ready();
+      expect(
+        preflightReload(session, { scripts: { 'lamp.talk': 'on broken' } })
+          .status
+      ).toBe('restart_required');
+      expect(trace).toEqual(before);
+      expect(talk.reloadRevision).toBe(revision);
+      if (mode === 'apply') {
+        expect(applyReload(session, plan).status).toBe('applied');
+      }
+    }
+    const deadline = talk.pumpUntilIdle(now());
+    await Promise.all([first.result, last.result]);
+    expect(await outcome(pending)).toEqual({
+      kind: 'replied',
+      value: text('yes')
+    });
+    const result = {
+      callbacks: answers.length,
+      deadline,
+      ids: [first.id, last.id],
+      order: shown.map(([, msg]) => msg),
+      trace
+    };
+    await world.close();
+    return result;
+  };
+  const control = await replay('control');
+  expect(control.trace.length).toBeGreaterThan(0);
+  expect(control.order).toHaveLength(3);
+  expect(await replay('preview')).toEqual(control);
+  const { trace: _, ...expected } = control;
+  expect(await replay('apply')).toMatchObject(expected);
+});
+
+test('unowned paths and missing source evidence give one eligibility diagnostic', async () => {
+  const { session, talk, world } = await setup();
+  const unknown = preflightReload(session, {
+    scripts: { 'unknown.talk': 'on broken' }
+  });
+  expect(unknown.diagnostics).toMatchObject([
+    {
+      kind: 'script_changed',
+      message: 'Script compatibility requires runtime verification.'
+    }
+  ]);
+  const missing = createReloadSession(world, {
+    adapter: talk,
+    composition: session.composition
+  });
+  expect(
+    preflightReload(missing, candidate).diagnostics.map(d => d.kind)
+  ).toEqual(['missing_script_source']);
   await world.close();
 });

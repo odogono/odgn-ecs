@@ -75,14 +75,14 @@ defmodule OdgnEcsTalk.Reload do
     end
   end
 
-  def prepare(talk, review) do
+  def prepare(talk, review, runtime \\ NorthTalk) do
     group = talk.group
 
     with false <- OdgnEcsTalk.stopped?(talk),
          {:ok, %{status: :ready, plan: plan} = fresh} <-
            NorthTalk.preflight_reload(group, candidates(review.replacements)) do
       if fresh.changes == review.changes and fresh.findings == review.findings do
-        reserve(talk, plan, review.replacements)
+        reserve(talk, plan, review.replacements, runtime)
       else
         :ok = NorthTalk.release_reload_plan(plan)
         {:stale, :script_changed}
@@ -93,17 +93,31 @@ defmodule OdgnEcsTalk.Reload do
   end
 
   # The query is ordered after preparation on the same Group owner.
-  defp prepare_or_query(group, plan, id) do
-    NorthTalk.prepare_reload(group, plan, id)
+  defp prepare_or_query(runtime, group, plan, id) do
+    runtime.prepare_reload(group, plan, id)
   catch
-    :exit, {:timeout, _} -> NorthTalk.reload_attempt(group, id)
+    :exit, {:timeout, _} ->
+      case runtime.reload_attempt(group, id) do
+        {:error, %NorthTalk.HostError{code: "invalid value"}} = missing -> missing
+        {:error, reason} -> {:uncertain, reason}
+        result -> result
+      end
   end
 
-  defp reserve(talk, plan, replacements) do
+  defp reserve(talk, plan, replacements, runtime) do
     id = Base.url_encode64(:crypto.strong_rand_bytes(18))
-    true = :ets.insert_new(talk.table, {:reload_attempt, id})
 
-    case prepare_or_query(talk.group, plan, id) do
+    if :ets.insert_new(talk.table, {:reload_attempt, id}) do
+      reserve_claimed(talk, plan, replacements, runtime, id)
+    else
+      :ok = NorthTalk.release_reload_plan(plan)
+      {:stale, :attempt_held}
+    end
+  end
+
+  # Only failures after claiming the id can leave an unknown reservation.
+  defp reserve_claimed(talk, plan, replacements, runtime, id) do
+    case prepare_or_query(runtime, talk.group, plan, id) do
       {:ok, %{status: :prepared} = prepared} ->
         {:ok,
          fn decision ->
@@ -121,15 +135,27 @@ defmodule OdgnEcsTalk.Reload do
            :ets.delete(talk.table, :reload_attempt)
          end}
 
+      {:uncertain, reason} ->
+        {:uncertain, reason}
+
       {:ok, %{status: :stale}} ->
+        # NorthTalk releases stale plans itself (release_reload_plan/1).
         :ets.delete(talk.table, :reload_attempt)
         {:stale, :script_changed}
 
+      {:error, %NorthTalk.HostError{code: "instance lost"} = reason} ->
+        {:uncertain, reason}
+
       {:error, reason} ->
-        :ok = NorthTalk.release_reload_plan(plan)
         :ets.delete(talk.table, :reload_attempt)
+        :ok = NorthTalk.release_reload_plan(plan)
         {:failed, reason}
     end
+  catch
+    kind, reason ->
+      if OdgnEcsTalk.reload_attempt_id(talk) == id,
+        do: {:uncertain, {kind, reason}},
+        else: {:failed, {kind, reason}}
   end
 
   defp update_sources(talk, replacements) do

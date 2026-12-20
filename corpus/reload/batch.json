@@ -1,12 +1,12 @@
 {
   "edl": "entity gate {stats {hp:10} script {src:'gate.talk'}} entity lamp {script {src:'lamp.talk'}} entity hero {script {src:'hero.talk'}}",
   "sources": {
-    "gate.talk": "script variable n = 3\non inspect\n return (the hp of the stats of me) + n\nend inspect",
+    "gate.talk": "script variable n = 3\non inspect\n return (the hp of the stats of me) + n\nend inspect\non bump\n add 1 to n\nend bump",
     "lamp.talk": "on inspect\n return 1\nend inspect\non pauseHere\n wait 100 ms\n return 7\nend pauseHere",
-    "hero.talk": "on question\n ask io to prompt \"next\" and wait\n return it\nend question"
+    "hero.talk": "on question\n ask io to prompt \"next\" and wait\n put it into resultText\n show me, resultText\n return resultText\nend question\non mark labelText\n show me, labelText\nend mark"
   },
   "scripts": {
-    "gate.talk": "script variable n = 100\non inspect\n return (the hp of the stats of me) + n + 1\nend inspect",
+    "gate.talk": "script variable n = 100\non inspect\n return (the hp of the stats of me) + n + 1\nend inspect\non bump\n add 1 to n\nend bump",
     "lamp.talk": "on inspect\n return 2\nend inspect\non pauseHere\n wait 100 ms\n return 7\nend pauseHere"
   },
   "cases": [
