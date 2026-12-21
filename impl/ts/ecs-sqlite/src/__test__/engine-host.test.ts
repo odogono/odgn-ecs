@@ -6,9 +6,13 @@ import { portableBackend } from '#ecs-test-support/backends';
 import { beforeEach, describe, expect, test } from 'bun:test';
 
 import {
+  MAX_TIMER_AT,
+  MAX_WORLD_TIME,
+  MIN_TIMER_AT,
   cancelTimer,
   createEngine,
   instantUs,
+  putWorldTime,
   removeTimer,
   scheduleTimer,
   storedWorldTime,
@@ -19,17 +23,22 @@ import {
   type EnginePending,
   type Step
 } from '@odgn/ecs/engine';
+import { inspectClocks } from '@odgn/ecs/inspect';
 import {
   armSystems,
+  begin,
   closeStore,
   column,
   component,
   createEntity,
   define,
   deleteEntity,
+  frameTime,
   get,
   openStore,
-  put
+  put,
+  rollback,
+  setFrameTime
 } from '@odgn/ecs/store';
 import { createWorld } from '@odgn/ecs/world';
 
@@ -37,7 +46,8 @@ import {
   DatabaseType,
   createDatabase,
   registerSqliteBackend,
-  sqliteBackend
+  sqliteBackend,
+  sqliteDb
 } from '../index';
 
 beforeEach(() => {
@@ -759,6 +769,94 @@ describe('engine store edge cases and commit semantics (ADR 0006)', () => {
       expect(res.ok).toBe(true);
       expect(get(recoveredStore, eid, 'counter')).toEqual({ n: 2 });
       closeStore(recoveredStore);
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  });
+
+  test('refuses invalid World times and timer instants before writing or creating engine tables', async () => {
+    const store = await openBackendStore('sqlite');
+    const db = sqliteDb(store);
+    const hasEngineTables = () =>
+      (
+        db.query(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'ecs_engine_%'"
+        ) as { name: string }[]
+      ).length > 0;
+
+    const owner = createEntity(store);
+    const invalidTimes: unknown[] = [
+      -1,
+      1.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      MAX_WORLD_TIME + 1,
+      Number.MAX_SAFE_INTEGER
+    ];
+
+    for (const bad of invalidTimes) {
+      expect(() => putWorldTime(store, bad as number)).toThrow(TypeError);
+      expect(() =>
+        createEngine(store, undefined, { worldTime: bad as number })
+      ).toThrow(TypeError);
+    }
+    expect(() =>
+      scheduleTimer(store, {
+        at: MAX_TIMER_AT + 1,
+        message: 'ring',
+        name: 'late',
+        owner,
+        script: 'host'
+      })
+    ).toThrow(TypeError);
+    expect(() =>
+      scheduleTimer(store, {
+        at: MIN_TIMER_AT - 1,
+        message: 'ring',
+        name: 'early',
+        owner,
+        script: 'host'
+      })
+    ).toThrow(TypeError);
+    expect(hasEngineTables()).toBe(false);
+
+    // Valid write inside a transaction, refused write leaves transaction intact, rollback restores prior value
+    const engine = createEngine(store);
+    await engine.advance(500);
+    begin(store);
+    putWorldTime(store, 900);
+    expect(() => putWorldTime(store, 1.5)).toThrow(TypeError);
+    expect(storedWorldTime(store)).toBe(900);
+    rollback(store);
+    expect(storedWorldTime(store)).toBe(500);
+
+    // Frame time in ecs_meta stays fractional
+    setFrameTime(store, 16.25);
+    expect(frameTime(store)).toBe(16.25);
+
+    closeStore(store);
+  });
+
+  test('refuses an existing SQLite file that holds a fractional or invalid World time', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'odgn-ecs-bad-wt-'));
+    try {
+      for (const raw of ['1.5', 'NaN', '-1', String(MAX_WORLD_TIME + 1)]) {
+        const path = join(dir, `bad-${raw.replaceAll(/[^\da-z]/gi, '_')}.db`);
+        const s1 = await openBackendStore('sqlite', undefined, path);
+        createEngine(s1);
+        sqliteDb(s1).exec(
+          "INSERT INTO ecs_engine_meta (key, value) VALUES ('world_time', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+          [raw]
+        );
+        closeStore(s1);
+
+        // Opening the World succeeds; reading World time, starting the engine or inspecting clocks refuses
+        const s2 = await openBackendStore('sqlite', undefined, path);
+        expect(() => storedWorldTime(s2)).toThrow(TypeError);
+        expect(() => createEngine(s2)).toThrow(TypeError);
+        expect(() => inspectClocks(s2)).toThrow(TypeError);
+        closeStore(s2);
+      }
     } finally {
       rmSync(dir, { force: true, recursive: true });
     }

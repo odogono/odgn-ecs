@@ -4,6 +4,7 @@ import type {
   StoredReceipt,
   StoredWaiting
 } from '../store/backend';
+import { checkWorldTime } from '../store/time';
 
 export type { PruneReceiptsOptions, StoredReceipt as StepReceipt };
 
@@ -18,7 +19,7 @@ export const storedWorldTime = (store: Store): number =>
   store.backend.engine.worldTime();
 
 export const putWorldTime = (store: Store, ms: number) =>
-  store.backend.engine.setWorldTime(ms);
+  store.backend.engine.setWorldTime(checkWorldTime(ms));
 
 export const insertWaiting = (
   store: Store,

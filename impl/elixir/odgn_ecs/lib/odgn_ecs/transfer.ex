@@ -306,18 +306,23 @@ defmodule OdgnEcs.Transfer do
     end
   end
 
-  defp validate_world_time(t) when is_integer(t) and t >= 0, do: :ok
-
-  defp validate_world_time(_),
-    do:
+  defp validate_world_time(t) do
+    if OdgnEcsEngine.Tables.valid_world_time?(t) do
+      :ok
+    else
       {:error,
-       Error.new(:invalid_value, "Snapshot engine.world_time must be a non-negative integer.")}
+       Error.new(
+         :invalid_value,
+         "Snapshot engine.world_time must be an integer from 0 to #{OdgnEcsEngine.Tables.max_world_time()}."
+       )}
+    end
+  end
 
   defp validate_timers(timers) do
     Enum.reduce_while(timers, :ok, fn t, :ok ->
       with true <- is_integer(t["id"]) and t["id"] > 0,
            true <- is_integer(t["owner"]),
-           true <- is_integer(t["at"]),
+           true <- OdgnEcsEngine.Timers.valid_at?(t["at"]),
            :ok <- validate_non_empty_utf8(t["script"], "Snapshot timer script"),
            :ok <- validate_non_empty_utf8(t["name"], "Snapshot timer name"),
            :ok <- validate_non_empty_utf8(t["message"], "Snapshot timer message"),
@@ -337,7 +342,7 @@ defmodule OdgnEcs.Transfer do
   defp validate_receipts(receipts) do
     Enum.reduce_while(receipts, :ok, fn r, :ok ->
       with :ok <- validate_non_empty_utf8(r.key, "Step idempotency key"),
-           true <- is_integer(r.world_time),
+           true <- OdgnEcsEngine.Tables.valid_world_time?(r.world_time),
            :ok <-
              if(Map.get(r, :has_result, false),
                do: OdgnEcs.validate_json_value(Map.get(r, :result)),
@@ -347,7 +352,11 @@ defmodule OdgnEcs.Transfer do
       else
         false ->
           {:halt,
-           {:error, Error.new(:invalid_value, "Snapshot receipt world_time must be an integer.")}}
+           {:error,
+            Error.new(
+              :invalid_value,
+              "Snapshot receipt world_time must be an integer from 0 to #{OdgnEcsEngine.Tables.max_world_time()}."
+            )}}
 
         {:error, _} = err ->
           {:halt, err}

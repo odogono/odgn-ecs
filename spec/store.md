@@ -243,8 +243,9 @@ The Store keeps the EDL history a Build or Migration records: atom and entity Li
 
 The Store keeps the engine's persistent state: World time (in milliseconds), scheduled timers and Waiting inputs. Every engine record takes part in transactions and savepoints like any other state.
 
-- **World time:** defaults to `0` in an empty World and updates atomically inside the active transaction or savepoint.
+- **World time:** defaults to `0` in an empty World and updates atomically inside the active transaction or savepoint. World time must be an integer from `0` to `8,060,514,454,740` ms inclusive (the last whole millisecond whose timer instant stays within ±(2<sup>53</sup> − 1) microseconds since the Unix epoch; [ADR 0014](../docs/adr/0014-keep-shared-integers-within-the-safe-range.md)). Any other value — including negatives, fractions, `NaN`, or values above the bound — is refused before anything is written with the language's argument error (`TypeError` in TypeScript, `ArgumentError` in Elixir). The TypeScript Frame time in `ecs_meta` is a separate clock and stays fractional.
 - **Timers:** each timer belongs to an existing `owner` entity and is identified by a backend-assigned integer `id`, plus `(owner, script, name)`, fire instant `at` (microseconds since the Unix epoch), `message` and JSON `args` text.
+  - A timer's `at` must be an integer from −9,007,199,254,740,991 to 9,007,199,254,740,000 µs inclusive (within ±(2<sup>53</sup> − 1) and not past `8,060,514,454,740` ms of World time). Any other value is refused before anything is written with the language's argument error.
   - Scheduling a timer replaces any existing timer with the same `(owner, script, name)` atomically and assigns a strictly increasing `id` within the open backend (so a cancelled or replaced timer's `id` is not reused during the same session).
   - Deleting an entity removes every timer whose `owner` is that entity.
   - Listing due timers (`at <= cutoff`) returns them ordered by `(at, id)` ascending. Listing all timers, or timers for a `script` or `owner`, returns them ordered by `id` ascending.

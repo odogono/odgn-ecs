@@ -6,6 +6,7 @@
  */
 import {
   entityAllocation,
+  parseStoredWorldTime,
   type ChangeNote,
   type HostGetResult,
   type HostKey,
@@ -988,7 +989,7 @@ export const sqliteBackend = (
         db,
         "SELECT value FROM ecs_engine_meta WHERE key = 'world_time'"
       )[0];
-      return row ? Number(row.value) : 0;
+      return row ? parseStoredWorldTime(row.value) : 0;
     }
   };
 

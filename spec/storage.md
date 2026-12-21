@@ -227,10 +227,12 @@ A default lives in the definition (`default`), never in SQL. The library applies
 
 | Quantity | Unit | Origin |
 | --- | --- | --- |
-| World time, `ecs_engine_meta.world_time` | integer milliseconds | 0 when the World starts. World time moves only when the Host moves it, never with the wall clock. |
+| World time, `ecs_engine_meta.world_time` | integer milliseconds, `0` to `8,060,514,454,740` | 0 when the World starts. World time moves only when the Host moves it, never with the wall clock. |
 | A System's interval and `ecs_systems.last_run` | milliseconds of World time, as the engine runs Systems | |
-| A timer's `at` | integer **microseconds** since the Unix epoch | World time 0 is 2000-01-01T00:00:00Z. World time 6500 ms is `946684806500000`. |
+| A timer's `at` | integer **microseconds** since the Unix epoch, at most `9,007,199,254,740,000` (within ±(2<sup>53</sup> − 1)) | World time 0 is 2000-01-01T00:00:00Z. World time 6500 ms is `946684806500000`. |
 | Time defaults | UTC ISO-8601 text | the wall clock |
+
+**World time and timer instants** are capped at `8,060,514,454,740` ms (`9,007,199,254,740,000` µs since the Unix epoch, falling in the year 2255), the last whole World millisecond whose timer instant stays within ±(2<sup>53</sup> − 1) ([ADR 0014](../docs/adr/0014-keep-shared-integers-within-the-safe-range.md)). In JavaScript a whole float such as `5.0` is the same number as `5` and is accepted, while Elixir distinguishes floats from integers and refuses `5.0`. A file that already holds a fractional, negative, non-numeric or out-of-range `ecs_engine_meta.world_time` gets no tolerance: opening the file succeeds, and reading World time, starting the engine or inspecting clocks refuses it with the language's argument error. The TypeScript Frame time in `ecs_meta` is a separate clock and stays fractional.
 
 **Integers** are 64-bit signed in the file. TypeScript reads them as JavaScript numbers, which are exact only to ±2<sup>53</sup> − 1. **(gap)** A value outside that range loses precision in TypeScript, so shared data must stay inside it. Timer instants do, until the year 2255.
 

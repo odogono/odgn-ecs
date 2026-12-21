@@ -1216,7 +1216,7 @@ defmodule OdgnEcs.SQLite do
   def engine_world_time(%__MODULE__{conn: conn}) do
     if table_exists?(conn, "ecs_engine_meta") do
       case SQL.one!(conn, "SELECT value FROM ecs_engine_meta WHERE key = 'world_time'") do
-        [value] -> String.to_integer(value)
+        [value] -> OdgnEcsEngine.Tables.parse_stored_world_time!(value)
         nil -> 0
       end
     else

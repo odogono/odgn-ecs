@@ -20,6 +20,9 @@ import {
   createEngine,
   instantUs,
   pruneReceipts,
+  removeTimer,
+  scheduleTimer,
+  storedWorldTime,
   type Delivery,
   type Engine,
   type Input,
@@ -93,11 +96,13 @@ type Json = Record<string, unknown>;
 type Spec = {
   cases: {
     execution_log?: unknown[][];
+    expect_init_error?: 'argument_error';
     fail_first_output?: boolean;
     name: string;
     scripts?: Json[] | null;
     steps: Json[];
     world_access?: WorldAccess;
+    world_time?: number;
   }[];
   components: { columns: Json[]; name: string }[];
   edl: string;
@@ -253,9 +258,11 @@ const build = async (
   spec: Spec,
   kind: 'memory' | 'portable' | 'sqlite',
   caseConfig: {
+    expectInitError?: 'argument_error';
     failFirstOutput?: boolean;
     scripts?: Json[] | null;
     worldAccess?: WorldAccess;
+    worldTime?: number;
   } = {}
 ) => {
   let failFirstOutput = caseConfig.failFirstOutput ?? false;
@@ -407,22 +414,37 @@ const build = async (
   const talk = scripts === null ? undefined : start(scripts);
 
   const steps: StepResult[] = [];
-  const engine = createEngine(store, talk, {
-    onStep: result => steps.push(result),
+  const engineOpts = {
+    onStep: (result: StepResult) => steps.push(result),
     output: takeOutput,
     // A case's System delivers its message to each entity it selects
     systems: (spec.systems ?? []).map(sys => ({
       every: sys.every,
       name: sys.name,
       query: { with: sys.query?.with ?? [] },
-      run: (eids, step) => {
+      run: (
+        eids: unknown,
+        step: { deliver: (d: Delivery<Value>) => unknown }
+      ) => {
         for (const eid of eids as Eid[]) {
           step.deliver({ message: sys.deliver, to: eid });
         }
       }
     })),
-    worldTime: 0
-  });
+    timers: {
+      host: (step: { store: Store }, timer: { id: number }) => {
+        removeTimer(step.store, timer);
+      }
+    },
+    worldTime: caseConfig.worldTime ?? 0
+  };
+  if (caseConfig.expectInitError === 'argument_error') {
+    expect(() => createEngine(store, talk, engineOpts)).toThrow(TypeError);
+    expect(storedWorldTime(store)).toBe(0);
+    closeStore(store);
+    return undefined;
+  }
+  const engine = createEngine(store, talk, engineOpts);
   // Every System is armed at World time 0
   armSystems(store, spec.systems ?? [], 0);
   const restoreOpts = (extra: RestoreEcsTalkOptions = {}) => ({
@@ -452,7 +474,7 @@ const build = async (
   };
 };
 
-type Built = Awaited<ReturnType<typeof build>>;
+type Built = NonNullable<Awaited<ReturnType<typeof build>>>;
 
 const decodeArg = (built: Built, arg: unknown): Value =>
   arg && typeof arg === 'object' && '$ref' in arg
@@ -606,6 +628,7 @@ const checkStep = (built: Built, exp: Json, result: StepResult) => {
           }
         : undefined,
       result: out.result,
+      stored_world_time: storedWorldTime(built.store),
       world_time: out.world_time
     };
     for (const key of Object.keys(actual)) {
@@ -676,10 +699,15 @@ for (const kind of ['sqlite', 'memory', 'portable'] as const) {
       for (const c of cases) {
         test(c.name, async () => {
           const built = await build(spec, kind, {
+            expectInitError: c.expect_init_error,
             failFirstOutput: c.fail_first_output,
             scripts: c.scripts,
-            worldAccess: c.world_access
+            worldAccess: c.world_access,
+            worldTime: c.world_time
           });
+          if (!built) {
+            return;
+          }
           const recording =
             c.execution_log && startRecording(built.store, { systems: true });
           answered = undefined;
@@ -698,16 +726,51 @@ for (const kind of ['sqlite', 'memory', 'portable'] as const) {
                 stepOpts.receiptResult =
                   s.receipt_result as StepOptions['receiptResult'];
               }
-              const result = await built.engine.step(
-                input(built, s.step as Json),
-                stepOpts
-              );
-              const emitted = built.steps.splice(0);
-              if (result.ok && result.deduplicated) {
-                expect(emitted.length).toBe(0);
+              const exp = s.expect as Json;
+              if (exp.argument_error) {
+                await expect(
+                  built.engine.step(input(built, s.step as Json), stepOpts)
+                ).rejects.toThrow(TypeError);
+                expect(built.steps.splice(0)).toEqual([]);
+                if ('world_time' in exp) {
+                  expect(built.engine.worldTime).toBe(exp.world_time as number);
+                }
+                if ('stored_world_time' in exp) {
+                  expect(storedWorldTime(built.store)).toBe(
+                    exp.stored_world_time as number
+                  );
+                }
+              } else {
+                const result = await built.engine.step(
+                  input(built, s.step as Json),
+                  stepOpts
+                );
+                const emitted = built.steps.splice(0);
+                if (result.ok && result.deduplicated) {
+                  expect(emitted.length).toBe(0);
+                }
+                checkStep(built, exp, result);
+                checkDeadline(built.engine, exp);
               }
-              checkStep(built, s.expect as Json, result);
-              checkDeadline(built.engine, s.expect as Json);
+            } else if ('schedule_timer' in s) {
+              const entry = s.schedule_timer as Json;
+              const exp = (s.expect as Json | undefined) ?? {};
+              const owner = built.id(entry.owner as string);
+              const timer = {
+                at: entry.at as number,
+                message: entry.message as string,
+                name: entry.name as string,
+                owner,
+                script: entry.script as string
+              };
+              if (exp.argument_error) {
+                expect(() => scheduleTimer(built.store, timer)).toThrow(
+                  TypeError
+                );
+              } else {
+                scheduleTimer(built.store, timer);
+              }
+              checkDeadline(built.engine, exp);
             } else if ('load_script' in s) {
               const entry = s.load_script as Json;
               const exp = (s.expect as Json | undefined) ?? {};
@@ -952,6 +1015,23 @@ for (const kind of ['sqlite', 'memory', 'portable'] as const) {
               if ('expect' in s) {
                 expect(pruned).toBe(s.expect as number);
               }
+            } else if (
+              !Array.isArray(s.expect) &&
+              (s.expect as Json).argument_error
+            ) {
+              const exp = s.expect as Json;
+              await expect(
+                built.engine.advance(s.advance as number)
+              ).rejects.toThrow(TypeError);
+              expect(built.steps.splice(0)).toEqual([]);
+              if ('world_time' in exp) {
+                expect(built.engine.worldTime).toBe(exp.world_time as number);
+              }
+              if ('stored_world_time' in exp) {
+                expect(storedWorldTime(built.store)).toBe(
+                  exp.stored_world_time as number
+                );
+              }
             } else {
               await built.engine.advance(s.advance as number);
               const ran = built.steps.splice(0);
@@ -962,6 +1042,14 @@ for (const kind of ['sqlite', 'memory', 'portable'] as const) {
               ran.forEach((result, i) =>
                 checkStep(built, expected[i]!, result)
               );
+              if ('world_time' in s) {
+                expect(built.engine.worldTime).toBe(s.world_time as number);
+              }
+              if ('stored_world_time' in s) {
+                expect(storedWorldTime(built.store)).toBe(
+                  s.stored_world_time as number
+                );
+              }
               checkDeadline(built.engine, s);
             }
           }

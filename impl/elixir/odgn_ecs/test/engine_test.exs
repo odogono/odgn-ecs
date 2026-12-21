@@ -433,6 +433,81 @@ defmodule OdgnEcsEngine.HostTest do
     end
   end
 
+  describe "World time and timer bounds (S8)" do
+    for kind <- [:memory, :portable, :mnesia] do
+      test "refuses invalid World times and timer instants before writing (#{kind})" do
+        {:ok, world} =
+          case unquote(kind) do
+            :memory -> OdgnEcs.open()
+            :portable -> OdgnEcs.open(backend: OdgnEcs.PortableBackend)
+            :mnesia -> OdgnEcs.open(backend: OdgnEcs.Mnesia)
+          end
+
+        {:ok, owner} = OdgnEcs.create(world)
+        max_wt = Tables.max_world_time()
+        max_at = Tables.max_timer_at()
+        min_at = Tables.min_timer_at()
+
+        invalid_times = [-1, 1.5, 2.0, max_wt + 1, 9_007_199_254_740_991, "10", nil, :bad]
+
+        for bad <- invalid_times do
+          assert_raise ArgumentError, fn -> Tables.put_world_time(world, bad) end
+          assert_raise ArgumentError, fn -> OdgnEcsEngine.new(world, world_time: bad) end
+        end
+
+        assert Tables.world_time(world) == 0
+
+        engine = OdgnEcsEngine.new(world)
+        engine = OdgnEcsEngine.advance(engine, 500)
+
+        for bad <- invalid_times do
+          assert_raise ArgumentError, fn ->
+            OdgnEcsEngine.step(engine, fn _ -> :nope end, at: bad)
+          end
+
+          assert_raise ArgumentError, fn -> OdgnEcsEngine.advance(engine, bad) end
+          assert OdgnEcsEngine.world_time(engine) == 500
+          assert Tables.world_time(world) == 500
+        end
+
+        invalid_ats = [
+          max_at + 1,
+          9_007_199_254_740_991,
+          9_007_199_254_740_992,
+          min_at - 1,
+          1.5,
+          2.0,
+          "100",
+          nil
+        ]
+
+        for bad_at <- invalid_ats do
+          assert_raise ArgumentError, fn ->
+            Timers.schedule(world, %{
+              owner: owner,
+              script: "host",
+              name: "bad",
+              at: bad_at,
+              message: "ring"
+            })
+          end
+        end
+
+        assert Timers.all(world) == []
+
+        # Inside an open transaction, a refused write leaves earlier work intact and rollback restores prior state
+        :ok = OdgnEcs.begin(world)
+        :ok = Tables.put_world_time(world, 900)
+        assert_raise ArgumentError, fn -> Tables.put_world_time(world, 1.5) end
+        assert Tables.world_time(world) == 900
+        :ok = OdgnEcs.rollback(world)
+        assert Tables.world_time(world) == 500
+
+        :ok = OdgnEcs.close(world)
+      end
+    end
+  end
+
   defp collect(acc \\ []) do
     receive do
       {:ran, name, at} -> collect([{name, at} | acc])

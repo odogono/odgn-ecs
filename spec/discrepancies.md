@@ -112,13 +112,6 @@ Found by running both implementations side by side for [#5](https://github.com/o
 - **TypeScript's World API:** fills a required property that has no default and no value with `""`, `0`, `false`, `[]` or the current time. The store itself, and Elixir, refuse.
 - **Effect:** the same call can succeed in TypeScript and fail in Elixir.
 
-**S8. Fractional World time.**
-
-- **TypeScript:** stores `String(ms)` without checking it, so `advance(1.5)` stores `"1.5"` and `advance(NaN)` stores `"NaN"`.
-- **Elixir:** reads `world_time` with `String.to_integer`. It opens such a file, then raises when its engine starts or its clocks are read.
-- **Effect:** a TypeScript Host that set a fractional World time would write a file Elixir can't read.
-- **Intended:** World time is a non-negative safe integer, refused otherwise before it is written ([plan](../docs/plans/edl-validation.md#1-world-time-is-a-safe-integer-s8)). The Frame time in `ecs_meta` stays fractional.
-
 **S9. Connection settings.**
 
 - **Elixir:** opens with `journal_mode = WAL`, `synchronous = FULL` and an exclusive lock.
@@ -142,6 +135,10 @@ Both are tolerances of format 1 ([storage](storage.md#format-1s-tolerances)): th
 - **To open such a World in TypeScript:** open it in Elixir first.
 
 ## Resolved
+
+[EDL validation (#113)](https://github.com/odogono/odgn-ecs/issues/113):
+
+- **S8. Fractional World time.** Both languages now refuse any World time that isn't an integer from `0` to `8,060,514,454,740` ms (and any timer instant outside `−9,007,199,254,740,991..9,007,199,254,740,000` µs) before writing, with `TypeError` in TypeScript and `ArgumentError` in Elixir, across Store writes, engine start time, `step` with `at`, and `advance` (`corpus/steps/world-time.json`). Both languages also refuse an existing SQLite file holding a fractional or out-of-range `ecs_engine_meta.world_time` when reading World time or starting the engine. TypeScript's Frame time in `ecs_meta` stays fractional.
 
 [EDL Composition (#78)](https://github.com/odogono/odgn-ecs/issues/78) aligns the following behaviour in [shared cases](../corpus/edl/composition.json).
 

@@ -35,3 +35,4 @@ export {
   type SqliteBackendOpener,
   type SqliteOpenOptions
 } from './registry';
+export { parseStoredWorldTime } from './time';

@@ -365,8 +365,9 @@ const play = async (target: Target) => {
   // at 6500 the timer fires with its arguments, and the System catches up
   const { engine, steps } = start(world);
   await engine.advance(6500);
-  // a keyed Step whose receipt survives reopen and deduplicates across languages
+  // a keyed Step beyond 2^32 ms whose World time and receipt survive reopen across languages
   await engine.step(() => 'committed', {
+    at: 5_000_000_000,
     idempotencyKey: 'interchange-step-1',
     receiptResult: { ok: true, stage: 'play' }
   });
@@ -412,8 +413,8 @@ const read = async (target: Target) => {
     },
     { idempotencyKey: 'interchange-step-1' }
   );
-  // the System was last run at 6500, so it is next due at 7500
-  await engine.advance(7500);
+  // the System was last run at 6500, so it runs once at 5_000_001_000
+  await engine.advance(5_000_001_000);
   const report = {
     entities,
     host: {
@@ -503,7 +504,11 @@ const transfer = async (target: Target) => {
     step => {
       hostPut(step.store, 'host_notes', 'mem_roundtrip', true);
     },
-    { at: 8000, idempotencyKey: 'transfer-mem-step', receiptResult: 'mem-ok' }
+    {
+      at: 5_000_002_000,
+      idempotencyKey: 'transfer-mem-step',
+      receiptResult: 'mem-ok'
+    }
   );
   const memSnap = snapshotWorld(mem);
 

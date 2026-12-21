@@ -66,9 +66,18 @@ defmodule OdgnEcsTalk.Timers do
     end
   end
 
-  defp instant_us(%NorthTalk.Instant{unix_us: us}), do: {:ok, us}
-  defp instant_us(%DateTime{} = dt), do: {:ok, DateTime.to_unix(dt, :microsecond)}
+  defp instant_us(%NorthTalk.Instant{unix_us: us}), do: check_instant_us(us)
+  defp instant_us(%DateTime{} = dt), do: check_instant_us(DateTime.to_unix(dt, :microsecond))
 
   defp instant_us(other),
     do: {:error, %{code: "invalid value", message: "#{inspect(other)} is not an Instant"}}
+
+  defp check_instant_us(us) do
+    if Timers.valid_at?(us) do
+      {:ok, us}
+    else
+      {:error,
+       %{code: "invalid value", message: "Timer instant #{us} is outside the supported range"}}
+    end
+  end
 end

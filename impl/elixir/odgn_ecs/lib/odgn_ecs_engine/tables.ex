@@ -8,8 +8,65 @@ defmodule OdgnEcsEngine.Tables do
 
   alias OdgnEcs.Error
 
+  @epoch_us 946_684_800_000_000
   @max_safe_int 9_007_199_254_740_991
   @min_safe_int -9_007_199_254_740_991
+  # Last World time (ms) whose timer instant (epoch_us + ms * 1000) stays within ±(2^53 - 1).
+  @max_world_time 8_060_514_454_740
+  @max_timer_at @epoch_us + @max_world_time * 1_000
+  @min_timer_at @min_safe_int
+
+  @doc "Largest supported World time in milliseconds (falls in 2255)."
+  def max_world_time, do: @max_world_time
+
+  @doc "Largest supported timer instant in microseconds since the Unix epoch."
+  def max_timer_at, do: @max_timer_at
+
+  @doc "Smallest supported timer instant in microseconds since the Unix epoch."
+  def min_timer_at, do: @min_timer_at
+
+  @doc "Whether `ms` is a valid World time (integer in `0..max_world_time()`)."
+  def valid_world_time?(ms) when is_integer(ms) and ms >= 0 and ms <= @max_world_time, do: true
+  def valid_world_time?(_ms), do: false
+
+  @doc "Whether `at` is a valid timer instant (integer microseconds in `min_timer_at()..max_timer_at()`)."
+  def valid_timer_at?(at) when is_integer(at) and at >= @min_timer_at and at <= @max_timer_at,
+    do: true
+
+  def valid_timer_at?(_at), do: false
+
+  @doc false
+  def check_world_time!(ms) do
+    if valid_world_time?(ms) do
+      ms
+    else
+      raise ArgumentError,
+            "World time must be an integer from 0 to #{@max_world_time} ms, got: #{inspect(ms)}"
+    end
+  end
+
+  @doc false
+  def check_timer_at!(at) do
+    if valid_timer_at?(at) do
+      at
+    else
+      raise ArgumentError,
+            "Timer instant must be an integer from #{@min_timer_at} to #{@max_timer_at} microseconds, got: #{inspect(at)}"
+    end
+  end
+
+  @doc false
+  def parse_stored_world_time!(value) when is_binary(value) do
+    if value =~ ~r/^\d+$/ do
+      value |> String.to_integer() |> check_world_time!()
+    else
+      raise ArgumentError, "Stored world_time #{inspect(value)} is not a valid World time"
+    end
+  end
+
+  def parse_stored_world_time!(value) do
+    raise ArgumentError, "Stored world_time #{inspect(value)} is not a valid World time"
+  end
 
   @doc "Ensures the engine's storage is ready."
   def ensure(%OdgnEcs{backend: backend, state: state}), do: backend.engine_ensure(state)
@@ -17,8 +74,9 @@ defmodule OdgnEcsEngine.Tables do
   @doc "World time at the last commit, in milliseconds: 0 for a new World."
   def world_time(%OdgnEcs{backend: backend, state: state}), do: backend.engine_world_time(state)
 
-  def put_world_time(%OdgnEcs{backend: backend, state: state}, ms),
-    do: backend.engine_put_world_time(state, ms)
+  def put_world_time(%OdgnEcs{backend: backend, state: state}, ms) do
+    backend.engine_put_world_time(state, check_world_time!(ms))
+  end
 
   @doc false
   def insert_waiting(%OdgnEcs{backend: backend, state: state}, actor, input) do

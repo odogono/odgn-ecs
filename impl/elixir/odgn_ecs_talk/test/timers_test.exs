@@ -220,4 +220,26 @@ defmodule OdgnEcsEngine.TimersTest do
     assert OdgnEcs.query(world, with: ["talk_timer"]) == []
     assert SQL.one!(OdgnEcs.SQLite.conn!(world), "SELECT count(*) FROM entities") == [2]
   end
+
+  test "refuses a Script timer scheduled past the 2255 World-time bound without crashing the Step" do
+    {world, talk} = bells()
+    tower = id(world, "tower")
+    engine = OdgnEcsEngine.new(world, talk)
+    max_wt = OdgnEcsEngine.Tables.max_world_time()
+
+    {{:ok, _}, _engine} =
+      OdgnEcsEngine.step(
+        engine,
+        [
+          %OdgnEcsEngine.Delivery{
+            to: tower,
+            message: "arm",
+            args: [OdgnEcsTalk.handle(talk, tower), 1]
+          }
+        ],
+        at: max_wt
+      )
+
+    assert Timers.owned_by(world, tower) == []
+  end
 end

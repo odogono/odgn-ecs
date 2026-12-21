@@ -35,6 +35,13 @@ import {
 } from './index';
 import { checkJsonValue } from './json';
 import { memoryBackend } from './memory';
+import {
+  MAX_TIMER_AT,
+  MAX_WORLD_TIME,
+  MIN_TIMER_AT,
+  isTimerAt,
+  isWorldTime
+} from './time';
 
 export type SnapshotEdlAtom = {
   bases: string[];
@@ -513,14 +520,10 @@ const checkUtf8 = (value: unknown, label: string): string => {
 };
 
 const validateEngineSnapshot = (engine: SnapshotEngine) => {
-  if (
-    typeof engine.worldTime !== 'number' ||
-    !Number.isSafeInteger(engine.worldTime) ||
-    engine.worldTime < 0
-  ) {
+  if (!isWorldTime(engine.worldTime)) {
     throw new StoreError(
       'invalid_value',
-      'Snapshot engine.worldTime must be a non-negative safe integer.'
+      `Snapshot engine.worldTime must be an integer from 0 to ${MAX_WORLD_TIME}.`
     );
   }
   for (const timer of engine.timers) {
@@ -540,10 +543,10 @@ const validateEngineSnapshot = (engine: SnapshotEngine) => {
         'Snapshot timer owner must be a safe integer.'
       );
     }
-    if (typeof timer.at !== 'number' || !Number.isSafeInteger(timer.at)) {
+    if (!isTimerAt(timer.at)) {
       throw new StoreError(
         'invalid_value',
-        'Snapshot timer at must be a safe integer.'
+        `Snapshot timer at must be an integer from ${MIN_TIMER_AT} to ${MAX_TIMER_AT}.`
       );
     }
     checkNonEmptyUtf8(timer.script, 'Snapshot timer script');
@@ -553,13 +556,10 @@ const validateEngineSnapshot = (engine: SnapshotEngine) => {
   }
   for (const receipt of engine.receipts) {
     checkNonEmptyUtf8(receipt.key, 'Step idempotency key');
-    if (
-      typeof receipt.worldTime !== 'number' ||
-      !Number.isSafeInteger(receipt.worldTime)
-    ) {
+    if (!isWorldTime(receipt.worldTime)) {
       throw new StoreError(
         'invalid_value',
-        'Snapshot receipt worldTime must be a safe integer.'
+        `Snapshot receipt worldTime must be an integer from 0 to ${MAX_WORLD_TIME}.`
       );
     }
     if (receipt.hasResult) {

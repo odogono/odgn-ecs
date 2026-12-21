@@ -57,8 +57,9 @@ defmodule OdgnEcsEngine do
 
   ## Options for `new/2` and `new/3`
 
-    * `:world_time` - World time to start at, in milliseconds; by default
-      what the World last committed.
+    * `:world_time` - World time to start at, in milliseconds (integer
+      `0..8_060_514_454_740`); by default what the World last committed.
+      Raises `ArgumentError` for an invalid time before writing.
     * `:systems` - the `OdgnEcs.System`s to run. Each runs with the Step
       handle as its context.
     * `:timers` - `%{script => fun}`: the Host's own timers, by the script
@@ -122,13 +123,20 @@ defmodule OdgnEcsEngine do
   is a struct implementing `OdgnEcsEngine.Adapter`, or `nil` without Scripts.
   """
   def new(%OdgnEcs{} = world, talk, opts) when is_struct(talk) or is_nil(talk) do
+    world_time =
+      if Keyword.has_key?(opts, :world_time) do
+        Tables.check_world_time!(Keyword.get(opts, :world_time))
+      else
+        Tables.check_world_time!(Tables.world_time(world))
+      end
+
     Tables.ensure(world)
 
     %__MODULE__{
       world: world,
       talk: talk,
       table: :ets.new(__MODULE__, [:ordered_set, :private]),
-      world_time: Keyword.get_lazy(opts, :world_time, fn -> Tables.world_time(world) end),
+      world_time: world_time,
       systems: Keyword.get(opts, :systems, []),
       timers: Keyword.get(opts, :timers, %{}),
       between: Keyword.get(opts, :between),
@@ -180,11 +188,12 @@ defmodule OdgnEcsEngine do
 
   @doc """
   Runs `input` as one Step. Option `:at` moves World time to that many
-  milliseconds first, without running what is due. Option `:idempotency_key`
-  deduplicates retries against committed Step receipts in this World, with an
-  optional JSON-compatible `:receipt_result` (value or 1-arity function of the
-  Step's return value). Returns `{{:ok, output}, engine}` or
-  `{{:error, reason}, engine}`.
+  milliseconds (integer `0..8_060_514_454_740`, raising `ArgumentError`
+  otherwise before writing) first, without running what is due. Option
+  `:idempotency_key` deduplicates retries against committed Step receipts in
+  this World, with an optional JSON-compatible `:receipt_result` (value or
+  1-arity function of the Step's return value). Returns `{{:ok, output}, engine}`
+  or `{{:error, reason}, engine}`.
   """
   def step(%__MODULE__{} = engine, input, opts \\ []) do
     OdgnEcs.during_execution(engine.world, fn -> guarded_step(engine, input, opts) end)
@@ -192,6 +201,10 @@ defmodule OdgnEcsEngine do
 
   defp guarded_step(engine, input, opts) do
     ensure_running!(engine)
+
+    if Keyword.has_key?(opts, :at) do
+      Tables.check_world_time!(Keyword.get(opts, :at))
+    end
 
     case Keyword.get(opts, :idempotency_key) do
       nil ->
@@ -635,14 +648,15 @@ defmodule OdgnEcsEngine do
   # ---------------------------------------------------------------------
 
   @doc """
-  Moves World time to `world_time` milliseconds and runs what is due, each
+  Moves World time to `world_time` milliseconds (integer `0..8_060_514_454_740`,
+  raising `ArgumentError` otherwise before writing) and runs what is due, each
   as its own Step, in the order the module doc gives. World time is kept
   even when nothing is due, so a restart resumes close to where it stopped.
   """
   def advance(%__MODULE__{} = engine, world_time) do
     ensure_running!(engine)
-    engine = %{engine | world_time: world_time}
     Tables.put_world_time(engine.world, world_time)
+    engine = %{engine | world_time: world_time}
 
     engine =
       engine.world

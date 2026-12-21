@@ -483,7 +483,7 @@ try {
         mem_roundtrip_value: true,
         same_world_id: true,
         world_id: beforeId,
-        world_time: 8000
+        world_time: 5_000_002_000
       }
     );
     check(
@@ -561,6 +561,7 @@ try {
         notes: [string, unknown][];
       };
       names: Record<string, number>;
+      opened: { world_time: number };
       receipts: {
         deduplicated: boolean;
         list: { key: string; world_time: number }[];
@@ -578,6 +579,7 @@ try {
         has_mem_roundtrip: reopenedBySecond.host.notes.some(
           ([k, v]) => k === 'mem_roundtrip' && v === true
         ),
+        opened_world_time: reopenedBySecond.opened.world_time,
         receipt_keys: reopenedBySecond.receipts.list.map(r => r.key),
         world_id: readWorldId(file)
       },
@@ -587,6 +589,7 @@ try {
         format: 2,
         has_mapped_outbox: true,
         has_mem_roundtrip: true,
+        opened_world_time: 5_000_002_000,
         receipt_keys: ['interchange-step-1', 'transfer-mem-step'],
         world_id: beforeId
       }
