@@ -1,6 +1,7 @@
 import { sqliteDb, type DatabaseType } from '@odgn/ecs-sqlite';
 import type { startRecording } from '@odgn/ecs/inspect';
 
+import { sqliteOptions } from './bench-sqlite';
 import { DEMO_SEED, demoInput } from './browser/demo';
 import { FRAME_MS, createSim, type InputState } from './sim/sim';
 
@@ -47,7 +48,7 @@ export const replay = async (
   const linked = workload === 'linked';
   const breakup = workload === 'debris';
   const sim = await createSim({
-    ...(backend === 'sqlite' && { dbType: driver, path: ':memory:' }),
+    ...(backend === 'sqlite' && sqliteOptions(driver)),
     godMode: breakup || workload === 'swarm',
     practice: linked ? 'linked' : workload === 'swarm' ? 'hive' : undefined,
     scenario: linked || breakup ? 'sector' : 'castle',

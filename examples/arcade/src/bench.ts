@@ -14,6 +14,7 @@ import { sqliteDb } from '@odgn/ecs-sqlite';
 import type { FrameTiming } from '@odgn/ecs/loop';
 
 import { scriptedInput } from './bench-input';
+import { sqliteOptions } from './bench-sqlite';
 import { createSim } from './sim/sim';
 
 const BUDGET_MS = 8;
@@ -60,9 +61,9 @@ const run = async (variant: Variant, k: number) => {
     steadyAsteroids: k,
     wrapCollisions: false,
     ...(dir
-      ? { path: join(dir, 'world.db') }
+      ? sqliteOptions('bun', join(dir, 'world.db'))
       : variant === 'memory-no-triggers'
-        ? { path: ':memory:' }
+        ? sqliteOptions('bun')
         : {})
   });
 

@@ -21,7 +21,7 @@ import {
 } from '../src/store-bench';
 import { buildRevision, bundleWorker, revision } from './bench-build';
 
-// Use the same SQLite WASM distribution and Worker isolation as the game.
+// Serve the SQLite WASM assets for the benchmark Worker.
 // Playwright fulfils the requests locally, without a listening server.
 const inBrowser = async <T>(
   scripts: Map<string, string>,

@@ -1,6 +1,4 @@
 /// <reference lib="dom" />
-// The arcade page in a real browser: the World runs in its Worker on
-// sqlite-wasm, and Three.js draws it.
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,15 +15,11 @@ let browser: Browser;
 
 beforeAll(async () => {
   await bundle(OUT, true);
-  const headers = {
-    'Cross-Origin-Embedder-Policy': 'require-corp',
-    'Cross-Origin-Opener-Policy': 'same-origin'
-  };
   server = Bun.serve({
     fetch: req => {
       const path = new URL(req.url).pathname;
       const file = Bun.file(join(OUT, path === '/' ? 'index.html' : path));
-      return new Response(file, { headers });
+      return new Response(file);
     },
     port: 0
   });
@@ -44,6 +38,22 @@ const openPage = async (options?: Parameters<Browser['newPage']>[0]) => {
   onTestFinished(() => page.close());
   return page;
 };
+
+test('the playable Worker includes private memory and no SQLite code or assets', async () => {
+  const { sources }: { sources: string[] } = await Bun.file(
+    join(OUT, 'worker.js.map')
+  ).json();
+  expect(sources.some(path => path.endsWith('/store/memory/index.ts'))).toBe(
+    true
+  );
+  expect(
+    sources.filter(path => /\/(ecs-sqlite|sqlite-wasm)\//.test(path))
+  ).toEqual([]);
+
+  for (const asset of ['sqlite3.wasm', 'sqlite3-opfs-async-proxy.js']) {
+    expect(await Bun.file(join(OUT, asset)).exists()).toBe(false);
+  }
+});
 
 test('the ship breaches the shields and destroys the castle in the Worker', async () => {
   const page = await openPage({
