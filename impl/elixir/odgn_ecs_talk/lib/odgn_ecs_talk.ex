@@ -1174,7 +1174,22 @@ defmodule OdgnEcsTalk do
     end
   end
 
-  defp source_identity(source) when is_binary(source) do
+  @doc false
+  def review_scripts(talk, world, edits) do
+    if Enum.all?(edits, fn
+         {%{kind: :entity, eid: eid}, _, _} -> current_entity?(talk, eid)
+         _ -> true
+       end), do: OdgnEcsTalk.Reload.review(talk, world, edits), else: :unsupported
+  end
+
+  @doc "Outstanding NorthTalk reservation id after a lost World acknowledgement, or nil."
+  def reload_attempt_id(talk), do: :ets.lookup_element(talk.table, :reload_attempt, 2, nil)
+
+  @doc false
+  defdelegate prepare_scripts(talk, review), to: OdgnEcsTalk.Reload, as: :prepare
+
+  @doc false
+  def source_identity(source) when is_binary(source) do
     :crypto.hash(:sha256, source) |> Base.encode16(case: :lower)
   end
 

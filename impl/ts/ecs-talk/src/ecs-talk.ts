@@ -1,4 +1,5 @@
 import {
+  HostError,
   ScriptError,
   clockCapability,
   codeIdentity,
@@ -40,6 +41,7 @@ import { defineComponent, s } from '@odgn/ecs/component';
 import type { EngineOutcome, EnginePending } from '@odgn/ecs/engine';
 import type { EntityIdentity, Inspection, Page } from '@odgn/ecs/inspect';
 import { identity, page } from '@odgn/ecs/internal/inspect';
+import type { ScriptBatch, ScriptEdit } from '@odgn/ecs/reload';
 import {
   StoreError,
   advanceEntityIdFloor,
@@ -299,6 +301,8 @@ export type EcsTalkOptions = ScriptOptions & {
   onReport?: (report: Report) => void;
   /** Called for `show actor, text`, inside the caller's transaction */
   onShow?: (eid: Eid, text: string) => void;
+  /** Receives NorthTalk Trace lines from a newly created Group. */
+  trace?: (line: string) => void;
   /** Built-in `world` Capability policy (`'full'` by default) */
   worldAccess?: WorldAccess;
 };
@@ -1057,6 +1061,7 @@ const buildEcsTalk = <TComponents extends Components>(
   // -- Scripts --------------------------------------------------------------
 
   let reloadRevision = 0;
+  let reloadAttemptId: string | undefined;
   const loadOwned = (
     name: string,
     owner: HostObject,
@@ -2071,6 +2076,141 @@ const buildEcsTalk = <TComponents extends Components>(
   const delivery = (call: Pick<Call<unknown>, 'delivery'>) =>
     call.delivery === undefined ? undefined : deliveries.get(call.delivery);
 
+  // Expand one source edit to every loaded Message Path position. The
+  // adapter owns the mapping, while NorthTalk owns continuity and routing.
+  const reviewScripts = (
+    target: Store,
+    edits: ScriptEdit[]
+  ): ScriptBatch | undefined => {
+    if (target !== store || latchedStopReason !== undefined) {
+      return;
+    }
+    const replacements: {
+      identity: string;
+      meta: CheckpointScriptMeta;
+      name: string;
+      previous: string;
+      source: string;
+    }[] = [];
+    for (const { owner, previous, source } of edits) {
+      const primary =
+        owner.kind === 'atom' ? owner.name : entityScripts.get(owner.eid);
+      if (
+        !primary ||
+        typeof source !== 'string' ||
+        (owner.kind === 'entity' && !isCurrent(owner.eid))
+      ) {
+        return;
+      }
+      const names = [primary];
+      if (owner.kind === 'atom') {
+        if (atomSources.get(owner.name)?.source !== previous) {
+          return;
+        }
+        for (const [name, atom] of copies) {
+          if (atom === owner.name) {
+            names.push(name);
+          }
+        }
+      }
+      for (const name of names) {
+        const meta = scriptMeta.get(name);
+        if (
+          !meta ||
+          meta.sourceIdentity !== codeIdentity('script', name, previous)
+        ) {
+          return;
+        }
+        replacements.push({
+          identity: codeIdentity('script', name, source),
+          meta,
+          name,
+          previous,
+          source
+        });
+      }
+    }
+    try {
+      const baseline = group.preflightReload(
+        replacements.map(({ name, previous }) => ({ name, source: previous }))
+      );
+      if (baseline.status !== 'ready' || baseline.changes.length) {
+        return;
+      }
+      const result = group.preflightReload(
+        replacements.map(({ name, source }) => ({ name, source }))
+      );
+      if (result.status !== 'ready' || result.findings.length) {
+        return;
+      }
+      let claimed: string | undefined;
+      return {
+        prepare() {
+          if (latchedStopReason !== undefined || reloadAttemptId) {
+            return;
+          }
+          const id = crypto.randomUUID();
+          claimed = id;
+          reloadAttemptId = id;
+          let attempt;
+          try {
+            attempt = group.prepareReload(result.plan, id);
+          } catch (error) {
+            // Preparation may have reserved the Group before losing its reply.
+            try {
+              attempt = group.reloadAttempt(id);
+            } catch (queryError) {
+              if (
+                queryError instanceof HostError &&
+                queryError.code === 'invalid value'
+              ) {
+                reloadAttemptId = undefined;
+                throw error;
+              }
+              throw queryError;
+            }
+          }
+          if (attempt.status === 'stale') {
+            reloadAttemptId = undefined;
+            return;
+          }
+          if (attempt.status !== 'prepared') {
+            throw new Error('Unexpected Reload decision');
+          }
+          const prepared = attempt;
+          const release = () => {
+            group.releaseReloadAttempt(id);
+            reloadAttemptId = undefined;
+          };
+          return {
+            abort() {
+              prepared.abort();
+              release();
+            },
+            publish() {
+              prepared.publish();
+              for (const { identity, meta, name, source } of replacements) {
+                scriptMeta.set(name, { ...meta, sourceIdentity: identity });
+                if (meta.owner.kind === 'atom' && !meta.atomCopy) {
+                  atomSources.get(meta.owner.name)!.source = source;
+                }
+              }
+              reloadRevision++;
+              release();
+            }
+          };
+        },
+        review: { changes: result.changes, findings: result.findings },
+        get uncertain() {
+          return claimed !== undefined && reloadAttemptId === claimed;
+        }
+      };
+    } catch {
+      // An unsupported runtime or a closed Group cannot establish continuity.
+      return;
+    }
+  };
+
   const talk = {
     abandon,
     addLibrary,
@@ -2110,12 +2250,17 @@ const buildEcsTalk = <TComponents extends Components>(
     pump,
     pumpUntilIdle,
     putServiceScript,
+    /** Query the outstanding reservation after a lost World acknowledgement. */
+    get reloadAttemptId() {
+      return reloadAttemptId;
+    },
     get reloadRevision() {
       return reloadRevision;
     },
     request,
     requestService,
     requireCurrent,
+    reviewScripts,
     rollbackStep,
     save,
     scriptName,
@@ -2152,7 +2297,7 @@ const buildEcsTalk = <TComponents extends Components>(
   };
 
   if (!restoreConfig) {
-    group = newGroup({ name: options.name ?? 'world' });
+    group = newGroup({ name: options.name ?? 'world', trace: options.trace });
     attachObserver();
     for (const eid of query(store)) {
       remember(eid);

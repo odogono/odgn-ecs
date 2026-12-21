@@ -68,9 +68,9 @@ Check References and uniqueness on the complete projection, including play-only 
 
 A Host may omit the adapter for an EDL-only World. A supplied adapter must expose its code revision through `reloadRevision` in TypeScript or `reload_revision/1` in Elixir. Return a safe integer that changes whenever the loaded code changes. Both Talk adapters provide this. A missing or invalid revision gives `restart_required` with `unsupported_adapter` at Preflight. A changed or unavailable revision makes an approved plan `stale`.
 
-Until Script continuity is available, require restart for Script replacements and changes that could affect the active adapter's dispatch or exposed schema. Never use a live Group to test a candidate.
+With a Talk adapter, `scripts` supplies replacements by resolved path. Expand a changed path to every recorded owner and every loaded Atom copy. Check the adapter belongs to this World, the Entity lifetimes still match and reviewing the supplied baseline against the Group would change no code. Use NorthTalk Batch Reload to review the replacements without reserving the Group, driving a Pump or saving it. Include the reviewed identities and variable changes in the plan. Require restart for missing owners, unavailable runtime evidence, any runtime refusal or warning, or changes to dispatch paths or exposed schema. In particular, do not discard a Run, remove a variable, or risk rerouting queued work. The Host is responsible for the application meaning of carried values.
 
-A ready plan lists the resolved paths of Scripts owned by Entities with `apply` or `agree` changes and by their direct and transitive base Atoms. List each path once in recorded Script owner order. A value preserved from play alone does not affect a Script. This list tells the Host which Scripts can observe an authored edit. Preflight never reloads them.
+A ready plan lists the resolved paths of replaced Scripts and Scripts owned by Entities with `apply` or `agree` changes and by their direct and transitive base Atoms. List each path once in recorded Script owner order. A value preserved from play alone does not affect a Script. This list tells the Host which Scripts can observe an authored edit. Preflight never reloads them.
 
 After the busy check, return the first applicable outcome among `invalid`, `restart_required`, `conflict` and `ready`. Only `ready` gives a session-bound immutable plan. Report independent diagnostics in source, line, column and kind order, breaking ties by Definition name and path. Preserve distinct conflicts for each affected Entity even at one inherited source location. Include all three values for competing edits, distinguishing absence from explicit null, and supply candidate Provenance and related locations where available.
 
@@ -86,7 +86,13 @@ Use one outer transaction for new Component Definitions, Entity creation, the pr
 - Success contributes ordinary net changes to the existing Change set. Confirmed rollback restores the original Change set, schema, history and playable session. Return `failed` for a failed write with confirmed rollback. Allocated IDs stay spent. Retry from fresh Preflight.
 - Return `recovery_required` when commit or rollback is uncertain, including a lost acknowledgement. Stop gameplay on this opening. The Host must recover from committed state before resuming.
 
-[Shared application cases](../corpus/edl/reload.json) cover the merge and identity rules. Reload leaves the Script Group, pending Requests, clocks, schedules and buffered input alone. The Host retains responsibility for delivering input once. An edit that could redirect a suspended `pass` still requires restart.
+### Script publication
+
+[Shared Script cases](../corpus/reload/batch.json) exercise two idle replacements while another Script waits for input. Revalidate the approved batch and reserve the same Group before staging World writes. If the runtime review is stale, roll back without writing. Abort the reservation only after confirmed rollback. After confirmed commit, publish once before returning control to gameplay. Update the adapter’s source identities, future Atom copies and session sources. Script-only publication is a change even when the EDL hash stays the same.
+
+After a lost commit or rollback acknowledgement, keep the reservation and buffered input. The adapter retains the attempt id for a NorthTalk query. A prepared status describes only the Group. It cannot determine the World outcome. Keep the Writer stopped and recover from committed state under [ADR 0006](../docs/adr/0006-retry-storage-without-repeating-a-step.md) before resuming.
+
+[Shared application cases](../corpus/edl/reload.json) cover the merge and identity rules. Reload keeps the same Script Group and leaves pending Requests, clocks, schedules and buffered input alone. The Host retains responsibility for delivering input once. An edit that could redirect a suspended `pass` still requires restart.
 
 ## References
 

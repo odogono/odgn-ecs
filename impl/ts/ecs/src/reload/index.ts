@@ -28,7 +28,9 @@ import { constraints, materialise, schemas } from './validate';
 export { applyReload, type ApplyResult, type ReloadReport } from './apply';
 export type { ReloadDiagnostic, ReloadChange };
 export type ReloadOptions = {
-  /** A Talk adapter provides its current code revision through reloadRevision. */
+  /** Expose the current code revision through reloadRevision. Script edits
+   * also require reviewScripts(store, edits) to return a ScriptBatch whose
+   * prepare callback reserves the reviewed Group before World writes. */
   adapter?: unknown;
   /** Verified original Build for a reopened World or skipped anonymous Entities. */
   buildComposition?: EDLComposition;
@@ -57,10 +59,33 @@ type Projected = Identity & {
 };
 export type ReloadEntity =
   Projected | (Identity & { action: 'missing' | 'gone'; components?: never });
+export type ScriptEdit = {
+  owner: ScriptOwner;
+  previous: string;
+  source: string;
+};
+export type ScriptReview = {
+  changes: readonly {
+    added: readonly string[];
+    carried: readonly string[];
+    identity: string;
+    previous: string;
+    removed: readonly string[];
+    script: string;
+  }[];
+  findings: readonly unknown[];
+};
+export type Reservation = { abort(): void; publish(): void };
+export type ScriptBatch = {
+  prepare(): Reservation | undefined;
+  review: ScriptReview;
+  readonly uncertain: boolean;
+};
 export type ReloadPlan = {
   readonly affectedScripts: readonly string[];
   readonly composition: EDLComposition;
   readonly entities: readonly ReloadEntity[];
+  readonly scriptReview?: ScriptReview;
   readonly scriptSources: Readonly<Record<string, string>>;
   readonly sessionId: symbol;
 };
@@ -101,13 +126,20 @@ const dispatch = (composition: EDLComposition) =>
   ]);
 
 const checkScripts = <T extends Components>(
-  { adapter, composition: original, scriptSources = {} }: ReloadSession<T>,
+  {
+    adapter,
+    composition: original,
+    scriptSources = {},
+    world
+  }: ReloadSession<T>,
   composition: EDLComposition,
   {
+    edited,
     newDefinitions,
     owners,
     sources
   }: {
+    edited: ReadonlySet<string>;
     newDefinitions: boolean;
     owners: ScriptOwner[];
     sources: Readonly<Record<string, string>>;
@@ -128,7 +160,7 @@ const checkScripts = <T extends Components>(
   const active =
     adapter != null || paths.size > 0 || Object.keys(scriptSources).length > 0;
   if (
-    !equal(sources, scriptSources) ||
+    [...edited].some(path => !paths.has(path)) ||
     (active &&
       (!equal(dispatch(original), dispatch(composition)) || newDefinitions)) ||
     [...composition.atoms, ...composition.entities].some(
@@ -142,13 +174,46 @@ const checkScripts = <T extends Components>(
         'Script compatibility requires runtime verification.'
       )
     );
+    return;
   }
+  const edits = owners
+    .filter(o => edited.has(o.src))
+    .map(owner => ({
+      owner,
+      previous: scriptSources[owner.src]!,
+      source: sources[owner.src]!
+    }));
+  if (!edits.length || errors.some(e => e.kind === 'missing_script_source')) {
+    return;
+  }
+  if (
+    adapter &&
+    typeof adapter === 'object' &&
+    'reviewScripts' in adapter &&
+    typeof adapter.reviewScripts === 'function'
+  ) {
+    const batch: ScriptBatch | undefined = adapter.reviewScripts(
+      world.store,
+      edits
+    );
+    if (batch) {
+      return batch;
+    }
+  }
+  errors.push(
+    issue(
+      'restart_required',
+      'script_changed',
+      'The loaded Group cannot safely replace these Scripts.'
+    )
+  );
 };
 
 // A Script can handle an edited Entity through any of its Atom bases.
 const affectedScripts = (
   owners: ScriptOwner[],
   composition: EDLComposition,
+  edited: Set<string>,
   rows: (Projected & { entity: ComposedEntity })[]
 ) => {
   const ids = new Set<number>(),
@@ -172,7 +237,11 @@ const affectedScripts = (
   return [
     ...new Set(
       owners
-        .filter(o => (o.kind === 'entity' ? ids.has(o.eid) : bases.has(o.name)))
+        .filter(
+          o =>
+            edited.has(o.src) ||
+            (o.kind === 'entity' ? ids.has(o.eid) : bases.has(o.name))
+        )
         .map(o => o.src)
     )
   ];
@@ -326,10 +395,18 @@ export const preflightReload = <T extends Components>(
   const defs = schemas(world.store, composition, errors);
   const sources = { ...scriptSources, ...candidate.scripts };
   const owners = record.getScriptOwners();
-  checkScripts(
+  const edited = new Set(
+    Object.keys(sources).filter(
+      path =>
+        !Object.hasOwn(scriptSources, path) ||
+        sources[path] !== scriptSources[path]
+    )
+  );
+  const batch = checkScripts(
     session,
     composition,
     {
+      edited,
       newDefinitions: defs.size !== world.store.components.size,
       owners,
       sources
@@ -424,12 +501,13 @@ export const preflightReload = <T extends Components>(
     return refused(errors);
   }
   const plan = freeze({
-    affectedScripts: affectedScripts(owners, composition, projections),
+    ...(batch ? { scriptReview: batch.review } : {}),
+    affectedScripts: affectedScripts(owners, composition, edited, projections),
     composition,
     entities: [...entities, ...gone],
     scriptSources: sources,
     sessionId: session.id
   });
-  remember(session, plan, defs);
+  remember(session, plan, defs, batch);
   return freeze({ diagnostics: [], plan, status: 'ready' });
 };

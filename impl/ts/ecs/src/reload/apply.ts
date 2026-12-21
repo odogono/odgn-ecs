@@ -23,7 +23,9 @@ import type {
   ReloadEntity,
   ReloadOptions,
   ReloadPlan,
-  ReloadSession
+  ReloadSession,
+  Reservation,
+  ScriptBatch
 } from './index';
 import { equal } from './reconcile';
 
@@ -42,12 +44,23 @@ export type ApplyResult<T extends Components> =
 
 // Authority and consumption live outside the inspectable plan. Weak keys let
 // the Host drop any number of unapproved previews without retaining them.
-type State = { composition: EDLComposition; store: Store; version: number };
+type State = {
+  composition: EDLComposition;
+  sources: ReloadPlan['scriptSources'];
+  store: Store;
+  version: number;
+};
 const versions = new WeakMap<Store, number>();
 const sessions = new WeakMap<object, State>();
 const plans = new WeakMap<
   ReloadPlan,
-  { snapshot: string; state: State; targets: Set<number>; version: number }
+  {
+    batch?: ScriptBatch;
+    snapshot: string;
+    state: State;
+    targets: Set<number>;
+    version: number;
+  }
 >();
 const version = (store: Store) => versions.get(store) ?? 0;
 
@@ -58,6 +71,7 @@ export const openSession = <T extends Components>(
   const store = world.store;
   const state = {
     composition: options.composition,
+    sources: Object.freeze({ ...options.scriptSources }),
     store,
     version: version(store)
   };
@@ -72,7 +86,9 @@ export const openSession = <T extends Components>(
       return state.composition;
     },
     id: Symbol('reload'),
-    scriptSources: Object.freeze({ ...options.scriptSources }),
+    get scriptSources() {
+      return state.sources;
+    },
     world
   });
   sessions.set(session, state);
@@ -170,7 +186,8 @@ const snapshot = <T extends Components>(
 export const remember = <T extends Components>(
   session: ReloadSession<T>,
   plan: ReloadPlan,
-  defs: Map<string, Component>
+  defs: Map<string, Component>,
+  batch?: ScriptBatch
 ) => {
   const state = sessions.get(session)!;
   // Include candidate-only definitions before they have been installed.
@@ -191,6 +208,7 @@ export const remember = <T extends Components>(
     }
   }
   plans.set(plan, {
+    batch,
     snapshot: snapshot(session, plan, targets),
     state,
     targets,
@@ -335,6 +353,7 @@ const stage = <T extends Components>(
     hash: composition.hash,
     ids: Object.fromEntries(ids),
     noop:
+      !plan.scriptReview &&
       equal(previous, composition) &&
       rows.every(
         row =>
@@ -377,6 +396,7 @@ export const applyReload = <T extends Components>(
     return { status: 'stale' };
   }
   plans.delete(plan);
+  let reservation: Reservation | undefined;
   let staged;
   let started = false;
   let refusal: ApplyResult<T> = { status: 'stale' };
@@ -384,7 +404,10 @@ export const applyReload = <T extends Components>(
     begin(store);
     started = true;
     if (snapshot(session, plan, saved.targets) === saved.snapshot) {
-      staged = stage(session, plan);
+      reservation = saved.batch?.prepare();
+      if (!saved.batch || reservation) {
+        staged = stage(session, plan);
+      }
     }
   } catch (error) {
     refusal = { error, status: 'failed' };
@@ -396,6 +419,15 @@ export const applyReload = <T extends Components>(
       } else if (started) {
         return recovery(store, new Error('Lost Reload transaction'));
       }
+      reservation?.abort();
+      if (saved.batch?.uncertain) {
+        return recovery(
+          store,
+          new Error('Unresolved Script reservation', {
+            cause: refusal.status === 'failed' ? refusal.error : undefined
+          })
+        );
+      }
       return refusal;
     } catch (error) {
       return recovery(store, error);
@@ -405,10 +437,12 @@ export const applyReload = <T extends Components>(
   // acknowledgement was lost. Never try to roll back a published result.
   try {
     commit(store);
+    reservation?.publish();
   } catch (error) {
     return recovery(store, error);
   }
   saved.state.composition = plan.composition;
+  saved.state.sources = plan.scriptSources;
   versions.set(store, ++saved.state.version);
   try {
     staged.publish();
