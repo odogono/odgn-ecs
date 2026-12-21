@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 (2026-12-21)
+
+All six libraries share v0.5.0. The adapters pair `@northtalk/ts` 0.20.0 with Elixir `north_talk` 0.7.0, and World files use storage format 2.
+
+### Added
+
+- **talk:** Apply compatible Script replacements and EDL edits together while preserving pending Requests, queued answers and timer deadlines.
+
 ## 0.4.0 (2026-12-18)
 
 All six libraries share v0.4.0. The adapters pair `@northtalk/ts` 0.19.0 with Elixir `north_talk` at `4c4d32e0f3416ca8902a517ab6458123061ec41f` (reactor 0.43.0), and World files stay at storage format 2.

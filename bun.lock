@@ -32,7 +32,7 @@
     },
     "impl/ts/ecs": {
       "name": "@odgn/ecs",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "devDependencies": {
         "peggy": "^5.1.1",
         "ts-pegjs": "^4.2.3",
@@ -40,7 +40,7 @@
     },
     "impl/ts/ecs-sqlite": {
       "name": "@odgn/ecs-sqlite",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "dependencies": {
         "@odgn/ecs": "workspace:*",
         "@sqlite.org/sqlite-wasm": "^3.54.1-build1",
@@ -48,7 +48,7 @@
     },
     "impl/ts/ecs-talk": {
       "name": "@odgn/ecs-talk",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "dependencies": {
         "@northtalk/ts": "0.20.0",
         "@odgn/ecs": "workspace:*",
