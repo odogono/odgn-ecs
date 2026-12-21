@@ -11,6 +11,10 @@
 # reactor; Bun isn't involved. Commit first: it rehearses HEAD.
 set -eu
 
+# A git hook can export GIT_DIR and others, and GIT_DIR overrides -C, which
+# would put the mirror's tag below in this repository; clear them all
+for var in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$var"; done
+
 root=$(cd "$(dirname "$0")/../.." && pwd)
 version=$(sed -n 's/^  @version "\(.*\)"$/\1/p' "$root/impl/elixir/odgn_ecs/mix.exs")
 # the adapter's NorthTalk pin, which check:northtalk keeps in step
