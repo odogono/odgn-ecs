@@ -96,7 +96,7 @@ The meter below the lives shows the active power and remaining time. Collecting 
 
 The simulation (`src/sim/`) is 2D, seeded and deterministic. A Frame (`@odgn/ecs/loop`) advances World time, runs every due System through the World, and commits once. Events on World time start waves, repair plates and end the ship's invulnerability.
 
-The simulation uses the public component, World, Event, type and Frame loop APIs from `@odgn/ecs`. It uses the private memory store by default. The benchmarks register `@odgn/ecs-sqlite` for SQLite trials.
+The simulation uses the public component, World, Event, type and Frame loop APIs from `@odgn/ecs`. It uses private memory by default. The benchmarks register `@odgn/ecs-sqlite` for SQLite trials.
 
 ```sh
 bun run play      # the browser game at http://localhost:5180
@@ -222,7 +222,7 @@ Only the asteroid benchmark applies drag to the ship. The benchmark selects `sce
 
 ## In the browser
 
-In the browser the World runs in a Web Worker using the private memory store. Each frame, the page sends the keyboard state, which the game writes into `input` before the next Frame. After each batch of Frames, the Worker posts a snapshot of the ship, pickups, drones, mines, sentries, hunters, bullets and shield rings, and the page draws it with Three.js, blending between the last two snapshots. `scripts/bundle.ts` builds the page and Worker into one folder. The game needs no WASM files or cross-origin isolation headers.
+In the browser the World runs in a Web Worker using private memory. Each frame, the page sends the keyboard state, which the game writes into `input` before the next Frame. After each batch of Frames, the Worker posts a snapshot of the ship, pickups, drones, mines, sentries, hunters, bullets and shield rings, and the page draws it with Three.js, blending between the last two snapshots. `scripts/bundle.ts` builds the page and Worker into one folder. The game needs no WASM files or cross-origin isolation headers.
 
 An orthographic camera looks straight down on the 3D scene. Classic play fits the entire arena into the 1600 × 900 view. With `scenario: 'sector'`, the renderer projects each object relative to the camera using the shortest wrapped displacement. The camera can shift up to 150 units from the ship towards nearby cores. The grid and three layers of stars scroll at different speeds. The wireframe keep tilts while the shield outlines stay aligned with their collision arcs. The ship banks into turns and eases back to level as you release the controls. Banking rolls the hull around its nose-to-tail axis, leaving aim, velocity and collisions unchanged. The Afterglow renderer batches vector strokes as instanced quads and adds glow from a blurred copy of the scene.
 

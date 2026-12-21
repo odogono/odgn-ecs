@@ -1,6 +1,6 @@
 # ODGN ECS
 
-An entity-component store for TypeScript and Elixir. **Both languages use a pure in-memory store by default.** You can run the core without SQLite, WebAssembly or a database server.
+An entity-component store for TypeScript and Elixir. **Both languages use a pure in-memory backend by default.** The core runs without SQLite, WebAssembly or a database server. With the optional SQLite backend, either language can open a World file written by the other.
 
 Use as much of it as you need:
 
@@ -21,11 +21,11 @@ The core runs Steps, Systems and Host timers on its own. Add the adapter when Sc
 
 See [the 0.3.0 storage migration guide](docs/storage-migration.md) before opening existing files. This layout is in the checkout. For the published 0.1.0 packages see the [release record](docs/release.md#010-2026-12-15). The [migration guide](docs/adr/0003-package-the-store-edl-and-engine-together.md) lists the import and dependency changes.
 
-## Choosing a store
+## Choosing a storage backend
 
 The examples below use `createWorld([position])` in TypeScript and `OdgnEcs.open()` in Elixir. Each call creates a fresh, independent World. Closing it discards its state.
 
-The TypeScript memory store runs in Bun, Node.js and browsers. In a browser you can run it on the main thread or in a Web Worker. [Arcade](examples/arcade) uses a Worker to keep the simulation separate from rendering.
+The TypeScript memory backend runs in Bun, Node.js and browsers. In a browser you can run it on the main thread or in a Web Worker. [Arcade](examples/arcade) uses a Worker to keep the simulation separate from rendering.
 
 - For a World file that both languages can open, use [SQLite](docs/storage-migration.md#select-sqlite-explicitly). The special path `:memory:` selects a temporary SQLite database and still requires the SQLite package.
 - For persistence and replication across Elixir nodes, use [Mnesia](impl/elixir/odgn_ecs/MNESIA.md).

@@ -10,10 +10,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { registerSqliteBackend, sqliteDb } from '@odgn/ecs-sqlite';
+import { sqliteDb } from '@odgn/ecs-sqlite';
 import type { FrameTiming } from '@odgn/ecs/loop';
 
 import { scriptedInput } from './bench-input';
+import { sqliteOptions } from './bench-sqlite';
 import { createSim } from './sim/sim';
 
 const BUDGET_MS = 8;
@@ -53,9 +54,6 @@ const median = (xs: number[]) =>
 const run = async (variant: Variant, k: number) => {
   const dir =
     variant === 'file' ? mkdtempSync(join(tmpdir(), 'arcade-')) : undefined;
-  if (variant !== 'memory') {
-    registerSqliteBackend();
-  }
   const sim = await createSim({
     godMode: true,
     scenario: 'asteroids',
@@ -63,9 +61,9 @@ const run = async (variant: Variant, k: number) => {
     steadyAsteroids: k,
     wrapCollisions: false,
     ...(dir
-      ? { path: join(dir, 'world.db') }
+      ? sqliteOptions('bun', join(dir, 'world.db'))
       : variant === 'memory-no-triggers'
-        ? { path: ':memory:' }
+        ? sqliteOptions('bun')
         : {})
   });
 

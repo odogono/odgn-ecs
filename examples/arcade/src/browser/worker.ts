@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 /**
- * The Worker runs the World on the private memory store at 60 Frames per
+ * The Worker runs the World in private memory at 60 Frames per
  * second and posts a snapshot after each batch for the page to render.
  */
 import {

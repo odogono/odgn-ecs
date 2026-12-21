@@ -111,13 +111,13 @@ export type ArcadeCue = {
 
 export type Practice = 'hive' | 'linked';
 export type SimOptions = {
-  /** Benchmarks register SQLite before supplying a driver or path. */
+  /** SQLite driver. Use sqliteOptions() to register SQLite before passing dbType or path. */
   dbType?: DatabaseType;
   /** Benchmark only: the ship never loses a life */
   godMode?: boolean;
   onCue?: (cue: ArcadeCue) => void;
   onImpact?: (impact: ArcadeImpact) => void;
-  /** A database file; in memory without one */
+  /** SQLite file or ':memory:'. Omit both path and dbType for private memory. */
   path?: string;
   practice?: Practice;
   scenario?: 'castle' | 'asteroids' | 'sector';

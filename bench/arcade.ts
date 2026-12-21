@@ -10,7 +10,7 @@
 //   bun bench/arcade.ts --fingerprint     the fingerprint alone
 //
 // The fingerprint runs bench.ts's scenario (seed 42, god mode, the scripted
-// input) for K = 100, 500 and 1000 on Bun's in-memory SQLite. It takes a
+// input) for K = 100, 500 and 1000 using private memory in Bun. It takes a
 // SHA-256 of the snapshot every 60 Frames, and the last snapshot's totals.
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';

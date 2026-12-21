@@ -54,9 +54,9 @@ Retry `busy` after pending work settles. Obtain a new preview for `stale` or `fa
 
 ## Storage: `src/store/`
 
-The default store (`src/store/memory/`) holds each World in JavaScript Maps and Sets. It uses an undo journal for transactions and savepoints. `await createWorld(defs, { backend: 'memory' })` selects it explicitly. Closing the World discards its state.
+The default memory backend (`src/store/memory/`) holds each World in JavaScript Maps and Sets. It uses an undo journal for transactions and savepoints. `await createWorld(defs, { backend: 'memory' })` selects it explicitly. Closing the World discards its state.
 
-The store checks operations such as `put`, `putMany`, `query` and `select` before passing them to the backend (`src/store/backend.ts`, experimental, exported as `@odgn/ecs/experimental/store`). The World's proxies track pending changes above either backend. `flush()` writes them to the selected store with one `putMany` per changed component.
+The Store provides `define`, `createEntity`, `put`, `putMany`, `remove`, `deleteEntity`, `get`, `query`, `select`, `takeChanges` and the transaction functions. It checks each operation before passing it to the storage backend (`src/store/backend.ts`, experimental, exported as `@odgn/ecs/experimental/store`). The World's proxies track pending changes above either backend. `flush()` writes them to the selected backend with one `putMany` per changed component.
 
 The optional SQLite backend (`@odgn/ecs-sqlite`) uses the same World file layout as `odgn_ecs` (Hero World ADR 0019). It stores entities in `entities`, definitions as JSON in `ecs_components` and component data in one `c_<name>` table per component, with one row per entity. The EDL record lives in the `edl_*` tables, and a Definition name is the `edl_definition` component, which the World keeps out of `world.defs`.
 

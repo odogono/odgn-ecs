@@ -39,7 +39,17 @@ const openPage = async (options?: Parameters<Browser['newPage']>[0]) => {
   return page;
 };
 
-test('the playable bundle needs no SQLite assets', async () => {
+test('the playable Worker includes private memory and no SQLite code or assets', async () => {
+  const { sources }: { sources: string[] } = await Bun.file(
+    join(OUT, 'worker.js.map')
+  ).json();
+  expect(sources.some(path => path.endsWith('/store/memory/index.ts'))).toBe(
+    true
+  );
+  expect(
+    sources.filter(path => /\/(ecs-sqlite|sqlite-wasm)\//.test(path))
+  ).toEqual([]);
+
   for (const asset of ['sqlite3.wasm', 'sqlite3-opfs-async-proxy.js']) {
     expect(await Bun.file(join(OUT, asset)).exists()).toBe(false);
   }

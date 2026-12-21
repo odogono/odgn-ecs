@@ -16,7 +16,9 @@ mix test
 [{^eid, %{"stats" => %{"hp" => 10}}}] = OdgnEcs.select(world, ["stats"], where: [{"stats", "hp", :<, 20}])
 ```
 
-`OdgnEcs.open()` uses `OdgnEcs.Memory`, a pure in-memory store with a separate ETS table for each World. Closing the World or exiting the process that opened it discards its state. Passing `":memory:"` instead selects a temporary SQLite database and requires `odgn_ecs_sqlite`.
+`OdgnEcs.open()` uses `OdgnEcs.Memory`, a pure in-memory backend with a separate ETS table for each World. Closing the World or exiting the process that opened it discards its state. Passing `":memory:"` instead selects a temporary SQLite database and requires `odgn_ecs_sqlite`.
+
+To persist a World on one node or replicate it across nodes, see the [Mnesia setup guide](MNESIA.md) and open the World with `OdgnEcs.open(backend: OdgnEcs.Mnesia)`.
 
 ## Read-only inspection
 
