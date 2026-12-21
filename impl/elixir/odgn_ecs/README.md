@@ -16,6 +16,8 @@ mix test
 [{^eid, %{"stats" => %{"hp" => 10}}}] = OdgnEcs.select(world, ["stats"], where: [{"stats", "hp", :<, 20}])
 ```
 
+`OdgnEcs.open()` uses `OdgnEcs.Memory`, a pure in-memory store with a separate ETS table for each World. Closing the World or exiting the process that opened it discards its state. Passing `":memory:"` instead selects a temporary SQLite database and requires `odgn_ecs_sqlite`.
+
 ## Read-only inspection
 
 Through the active Writer, use `OdgnEcs.Inspect.definitions/2` for Component Definitions, `entities/2` for a page of matching identities and `entity/2` for detached data. Lists take `:offset` and `:limit` (defaults 0 and 100). Reads during execution, a transaction or a savepoint return `{:error, :busy}`. This check takes precedence over Mnesia Writer authority and argument validation. An absent Entity gives `{:ok, nil}`.

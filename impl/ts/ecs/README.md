@@ -20,7 +20,9 @@ world.queryAll({ where: [['position', 'x', '<', 3]], with: ['position'] });
 
 ## Databases
 
-The default is private memory. For files install `@odgn/ecs-sqlite`, call its `registerSqliteBackend()` and pass a path and driver to `createWorld`. See the [storage migration guide](https://github.com/odogono/odgn-ecs/blob/main/docs/storage-migration.md) for browser Worker setup and the backup required before upgrading a file to format 2.
+`createWorld([position])` opens a fresh World in pure JavaScript memory. You can also select it explicitly with `createWorld([position], { backend: 'memory' })`. This store runs on the browser’s main thread or in a Worker without SQLite or WASM. `world.flush()` applies pending changes in memory. `await world.close()` discards the World.
+
+For files or a temporary SQLite database (`path: ':memory:'`), install `@odgn/ecs-sqlite`, call its `registerSqliteBackend()` and pass a path and driver to `createWorld`. See the [storage migration guide](https://github.com/odogono/odgn-ecs/blob/main/docs/storage-migration.md) for browser Worker setup and the backup required before upgrading a file to format 2.
 
 ## Exports
 

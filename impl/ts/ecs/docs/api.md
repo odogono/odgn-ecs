@@ -54,9 +54,13 @@ Retry `busy` after pending work settles. Obtain a new preview for `stale` or `fa
 
 ## Storage: `src/store/`
 
-The World is stored in the layout `odgn_ecs` uses, so a World file opens in either implementation (Hero World ADR 0019): `entities`, `ecs_components` (each definition as JSON) and a table `c_<name>` per component, one row per entity. `src/store/` is the port of `OdgnEcs`: `define`, `createEntity`, `put`, `putMany`, `remove`, `deleteEntity`, `get`, `query`, `select`, `takeChanges` and the transaction functions. It checks each operation, then hands it to the World's storage backend (`src/store/backend.ts`, experimental, exported as `@odgn/ecs/experimental/store`). The SQLite backend, in `@odgn/ecs-sqlite` (`impl/ts/ecs-sqlite/src/sqlite/`), writes straight to the database. The World's pending changes and proxies are layered over it, and `flush()` writes through it, with one `putMany` per component it changed. The EDL record lives in the `edl_*` tables, and a Definition name is the `edl_definition` component, which the World keeps out of `world.defs`.
+The default store (`src/store/memory/`) holds each World in JavaScript Maps and Sets. It uses an undo journal for transactions and savepoints. `await createWorld(defs, { backend: 'memory' })` selects it explicitly. Closing the World discards its state.
 
-`takeChanges(store)` returns the change set since it was last called and starts a new one. Each entry is `[eid, component, 'added' | 'changed' | 'removed', data]`. Changes are recorded by temporary triggers on the connection, as in `OdgnEcs.take_changes/1`, so the set includes cascades and leaves out rolled-back changes. It covers only flushed writes.
+The store checks operations such as `put`, `putMany`, `query` and `select` before passing them to the backend (`src/store/backend.ts`, experimental, exported as `@odgn/ecs/experimental/store`). The World's proxies track pending changes above either backend. `flush()` writes them to the selected store with one `putMany` per changed component.
+
+The optional SQLite backend (`@odgn/ecs-sqlite`) uses the same World file layout as `odgn_ecs` (Hero World ADR 0019). It stores entities in `entities`, definitions as JSON in `ecs_components` and component data in one `c_<name>` table per component, with one row per entity. The EDL record lives in the `edl_*` tables, and a Definition name is the `edl_definition` component, which the World keeps out of `world.defs`.
+
+`takeChanges(store)` returns the change set since it was last called and starts a new one. Each entry is `[eid, component, 'added' | 'changed' | 'removed', data]`. The set covers only flushed writes, includes cascades and leaves out rolled-back changes. On SQLite, temporary triggers on the connection record these changes.
 
 ## Read-only inspection
 
