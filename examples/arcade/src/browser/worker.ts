@@ -1,8 +1,7 @@
 /// <reference lib="webworker" />
 /**
- * Runs the arcade World in a Web Worker on in-memory sqlite-wasm, as a Local
- * World does (Hero World ADR 0023), so Frames never block rendering. It runs Frames at
- * a fixed 60 a second of real time and posts a snapshot after each batch.
+ * The Worker runs the World on the private memory store at 60 Frames per
+ * second and posts a snapshot after each batch for the page to render.
  */
 import {
   FRAME_MS,
@@ -39,7 +38,6 @@ const start = async (practice: Practice | undefined) => {
   sim = undefined;
   await old?.world.close();
   sim = await createSim({
-    dbType: 'wasm',
     onCue: cue => cues.push(cue),
     onImpact: impact => impacts.push(impact),
     practice,

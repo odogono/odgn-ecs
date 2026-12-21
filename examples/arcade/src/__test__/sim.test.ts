@@ -40,6 +40,15 @@ const play = async (
 };
 
 describe('arcade sim', () => {
+  test('a new game uses private memory by default', async () => {
+    const sim = await createSim();
+    try {
+      expect(sim.world.store.backend.name).toBe('memory');
+    } finally {
+      await sim.world.close();
+    }
+  });
+
   test('the same seed and input give the same World', async () => {
     expect(await play(7, 300)).toEqual(await play(7, 300));
   });

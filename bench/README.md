@@ -14,7 +14,7 @@ bun run bench:stores
 
 Use `bun run bench:stores --runtime bun` to run without a browser or `--runtime browser` for the game’s Worker environment alone. To save every trial, use `bun run bench:stores --pairs 4 --json > stores.json`. Run on an idle machine, with the same Bun version and lockfile for repeat measurements.
 
-[The runner](../examples/arcade/scripts/bench-stores.ts) compares the memory storage backend with the SQLite backend using a fresh database at `:memory:`. Both keep the data in RAM. The Chromium Worker uses SQLite WASM like the game, while Bun uses its native SQLite driver. Compare backends **within** a runtime. Each trial checks the actual backend name before collecting timings. The game’s default backend is unchanged.
+[The runner](../examples/arcade/scripts/bench-stores.ts) compares the memory storage backend with the SQLite backend using a fresh database at `:memory:`. Both keep the data in RAM. The playable game uses private memory. For SQLite trials the Chromium Worker uses SQLite WASM and Bun uses its native SQLite driver. Compare backends **within** a runtime. Each trial checks the actual backend name before collecting timings.
 
 [The replays](../examples/arcade/src/store-bench.ts) use seed 1 and ordinary controls at a fixed 60 simulation frames per second. They run as fast as possible, with no display pacing.
 

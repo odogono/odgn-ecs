@@ -1,4 +1,8 @@
-import { sqliteDb, type DatabaseType } from '@odgn/ecs-sqlite';
+import {
+  registerSqliteBackend,
+  sqliteDb,
+  type DatabaseType
+} from '@odgn/ecs-sqlite';
 import type { startRecording } from '@odgn/ecs/inspect';
 
 import { DEMO_SEED, demoInput } from './browser/demo';
@@ -46,6 +50,9 @@ export const replay = async (
 ) => {
   const linked = workload === 'linked';
   const breakup = workload === 'debris';
+  if (backend === 'sqlite') {
+    registerSqliteBackend();
+  }
   const sim = await createSim({
     ...(backend === 'sqlite' && { dbType: driver, path: ':memory:' }),
     godMode: breakup || workload === 'swarm',

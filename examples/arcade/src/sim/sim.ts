@@ -1,4 +1,4 @@
-import { registerSqliteBackend, type DatabaseType } from '@odgn/ecs-sqlite';
+import type { DatabaseType } from '@odgn/ecs-sqlite';
 import { removeComponent } from '@odgn/ecs/component';
 import { runEvents, scheduleEvent } from '@odgn/ecs/events';
 import { createFrameLoop, type FrameSystem } from '@odgn/ecs/loop';
@@ -111,6 +111,7 @@ export type ArcadeCue = {
 
 export type Practice = 'hive' | 'linked';
 export type SimOptions = {
+  /** Benchmarks register SQLite before supplying a driver or path. */
   dbType?: DatabaseType;
   /** Benchmark only: the ship never loses a life */
   godMode?: boolean;
@@ -210,10 +211,6 @@ export const createSim = async (options: SimOptions = {}) => {
     position: Position,
     radius: number
   ) => distanceTo(transform, position, arena) < collider.radius + radius;
-
-  if (dbType || path) {
-    registerSqliteBackend();
-  }
 
   const world = await createWorld(arcadeComponents, {
     ...(dbType ? { dbType } : {}),
