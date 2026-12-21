@@ -13,35 +13,37 @@ Found by running both implementations side by side for [#5](https://github.com/o
 **E3. A property the component doesn't have.**
 
 - **Reproduction:** `entity a { described { name: "A" zz: 1 } }`.
-- **Elixir:** fails with `store` (`has no property 'zz'`).
-- **TypeScript:** drops `zz`. Its World layer removes unknown keys before the store sees them.
-- **Intended:** refuse, as both stores do when called directly.
+- **Elixir:** a Build fails with `store` (`has no property 'zz'`). A Migration raises when the Entity already has the Component (E12).
+- **TypeScript:** drops `zz` in Build and Migration. Its World layer removes unknown keys before the store sees them, for `world.create` and proxy assignment too.
+- **Intended:** refuse with `unknown_property`, as both stores do when called directly, including through TypeScript's World layer ([plan](../docs/plans/edl-validation.md#2-unknown-and-omitted-properties-e3-e5-s7)).
 
 **E4. A float written to an `int` property.**
 
 - **Reproduction:** `entity a { stats { hp: 2.0 } }`.
 - **Elixir:** fails with `store`.
 - **TypeScript:** stores `2`. Its parser reads `2.0` as the number 2.
-- **Intended:** undecided. EDL could keep a literal's float-ness, or accept a whole-number float wherever an integer goes.
+- **Intended:** accept a whole-number float in an `int` or `eid` property and store an integer, in the Store of both languages, as Reload Preflight already does ([ADR 0014](../docs/adr/0014-keep-shared-integers-within-the-safe-range.md)).
 
 **E5. A property left out of a component defined in EDL.**
 
 - **Reproduction:** `def o {` / `  x: string` / `  y: int` / `}` with `entity a { o { y: 1 } }`.
 - **Elixir:** stores `x` as null. With `x: string not null`, it fails with `store`.
-- **TypeScript:** stores `x` as `""`, and a missing `int` as `0`, even for `not null`.
+- **TypeScript:** stores `x` as `""`, and a missing `int` as `0`, even for `not null`. Its World layer treats a column with no flag as required and fills it, while its store treats the same column as optional. EDL-defined columns carry no flag.
 - **Intended:** Elixir's behaviour. A column with no flag is optional, and a required one with no value is refused.
 - **Also:** TypeScript's World layer fills a missing required property this way for any component (S7). The saved `edl_value` differs as a result.
+- **Existing Worlds:** after the fix, the next Migration of a World TypeScript built rewrites a filled value to null where play left it alone ([plan](../docs/plans/edl-validation.md#2-unknown-and-omitted-properties-e3-e5-s7)).
 
 **E7. Integers beyond 64 bits in EDL.**
 
 - **Reproduction:** `entity a { shape { x: 12345678901234567890 } }`.
-- **TypeScript:** rounds the number silently, to `12345678901234567000`.
-- **Elixir:** raises an `ArgumentError` from SQLite instead of returning an EDL error. The savepoint is rolled back first.
-- **Intended:** fail with `store`.
+- **TypeScript:** rounds the number silently and stores it as a `REAL` in the `int` column, as `1.2345678901234567e+19`. A `json` property keeps the rounded `12345678901234567000`.
+- **Elixir:** raises an `ArgumentError` from SQLite instead of returning an EDL error, in Build, Migration and a direct `put`. The savepoint is rolled back first.
+- **Intended:** fail with `store`, from the Store's range check ([ADR 0014](../docs/adr/0014-keep-shared-integers-within-the-safe-range.md)).
 
 **E8. Syntax error positions.**
 
-- **Position:** an Elixir syntax error is placed at the start of the definition that failed, never at the column. TypeScript gives the line and column.
+- **Position:** an Elixir syntax error is placed at column 1 of the definition that failed, and on its first line even when the error is on a later one. TypeScript gives the line and column of the first character it can't accept, counting Unicode code points, or the end of the input.
+- **Intended:** TypeScript's placement, checked by the parse step ([plan](../docs/plans/edl-validation.md#4-syntax-error-positions-e8)).
 
 **E10. The Migration plan's shape.**
 
@@ -56,6 +58,13 @@ Found by running both implementations side by side for [#5](https://github.com/o
 - **Elixir:** when it has an EDL hash.
 - **TypeScript:** when it has a hash or any Definition name.
 - **Effect:** with Builds now all or nothing, the two differ only for a World given names some other way.
+
+**E12. A Migration writing a value the store refuses.**
+
+- **Reproduction:** build `entity a { described { name: "A" } }`, then migrate to `entity a { described { name: "A" zz: 1 } }`. A missing required value or `2.0` in an `int` property does the same.
+- **Elixir:** rolls back, then raises `MatchError` when the Entity already has the Component (`migrate.ex`). A Build of the same text returns an EDL error with kind `store`.
+- **TypeScript:** returns `store` for a value its World layer passes on.
+- **Intended:** return `store` and roll back ([plan](../docs/plans/edl-validation.md#2-unknown-and-omitted-properties-e3-e5-s7)).
 
 ### Storage and values
 
@@ -91,10 +100,10 @@ Found by running both implementations side by side for [#5](https://github.com/o
 
 **S6. Integer range in TypeScript.**
 
-- **Reads:** TypeScript reads integers as JavaScript numbers, which lose precision beyond ±2<sup>53</sup> − 1.
-- **Writes:** its `int` check accepts any whole-number double. One beyond 64 bits, such as `1e20`, is stored as a `REAL` in an `int` column.
-- **Elixir:** accepts only integers, and reads them exactly.
-- **Intended:** shared data stays within ±2<sup>53</sup> − 1, and TypeScript refuses an `int` outside it.
+- **Reads:** TypeScript reads integers as JavaScript numbers, which lose precision beyond ±2<sup>53</sup> − 1, with no error. That includes integers in `json` values. Writing such a value back stores a `REAL` in an `int` column.
+- **Writes:** its `int` check accepts any whole-number double. One beyond 2<sup>63</sup>, such as `1e20`, is stored as a `REAL` in an `int` column.
+- **Elixir:** accepts only integers in an `int` column, and stores and reads any 64-bit integer exactly, beyond ±2<sup>53</sup> − 1. It reads a `REAL` in an `int` column as a float.
+- **Intended:** shared data stays within ±2<sup>53</sup> − 1. Both Stores refuse a write outside it, and TypeScript refuses a read outside it ([ADR 0014](../docs/adr/0014-keep-shared-integers-within-the-safe-range.md)).
 
 **S7. Filling a required property.**
 
@@ -103,10 +112,10 @@ Found by running both implementations side by side for [#5](https://github.com/o
 
 **S8. Fractional World time.**
 
-- **TypeScript:** stores `String(ms)`.
-- **Elixir:** reads `world_time` with `String.to_integer`.
+- **TypeScript:** stores `String(ms)` without checking it, so `advance(1.5)` stores `"1.5"` and `advance(NaN)` stores `"NaN"`.
+- **Elixir:** reads `world_time` with `String.to_integer`. It opens such a file, then raises when its engine starts or its clocks are read.
 - **Effect:** a TypeScript Host that set a fractional World time would write a file Elixir can't read.
-- **Intended:** World time is an integer, as the engines keep it.
+- **Intended:** World time is a non-negative safe integer, refused otherwise before it is written ([plan](../docs/plans/edl-validation.md#1-world-time-is-a-safe-integer-s8)). The Frame time in `ecs_meta` stays fractional.
 
 **S9. Connection settings.**
 

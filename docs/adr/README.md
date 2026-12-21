@@ -15,3 +15,4 @@ Architecture decisions about the libraries, numbered in order. Decisions made wh
 - [0011](0011-compose-edl-before-allocating-entity-ids.md) explains why EDL Composition precedes Entity ID allocation
 - [0012](0012-reload-edl-and-scripts-together.md) explains why a running World accepts or refuses a Reload as a whole
 - [0013](0013-host-controlled-resumable-script-execution.md) explains why resumable host-controlled Script runs, Run budgets, versioned checkpoints and Pending call settlement live on the NorthTalk adapters
+- [0014](0014-keep-shared-integers-within-the-safe-range.md) explains why both languages limit shared integers to ±(2^53 − 1)
