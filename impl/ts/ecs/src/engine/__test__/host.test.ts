@@ -527,9 +527,6 @@ describe('engine store edge cases and commit semantics (ADR 0006)', () => {
 
       for (const bad of invalidTimes) {
         expect(() => putWorldTime(store, bad as number)).toThrow(TypeError);
-        expect(() => store.backend.engine.setWorldTime(bad as number)).toThrow(
-          TypeError
-        );
         expect(() =>
           createEngine(store, undefined, { worldTime: bad as number })
         ).toThrow(TypeError);
@@ -560,16 +557,6 @@ describe('engine store edge cases and commit semantics (ADR 0006)', () => {
       for (const badAt of invalidAts) {
         expect(() =>
           scheduleTimer(store, {
-            at: badAt as number,
-            message: 'ring',
-            name: 'bad',
-            owner,
-            script: 'host'
-          })
-        ).toThrow(TypeError);
-        expect(() =>
-          store.backend.engine.scheduleTimer({
-            args: '[]',
             at: badAt as number,
             message: 'ring',
             name: 'bad',

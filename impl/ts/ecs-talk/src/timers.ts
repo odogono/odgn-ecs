@@ -10,12 +10,13 @@ import {
   type Value
 } from '@northtalk/ts/lean';
 import {
+  MAX_TIMER_AT,
+  MIN_TIMER_AT,
   cancelTimer,
   scheduleTimer,
   type NewTimer,
   type Timer
 } from '@odgn/ecs/engine';
-import { MAX_TIMER_AT, MIN_TIMER_AT } from '@odgn/ecs/experimental/store';
 import type { Store } from '@odgn/ecs/store';
 
 import type { EcsTalk } from './ecs-talk';

@@ -681,11 +681,6 @@ defmodule OdgnEcsEngine.HostTest do
 
       for bad <- [-1, 1.5, 2.0, max_wt + 1, 9_007_199_254_740_991, "10", nil] do
         assert_raise ArgumentError, fn -> Tables.put_world_time(world, bad) end
-
-        assert_raise ArgumentError, fn ->
-          world.backend.engine_put_world_time(world.state, bad)
-        end
-
         assert_raise ArgumentError, fn -> OdgnEcsEngine.new(world, world_time: bad) end
       end
 

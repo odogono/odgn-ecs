@@ -16,30 +16,43 @@ defmodule OdgnEcsEngine.Tables do
   @max_timer_at @epoch_us + @max_world_time * 1_000
   @min_timer_at @min_safe_int
 
-  @doc false
+  @doc "Largest supported World time in milliseconds (falls in 2255)."
   def max_world_time, do: @max_world_time
 
-  @doc false
+  @doc "Largest supported timer instant in microseconds since the Unix epoch."
   def max_timer_at, do: @max_timer_at
 
-  @doc false
+  @doc "Smallest supported timer instant in microseconds since the Unix epoch."
   def min_timer_at, do: @min_timer_at
 
-  @doc false
-  def check_world_time!(ms) when is_integer(ms) and ms >= 0 and ms <= @max_world_time, do: ms
+  @doc "Whether `ms` is a valid World time (integer in `0..max_world_time()`)."
+  def valid_world_time?(ms) when is_integer(ms) and ms >= 0 and ms <= @max_world_time, do: true
+  def valid_world_time?(_ms), do: false
 
+  @doc "Whether `at` is a valid timer instant (integer microseconds in `min_timer_at()..max_timer_at()`)."
+  def valid_timer_at?(at) when is_integer(at) and at >= @min_timer_at and at <= @max_timer_at,
+    do: true
+
+  def valid_timer_at?(_at), do: false
+
+  @doc false
   def check_world_time!(ms) do
-    raise ArgumentError,
-          "World time must be an integer from 0 to #{@max_world_time} ms, got: #{inspect(ms)}"
+    if valid_world_time?(ms) do
+      ms
+    else
+      raise ArgumentError,
+            "World time must be an integer from 0 to #{@max_world_time} ms, got: #{inspect(ms)}"
+    end
   end
 
   @doc false
-  def check_timer_at!(at) when is_integer(at) and at >= @min_timer_at and at <= @max_timer_at,
-    do: at
-
   def check_timer_at!(at) do
-    raise ArgumentError,
-          "Timer instant must be an integer from #{@min_timer_at} to #{@max_timer_at} microseconds, got: #{inspect(at)}"
+    if valid_timer_at?(at) do
+      at
+    else
+      raise ArgumentError,
+            "Timer instant must be an integer from #{@min_timer_at} to #{@max_timer_at} microseconds, got: #{inspect(at)}"
+    end
   end
 
   @doc false

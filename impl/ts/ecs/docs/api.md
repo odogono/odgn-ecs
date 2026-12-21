@@ -38,7 +38,7 @@ const stats = defineComponent({
 - `saveWorld` / `loadWorld` from `@odgn/ecs-sqlite` and `world.saveToJSON` / `loadFromJSON` persist a world.
 - Opening a World file marks it with the storage format, `STORAGE_FORMAT` (2), and refuses one from a newer format with a `StoreError` whose code is `newer_format`, leaving the file unchanged. `storageFormat(db)` from `@odgn/ecs-sqlite` reads a file's format without writing to it, so a Host can back the file up first ([storage](../../../../spec/storage.md#the-format)).
 - Redefining a component the World file already has changes its table in place when the change is compatible (adding an optional column or one with a default, dropping one, making one optional, changing a default or index). Anything else, such as changing a column's type or adding a required column with no default, throws a `StoreError` with code `incompatible_change`.
-- World time: `world.time`, moved on by `world.advanceTime(delta)`. It is kept with the World. Events fall due by it, never by the wall clock.
+- World time: `world.time`, moved on by `world.advanceTime(delta)`. It is kept with the World. Events fall due by it, never by the wall clock. Engine World time is a separate integer clock in `0..MAX_WORLD_TIME` ms; `@odgn/ecs/engine` exports `MAX_WORLD_TIME`, `MIN_TIMER_AT`, `MAX_TIMER_AT`, `isWorldTime` and `isTimerAt` (see [engine.md](engine.md)).
 
 ## Read-only Preflight
 

@@ -73,7 +73,7 @@ defmodule OdgnEcsTalk.Timers do
     do: {:error, %{code: "invalid value", message: "#{inspect(other)} is not an Instant"}}
 
   defp check_instant_us(us) do
-    if us >= OdgnEcsEngine.Tables.min_timer_at() and us <= OdgnEcsEngine.Tables.max_timer_at() do
+    if Timers.valid_at?(us) do
       {:ok, us}
     else
       {:error,

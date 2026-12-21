@@ -44,7 +44,6 @@ import {
   compareOrderValues,
   matchesCondition
 } from '../query-eval';
-import { checkTimerAt, checkWorldTime } from '../time';
 import { createJournal } from './journal';
 
 type EdlAtomRecord = {
@@ -472,7 +471,6 @@ export const memoryBackend = (
       journal.removeWhere(state.engine.timers, t => t.id === id);
     },
     restoreTimer: timer => {
-      const at = checkTimerAt(timer.at);
       ensureOpen();
       if (!state.entities.has(timer.owner)) {
         throw new StoreError(
@@ -488,13 +486,12 @@ export const memoryBackend = (
             t.script === timer.script &&
             t.name === timer.name)
       );
-      journal.append(state.engine.timers, { ...timer, at });
+      journal.append(state.engine.timers, { ...timer });
       if (timer.id >= nextTimerId) {
         nextTimerId = timer.id + 1;
       }
     },
     scheduleTimer: (timer: NewStoredTimer) => {
-      const at = checkTimerAt(timer.at);
       ensureOpen();
       if (!state.entities.has(timer.owner)) {
         throw new StoreError(
@@ -510,13 +507,12 @@ export const memoryBackend = (
           t.script === timer.script &&
           t.name === timer.name
       );
-      journal.append(state.engine.timers, { ...timer, at, id });
+      journal.append(state.engine.timers, { ...timer, id });
       return id;
     },
     setWorldTime: ms => {
-      const valid = checkWorldTime(ms);
       ensureOpen();
-      journal.replace(state.engine, 'worldTime', valid);
+      journal.replace(state.engine, 'worldTime', ms);
     },
     takeWaiting: (): StoredWaiting[] => {
       ensureOpen();

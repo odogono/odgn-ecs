@@ -13,7 +13,15 @@ import {
 } from '../store';
 import { checkJsonValue } from '../store/json';
 import { runScheduledSystem } from '../store/system';
-import { EPOCH_US, checkWorldTime } from '../store/time';
+import {
+  EPOCH_US,
+  MAX_TIMER_AT,
+  MAX_WORLD_TIME,
+  MIN_TIMER_AT,
+  checkWorldTime,
+  isTimerAt,
+  isWorldTime
+} from '../store/time';
 import type { EngineAdapter, EngineOutcome, EnginePending } from './adapter';
 import {
   checkIdempotencyKey,
@@ -34,7 +42,14 @@ import {
   type Timer
 } from './timers';
 
-export { EPOCH_US };
+export {
+  EPOCH_US,
+  MAX_TIMER_AT,
+  MAX_WORLD_TIME,
+  MIN_TIMER_AT,
+  isTimerAt,
+  isWorldTime
+};
 
 /** World time `ms` as microseconds since the Unix epoch, as timers keep it */
 export const instantUs = (ms: number) => EPOCH_US + ms * 1000;
@@ -516,9 +531,9 @@ export const createEngine = <V = unknown>(
    */
   const advance = async (ms: number) => {
     ensureRunning();
-    const nextMs = checkWorldTime(ms);
+    putWorldTime(store, ms);
+    const nextMs = ms === 0 ? 0 : ms;
     worldTime = nextMs;
-    putWorldTime(store, nextMs);
     for (const timer of dueTimers(store, instantUs(nextMs))) {
       // Skip any timer cancelled, replaced or owner-deleted by an earlier Step
       // in this advance, even if its rowid would otherwise have been reused

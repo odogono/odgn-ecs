@@ -202,9 +202,8 @@ defmodule OdgnEcsEngine do
   defp guarded_step(engine, input, opts) do
     ensure_running!(engine)
 
-    case Keyword.get(opts, :at) do
-      nil -> :ok
-      ms -> Tables.check_world_time!(ms)
+    if Keyword.has_key?(opts, :at) do
+      Tables.check_world_time!(Keyword.get(opts, :at))
     end
 
     case Keyword.get(opts, :idempotency_key) do
@@ -656,9 +655,8 @@ defmodule OdgnEcsEngine do
   """
   def advance(%__MODULE__{} = engine, world_time) do
     ensure_running!(engine)
-    Tables.check_world_time!(world_time)
-    engine = %{engine | world_time: world_time}
     Tables.put_world_time(engine.world, world_time)
+    engine = %{engine | world_time: world_time}
 
     engine =
       engine.world

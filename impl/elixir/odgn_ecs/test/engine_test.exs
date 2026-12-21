@@ -452,11 +452,6 @@ defmodule OdgnEcsEngine.HostTest do
 
         for bad <- invalid_times do
           assert_raise ArgumentError, fn -> Tables.put_world_time(world, bad) end
-
-          assert_raise ArgumentError, fn ->
-            world.backend.engine_put_world_time(world.state, bad)
-          end
-
           assert_raise ArgumentError, fn -> OdgnEcsEngine.new(world, world_time: bad) end
         end
 
@@ -466,10 +461,8 @@ defmodule OdgnEcsEngine.HostTest do
         engine = OdgnEcsEngine.advance(engine, 500)
 
         for bad <- invalid_times do
-          if bad != nil do
-            assert_raise ArgumentError, fn ->
-              OdgnEcsEngine.step(engine, fn _ -> :nope end, at: bad)
-            end
+          assert_raise ArgumentError, fn ->
+            OdgnEcsEngine.step(engine, fn _ -> :nope end, at: bad)
           end
 
           assert_raise ArgumentError, fn -> OdgnEcsEngine.advance(engine, bad) end
@@ -496,17 +489,6 @@ defmodule OdgnEcsEngine.HostTest do
               name: "bad",
               at: bad_at,
               message: "ring"
-            })
-          end
-
-          assert_raise ArgumentError, fn ->
-            world.backend.engine_schedule_timer(world.state, %{
-              owner: owner,
-              script: "host",
-              name: "bad",
-              at: bad_at,
-              message: "ring",
-              args: "[]"
             })
           end
         end

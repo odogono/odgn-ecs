@@ -62,9 +62,11 @@ defmodule OdgnEcsEngine.HostStepsTest do
         %Delivery{to: eid, message: d["message"]}
       end
 
+    step_opts = if Map.has_key?(s, "at"), do: [at: s["at"]], else: []
+
     if expected["argument_error"] do
       assert_raise ArgumentError, fn ->
-        OdgnEcsEngine.step(engine, input, at: s["at"])
+        OdgnEcsEngine.step(engine, input, step_opts)
       end
 
       assert take_steps() == []
@@ -77,7 +79,7 @@ defmodule OdgnEcsEngine.HostStepsTest do
 
       engine
     else
-      {result, engine} = OdgnEcsEngine.step(engine, input, at: s["at"])
+      {result, engine} = OdgnEcsEngine.step(engine, input, step_opts)
       _ = take_steps()
 
       case result do

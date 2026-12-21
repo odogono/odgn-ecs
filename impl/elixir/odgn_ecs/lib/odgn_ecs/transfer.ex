@@ -306,8 +306,8 @@ defmodule OdgnEcs.Transfer do
     end
   end
 
-  defp validate_world_time(t) when is_integer(t) and t >= 0 do
-    if t <= OdgnEcsEngine.Tables.max_world_time() do
+  defp validate_world_time(t) do
+    if OdgnEcsEngine.Tables.valid_world_time?(t) do
       :ok
     else
       {:error,
@@ -318,22 +318,11 @@ defmodule OdgnEcs.Transfer do
     end
   end
 
-  defp validate_world_time(_),
-    do:
-      {:error,
-       Error.new(
-         :invalid_value,
-         "Snapshot engine.world_time must be an integer from 0 to #{OdgnEcsEngine.Tables.max_world_time()}."
-       )}
-
   defp validate_timers(timers) do
-    min_at = OdgnEcsEngine.Tables.min_timer_at()
-    max_at = OdgnEcsEngine.Tables.max_timer_at()
-
     Enum.reduce_while(timers, :ok, fn t, :ok ->
       with true <- is_integer(t["id"]) and t["id"] > 0,
            true <- is_integer(t["owner"]),
-           true <- is_integer(t["at"]) and t["at"] >= min_at and t["at"] <= max_at,
+           true <- OdgnEcsEngine.Timers.valid_at?(t["at"]),
            :ok <- validate_non_empty_utf8(t["script"], "Snapshot timer script"),
            :ok <- validate_non_empty_utf8(t["name"], "Snapshot timer name"),
            :ok <- validate_non_empty_utf8(t["message"], "Snapshot timer message"),
@@ -351,11 +340,9 @@ defmodule OdgnEcs.Transfer do
   end
 
   defp validate_receipts(receipts) do
-    max_wt = OdgnEcsEngine.Tables.max_world_time()
-
     Enum.reduce_while(receipts, :ok, fn r, :ok ->
       with :ok <- validate_non_empty_utf8(r.key, "Step idempotency key"),
-           true <- is_integer(r.world_time) and r.world_time >= 0 and r.world_time <= max_wt,
+           true <- OdgnEcsEngine.Tables.valid_world_time?(r.world_time),
            :ok <-
              if(Map.get(r, :has_result, false),
                do: OdgnEcs.validate_json_value(Map.get(r, :result)),
@@ -368,7 +355,7 @@ defmodule OdgnEcs.Transfer do
            {:error,
             Error.new(
               :invalid_value,
-              "Snapshot receipt world_time must be an integer from 0 to #{max_wt}."
+              "Snapshot receipt world_time must be an integer from 0 to #{OdgnEcsEngine.Tables.max_world_time()}."
             )}}
 
         {:error, _} = err ->

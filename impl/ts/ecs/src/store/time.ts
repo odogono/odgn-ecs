@@ -15,21 +15,34 @@ export const MIN_TIMER_AT = Number.MIN_SAFE_INTEGER;
 
 const UNSIGNED_INT_RE = /^\d+$/;
 
+/** Returns whether `ms` is a valid World time (integer in `0..MAX_WORLD_TIME`). */
+export const isWorldTime = (ms: unknown): ms is number =>
+  typeof ms === 'number' &&
+  Number.isSafeInteger(ms) &&
+  ms >= 0 &&
+  ms <= MAX_WORLD_TIME;
+
+/**
+ * Returns whether `at` is a valid timer instant (integer microseconds since
+ * the Unix epoch in `MIN_TIMER_AT..MAX_TIMER_AT`).
+ */
+export const isTimerAt = (at: unknown): at is number =>
+  typeof at === 'number' &&
+  Number.isSafeInteger(at) &&
+  at >= MIN_TIMER_AT &&
+  at <= MAX_TIMER_AT;
+
 /**
  * Checks that `ms` is a valid World time: an integer from `0` to
  * `MAX_WORLD_TIME` milliseconds inclusive. Throws `TypeError` otherwise.
  */
 export const checkWorldTime = (ms: unknown): number => {
-  if (
-    typeof ms !== 'number' ||
-    !Number.isSafeInteger(ms) ||
-    ms < 0 ||
-    ms > MAX_WORLD_TIME
-  ) {
+  if (!isWorldTime(ms)) {
     throw new TypeError(
       `World time must be an integer from 0 to ${MAX_WORLD_TIME} ms, got ${String(ms)}.`
     );
   }
+  // Normalise -0 to 0
   return ms === 0 ? 0 : ms;
 };
 
@@ -39,16 +52,12 @@ export const checkWorldTime = (ms: unknown): number => {
  * otherwise.
  */
 export const checkTimerAt = (at: unknown): number => {
-  if (
-    typeof at !== 'number' ||
-    !Number.isSafeInteger(at) ||
-    at < MIN_TIMER_AT ||
-    at > MAX_TIMER_AT
-  ) {
+  if (!isTimerAt(at)) {
     throw new TypeError(
       `Timer instant must be an integer from ${MIN_TIMER_AT} to ${MAX_TIMER_AT} microseconds, got ${String(at)}.`
     );
   }
+  // Normalise -0 to 0
   return at === 0 ? 0 : at;
 };
 

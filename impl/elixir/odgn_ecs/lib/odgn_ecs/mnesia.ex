@@ -987,7 +987,6 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def engine_put_world_time(%__MODULE__{mem: mem} = mnesia, ms) do
-    ms = OdgnEcsEngine.Tables.check_world_time!(ms)
     require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     :ok = Memory.engine_put_world_time(mem, ms)
@@ -997,7 +996,6 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def engine_schedule_timer(%__MODULE__{mem: mem} = mnesia, timer) do
-    _ = OdgnEcsEngine.Tables.check_timer_at!(timer.at)
     require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
 
@@ -1049,7 +1047,6 @@ defmodule OdgnEcs.Mnesia do
 
   @impl true
   def engine_restore_timer(%__MODULE__{mem: mem} = mnesia, timer) do
-    _ = OdgnEcsEngine.Tables.check_timer_at!(timer["at"])
     require_valid_handle!(mem.table)
     before_data = Memory.snapshot_data(mem)
     id = timer["id"]

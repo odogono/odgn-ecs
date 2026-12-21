@@ -16,6 +16,9 @@ defmodule OdgnEcsEngine.Timers do
   (encoded).
   """
 
+  @doc "Whether `at` is a valid timer instant in microseconds since the Unix epoch."
+  def valid_at?(at), do: OdgnEcsEngine.Tables.valid_timer_at?(at)
+
   @doc """
   Stores a timer, atomically replacing one of the same owner, script and name.
   `at` is in microseconds. Supply encoded `args` (default `"[]"`), or use

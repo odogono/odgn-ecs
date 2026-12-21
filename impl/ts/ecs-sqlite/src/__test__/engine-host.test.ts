@@ -6,6 +6,9 @@ import { portableBackend } from '#ecs-test-support/backends';
 import { beforeEach, describe, expect, test } from 'bun:test';
 
 import {
+  MAX_TIMER_AT,
+  MAX_WORLD_TIME,
+  MIN_TIMER_AT,
   cancelTimer,
   createEngine,
   instantUs,
@@ -20,11 +23,6 @@ import {
   type EnginePending,
   type Step
 } from '@odgn/ecs/engine';
-import {
-  MAX_TIMER_AT,
-  MAX_WORLD_TIME,
-  MIN_TIMER_AT
-} from '@odgn/ecs/experimental/store';
 import { inspectClocks } from '@odgn/ecs/inspect';
 import {
   armSystems,
@@ -798,9 +796,6 @@ describe('engine store edge cases and commit semantics (ADR 0006)', () => {
 
     for (const bad of invalidTimes) {
       expect(() => putWorldTime(store, bad as number)).toThrow(TypeError);
-      expect(() => store.backend.engine.setWorldTime(bad as number)).toThrow(
-        TypeError
-      );
       expect(() =>
         createEngine(store, undefined, { worldTime: bad as number })
       ).toThrow(TypeError);
