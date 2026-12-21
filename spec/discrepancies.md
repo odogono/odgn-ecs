@@ -15,7 +15,7 @@ Found by running both implementations side by side for [#5](https://github.com/o
 - **Reproduction:** `entity a { described { name: "A" zz: 1 } }`.
 - **Elixir:** a Build fails with `store` (`has no property 'zz'`). A Migration raises when the Entity already has the Component (E12).
 - **TypeScript:** drops `zz` in Build and Migration. Its World layer removes unknown keys before the store sees them, for `world.create` and proxy assignment too.
-- **Intended:** refuse with `unknown_property`, as both stores do when called directly, including through TypeScript's World layer ([plan](../docs/plans/edl-validation.md#2-unknown-and-omitted-properties-e3-e5-s7)).
+- **Intended:** refuse with `unknown_property`, as both stores do when called directly, including through TypeScript's World layer ([plan](../docs/plans/edl-validation.md#2-unknown-and-omitted-properties-e3-e5-s7-e12)).
 
 **E4. A float written to an `int` property.**
 
@@ -31,7 +31,7 @@ Found by running both implementations side by side for [#5](https://github.com/o
 - **TypeScript:** stores `x` as `""`, and a missing `int` as `0`, even for `not null`. Its World layer treats a column with no flag as required and fills it, while its store treats the same column as optional. EDL-defined columns carry no flag.
 - **Intended:** Elixir's behaviour. A column with no flag is optional, and a required one with no value is refused.
 - **Also:** TypeScript's World layer fills a missing required property this way for any component (S7). The saved `edl_value` differs as a result.
-- **Existing Worlds:** after the fix, the next Migration of a World TypeScript built rewrites a filled value to null where play left it alone ([plan](../docs/plans/edl-validation.md#2-unknown-and-omitted-properties-e3-e5-s7)).
+- **Existing Worlds:** after the fix, the next Migration of a World TypeScript built rewrites a filled optional value to null where play left it alone. Where the property is `not null` with no default, that Migration fails until the EDL gives a value ([plan](../docs/plans/edl-validation.md#2-unknown-and-omitted-properties-e3-e5-s7-e12)).
 
 **E7. Integers beyond 64 bits in EDL.**
 
@@ -42,7 +42,7 @@ Found by running both implementations side by side for [#5](https://github.com/o
 
 **E8. Syntax error positions.**
 
-- **Position:** an Elixir syntax error is placed at column 1 of the definition that failed, and on its first line even when the error is on a later one. TypeScript gives the line and column of the first character it can't accept, counting Unicode code points, or the end of the input.
+- **Position:** an Elixir syntax error is placed at the start of the definition that failed, so on its first line even when the error is on a later one. TypeScript gives the line and column of the first character it can't accept, counting Unicode code points, or the end of the input.
 - **Intended:** TypeScript's placement, checked by the parse step ([plan](../docs/plans/edl-validation.md#4-syntax-error-positions-e8)).
 
 **E10. The Migration plan's shape.**
@@ -64,7 +64,7 @@ Found by running both implementations side by side for [#5](https://github.com/o
 - **Reproduction:** build `entity a { described { name: "A" } }`, then migrate to `entity a { described { name: "A" zz: 1 } }`. A missing required value or `2.0` in an `int` property does the same.
 - **Elixir:** rolls back, then raises `MatchError` when the Entity already has the Component (`migrate.ex`). A Build of the same text returns an EDL error with kind `store`.
 - **TypeScript:** returns `store` for a value its World layer passes on.
-- **Intended:** return `store` and roll back ([plan](../docs/plans/edl-validation.md#2-unknown-and-omitted-properties-e3-e5-s7)).
+- **Intended:** return `store` and roll back ([plan](../docs/plans/edl-validation.md#2-unknown-and-omitted-properties-e3-e5-s7-e12)).
 
 ### Storage and values
 
