@@ -128,7 +128,7 @@ Cases for the [engine](../spec/engine.md). Each file builds one World, fresh for
 - **`scripts`** is `null` to start the engine without an adapter. Otherwise each is `{"atom": name, "source": ...}`, `{"entity": label, ...}`, `{"service": name, ...}` or `{"script": name, ...}` (an ownerless Script loaded via `loadScript` / `load_script`). A case may override `scripts` and set `world_access` (`"full"`, `"read-only"` or `"none"`). Scripts get the configured `world` Grant (default `"full"`), `clock`, `timer` and a `port` Capability (`record(text)` and `credit(entity, amount)` Segment-bound, `queueFollowup(message)` and `emitBroadcast(message)` fire-and-forget, and `prompt(tag)` suspending), with 5000 fuel per Run.
 - **`systems`** (optional): each has a `name`, an interval `every`, a `query` (`with` only), and `deliver`, the message it delivers to each entity it selects ([Hero World ADR 0020](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0020-systems-schedule-and-scripts-decide.md)). Every System is armed at World time 0.
 
-World time starts at 0, in milliseconds. A case's `steps` run in order. The entries below describe actions and checks.
+World time starts at 0, in milliseconds, unless a case sets `"world_time"`. Setting `"expect_init_error": "argument_error"` checks that starting the engine with that `"world_time"` raises the language's argument error without writing. A case's `steps` run in order. The entries below describe actions and checks.
 
 **`{"step": input, "at"?: ms, "idempotency_key"?: key, "receipt_result"?: json, "expect": {...}}`** runs one Step. `at` moves World time first. `idempotency_key` deduplicates retries against committed Step receipts, with an optional JSON-compatible `receipt_result`. `input` is one of these fixture shapes:
 
@@ -157,7 +157,9 @@ A Delivery is `{"to": label, "message": ..., "args"?: [...], "asks"?: "deliver" 
 
 **`{"pump": ms, "expect"?: {"error"?: true, "log"?: [...], "world"?: {...}}}`** runs `pumpUntilIdle` / `pump_until_idle` inside a Store transaction at `ms` and checks `error`, `log` and `world`.
 
-**`{"advance": ms, "expect": [...], "next_deadline"?: ms | null}`** moves World time to `ms`. `expect` lists, in order, what each Step that `advance` ran should give. At one World time those are the due timers, earliest first, then NorthTalk's deadline, then the due Systems.
+**`{"schedule_timer": {"owner": label, "script": name, "name": timer, "at": us, "message": msg}, "expect"?: {...}}`** schedules a Host timer directly through `scheduleTimer` / `OdgnEcsEngine.Timers.schedule/2` and checks `argument_error` or `next_deadline`.
+
+**`{"advance": ms, "expect": [...] | {"argument_error": true, ...}, "world_time"?: ms, "stored_world_time"?: ms, "next_deadline"?: ms | null}`** moves World time to `ms`. When `expect` is a list, it lists, in order, what each Step that `advance` ran should give. At one World time those are the due timers, earliest first, then NorthTalk's deadline, then the due Systems. When `expect` has `argument_error: true`, it checks that `advance` raises the language's argument error without changing World time.
 
 A case can set `fail_first_output: true` to make the Host's first output callback throw after the Step input returns. The [scheduled retry case](steps/recording.json) uses this to roll back a successful System and retry at the same World time.
 
@@ -165,6 +167,7 @@ An optional `execution_log` on a case starts System recording before its first S
 
 A Step's expectation checks only the keys it has:
 
+- **`argument_error: true`**: the call raised the language's argument error (`TypeError` in TypeScript, `ArgumentError` in Elixir) without emitting `onStep` or changing World time.
 - **`error: true`**: the Step rolled back. Otherwise it must have committed.
 - **`deduplicated`**: `true` when an `idempotency_key` matched an existing receipt (and no `onStep` notification was emitted), `false` on a fresh keyed commit.
 - **`receipt`**: `{"key", "world_time", "has_result", "result"?}` for a keyed Step.
@@ -172,7 +175,8 @@ A Step's expectation checks only the keys it has:
 - **`answered`**: the outcome a waiting input was given in this Step.
 - **`output`**: `[label, text]` for each `show`, in order. Output is kept in the World's transaction, as a Host's outbox is, so a Segment or Step that rolls back sends none.
 - **`changes`**: the Step's change set, as in the store-op cases.
-- **`world_time`**: the Step's World time.
+- **`world_time`**: the Step's (or engine's) World time.
+- **`stored_world_time`**: the stored World time in the Store.
 - **`world`**: `{label: {component: data | null}}`, read after the Step.
 - **`next_deadline`**: when the engine next has work, after the Step, or `null`.
 

@@ -22,7 +22,9 @@ await engine.advance(nowMs);
 engine.nextDeadline();
 ```
 
-The engine keeps no clock: the Host gives it World time, in milliseconds. It keeps its state in the same tables as Elixir: `ecs_engine_meta`, `ecs_engine_timers` and `ecs_engine_waiting` (Hero World ADR 0022). A timer's args are stored in NorthTalk's Value Encoding, which both languages write the same way.
+The engine keeps no clock: the Host gives it World time, in milliseconds. World time must be an integer from `0` to `8,060,514,454,740` ms inclusive (the last whole millisecond whose timer instant in microseconds since the Unix epoch stays within ±(2^53 − 1), falling in 2255). Passing an invalid start `worldTime`, `step` `at`, `advance` time, or `putWorldTime` value — including negatives, fractions, `NaN`, or values above the bound — throws `TypeError` before anything is written or the engine's time changes. The separate Frame time in `ecs_meta` stays fractional.
+
+It keeps its state in the same tables as Elixir: `ecs_engine_meta`, `ecs_engine_timers` and `ecs_engine_waiting` (Hero World ADR 0022). A timer's `at` must be an integer from `−9,007,199,254,740,991` to `9,007,199,254,740,000` µs inclusive, or `scheduleTimer` throws `TypeError` before writing. A timer's args are stored in NorthTalk's Value Encoding, which both languages write the same way.
 
 `scheduleTimer` from `@odgn/ecs/engine` takes encoded arguments and defaults to the empty list. When passing NorthTalk Values, use `scheduleScriptTimer` from `@odgn/ecs-talk`. That package also exports `timerArgs` to decode them.
 

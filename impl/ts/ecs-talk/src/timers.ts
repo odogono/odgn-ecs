@@ -15,6 +15,7 @@ import {
   type NewTimer,
   type Timer
 } from '@odgn/ecs/engine';
+import { MAX_TIMER_AT, MIN_TIMER_AT } from '@odgn/ecs/experimental/store';
 import type { Store } from '@odgn/ecs/store';
 
 import type { EcsTalk } from './ecs-talk';
@@ -78,6 +79,12 @@ export const timerCapability = (store: Store) => (talk: EcsTalk) =>
           const us = at.asInstant();
           if (us === undefined) {
             throw new ScriptError('invalid value', `${at} is not an Instant`);
+          }
+          if (us < BigInt(MIN_TIMER_AT) || us > BigInt(MAX_TIMER_AT)) {
+            throw new ScriptError(
+              'invalid value',
+              `Timer instant ${us} is outside the supported range`
+            );
           }
           scheduleScriptTimer(store, {
             args: args === nothing ? [] : items(args),

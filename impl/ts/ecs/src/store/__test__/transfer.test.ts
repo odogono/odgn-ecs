@@ -154,6 +154,27 @@ describe('World transfer details (memory)', () => {
       code = (error as StoreError).code;
     }
     expect(code).toBe('invalid_value');
+
+    const overWorldTime = snapshotWorld(source);
+    overWorldTime.engine.worldTime = 8_060_514_454_741;
+    expect(() =>
+      restoreWorld(overWorldTime, undefined, { writerGeneration: 2 })
+    ).toThrow(/worldTime/);
+
+    const overTimer = snapshotWorld(source);
+    overTimer.engine.timers.push({
+      args: '[]',
+      at: 9_007_199_254_740_001,
+      id: 1,
+      message: 'ring',
+      name: 'late',
+      owner: 1,
+      script: 'host'
+    });
+    expect(() =>
+      restoreWorld(overTimer, undefined, { writerGeneration: 2 })
+    ).toThrow(/timer at/i);
+
     closeStore(source);
   });
 

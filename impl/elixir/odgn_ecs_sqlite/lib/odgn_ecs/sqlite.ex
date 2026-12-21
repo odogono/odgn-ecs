@@ -1216,7 +1216,7 @@ defmodule OdgnEcs.SQLite do
   def engine_world_time(%__MODULE__{conn: conn}) do
     if table_exists?(conn, "ecs_engine_meta") do
       case SQL.one!(conn, "SELECT value FROM ecs_engine_meta WHERE key = 'world_time'") do
-        [value] -> String.to_integer(value)
+        [value] -> OdgnEcsEngine.Tables.parse_stored_world_time!(value)
         nil -> 0
       end
     else
@@ -1226,6 +1226,7 @@ defmodule OdgnEcs.SQLite do
 
   @impl true
   def engine_put_world_time(%__MODULE__{conn: conn} = state, ms) do
+    ms = OdgnEcsEngine.Tables.check_world_time!(ms)
     engine_ensure(state)
 
     SQL.run!(
@@ -1238,6 +1239,7 @@ defmodule OdgnEcs.SQLite do
 
   @impl true
   def engine_schedule_timer(%__MODULE__{conn: conn, flags: flags} = state, t) do
+    at = OdgnEcsEngine.Tables.check_timer_at!(t.at)
     engine_ensure(state)
 
     in_savepoint_value(state, "ecs_schedule_timer", fn ->
@@ -1261,7 +1263,7 @@ defmodule OdgnEcs.SQLite do
         conn,
         "INSERT INTO ecs_engine_timers (id, owner, script, name, at, message, args) " <>
           "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        [id, t.owner, t.script, t.name, t.at, t.message, t.args]
+        [id, t.owner, t.script, t.name, at, t.message, t.args]
       )
 
       {:ok, id}
@@ -1270,6 +1272,7 @@ defmodule OdgnEcs.SQLite do
 
   @impl true
   def engine_restore_timer(%__MODULE__{conn: conn, flags: flags} = state, t) do
+    at = OdgnEcsEngine.Tables.check_timer_at!(t["at"])
     engine_ensure(state)
 
     in_savepoint_value(state, "ecs_restore_timer", fn ->
@@ -1285,7 +1288,7 @@ defmodule OdgnEcs.SQLite do
         conn,
         "INSERT INTO ecs_engine_timers (id, owner, script, name, at, message, args) " <>
           "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        [id, t["owner"], t["script"], t["name"], t["at"], t["message"], t["args"]]
+        [id, t["owner"], t["script"], t["name"], at, t["message"], t["args"]]
       )
 
       if flags do

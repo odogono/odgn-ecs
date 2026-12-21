@@ -907,6 +907,7 @@ defmodule OdgnEcs.Memory do
 
   @impl true
   def engine_put_world_time(%__MODULE__{table: table}, ms) do
+    ms = OdgnEcsEngine.Tables.check_world_time!(ms)
     data = get_state!(table)
     put_state!(table, %{data | engine_world_time: ms})
     :ok
@@ -914,6 +915,7 @@ defmodule OdgnEcs.Memory do
 
   @impl true
   def engine_schedule_timer(%__MODULE__{table: table}, timer) do
+    at = OdgnEcsEngine.Tables.check_timer_at!(timer.at)
     data = get_state!(table)
     id = :ets.update_counter(table, :next_timer_id, {2, 1})
 
@@ -922,7 +924,7 @@ defmodule OdgnEcs.Memory do
       "owner" => timer.owner,
       "script" => timer.script,
       "name" => timer.name,
-      "at" => timer.at,
+      "at" => at,
       "message" => timer.message,
       "args" => timer.args
     }
@@ -961,6 +963,7 @@ defmodule OdgnEcs.Memory do
 
   @impl true
   def engine_restore_timer(%__MODULE__{table: table}, timer) do
+    _ = OdgnEcsEngine.Tables.check_timer_at!(timer["at"])
     data = get_state!(table)
     id = timer["id"]
 

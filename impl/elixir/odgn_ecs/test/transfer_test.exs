@@ -78,6 +78,32 @@ defmodule OdgnEcs.TransferTest do
     assert {:error, %Error{kind: :invalid_value}} =
              OdgnEcs.restore(bad_snap, nil, writer_generation: 2)
 
+    over_wt = %{snap | engine: %{snap.engine | world_time: 8_060_514_454_741}}
+
+    assert {:error, %Error{kind: :invalid_value}} =
+             OdgnEcs.restore(over_wt, nil, writer_generation: 2)
+
+    over_timer = %{
+      snap
+      | engine: %{
+          snap.engine
+          | timers: [
+              %{
+                "id" => 1,
+                "owner" => 1,
+                "script" => "host",
+                "name" => "late",
+                "at" => 9_007_199_254_740_001,
+                "message" => "ring",
+                "args" => "[]"
+              }
+            ]
+        }
+    }
+
+    assert {:error, %Error{kind: :invalid_value}} =
+             OdgnEcs.restore(over_timer, nil, writer_generation: 2)
+
     OdgnEcs.close(source)
   end
 

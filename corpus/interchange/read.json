@@ -192,7 +192,7 @@
  "opened": {
   "changes": [],
   "waiting": [],
-  "world_time": 6500
+  "world_time": 5000000000
  },
  "receipts": {
   "deduplicated": true,
@@ -204,7 +204,7 @@
      "ok": true,
      "stage": "play"
     },
-    "world_time": 6500
+    "world_time": 5000000000
    }
   ]
  },
@@ -223,7 +223,7 @@
     ]
    ],
    "ok": true,
-   "world_time": 7500
+   "world_time": 5000001000
   }
  ],
  "timers": []

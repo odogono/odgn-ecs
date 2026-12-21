@@ -1,5 +1,6 @@
 import type { Eid, Store } from '../store';
 import type { StoredTimer } from '../store/backend';
+import { checkTimerAt } from '../store/time';
 import type { EngineAdapter } from './adapter';
 
 /**
@@ -31,12 +32,13 @@ export const cancelTimer = (
 
 /** Stores a timer, atomically replacing one of the same owner, script and name */
 export const scheduleTimer = (store: Store, t: NewTimer) => {
+  const at = checkTimerAt(t.at);
   if (t.args !== undefined && typeof t.args !== 'string') {
     throw new TypeError('timer args must be encoded');
   }
   return store.backend.engine.scheduleTimer({
     args: t.args ?? '[]',
-    at: t.at,
+    at,
     message: t.message,
     name: t.name,
     owner: t.owner,

@@ -1,0 +1,217 @@
+{
+  "components": [],
+  "edl": "entity bell {}",
+  "scripts": null,
+  "cases": [
+    {
+      "name": "World time accepts 0, values beyond 2^32 ms, and the 2255 upper bound with a timer at that bound",
+      "steps": [
+        {
+          "step": { "deliver": [] },
+          "at": 0,
+          "expect": { "world_time": 0, "stored_world_time": 0, "changes": [] }
+        },
+        {
+          "step": { "deliver": [] },
+          "at": 5000000000,
+          "expect": {
+            "world_time": 5000000000,
+            "stored_world_time": 5000000000,
+            "changes": []
+          }
+        },
+        {
+          "schedule_timer": {
+            "owner": "bell",
+            "script": "host",
+            "name": "limit",
+            "at": 9007199254740000,
+            "message": "ring"
+          },
+          "expect": { "next_deadline": 8060514454740 }
+        },
+        {
+          "advance": 8060514454740,
+          "expect": [
+            { "world_time": 8060514454740, "changes": [] }
+          ],
+          "world_time": 8060514454740,
+          "stored_world_time": 8060514454740,
+          "next_deadline": null
+        }
+      ]
+    },
+    {
+      "name": "start World time refuses negative values before writing",
+      "world_time": -1,
+      "expect_init_error": "argument_error",
+      "steps": []
+    },
+    {
+      "name": "start World time refuses fractional values before writing",
+      "world_time": 1.5,
+      "expect_init_error": "argument_error",
+      "steps": []
+    },
+    {
+      "name": "start World time refuses values past the upper bound before writing",
+      "world_time": 8060514454741,
+      "expect_init_error": "argument_error",
+      "steps": []
+    },
+    {
+      "name": "step with invalid at refuses without changing engine or stored World time",
+      "steps": [
+        {
+          "step": { "deliver": [] },
+          "at": 100,
+          "expect": { "world_time": 100, "stored_world_time": 100 }
+        },
+        {
+          "step": { "deliver": [] },
+          "at": -1,
+          "expect": {
+            "argument_error": true,
+            "world_time": 100,
+            "stored_world_time": 100
+          }
+        },
+        {
+          "step": { "deliver": [] },
+          "at": 1.5,
+          "expect": {
+            "argument_error": true,
+            "world_time": 100,
+            "stored_world_time": 100
+          }
+        },
+        {
+          "step": { "deliver": [] },
+          "at": 8060514454741,
+          "expect": {
+            "argument_error": true,
+            "world_time": 100,
+            "stored_world_time": 100
+          }
+        },
+        {
+          "step": { "deliver": [] },
+          "at": 9007199254740991,
+          "expect": {
+            "argument_error": true,
+            "world_time": 100,
+            "stored_world_time": 100
+          }
+        },
+        {
+          "step": { "deliver": [] },
+          "expect": { "world_time": 100, "stored_world_time": 100 }
+        }
+      ]
+    },
+    {
+      "name": "advance with invalid World time refuses without changing engine or stored World time",
+      "steps": [
+        {
+          "advance": 250,
+          "expect": [],
+          "world_time": 250,
+          "stored_world_time": 250
+        },
+        {
+          "advance": -1,
+          "expect": {
+            "argument_error": true,
+            "world_time": 250,
+            "stored_world_time": 250
+          }
+        },
+        {
+          "advance": 1.5,
+          "expect": {
+            "argument_error": true,
+            "world_time": 250,
+            "stored_world_time": 250
+          }
+        },
+        {
+          "advance": 8060514454741,
+          "expect": {
+            "argument_error": true,
+            "world_time": 250,
+            "stored_world_time": 250
+          }
+        },
+        {
+          "advance": 9007199254740991,
+          "expect": {
+            "argument_error": true,
+            "world_time": 250,
+            "stored_world_time": 250
+          }
+        },
+        {
+          "advance": 300,
+          "expect": [],
+          "world_time": 300,
+          "stored_world_time": 300
+        }
+      ]
+    },
+    {
+      "name": "schedule_timer refuses instants past the upper bound, below the safe range, or fractional",
+      "steps": [
+        {
+          "schedule_timer": {
+            "owner": "bell",
+            "script": "host",
+            "name": "past-bound",
+            "at": 9007199254740001,
+            "message": "ring"
+          },
+          "expect": { "argument_error": true, "next_deadline": null }
+        },
+        {
+          "schedule_timer": {
+            "owner": "bell",
+            "script": "host",
+            "name": "max-safe-past-bound",
+            "at": 9007199254740991,
+            "message": "ring"
+          },
+          "expect": { "argument_error": true, "next_deadline": null }
+        },
+        {
+          "schedule_timer": {
+            "owner": "bell",
+            "script": "host",
+            "name": "over-max-safe",
+            "at": 9007199254740992,
+            "message": "ring"
+          },
+          "expect": { "argument_error": true, "next_deadline": null }
+        },
+        {
+          "schedule_timer": {
+            "owner": "bell",
+            "script": "host",
+            "name": "under-min-safe",
+            "at": -9007199254740992,
+            "message": "ring"
+          },
+          "expect": { "argument_error": true, "next_deadline": null }
+        },
+        {
+          "schedule_timer": {
+            "owner": "bell",
+            "script": "host",
+            "name": "fraction",
+            "at": 946684800000000.5,
+            "message": "ring"
+          },
+          "expect": { "argument_error": true, "next_deadline": null }
+        }
+      ]
+    }
+  ]
+}

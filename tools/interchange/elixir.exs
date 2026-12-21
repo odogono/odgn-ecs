@@ -233,9 +233,10 @@ defmodule Interchange do
     # at 6500 the timer fires with its arguments, and the System catches up
     {engine, talk} = start(world)
     engine = OdgnEcsEngine.advance(engine, 6500)
-    # a keyed Step whose receipt survives reopen and deduplicates across languages
+    # a keyed Step beyond 2^32 ms whose World time and receipt survive reopen across languages
     {{:ok, _}, _engine} =
       OdgnEcsEngine.step(engine, fn _ -> "committed" end,
+        at: 5_000_000_000,
         idempotency_key: "interchange-step-1",
         receipt_result: %{"ok" => true, "stage" => "play"}
       )
@@ -275,8 +276,8 @@ defmodule Interchange do
         idempotency_key: "interchange-step-1"
       )
 
-    # the System was last run at 6500, so it is next due at 7500
-    _engine = OdgnEcsEngine.advance(engine, 7500)
+    # the System was last run at 6500, so it runs once at 5_000_001_000
+    _engine = OdgnEcsEngine.advance(engine, 5_000_001_000)
 
     {:ok, host_notes} = OdgnEcs.host_scan(world, "host_notes")
     {:ok, host_seq} = OdgnEcs.host_scan(world, "host_seq")
@@ -368,7 +369,7 @@ defmodule Interchange do
           :ok = OdgnEcs.host_put(step.world, "host_notes", "mem_roundtrip", true)
           :ok
         end,
-        at: 8000,
+        at: 5_000_002_000,
         idempotency_key: "transfer-mem-step",
         receipt_result: "mem-ok"
       )

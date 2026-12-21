@@ -157,6 +157,18 @@ describe('timers', () => {
     expect(timersOwnedBy(store, tower)).toEqual([]);
     expect(talk).toBeDefined();
   });
+
+  test('refuses a Script timer scheduled past the 2255 World-time bound without crashing the Step', async () => {
+    const { store, talk, tower } = await setup();
+    const engine = createEngine(store, talk);
+    const maxWorldTime = 8_060_514_454_740;
+    const res = await engine.step(
+      [{ args: [toValue(1)], message: 'arm', to: tower }],
+      { at: maxWorldTime }
+    );
+    expect(res.ok).toBe(true);
+    expect(timersOwnedBy(store, tower)).toEqual([]);
+  });
 });
 
 describe('Waiting inputs', () => {

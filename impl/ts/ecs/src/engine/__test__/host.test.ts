@@ -3,22 +3,28 @@ import { describe, expect, test } from 'bun:test';
 import { portableBackend } from '../../__test__/support/backends';
 import {
   armSystems,
+  begin,
   closeStore,
   column,
   component,
   createEntity,
   define,
   deleteEntity,
+  frameTime,
   get,
   memoryBackend,
   openStore,
-  put
+  put,
+  rollback,
+  setFrameTime
 } from '../../store';
+import { MAX_TIMER_AT, MAX_WORLD_TIME, MIN_TIMER_AT } from '../../store/time';
 import { createWorld } from '../../world';
 import {
   cancelTimer,
   createEngine,
   instantUs,
+  putWorldTime,
   removeTimer,
   scheduleTimer,
   storedWorldTime,
@@ -502,4 +508,91 @@ describe('engine store edge cases and commit semantics (ADR 0006)', () => {
     await expect(engine.step(() => {})).rejects.toThrow(/stopped/i);
     closeStore(store);
   });
+
+  for (const kind of ['memory', 'portable'] as const) {
+    test(`refuses invalid World times and timer instants before writing (${kind})`, async () => {
+      const store = await openBackendStore(kind);
+      const owner = createEntity(store);
+      const invalidTimes: unknown[] = [
+        -1,
+        1.5,
+        Number.NaN,
+        Number.POSITIVE_INFINITY,
+        Number.NEGATIVE_INFINITY,
+        MAX_WORLD_TIME + 1,
+        Number.MAX_SAFE_INTEGER,
+        '10',
+        null
+      ];
+
+      for (const bad of invalidTimes) {
+        expect(() => putWorldTime(store, bad as number)).toThrow(TypeError);
+        expect(() => store.backend.engine.setWorldTime(bad as number)).toThrow(
+          TypeError
+        );
+        expect(() =>
+          createEngine(store, undefined, { worldTime: bad as number })
+        ).toThrow(TypeError);
+      }
+      expect(storedWorldTime(store)).toBe(0);
+
+      const engine = createEngine(store);
+      await engine.advance(500);
+      for (const bad of invalidTimes) {
+        await expect(
+          engine.step(() => 'nope', { at: bad as number })
+        ).rejects.toThrow(TypeError);
+        await expect(engine.advance(bad as number)).rejects.toThrow(TypeError);
+        expect(engine.worldTime).toBe(500);
+        expect(storedWorldTime(store)).toBe(500);
+      }
+
+      const invalidAts: unknown[] = [
+        MAX_TIMER_AT + 1,
+        Number.MAX_SAFE_INTEGER,
+        Number.MAX_SAFE_INTEGER + 1,
+        MIN_TIMER_AT - 1,
+        1.5,
+        Number.NaN,
+        Number.POSITIVE_INFINITY,
+        '100'
+      ];
+      for (const badAt of invalidAts) {
+        expect(() =>
+          scheduleTimer(store, {
+            at: badAt as number,
+            message: 'ring',
+            name: 'bad',
+            owner,
+            script: 'host'
+          })
+        ).toThrow(TypeError);
+        expect(() =>
+          store.backend.engine.scheduleTimer({
+            args: '[]',
+            at: badAt as number,
+            message: 'ring',
+            name: 'bad',
+            owner,
+            script: 'host'
+          })
+        ).toThrow(TypeError);
+      }
+      expect(timersOf(store, 'host')).toEqual([]);
+
+      // Inside an open transaction, a refused write leaves earlier work intact and rollback restores prior state
+      begin(store);
+      putWorldTime(store, 900);
+      expect(() => putWorldTime(store, Number.NaN)).toThrow(TypeError);
+      expect(storedWorldTime(store)).toBe(900);
+      rollback(store);
+      expect(storedWorldTime(store)).toBe(500);
+
+      // Frame time is a separate clock and stays fractional
+      setFrameTime(store, 16.5);
+      expect(frameTime(store)).toBe(16.5);
+
+      closeStore(store);
+    });
+  }
 });

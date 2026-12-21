@@ -25,6 +25,7 @@ defmodule OdgnEcsEngine.Timers do
         %OdgnEcs{backend: backend, state: state},
         %{owner: owner, script: script, name: name} = t
       ) do
+    at = OdgnEcsEngine.Tables.check_timer_at!(t.at)
     args = Map.get(t, :args, "[]")
     unless is_binary(args), do: raise(ArgumentError, "timer args must be encoded")
 
@@ -33,7 +34,7 @@ defmodule OdgnEcsEngine.Timers do
         owner: owner,
         script: script,
         name: name,
-        at: t.at,
+        at: at,
         message: t.message,
         args: args
       })

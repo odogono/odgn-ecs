@@ -13,6 +13,7 @@ import {
 } from '../store';
 import { checkJsonValue } from '../store/json';
 import { runScheduledSystem } from '../store/system';
+import { EPOCH_US, checkWorldTime } from '../store/time';
 import type { EngineAdapter, EngineOutcome, EnginePending } from './adapter';
 import {
   checkIdempotencyKey,
@@ -33,8 +34,7 @@ import {
   type Timer
 } from './timers';
 
-/** World time 0, 2000-01-01T00:00:00Z, in microseconds since the Unix epoch */
-export const EPOCH_US = 946_684_800_000_000;
+export { EPOCH_US };
 
 /** World time `ms` as microseconds since the Unix epoch, as timers keep it */
 export const instantUs = (ms: number) => EPOCH_US + ms * 1000;
@@ -118,7 +118,7 @@ export type StepResult<R = unknown> =
   | { error: unknown; ok: false };
 
 export type StepOptions<R = unknown> = {
-  /** Move World time to this many milliseconds before running the Step */
+  /** Move World time to this many milliseconds (integer 0..8,060,514,454,740) before running the Step */
   at?: number;
   /** Optional World-scoped Idempotency key for deduplicating retried Steps */
   idempotencyKey?: string;
@@ -154,7 +154,7 @@ export type EngineOptions<V = unknown> = {
    * Host's to remove
    */
   timers?: Readonly<Record<string, (step: Step<V>, timer: Timer) => unknown>>;
-  /** World time to start at, in milliseconds; by default the World's */
+  /** World time to start at, in milliseconds (integer 0..8,060,514,454,740); by default the World's */
   worldTime?: number;
 };
 
@@ -194,11 +194,14 @@ export const createEngine = <V = unknown>(
   talk?: EngineAdapter<V>,
   options: EngineOptions<V> = {}
 ) => {
+  let worldTime =
+    options.worldTime === undefined
+      ? checkWorldTime(storedWorldTime(store))
+      : checkWorldTime(options.worldTime);
   ensureTables(store);
   const systems = options.systems ?? [];
   const handlers = options.timers ?? {};
   const between = options.between ?? (() => false);
-  let worldTime = options.worldTime ?? storedWorldTime(store);
   /** The adapter's next deadline, in World time */
   let deadline: number | undefined;
   const waiting = new Map<number, WaitingEntry<V>>();
@@ -350,6 +353,8 @@ export const createEngine = <V = unknown>(
     stepOptions: StepOptions<R>
   ): Promise<StepResult<R>> => {
     ensureRunning();
+    const nextAt =
+      stepOptions.at === undefined ? undefined : checkWorldTime(stepOptions.at);
     const hasKey = stepOptions.idempotencyKey !== undefined;
     let idempotencyKey: string | undefined;
     if (hasKey) {
@@ -390,8 +395,8 @@ export const createEngine = <V = unknown>(
       }
     }
 
-    if (stepOptions.at !== undefined) {
-      worldTime = stepOptions.at;
+    if (nextAt !== undefined) {
+      worldTime = nextAt;
     }
     const now = worldTime;
     store.transactions.recordContext('step', now);
@@ -505,14 +510,16 @@ export const createEngine = <V = unknown>(
   };
 
   /**
-   * Moves World time to `ms` and runs what is due, each as its own Step.
-   * World time is kept even when nothing is due.
+   * Moves World time to `ms` (integer `0..8,060,514,454,740`) and runs what is
+   * due, each as its own Step. World time is kept even when nothing is due.
+   * Throws `TypeError` for an out-of-range or non-integer time before writing.
    */
   const advance = async (ms: number) => {
     ensureRunning();
-    worldTime = ms;
-    putWorldTime(store, ms);
-    for (const timer of dueTimers(store, instantUs(ms))) {
+    const nextMs = checkWorldTime(ms);
+    worldTime = nextMs;
+    putWorldTime(store, nextMs);
+    for (const timer of dueTimers(store, instantUs(nextMs))) {
       // Skip any timer cancelled, replaced or owner-deleted by an earlier Step
       // in this advance, even if its rowid would otherwise have been reused
       if (!timerExists(store, timer.id)) {
@@ -520,10 +527,10 @@ export const createEngine = <V = unknown>(
       }
       await step(s => fire(s, timer));
     }
-    if (talk?.needsPump?.() || (deadline !== undefined && deadline <= ms)) {
+    if (talk?.needsPump?.() || (deadline !== undefined && deadline <= nextMs)) {
       await step(() => undefined);
     }
-    for (const system of dueSystems(store, systems, ms)) {
+    for (const system of dueSystems(store, systems, nextMs)) {
       await store.transactions.duringAsyncExecution(() =>
         runStep(s => runScheduledSystem(store, system, s.now, s), {})
       );
@@ -538,7 +545,7 @@ export const createEngine = <V = unknown>(
   const nextDeadline = (): number | undefined => {
     const at = nextTimerAt(store);
     const times = [
-      at === undefined ? undefined : Math.ceil((at - EPOCH_US) / 1000),
+      at === undefined ? undefined : ceilWorldMs(BigInt(at)),
       talk?.needsPump?.() ? worldTime : deadline,
       nextDue(store, systems)
     ].filter(t => t !== undefined);

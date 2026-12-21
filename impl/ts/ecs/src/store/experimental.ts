@@ -35,3 +35,12 @@ export {
   type SqliteBackendOpener,
   type SqliteOpenOptions
 } from './registry';
+export {
+  EPOCH_US,
+  MAX_TIMER_AT,
+  MAX_WORLD_TIME,
+  MIN_TIMER_AT,
+  checkTimerAt,
+  checkWorldTime,
+  parseStoredWorldTime
+} from './time';

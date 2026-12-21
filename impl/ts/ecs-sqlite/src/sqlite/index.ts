@@ -5,7 +5,10 @@
  * and SQL, and offers raw SQL as a capability of its own.
  */
 import {
+  checkTimerAt,
+  checkWorldTime,
   entityAllocation,
+  parseStoredWorldTime,
   type ChangeNote,
   type HostGetResult,
   type HostKey,
@@ -917,6 +920,7 @@ export const sqliteBackend = (
       db.exec('DELETE FROM ecs_engine_timers WHERE id = ?1', [id]);
     },
     restoreTimer: t => {
+      const at = checkTimerAt(t.at);
       ensureEngine();
       inSavepoint('ecs_restore_timer', () => {
         db.exec(
@@ -926,7 +930,7 @@ export const sqliteBackend = (
         db.exec(
           'INSERT INTO ecs_engine_timers (id, owner, script, name, at, message, args) ' +
             'VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)',
-          [t.id, t.owner, t.script, t.name, t.at, t.message, t.args]
+          [t.id, t.owner, t.script, t.name, at, t.message, t.args]
         );
         if (t.id > nextTimerId) {
           nextTimerId = t.id;
@@ -934,6 +938,7 @@ export const sqliteBackend = (
       });
     },
     scheduleTimer: t => {
+      const at = checkTimerAt(t.at);
       ensureEngine();
       return inSavepoint('ecs_schedule_timer', () => {
         const currentMax = Number(
@@ -953,17 +958,18 @@ export const sqliteBackend = (
         db.exec(
           'INSERT INTO ecs_engine_timers (id, owner, script, name, at, message, args) ' +
             'VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)',
-          [id, t.owner, t.script, t.name, t.at, t.message, t.args]
+          [id, t.owner, t.script, t.name, at, t.message, t.args]
         );
         return id;
       });
     },
     setWorldTime: ms => {
+      const valid = checkWorldTime(ms);
       ensureEngine();
       db.exec(
         "INSERT INTO ecs_engine_meta (key, value) VALUES ('world_time', ?1) " +
           'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-        [String(ms)]
+        [String(valid)]
       );
     },
     takeWaiting: (): StoredWaiting[] => {
@@ -988,7 +994,7 @@ export const sqliteBackend = (
         db,
         "SELECT value FROM ecs_engine_meta WHERE key = 'world_time'"
       )[0];
-      return row ? Number(row.value) : 0;
+      return row ? parseStoredWorldTime(row.value) : 0;
     }
   };
 

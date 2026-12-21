@@ -5,7 +5,7 @@ defmodule OdgnEcsEngine.StepsTest do
 
   alias NorthTalk.Capability
   alias OdgnEcs.{Column, Component, Recording}
-  alias OdgnEcsEngine.Delivery
+  alias OdgnEcsEngine.{Delivery, Tables, Timers}
   alias OdgnEcsTalk.Values
 
   @epoch ~U[2000-01-01 00:00:00Z]
@@ -40,24 +40,29 @@ defmodule OdgnEcsEngine.StepsTest do
 
   # The case's Steps, each checked as it runs
   defp run_case(spec, c, backend) do
-    {engine, ctx} = engine(spec, c, backend)
-    if c["fail_first_output"], do: Process.put(:fail_first_output, true)
+    case engine(spec, c, backend) do
+      :init_error_checked ->
+        :ok
 
-    history =
-      if c["execution_log"] do
-        {:ok, history} = OdgnEcs.Inspect.start_recording(engine.world, systems: true)
-        history
-      end
+      {engine, ctx} ->
+        if c["fail_first_output"], do: Process.put(:fail_first_output, true)
 
-    Enum.reduce(c["steps"], engine, &run_step(&1, &2, ctx))
-    OdgnEcs.close(engine.world)
+        history =
+          if c["execution_log"] do
+            {:ok, history} = OdgnEcs.Inspect.start_recording(engine.world, systems: true)
+            history
+          end
 
-    if history do
-      %{status: :detached, evicted: 0, records: records} =
-        Recording.read(history, limit: length(c["execution_log"]) + 1)
+        Enum.reduce(c["steps"], engine, &run_step(&1, &2, ctx))
+        OdgnEcs.close(engine.world)
 
-      rows = Enum.map(records, &execution_row/1)
-      assert rows |> JSON.encode!() |> JSON.decode!() == c["execution_log"]
+        if history do
+          %{status: :detached, evicted: 0, records: records} =
+            Recording.read(history, limit: length(c["execution_log"]) + 1)
+
+          rows = Enum.map(records, &execution_row/1)
+          assert rows |> JSON.encode!() |> JSON.decode!() == c["execution_log"]
+        end
     end
   end
 
@@ -108,14 +113,53 @@ defmodule OdgnEcsEngine.StepsTest do
   end
 
   defp run_step(%{"step" => input} = s, engine, _ctx) do
-    {result, engine} = OdgnEcsEngine.step(engine, input(engine, input), step_opts(s))
-    emitted = take(:steps)
+    expect = s["expect"] || %{}
 
-    if match?({:ok, %{deduplicated: true}}, result) do
-      assert emitted == []
+    if expect["argument_error"] do
+      assert_raise ArgumentError, fn ->
+        OdgnEcsEngine.step(engine, input(engine, input), step_opts(s))
+      end
+
+      assert take(:steps) == []
+
+      if Map.has_key?(expect, "world_time"),
+        do: assert(OdgnEcsEngine.world_time(engine) == expect["world_time"])
+
+      if Map.has_key?(expect, "stored_world_time"),
+        do: assert(Tables.world_time(engine.world) == expect["stored_world_time"])
+
+      engine
+    else
+      {result, engine} = OdgnEcsEngine.step(engine, input(engine, input), step_opts(s))
+      emitted = take(:steps)
+
+      if match?({:ok, %{deduplicated: true}}, result) do
+        assert emitted == []
+      end
+
+      check_step(engine, expect, result)
+      check_deadline(engine, s)
+      engine
+    end
+  end
+
+  defp run_step(%{"schedule_timer" => t} = s, engine, _ctx) do
+    expect = s["expect"] || %{}
+
+    timer = %{
+      owner: id(engine.world, t["owner"]),
+      script: t["script"],
+      name: t["name"],
+      at: t["at"],
+      message: t["message"]
+    }
+
+    if expect["argument_error"] do
+      assert_raise ArgumentError, fn -> Timers.schedule(engine.world, timer) end
+    else
+      :ok = Timers.schedule(engine.world, timer)
     end
 
-    check_step(engine, s["expect"], result)
     check_deadline(engine, s)
     engine
   end
@@ -364,6 +408,23 @@ defmodule OdgnEcsEngine.StepsTest do
     engine
   end
 
+  defp run_step(
+         %{"advance" => ms, "expect" => %{"argument_error" => true} = expect},
+         engine,
+         _ctx
+       ) do
+    assert_raise ArgumentError, fn -> OdgnEcsEngine.advance(engine, ms) end
+    assert take(:steps) == []
+
+    if Map.has_key?(expect, "world_time"),
+      do: assert(OdgnEcsEngine.world_time(engine) == expect["world_time"])
+
+    if Map.has_key?(expect, "stored_world_time"),
+      do: assert(Tables.world_time(engine.world) == expect["stored_world_time"])
+
+    engine
+  end
+
   defp run_step(%{"advance" => ms} = s, engine, _ctx) do
     engine = OdgnEcsEngine.advance(engine, ms)
     steps = take(:steps)
@@ -373,6 +434,13 @@ defmodule OdgnEcsEngine.StepsTest do
            "advance #{ms} ran #{length(steps)} Steps: #{inspect(steps)}"
 
     for {result, expect} <- Enum.zip(steps, expected), do: check_step(engine, expect, result)
+
+    if Map.has_key?(s, "world_time"),
+      do: assert(OdgnEcsEngine.world_time(engine) == s["world_time"])
+
+    if Map.has_key?(s, "stored_world_time"),
+      do: assert(Tables.world_time(engine.world) == s["stored_world_time"])
+
     check_deadline(engine, s)
     engine
   end
@@ -500,35 +568,44 @@ defmodule OdgnEcsEngine.StepsTest do
     systems = Enum.map(spec["systems"] || [], &system/1)
     :ok = OdgnEcs.System.arm(world, systems, 0)
 
-    engine =
-      OdgnEcsEngine.new(world, talk,
-        world_time: 0,
-        systems: systems,
-        output: take_shown,
-        on_step: fn result ->
-          Process.put(:steps, Process.get(:steps) ++ [result])
-        end
-      )
+    engine_opts = [
+      world_time: Map.get(c, "world_time", 0),
+      systems: systems,
+      timers: %{"host" => fn step, timer -> Timers.remove(step.world, timer) end},
+      output: take_shown,
+      on_step: fn result ->
+        Process.put(:steps, Process.get(:steps) ++ [result])
+      end
+    ]
 
-    restore_opts = fn extra ->
-      Keyword.merge(
-        [
-          on_show: on_show,
-          world_access: world_access,
-          limits: [fuel_per_run: 5_000],
-          capabilities: [&OdgnEcsTalk.Timers.capability/1, port_capability]
-        ],
-        extra
-      )
+    if c["expect_init_error"] == "argument_error" do
+      assert_raise ArgumentError, fn -> OdgnEcsEngine.new(world, talk, engine_opts) end
+      assert Tables.world_time(world) == 0
+      OdgnEcs.close(world)
+      :init_error_checked
+    else
+      engine = OdgnEcsEngine.new(world, talk, engine_opts)
+
+      restore_opts = fn extra ->
+        Keyword.merge(
+          [
+            on_show: on_show,
+            world_access: world_access,
+            limits: [fuel_per_run: 5_000],
+            capabilities: [&OdgnEcsTalk.Timers.capability/1, port_capability]
+          ],
+          extra
+        )
+      end
+
+      {engine,
+       %{
+         followups: followups,
+         restore_opts: restore_opts,
+         take_log: take_log,
+         take_shown: take_shown
+       }}
     end
-
-    {engine,
-     %{
-       followups: followups,
-       restore_opts: restore_opts,
-       take_log: take_log,
-       take_shown: take_shown
-     }}
   end
 
   defp parse_world_access("full"), do: :full
@@ -702,6 +779,7 @@ defmodule OdgnEcsEngine.StepsTest do
         check(expect, "result", out.result)
         check(expect, "answered", answered)
         check(expect, "world_time", out.world_time)
+        check(expect, "stored_world_time", Tables.world_time(engine.world))
         check(expect, "deduplicated", Map.get(out, :deduplicated))
 
         if Map.has_key?(expect, "receipt") do

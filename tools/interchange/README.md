@@ -34,8 +34,8 @@ The browser takes a file in as bytes, as loading a save does (`replaceDatabase`)
    - gives the new `garden` a Reference to the key;
    - creates an entity;
    - deletes the guard, which deletes the shadow tethered to it;
-   - runs the engine on to 6500, where the timer fires with its arguments and the System runs.
-4. **`read`**, back in the first language: reopens the World, reads every entity and Definition name back through its own API, and runs the engine on to 7500, when the System is next due.
+   - runs the engine on to 6500, where the timer fires with its arguments and the System runs, then commits a keyed Step at 5,000,000,000 ms (beyond 2^32 ms).
+4. **`read`**, back in the first language: reopens the World, reads every entity and Definition name back through its own API, and runs the engine on to 5,000,001,000 ms, when the System runs again.
 
 ## The paths
 

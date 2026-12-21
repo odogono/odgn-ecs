@@ -671,6 +671,91 @@ defmodule OdgnEcsEngine.HostTest do
     end
   end
 
+  describe "World time and timer bounds on SQLite (S8)" do
+    test "refuses invalid World times and timer instants before creating engine tables" do
+      {:ok, world} = OdgnEcs.open(":memory:")
+      {:ok, owner} = OdgnEcs.create(world)
+      max_wt = Tables.max_world_time()
+      max_at = Tables.max_timer_at()
+      min_at = Tables.min_timer_at()
+
+      for bad <- [-1, 1.5, 2.0, max_wt + 1, 9_007_199_254_740_991, "10", nil] do
+        assert_raise ArgumentError, fn -> Tables.put_world_time(world, bad) end
+
+        assert_raise ArgumentError, fn ->
+          world.backend.engine_put_world_time(world.state, bad)
+        end
+
+        assert_raise ArgumentError, fn -> OdgnEcsEngine.new(world, world_time: bad) end
+      end
+
+      assert_raise ArgumentError, fn ->
+        Timers.schedule(world, %{
+          owner: owner,
+          script: "host",
+          name: "late",
+          at: max_at + 1,
+          message: "ring"
+        })
+      end
+
+      assert_raise ArgumentError, fn ->
+        Timers.schedule(world, %{
+          owner: owner,
+          script: "host",
+          name: "early",
+          at: min_at - 1,
+          message: "ring"
+        })
+      end
+
+      assert OdgnEcs.SQL.all!(
+               OdgnEcsSqlite.conn!(world),
+               "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'ecs_engine_%'"
+             ) == []
+
+      engine = OdgnEcsEngine.new(world)
+      _engine = OdgnEcsEngine.advance(engine, 500)
+
+      :ok = OdgnEcs.begin(world)
+      :ok = Tables.put_world_time(world, 900)
+      assert_raise ArgumentError, fn -> Tables.put_world_time(world, 1.5) end
+      assert Tables.world_time(world) == 900
+      :ok = OdgnEcs.rollback(world)
+      assert Tables.world_time(world) == 500
+
+      :ok = OdgnEcs.close(world)
+    end
+
+    @tag :tmp_dir
+    test "refuses an existing SQLite file that holds a fractional or invalid World time", %{
+      tmp_dir: dir
+    } do
+      max_wt = Tables.max_world_time()
+
+      for raw <- ["1.5", "NaN", "-1", Integer.to_string(max_wt + 1)] do
+        path = Path.join(dir, "bad-#{String.replace(raw, ~r/[^a-zA-Z0-9]/, "_")}.db")
+        {:ok, w1} = OdgnEcs.open(path)
+        _ = OdgnEcsEngine.new(w1)
+
+        OdgnEcs.SQL.run!(
+          OdgnEcsSqlite.conn!(w1),
+          "INSERT INTO ecs_engine_meta (key, value) VALUES ('world_time', ?1) " <>
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+          [raw]
+        )
+
+        :ok = OdgnEcs.close(w1)
+
+        {:ok, w2} = OdgnEcs.open(path)
+        assert_raise ArgumentError, fn -> Tables.world_time(w2) end
+        assert_raise ArgumentError, fn -> OdgnEcsEngine.new(w2) end
+        assert_raise ArgumentError, fn -> OdgnEcs.Inspect.clocks(w2) end
+        :ok = OdgnEcs.close(w2)
+      end
+    end
+  end
+
   defp collect(acc \\ []) do
     receive do
       {:ran, name, at} -> collect([{name, at} | acc])
