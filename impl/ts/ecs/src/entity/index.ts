@@ -46,6 +46,22 @@ export const createEntity: CreateEntityOverloads = <
   world: World<TComponents>,
   initialComponents?: C
 ): EntityWithComponents<TComponents, keyof C & keyof TComponents> => {
+  const prepared: [string, TComponents[string]][] = [];
+  if (initialComponents) {
+    for (const [c, data] of Object.entries(initialComponents)) {
+      if (data !== undefined) {
+        prepared.push([
+          c,
+          applyComponentDefaults(
+            world,
+            c,
+            data as Record<string, unknown>
+          ) as TComponents[string]
+        ]);
+      }
+    }
+  }
+
   const eid = createInStore(world.store);
   world.noteChange(eid, true);
 
@@ -54,26 +70,13 @@ export const createEntity: CreateEntityOverloads = <
     world
   };
   world.entityCache.set(eid, {});
-  if (initialComponents) {
-    for (const [c, data] of Object.entries(initialComponents)) {
-      const name = c as string;
-      if (data) {
-        // Apply default values from the component schema
-        const dataWithDefaults = applyComponentDefaults(world, name, data);
+  for (const [name, dataWithDefaults] of prepared) {
+    entity[name] = makeTrackedComponent(entity, name, dataWithDefaults, false);
 
-        entity[name] = makeTrackedComponent(
-          entity,
-          name,
-          dataWithDefaults,
-          false
-        );
-
-        if (!world.dirtyEntities.has(eid)) {
-          world.dirtyEntities.set(eid, new Set());
-        }
-        world.dirtyEntities.get(eid)!.add(name);
-      }
+    if (!world.dirtyEntities.has(eid)) {
+      world.dirtyEntities.set(eid, new Set());
     }
+    world.dirtyEntities.get(eid)!.add(name);
   }
   // Wrap in a Proxy that intercepts component add/remove via assignment
   const proxied = proxyEntity(world, entity);

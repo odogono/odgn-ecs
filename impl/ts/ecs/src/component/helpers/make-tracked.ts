@@ -1,3 +1,4 @@
+import { StoreError } from '../../store';
 import type { Components, GenericEntity } from '../../types';
 
 export const makeTrackedComponent = <
@@ -65,8 +66,30 @@ export const makeTrackedComponent = <
 
   return new Proxy(tracked, {
     set(target, prop, value) {
+      let next = value;
+      if (typeof prop === 'string') {
+        const def = world.defs.get(componentName as string);
+        if (def) {
+          const col = def.component.columns.find(c => c.name === prop);
+          if (!col) {
+            throw new StoreError(
+              'unknown_property',
+              `Component '${def.name}' has no property '${prop}'.`
+            );
+          }
+          if ((value === null || value === undefined) && !col.optional) {
+            throw new StoreError(
+              'missing_value',
+              `Component '${def.name}' needs a value for '${col.name}'.`
+            );
+          }
+          if (value === undefined) {
+            next = null;
+          }
+        }
+      }
       world.noteChange(id);
-      target[prop] = value;
+      target[prop] = next;
       if (!world.dirtyEntities.has(id)) {
         world.dirtyEntities.set(id, new Set());
       }

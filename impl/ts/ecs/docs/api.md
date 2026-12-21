@@ -20,7 +20,8 @@ const stats = defineComponent({
 - `s.enum(['idle', 'walking'])` types the field as `'idle' | 'walking'`.
 - `world.create` may leave out fields that have a `.default()`; reads still type them as present.
 - Each field is a column of the same name; `id` and `eid` are reserved field names.
-- A column is required unless made `.optional()`. A required column with no `.default()` gets a zero value (`''`, `0`, `false`) on create.
+- A column is required unless made `.optional()` (in EDL `def` blocks, an unflagged column is optional and `not null` is required).
+- `world.create`, `addComponent` / `addComponents`, entity proxy assignment (`e.comp = {…}`), and component proxy field assignment (`e.comp.prop = …`) follow the Store's value rules: unknown properties throw `StoreError('unknown_property')`, omitted properties take their declared `.default()` or `null`, explicit `null` bypasses defaults, and omitted or `null` required properties without defaults throw `StoreError('missing_value')`. `world.create` checks initial components before allocating an entity.
 - `addComponent` / `removeComponent` (`component/add.ts`, `remove.ts`) are the function forms of assigning to an entity.
 
 ## World: `src/world/index.ts`

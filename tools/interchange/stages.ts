@@ -342,10 +342,16 @@ const play = async (target: Target) => {
   const keyStats = get(store, id('key'), 'stats');
   // a Reference to an entity the new text added
   put(store, id('garden'), 'holder', { item: id('key') });
-  // an entity made in this language, after the ones the other made
-  const quinn = createEntity(store);
-  put(store, quinn, 'described', { name: 'Quinn' });
-  put(store, quinn, 'location', { in: id('garden') });
+  // an entity made in this language, after the ones the other made;
+  // omitted properties (`described.note`, `meta.props`) must read back as null
+  const quinn = world.create({
+    described: { name: 'Quinn' },
+    location: { in: id('garden') },
+    meta: {}
+  }).id;
+  world.flush();
+  const quinnDescribed = get(store, quinn, 'described');
+  const quinnMeta = get(store, quinn, 'meta');
   // deleting the guard takes the shadow tethered to it (`cascade`)
   const guard = id('guard');
   const shadow = id('shadow');
@@ -377,6 +383,8 @@ const play = async (target: Target) => {
       guard: exists(store, guard),
       key_stats: keyStats,
       quinn,
+      quinn_described: quinnDescribed,
+      quinn_meta: quinnMeta,
       shadow: exists(store, shadow),
       timers: timers(store)
     },

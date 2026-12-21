@@ -210,10 +210,14 @@ defmodule Interchange do
     key_stats = OdgnEcs.get(world, id.("key"), "stats")
     # a Reference to an entity the new text added
     :ok = OdgnEcs.put(world, id.("garden"), "holder", %{"item" => id.("key")})
-    # an entity made in this language, after the ones the other made
+    # an entity made in this language, after the ones the other made;
+    # omitted properties (`described.note`, `meta.props`) must read back as null
     {:ok, quinn} = OdgnEcs.create(world)
     :ok = OdgnEcs.put(world, quinn, "described", %{"name" => "Quinn"})
     :ok = OdgnEcs.put(world, quinn, "location", %{"in" => id.("garden")})
+    :ok = OdgnEcs.put(world, quinn, "meta", %{})
+    quinn_described = OdgnEcs.get(world, quinn, "described")
+    quinn_meta = OdgnEcs.get(world, quinn, "meta")
     # deleting the guard takes the shadow tethered to it (`cascade`)
     guard = id.("guard")
     shadow = id.("shadow")
@@ -246,6 +250,8 @@ defmodule Interchange do
         "guard" => OdgnEcs.exists?(world, guard),
         "key_stats" => key_stats,
         "quinn" => quinn,
+        "quinn_described" => quinn_described,
+        "quinn_meta" => quinn_meta,
         "shadow" => OdgnEcs.exists?(world, shadow),
         "timers" => timers(world)
       },

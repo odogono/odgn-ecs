@@ -55,6 +55,7 @@ type Expect = {
   definitions?: unknown[];
   details?: unknown[];
   diagnostics?: unknown[];
+  edl_values?: Record<string, Record<string, Json>>;
   error?: string;
   identities?: unknown[];
   ids?: Record<string, number>;
@@ -549,6 +550,16 @@ const runStep = (run: Run, step: Step) => {
   if (want.world) {
     const { ids, state } = read(run);
     expect(state).toEqual(resolve(want.world, ids) as never);
+  }
+  if (want.edl_values) {
+    const { ids } = read(run);
+    const actual = Object.fromEntries(
+      Object.keys(want.edl_values).map(label => [
+        label,
+        edlRecord(run.world).getEDLValues(ids.get(label)!)
+      ])
+    );
+    expect(actual).toEqual(resolve(want.edl_values, ids) as never);
   }
   if (want.names) {
     expect(Object.fromEntries(run.world.getDefinitionNames())).toEqual(

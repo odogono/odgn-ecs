@@ -10,7 +10,10 @@ describe('Entity', () => {
     test('should create a world with a complex entity', async () => {
       const edl = `
     def name { nickname: string }
-    def stats { health: int mana: int }
+    def stats {
+      health: int
+      mana: int
+    }
     def isSitting { sitting: bool }
     def inventory { items: json }
     def location { locationId: eid }

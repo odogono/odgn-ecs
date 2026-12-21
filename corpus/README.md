@@ -232,6 +232,8 @@ A `parse`, `compose`, `build` or `migrate` step may have an `expect`. It checks 
 
   `edl_definition` is left out of the data, as the label holds it. `{"$ref": label}` stands for that entity's id.
 
+- **`edl_values`**: saved `edl_value` maps for named entities, as `{label: {component: data}}` with `{"$ref": label}` placeholders, checking what the Build or Migration recorded as the Authored baseline.
+
 - **`plan`**: the Migration plan. Entities are named, not numbered, and every list is sorted:
   - `atoms`: `{added, changed, removed}`
   - `created`

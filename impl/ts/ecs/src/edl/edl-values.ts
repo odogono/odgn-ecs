@@ -1,19 +1,46 @@
-import { applyComponentDefaults } from '../component/defaults';
-import { stableJson, type Data } from '../store';
+import {
+  StoreError,
+  normalise as normaliseComponent,
+  stableJson,
+  type Data
+} from '../store';
 import type { Components, GenericEntity } from '../types';
 import type { World } from '../world';
 
-/** A component's fields as the world would store them, as a structured object */
+const isDate = (value: unknown): value is Date =>
+  Object.prototype.toString.call(value) === '[object Date]';
+
+const toStoreInput = (
+  data: Record<string, unknown> | null | undefined
+): Record<string, unknown> => {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return (data ?? {}) as Record<string, unknown>;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(data)) {
+    if (v !== undefined) {
+      out[k] = isDate(v) ? v.toISOString() : v;
+    }
+  }
+  return out;
+};
+
+/**
+ * A component's fields as the store normalises them: declared defaults filled,
+ * omitted optional properties as null, and unknown or missing required values
+ * refused with `StoreError`.
+ */
 export const normalise = <T extends Components>(
   world: World<T>,
   name: string,
   data: Record<string, unknown> | null | undefined
 ): Data => {
-  const columns = world.defs.get(name)?.schema.columns ?? [];
-  const withDefaults = applyComponentDefaults(world, name, data ?? {});
-  return Object.fromEntries(
-    columns.map(({ name: field }) => [field, withDefaults[field] ?? null])
-  );
+  const def = world.store.components.get(name);
+  if (!def) {
+    throw new StoreError('unknown_component', `Unknown component '${name}'.`);
+  }
+  const values = normaliseComponent(def, toStoreInput(data));
+  return Object.fromEntries(def.columns.map((col, i) => [col.name, values[i]]));
 };
 
 /**
@@ -31,7 +58,7 @@ export const isPlayState = <T extends Components>(
 export const readComponents = <T extends Components>(
   world: World<T>,
   eid: number
-) =>
+): Record<string, Record<string, unknown> | undefined> =>
   (world.query({
     asProxy: false,
     entity: { id: eid, world } as GenericEntity<T>,

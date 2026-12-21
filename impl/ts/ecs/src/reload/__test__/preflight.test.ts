@@ -243,11 +243,27 @@ test('new time defaults are frozen in the plan without registering the definitio
   });
 });
 
-test('the first preview exposes a Build fallback for an omitted optional property', async () => {
+test('Build leaves an omitted optional property as null and preview rewrites a pre-fix fallback', async () => {
   const composition = composeEDL('def p { x: int }\nentity gate { p {} }');
   const world = await createWorld(composition);
   onTestFinished(() => world.close());
+  expect(get(world.store, 1, 'p')).toEqual({ x: null });
+  expect(edlRecord(world).getEDLValues(1).p).toEqual({ x: null });
+
   const session = createReloadSession(world, { composition });
+  const noop = preflightReload(session, {});
+  if (noop.status !== 'ready') {
+    throw new Error(JSON.stringify(noop));
+  }
+  const noopRow = noop.plan.entities[0]!;
+  if (!noopRow.components) {
+    throw new Error('Missing gate');
+  }
+  expect(noopRow.changes).toEqual([]);
+
+  // Simulate a World built before #113 where Build filled omitted `x: int` with 0
+  put(world.store, 1, 'p', { x: 0 });
+  edlRecord(world).setEDLValues(1, { p: { x: 0 } });
   const result = preflightReload(session, {});
   if (result.status !== 'ready') {
     throw new Error(JSON.stringify(result));
@@ -265,7 +281,6 @@ test('the first preview exposes a Build fallback for an omitted optional propert
       path: ['p', 'x']
     }
   ]);
-  expect(get(world.store, 1, 'p')).toEqual({ x: 0 });
 });
 
 const ready = (

@@ -2,6 +2,34 @@ import type { Components, EntityWithComponents, GenericEntity } from '../types';
 import { applyComponentDefaults } from './defaults';
 import { makeTrackedComponent } from './helpers/make-tracked';
 
+const attachComponent = <
+  TWorldComponents extends Components,
+  TComponentName extends keyof TWorldComponents
+>(
+  entity: GenericEntity<TWorldComponents>,
+  componentName: TComponentName,
+  dataWithDefaults: TWorldComponents[TComponentName]
+) => {
+  const { id, world } = entity;
+  // Check if component already exists and has been persisted
+  const existingComponent =
+    world.entityCache.get(id)?.[componentName as string];
+  const isUpdate = existingComponent !== undefined && existingComponent.exists;
+
+  (entity as Record<PropertyKey, unknown>)[componentName] =
+    makeTrackedComponent(
+      entity,
+      componentName,
+      dataWithDefaults,
+      isUpdate // mark as existing if updating, new if adding
+    ) as TWorldComponents[TComponentName];
+
+  if (!world.dirtyEntities.has(id)) {
+    world.dirtyEntities.set(id, new Set());
+  }
+  world.dirtyEntities.get(id)!.add(componentName);
+};
+
 export const addComponent = <
   TWorldComponents extends Components,
   TComponentName extends keyof TWorldComponents
@@ -17,30 +45,14 @@ export const addComponent = <
     throw new Error('Entity ID is required');
   }
 
-  // Check if component already exists and has been persisted
-  const existingComponent =
-    world.entityCache.get(id)?.[componentName as string];
-  const isUpdate = existingComponent !== undefined && existingComponent.exists;
-
   // Apply default values from the component schema
   const dataWithDefaults = applyComponentDefaults(
     world,
     componentName as string,
     data as Record<string, unknown>
-  );
+  ) as TWorldComponents[TComponentName];
 
-  (entity as Record<PropertyKey, unknown>)[componentName] =
-    makeTrackedComponent(
-      entity,
-      componentName,
-      dataWithDefaults as TWorldComponents[TComponentName],
-      isUpdate // mark as existing if updating, new if adding
-    ) as TWorldComponents[TComponentName];
-
-  if (!world.dirtyEntities.has(id)) {
-    world.dirtyEntities.set(id, new Set());
-  }
-  world.dirtyEntities.get(id)!.add(componentName);
+  attachComponent(entity, componentName, dataWithDefaults);
 
   return entity as EntityWithComponents<TWorldComponents, TComponentName>;
 };
@@ -62,14 +74,25 @@ export const addComponents = <
     throw new Error('Entity ID is required');
   }
 
-  // Each component goes through addComponent, so one that the entity
-  // already has replaces it rather than being added a second time
+  // Validate and prepare every component before mutating the entity
+  const prepared: [
+    keyof TWorldComponents,
+    TWorldComponents[keyof TWorldComponents]
+  ][] = [];
   for (const [componentName, data] of Object.entries(components)) {
-    addComponent(
-      entity,
+    prepared.push([
       componentName as keyof TWorldComponents,
-      data as TWorldComponents[keyof TWorldComponents]
-    );
+      applyComponentDefaults(
+        entity.world,
+        componentName,
+        data as Record<string, unknown>
+      ) as TWorldComponents[keyof TWorldComponents]
+    ]);
+  }
+
+  // Each component replaces any existing one on the entity
+  for (const [componentName, dataWithDefaults] of prepared) {
+    attachComponent(entity, componentName, dataWithDefaults);
   }
 
   return entity as EntityWithComponents<
