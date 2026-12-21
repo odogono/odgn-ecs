@@ -2,6 +2,8 @@
 
 Where the TypeScript and Elixir implementations still behave differently. Each entry gives a minimal reproduction and the intended rule, where one is decided. Fixing an entry follows [ADR 0001](../docs/adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md): the rule, a corpus case and every implementation change in one PR, and the entry moves to [Resolved](#resolved).
 
+The register records differences between the languages. Within one language, every backend gives the same results and errors for shared behaviour ([`store.md`](store.md), [ADR 0004](../docs/adr/0004-separate-worlds-from-storage-backends.md)), so a difference between memory and SQLite, or Mnesia in Elixir, is a bug, not an entry. What only one backend offers, such as raw SQL or Mnesia's own error kinds ([language-specific extensions](README.md#language-specific-extensions)), is not shared behaviour, and neither are connection settings such as those in S9.
+
 Neither the extraction baseline nor the interchange corpus depends on an open entry. None of them loses data in a World file that both languages write and read. They show up when EDL or data goes beyond what the other language accepts.
 
 Found by running both implementations side by side for [#5](https://github.com/odogono/odgn-ecs/issues/5).
