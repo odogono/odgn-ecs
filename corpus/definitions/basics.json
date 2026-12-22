@@ -761,7 +761,7 @@
               {
                 "name": "rank",
                 "type": "int",
-                "default": 2
+                "default": 1
               }
             ]
           }
@@ -880,6 +880,123 @@
             "note": "keep"
           }
         ]
+      ]
+    },
+    {
+      "name": "dropping a restrict Reference property allows deleting its target",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "pin",
+            "columns": [
+              {
+                "name": "target",
+                "type": "eid",
+                "on_delete": "restrict"
+              },
+              {
+                "name": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        [
+          "put",
+          "b",
+          "pin",
+          {
+            "target": {
+              "$ref": "a"
+            },
+            "note": "keep"
+          }
+        ],
+        [
+          "define",
+          {
+            "name": "pin",
+            "columns": [
+              {
+                "name": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        ["delete", "a"],
+        ["exists", "b", true],
+        [
+          "get",
+          "b",
+          "pin",
+          {
+            "note": "keep"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a failed redefinition keeps existing cascade triggers",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "link",
+            "columns": [
+              {
+                "name": "target",
+                "type": "eid",
+                "optional": true,
+                "on_delete": "cascade"
+              },
+              {
+                "name": "tag",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        [
+          "put",
+          "a",
+          "link",
+          {
+            "target": null,
+            "tag": "dup"
+          }
+        ],
+        [
+          "put",
+          "b",
+          "link",
+          {
+            "target": {
+              "$ref": "a"
+            },
+            "tag": "dup"
+          }
+        ],
+        [
+          "fails",
+          "incompatible_change",
+          [
+            "define",
+            {
+              "name": "link",
+              "columns": [
+                {
+                  "name": "tag",
+                  "type": "string",
+                  "unique": true
+                }
+              ]
+            }
+          ]
+        ],
+        ["delete", "a"],
+        ["exists", "b", false]
       ]
     }
   ]

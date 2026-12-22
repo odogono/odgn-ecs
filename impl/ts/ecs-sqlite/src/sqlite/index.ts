@@ -46,6 +46,7 @@ import {
   changeSql,
   createSql,
   decodeValue,
+  dropCascadeSql,
   dropChangeSql,
   foreignKeys,
   ident,
@@ -711,13 +712,7 @@ export const sqliteBackend = (
             [next.name, toJSON(next)]
           );
         } else if (toJSON(previous) !== toJSON(next)) {
-          for (const col of previous.columns) {
-            if (col.type === 'eid' && col.onDelete === 'cascade') {
-              db.exec(
-                `DROP TRIGGER IF EXISTS ${ident(`t_${tableName(previous)}_${col.name}`)}`
-              );
-            }
-          }
+          execAll(db, dropCascadeSql(previous));
           changeTable(previous, next, steps);
         }
         ensureKeys(next);

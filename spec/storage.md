@@ -10,14 +10,14 @@ Where the implementations still differ, [`discrepancies.md`](discrepancies.md) s
 
 A World file's format is `PRAGMA user_version`, its **marker**, a positive integer. The format moves only when the layout does. `application_id` is left at 0.
 
-| Marker | Tables | The file is | Opening it |
-| --- | --- | --- | --- |
-| 0 | neither `entities` nor `ecs_components` | a new World. Any tables it holds are a Host's. | makes the World in the current format |
-| 0 | either of them | format 1, unmarked: every World written before the marker. A file with only one of them is a World whose making was cut short. | marks it, and makes the other |
-| the current format | any | current | opens it as it is |
-| below the current format | any | older | upgrades it, one format at a time |
-| above the current format | any | newer | refuses it, with a `newer_format` error |
-| below 0 | any | invalid: no format has a negative marker | refuses it, with an `invalid_format` error |
+| Marker                   | Tables                                  | The file is                                                                                                                    | Opening it                                 |
+| ------------------------ | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
+| 0                        | neither `entities` nor `ecs_components` | a new World. Any tables it holds are a Host's.                                                                                 | makes the World in the current format      |
+| 0                        | either of them                          | format 1, unmarked: every World written before the marker. A file with only one of them is a World whose making was cut short. | marks it, and makes the other              |
+| the current format       | any                                     | current                                                                                                                        | opens it as it is                          |
+| below the current format | any                                     | older                                                                                                                          | upgrades it, one format at a time          |
+| above the current format | any                                     | newer                                                                                                                          | refuses it, with a `newer_format` error    |
+| below 0                  | any                                     | invalid: no format has a negative marker                                                                                       | refuses it, with an `invalid_format` error |
 
 The current format is 2. A marker of 0 with no tables is the only empty case: a file with a higher marker and no tables is still newer.
 
@@ -42,30 +42,30 @@ If any step fails, such as on a definition that can't be read (`invalid_componen
 
 ## What a World file holds
 
-| Object | Kind | Owner | Holds |
-| --- | --- | --- | --- |
-| `entities` | table | store | one row per entity |
-| `ecs_components` | table | store | each Component Definition |
-| `c_<component>` | table, one per component | store | the component's data, one row per entity that has it |
-| `i_c_<component>_<property>` | index | store | an index on a Reference, or on an `index` property |
-| `t_c_<component>_<property>` | trigger on `entities` | store | deletes the holders of a `cascade` Reference |
-| `ecs_systems` | table | store | each System's last run |
-| `ecs_world_meta` | table | store | World identity (`world_id`, canonical lowercase UUID) |
-| `ecs_host_collections` | table | store | declared Host collections and their key type (`string` or `int`) |
-| `ecs_host_items_string` | table | store | string-keyed Host collection entries (JSON values, ordered by UTF-8 bytes) |
-| `ecs_host_items_int` | table | store | integer-keyed Host collection entries (JSON values, ordered numerically) |
-| `ecs_engine_receipts` | table | engine | transactional Step receipts keyed by Idempotency key |
-| `edl_definition` component, `c_edl_definition` | component table | EDL | each entity's Definition name |
-| `edl_deleted_name` | table | EDL | the names of entities deleted in play |
-| `edl_definition_deleted` | trigger on `entities` | EDL | moves a deleted entity's name into `edl_deleted_name` |
-| `edl_lineage` | table | EDL | each atom's and entity's bases |
-| `edl_script_owner` | table | EDL | the atoms and entities that own a Script, and where it is |
-| `edl_value` | table | EDL | what the EDL last set on each named entity |
-| `edl_meta` | table | EDL | the EDL's hash |
-| `ecs_engine_meta` | table | engine | World time |
-| `ecs_engine_timers`, index `ecs_engine_timers_at` | table | engine | durable timers |
-| `ecs_engine_waiting` | table | engine | inputs still waiting at the last commit |
-| `ecs_meta` | table | TypeScript World only | the Frame loop's time, which the engine doesn't use. Elixir inspects it during transfer without writing it (see [S1](discrepancies.md#storage-and-values)). |
+| Object                                            | Kind                     | Owner                 | Holds                                                                                                                                                       |
+| ------------------------------------------------- | ------------------------ | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `entities`                                        | table                    | store                 | one row per entity                                                                                                                                          |
+| `ecs_components`                                  | table                    | store                 | each Component Definition                                                                                                                                   |
+| `c_<component>`                                   | table, one per component | store                 | the component's data, one row per entity that has it                                                                                                        |
+| `i_c_<component>_<property>`                      | index                    | store                 | an index on a Reference, or on an `index` property                                                                                                          |
+| `t_c_<component>_<property>`                      | trigger on `entities`    | store                 | deletes the holders of a `cascade` Reference                                                                                                                |
+| `ecs_systems`                                     | table                    | store                 | each System's last run                                                                                                                                      |
+| `ecs_world_meta`                                  | table                    | store                 | World identity (`world_id`, canonical lowercase UUID)                                                                                                       |
+| `ecs_host_collections`                            | table                    | store                 | declared Host collections and their key type (`string` or `int`)                                                                                            |
+| `ecs_host_items_string`                           | table                    | store                 | string-keyed Host collection entries (JSON values, ordered by UTF-8 bytes)                                                                                  |
+| `ecs_host_items_int`                              | table                    | store                 | integer-keyed Host collection entries (JSON values, ordered numerically)                                                                                    |
+| `ecs_engine_receipts`                             | table                    | engine                | transactional Step receipts keyed by Idempotency key                                                                                                        |
+| `edl_definition` component, `c_edl_definition`    | component table          | EDL                   | each entity's Definition name                                                                                                                               |
+| `edl_deleted_name`                                | table                    | EDL                   | the names of entities deleted in play                                                                                                                       |
+| `edl_definition_deleted`                          | trigger on `entities`    | EDL                   | moves a deleted entity's name into `edl_deleted_name`                                                                                                       |
+| `edl_lineage`                                     | table                    | EDL                   | each atom's and entity's bases                                                                                                                              |
+| `edl_script_owner`                                | table                    | EDL                   | the atoms and entities that own a Script, and where it is                                                                                                   |
+| `edl_value`                                       | table                    | EDL                   | what the EDL last set on each named entity                                                                                                                  |
+| `edl_meta`                                        | table                    | EDL                   | the EDL's hash                                                                                                                                              |
+| `ecs_engine_meta`                                 | table                    | engine                | World time                                                                                                                                                  |
+| `ecs_engine_timers`, index `ecs_engine_timers_at` | table                    | engine                | durable timers                                                                                                                                              |
+| `ecs_engine_waiting`                              | table                    | engine                | inputs still waiting at the last commit                                                                                                                     |
+| `ecs_meta`                                        | table                    | TypeScript World only | the Frame loop's time, which the engine doesn't use. Elixir inspects it during transfer without writing it (see [S1](discrepancies.md#storage-and-values)). |
 
 The adapter creates nothing in the file.
 
@@ -123,7 +123,7 @@ CREATE TABLE "c_stats" (eid INTEGER PRIMARY KEY REFERENCES entities(eid) ON DELE
 - **A `unique` property** is `UNIQUE`.
 - **A `case_insensitive` property** is `COLLATE NOCASE`.
 - **A Reference** (`eid`) also gets the clause `REFERENCES entities(eid) ON DELETE RESTRICT`, `SET NULL` or `CASCADE`, for `on_delete` `restrict`, `nullify` or `cascade`. Every Reference is indexed, as is every `index` property, unless it is `unique`.
-- **A `cascade` Reference** also gets a `BEFORE DELETE` trigger on `entities`. When the entity it refers to is deleted, the trigger deletes the holder: the whole entity, not just its row.
+- **A `cascade` Reference** also gets a `BEFORE DELETE` trigger on `entities`. When the entity it refers to is deleted, the trigger deletes the holder: the whole entity, not just its row. Redefining a component drops the previous definition's cascade triggers before changing or rebuilding the table, then creates triggers for the new definition's `cascade` References.
 - **Writing a component** upserts its row (`INSERT … ON CONFLICT(eid) DO UPDATE`), replacing the whole component as [`store.md`](store.md#writing-and-reading-components) says.
 
 ### EDL
@@ -177,15 +177,15 @@ CREATE INDEX ecs_engine_timers_at ON ecs_engine_timers (at);
 
 The [types](store.md#types) are stored like this:
 
-| Type | SQLite column | Written | Read |
-| --- | --- | --- | --- |
-| `int` | `INTEGER` | an integer | an integer |
-| `eid` | `INTEGER`, with a foreign key | an entity's id | an id |
-| `float` | `REAL` | any number, stored as a real | a number |
-| `boolean` | `INTEGER` | `true` as `1`, `false` as `0` | `true` for `1`, else `false` |
-| `json` | `TEXT` | any value but null, as JSON | the parsed value |
-| `array` | `TEXT` | a list, as JSON | the parsed list |
-| `string`, `email`, `enum`, `datetime`, `date`, `time`, `timestamp` | `TEXT` | a string, unchecked | the string |
+| Type                                                               | SQLite column                 | Written                       | Read                         |
+| ------------------------------------------------------------------ | ----------------------------- | ----------------------------- | ---------------------------- |
+| `int`                                                              | `INTEGER`                     | an integer                    | an integer                   |
+| `eid`                                                              | `INTEGER`, with a foreign key | an entity's id                | an id                        |
+| `float`                                                            | `REAL`                        | any number, stored as a real  | a number                     |
+| `boolean`                                                          | `INTEGER`                     | `true` as `1`, `false` as `0` | `true` for `1`, else `false` |
+| `json`                                                             | `TEXT`                        | any value but null, as JSON   | the parsed value             |
+| `array`                                                            | `TEXT`                        | a list, as JSON               | the parsed list              |
+| `string`, `email`, `enum`, `datetime`, `date`, `time`, `timestamp` | `TEXT`                        | a string, unchecked           | the string                   |
 
 - **Null:** a null property is SQL `NULL` in every type. A `json` property holding JSON `null` is stored as `NULL` too, so a null JSON value and an unset one read back alike.
 - **Floats:** JSON text may write a whole-number float as `2` or `2.0`. A reader must treat the two as the same number (see `edl_value` below).
@@ -195,7 +195,22 @@ The [types](store.md#types) are stored like this:
 `ecs_components.columns` holds a definition as JSON, with its keys sorted:
 
 ```json
-{"buildable":false,"columns":[{"case_insensitive":false,"default":10,"index":true,"name":"hp","on_delete":"restrict","optional":false,"type":"int","unique":false}],"play_state":false}
+{
+  "buildable": false,
+  "columns": [
+    {
+      "case_insensitive": false,
+      "default": 10,
+      "index": true,
+      "name": "hp",
+      "on_delete": "restrict",
+      "optional": false,
+      "type": "int",
+      "unique": false
+    }
+  ],
+  "play_state": false
+}
 ```
 
 Every column has all eight keys. `on_delete` is written for every column, including ones that aren't References.
@@ -205,7 +220,7 @@ Readers also accept the older forms:
 - a bare JSON array of columns, from before `play_state`;
 - columns missing `buildable`, `play_state`, `index`, `case_insensitive` or `on_delete`, which read as `false` or `restrict`.
 
-**Redefining a component** follows [`store.md`](store.md#redefinition). If the new definition's JSON equals the stored one, nothing happens. Otherwise the compatible changes are made to the component table in place, and the `ecs_components` row is rewritten. Changing `unique` or `case_insensitive` rebuilds the table.
+**Redefining a component** follows [`store.md`](store.md#redefinition). If the new definition's JSON equals the stored one, nothing happens. Otherwise the compatible changes are made to the component table in place, and the `ecs_components` row is rewritten. Changing `unique` or `case_insensitive`, or dropping a `unique` or `eid` property, rebuilds the table.
 
 A World must therefore be opened with definitions its file can follow. A World that the pre-extraction TypeScript wrote stores every Reference optional: open it with the Reference declared optional.
 
@@ -215,22 +230,22 @@ A default lives in the definition (`default`), never in SQL. The library applies
 
 ### Other values
 
-| Where | Encoding |
-| --- | --- |
-| `edl_value.value` | JSON with keys sorted. Readers compare a saved value with the World's as JSON values, not text: key order, and `2` against `2.0`, don't count as changes. |
-| `edl_lineage.bases` | a JSON array of names, `["room"]`, `[]` |
-| `ecs_engine_meta.world_time` | an integer as decimal text, `"3000"` |
-| `ecs_engine_timers.args` | the arguments as a NorthTalk list Value, encoded as NorthTalk encodes Values: `[5,"loud"]` |
-| `ecs_meta.time` (TypeScript only) | a JSON number |
+| Where                             | Encoding                                                                                                                                                  |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `edl_value.value`                 | JSON with keys sorted. Readers compare a saved value with the World's as JSON values, not text: key order, and `2` against `2.0`, don't count as changes. |
+| `edl_lineage.bases`               | a JSON array of names, `["room"]`, `[]`                                                                                                                   |
+| `ecs_engine_meta.world_time`      | an integer as decimal text, `"3000"`                                                                                                                      |
+| `ecs_engine_timers.args`          | the arguments as a NorthTalk list Value, encoded as NorthTalk encodes Values: `[5,"loud"]`                                                                |
+| `ecs_meta.time` (TypeScript only) | a JSON number                                                                                                                                             |
 
 ## Units and ranges
 
-| Quantity | Unit | Origin |
-| --- | --- | --- |
-| World time, `ecs_engine_meta.world_time` | integer milliseconds, `0` to `8,060,514,454,740` | 0 when the World starts. World time moves only when the Host moves it, never with the wall clock. |
-| A System's interval and `ecs_systems.last_run` | milliseconds of World time, as the engine runs Systems | |
-| A timer's `at` | integer **microseconds** since the Unix epoch, at most `9,007,199,254,740,000` (within ±(2<sup>53</sup> − 1)) | World time 0 is 2000-01-01T00:00:00Z. World time 6500 ms is `946684806500000`. |
-| Time defaults | UTC ISO-8601 text | the wall clock |
+| Quantity                                       | Unit                                                                                                          | Origin                                                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| World time, `ecs_engine_meta.world_time`       | integer milliseconds, `0` to `8,060,514,454,740`                                                              | 0 when the World starts. World time moves only when the Host moves it, never with the wall clock. |
+| A System's interval and `ecs_systems.last_run` | milliseconds of World time, as the engine runs Systems                                                        |                                                                                                   |
+| A timer's `at`                                 | integer **microseconds** since the Unix epoch, at most `9,007,199,254,740,000` (within ±(2<sup>53</sup> − 1)) | World time 0 is 2000-01-01T00:00:00Z. World time 6500 ms is `946684806500000`.                    |
+| Time defaults                                  | UTC ISO-8601 text                                                                                             | the wall clock                                                                                    |
 
 **World time and timer instants** are capped at `8,060,514,454,740` ms (`9,007,199,254,740,000` µs since the Unix epoch, falling in the year 2255), the last whole World millisecond whose timer instant stays within ±(2<sup>53</sup> − 1) ([ADR 0014](../docs/adr/0014-keep-shared-integers-within-the-safe-range.md)). In JavaScript a whole float such as `5.0` is the same number as `5` and is accepted, while Elixir distinguishes floats from integers and refuses `5.0`. A file that already holds a fractional, negative, non-numeric or out-of-range `ecs_engine_meta.world_time` gets no tolerance: opening the file succeeds, and reading World time, starting the engine or inspecting clocks refuses it with the language's argument error. The TypeScript Frame time in `ecs_meta` is a separate clock and stays fractional.
 

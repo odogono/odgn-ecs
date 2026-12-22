@@ -385,10 +385,7 @@ defmodule OdgnEcs.SQLite do
     if Component.to_json(previous) == Component.to_json(c) do
       :ok
     else
-      for %Column{type: :eid, on_delete: :cascade, name: col_name} <- previous.columns do
-        SQL.exec!(conn, "DROP TRIGGER IF EXISTS #{SQL.ident("t_#{table(previous)}_#{col_name}")}")
-      end
-
+      SQL.exec!(conn, drop_cascade_sql(previous))
       change_table(state, previous, c, changes)
     end
   end
@@ -1707,14 +1704,17 @@ defmodule OdgnEcs.SQLite do
     MapSet.new([{"eid", "CASCADE"} | keys])
   end
 
+  defp cascade_trigger(table, col_name), do: SQL.ident("t_#{table}_#{col_name}")
+
   # Triggers that delete an entity holding a `:cascade` Reference to one
-  # being deleted, and drop those of any other column, so it can run on
-  # every definition
+  # being deleted, and drop those of any other column in `c`, so it can run
+  # on every definition. Columns removed by a redefinition are no longer in
+  # `c`, so `drop_cascade_sql/1` drops `previous`'s cascade triggers first.
   defp cascade_sql(%Component{} = c) do
     table = table(c)
 
     Enum.map_join(c.columns, " ", fn col ->
-      trigger = SQL.ident("t_#{table}_#{col.name}")
+      trigger = cascade_trigger(table, col.name)
 
       if col.type == :eid and col.on_delete == :cascade do
         "CREATE TRIGGER IF NOT EXISTS #{trigger} BEFORE DELETE ON entities BEGIN " <>
@@ -1723,6 +1723,18 @@ defmodule OdgnEcs.SQLite do
       else
         "DROP TRIGGER IF EXISTS #{trigger};"
       end
+    end)
+  end
+
+  # Drops every `:cascade` trigger belonging to `c` before a redefinition
+  # alters or rebuilds its table, including columns the new definition drops.
+  defp drop_cascade_sql(%Component{} = c) do
+    table = table(c)
+
+    c.columns
+    |> Enum.filter(&(&1.type == :eid and &1.on_delete == :cascade))
+    |> Enum.map_join(" ", fn col ->
+      "DROP TRIGGER IF EXISTS #{cascade_trigger(table, col.name)};"
     end)
   end
 

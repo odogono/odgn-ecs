@@ -61,22 +61,38 @@ export const foreignKeys = (c: Component): Set<string> =>
       .map(col => `${col.name} ${SQL_ACTION[col.onDelete]}`)
   ]);
 
+const cascadeTrigger = (table: string, col: string) =>
+  ident(`t_${table}_${col}`);
+
 /**
  * Triggers that delete an entity holding a `cascade` Reference to one being
- * deleted, and drop those of any other column, so it can run on every
- * definition
+ * deleted, and drop those of any other column in `c`, so it can run on every
+ * definition. Columns removed by a redefinition are no longer in `c`, so
+ * `dropCascadeSql(previous)` drops `previous`'s cascade triggers beforehand.
  */
 export const cascadeSql = (c: Component) => {
   const table = tableName(c);
   return c.columns
     .map(col => {
-      const trigger = ident(`t_${table}_${col.name}`);
+      const trigger = cascadeTrigger(table, col.name);
       return col.type === 'eid' && col.onDelete === 'cascade'
         ? `CREATE TRIGGER IF NOT EXISTS ${trigger} BEFORE DELETE ON entities BEGIN ` +
             `DELETE FROM entities WHERE eid IN ` +
             `(SELECT eid FROM ${ident(table)} WHERE ${ident(col.name)} = OLD.eid); END;`
         : `DROP TRIGGER IF EXISTS ${trigger};`;
     })
+    .join(' ');
+};
+
+/**
+ * Drops every `cascade` trigger belonging to `c` before a redefinition alters
+ * or rebuilds its table, including columns the new definition drops.
+ */
+export const dropCascadeSql = (c: Component) => {
+  const table = tableName(c);
+  return c.columns
+    .filter(col => col.type === 'eid' && col.onDelete === 'cascade')
+    .map(col => `DROP TRIGGER IF EXISTS ${cascadeTrigger(table, col.name)};`)
     .join(' ');
 };
 
