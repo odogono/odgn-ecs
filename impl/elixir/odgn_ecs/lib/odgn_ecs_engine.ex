@@ -225,7 +225,7 @@ defmodule OdgnEcsEngine do
   defp run_step(engine, input, opts, key) do
     world = engine.world
     started = System.monotonic_time()
-    :ok = OdgnEcs.begin(world)
+    with {:error, error} <- OdgnEcs.begin(world), do: raise(error)
 
     case check_existing_receipt(world, key) do
       {:ok, receipt} ->

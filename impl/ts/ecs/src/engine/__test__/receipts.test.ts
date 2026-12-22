@@ -1,13 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  begin,
   closeStore,
   component,
   createEntity,
   define,
+  exists,
   get,
   openStore,
   put,
+  rollback,
   type StoreError
 } from '../../store';
 import {
@@ -122,4 +125,22 @@ describe('step receipts', () => {
 
     closeStore(store);
   });
+});
+
+test('a Step inside a Host transaction is refused and leaves it open', async () => {
+  const store = openStore();
+  const engine = createEngine(store);
+  begin(store);
+  const eid = createEntity(store);
+  let ran = false;
+  const step = engine.step(() => {
+    ran = true;
+  });
+  await expect(step).rejects.toMatchObject({ code: 'invalid_transaction' });
+  expect(ran).toBe(false);
+  expect(exists(store, eid)).toBe(true);
+  rollback(store);
+  expect(exists(store, eid)).toBe(false);
+  expect((await engine.step(() => 1)).ok).toBe(true);
+  closeStore(store);
 });

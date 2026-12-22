@@ -1,5 +1,6 @@
 import type { Eid, StoreBackend } from './backend';
 import type { Component } from './component';
+import { StoreError } from './error';
 
 /** A full snapshot only needs restore. Incremental state also absorbs inner changes. */
 type Checkpoint = {
@@ -341,7 +342,26 @@ export class StoreTransactions {
     return tx;
   }
 
+  /** Refuse misuse before the backend sees it (spec/store.md#transactions). */
+  private requireOpen(savepoint?: string) {
+    if (!this.backend.inTransaction()) {
+      throw new StoreError('invalid_transaction', 'No transaction is open.');
+    }
+    if (savepoint !== undefined && this.target(savepoint) < 0) {
+      throw new StoreError(
+        'invalid_transaction',
+        `No savepoint named '${savepoint}' is open.`
+      );
+    }
+  }
+
   begin(kind: 'transaction' | 'replacement' = 'transaction') {
+    if (this.backend.inTransaction()) {
+      throw new StoreError(
+        'invalid_transaction',
+        'A transaction or savepoint is already open. Nest with a savepoint.'
+      );
+    }
     const tx = this.snapshot();
     this.backend.begin();
     this.stack.push(tx);
@@ -362,6 +382,7 @@ export class StoreTransactions {
   }
 
   commit() {
+    this.requireOpen();
     try {
       this.backend.commit();
     } catch (error) {
@@ -380,6 +401,7 @@ export class StoreTransactions {
   }
 
   release(name: string) {
+    this.requireOpen(name);
     try {
       this.backend.release(name);
     } catch (error) {
@@ -387,9 +409,6 @@ export class StoreTransactions {
       throw error;
     }
     const index = this.target(name);
-    if (index < 0) {
-      return;
-    }
     const parent = this.stack[index - 1];
     if (parent) {
       for (let i = index; i < this.stack.length; i++) {
@@ -400,6 +419,7 @@ export class StoreTransactions {
   }
 
   rollback(name?: string) {
+    this.requireOpen(name);
     if (name === undefined) {
       this.backend.rollback();
     } else {

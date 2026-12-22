@@ -285,21 +285,6 @@ test('recording never reads a nested Host getter a second time', () => {
   expect(recording.read().records[0]?.data).toEqual({ tags: { n: 1 } });
 });
 
-test('an idle memory commit leaves recorders active', () => {
-  const store = openStore();
-  onTestFinished(() => closeStore(store));
-  define(store, component('hp', [{ name: 'v', type: 'int' }]));
-  const id = createEntity(store);
-  const history = ok(startRecording(store));
-  commit(store);
-  put(store, id, 'hp', { v: 1 });
-  expect(history.read()).toMatchObject({
-    latest: 1,
-    records: [{ commit: 1, data: { v: 1 } }],
-    status: 'active'
-  });
-});
-
 test('losing the outer transaction on release drops all tentative changes', () => {
   const store = openStore();
   onTestFinished(() => closeStore(store));

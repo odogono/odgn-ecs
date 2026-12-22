@@ -107,4 +107,20 @@ defmodule OdgnEcsEngine.ReceiptsTest do
 
     :ok = OdgnEcs.close(world)
   end
+
+  test "a Step inside a Host transaction is refused and leaves it open" do
+    {:ok, world} = OdgnEcs.open()
+    engine = OdgnEcsEngine.new(world)
+    :ok = OdgnEcs.begin(world)
+    {:ok, eid} = OdgnEcs.create(world)
+
+    error = assert_raise Error, fn -> OdgnEcsEngine.step(engine, fn _ -> flunk("ran") end) end
+    assert error.kind == :invalid_transaction
+
+    assert OdgnEcs.exists?(world, eid)
+    :ok = OdgnEcs.rollback(world)
+    refute OdgnEcs.exists?(world, eid)
+    assert {{:ok, _}, _} = OdgnEcsEngine.step(engine, fn _ -> 1 end)
+    :ok = OdgnEcs.close(world)
+  end
 end

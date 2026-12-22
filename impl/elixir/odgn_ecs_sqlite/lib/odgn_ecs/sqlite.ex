@@ -858,7 +858,7 @@ defmodule OdgnEcs.SQLite do
 
   @impl true
   def savepoint(%__MODULE__{conn: conn, flags: flags}, name) do
-    with :ok <- SQL.exec(conn, "SAVEPOINT #{SQL.ident(name)}") do
+    with :ok <- SQL.exec(conn, "SAVEPOINT #{savepoint_name(name)}") do
       if flags, do: :atomics.add(flags, 4, 1)
       :ok
     end
@@ -866,25 +866,33 @@ defmodule OdgnEcs.SQLite do
 
   @impl true
   def release(%__MODULE__{conn: conn, flags: flags}, name) do
-    with :ok <- SQL.exec(conn, "RELEASE #{SQL.ident(name)}") do
-      if flags, do: dec_tx(flags)
+    with :ok <- SQL.exec(conn, "RELEASE #{savepoint_name(name)}") do
+      if flags, do: dec_tx(conn, flags)
       :ok
     end
   end
 
   @impl true
   def rollback_to(%__MODULE__{conn: conn, flags: flags}, name) do
-    with :ok <- SQL.exec(conn, "ROLLBACK TO #{SQL.ident(name)}"),
-         :ok <- SQL.exec(conn, "RELEASE #{SQL.ident(name)}") do
-      if flags, do: dec_tx(flags)
+    with :ok <- SQL.exec(conn, "ROLLBACK TO #{savepoint_name(name)}"),
+         :ok <- SQL.exec(conn, "RELEASE #{savepoint_name(name)}") do
+      if flags, do: dec_tx(conn, flags)
       reset_ready(flags)
       :ok
     end
   end
 
-  defp dec_tx(flags) do
-    cur = :atomics.get(flags, 4)
-    if cur > 0, do: :atomics.put(flags, 4, cur - 1)
+  # SQLite ignores ASCII case in savepoint names, and the Store doesn't. Hex
+  # keeps every name distinct.
+  defp savepoint_name(name), do: "sp_" <> Base.encode16(to_string(name))
+
+  # Ending a savepoint also ends those opened inside it, so the count can run
+  # high. SQLite knows when the whole transaction has ended.
+  defp dec_tx(conn, flags) do
+    case Exqlite.Sqlite3.transaction_status(conn) do
+      {:ok, :idle} -> :atomics.put(flags, 4, 0)
+      _ -> :atomics.put(flags, 4, max(:atomics.get(flags, 4) - 1, 0))
+    end
   end
 
   defp reset_ready(nil), do: :ok

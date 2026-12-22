@@ -148,6 +148,6 @@ test('rolling back to an outer savepoint restores host, engine and EDL state', (
 
   expect(snapshotWorld(store)).toEqual(before);
   expect(engine.insertWaiting(null, 'next')).toBeGreaterThan(abandoned);
-  expect(() => rollbackTo(store, 'inner')).toThrow('No savepoint');
+  expect(() => rollbackTo(store, 'inner')).toThrow('No transaction is open');
   closeStore(store);
 });

@@ -257,6 +257,43 @@
       "expect": [["a", "hp", "added", { "v": 7 }]]
     },
     {
+      "name": "refused transaction calls leave the recorder and its tentative notes unchanged",
+      "ops": [
+        ["inspect_lifetime", "a", "a"],
+        ["start_recording", "r", {}],
+        ["fails", "invalid_transaction", ["commit"]],
+        ["begin"],
+        ["put", "a", "hp", { "v": 1 }],
+        ["fails", "invalid_transaction", ["begin"]],
+        ["fails", "invalid_transaction", ["release", "s"]],
+        ["fails", "invalid_transaction", ["rollback_to", "s"]],
+        ["commit"],
+        [
+          "recording",
+          "r",
+          {},
+          {
+            "status": "active",
+            "latest": 1,
+            "evicted": 0,
+            "bytes": 7,
+            "records": [
+              {
+                "sequence": 1,
+                "commit": 1,
+                "id": "a",
+                "lifetime": "a",
+                "component": "hp",
+                "kind": "added",
+                "omitted": [],
+                "data": { "v": 1 }
+              }
+            ]
+          }
+        ]
+      ]
+    },
+    {
       "name": "a replacement identifies each lifetime across a take inside the transaction",
       "ops": [
         ["import", "item", 42],

@@ -161,7 +161,7 @@ Include the Entity ID, lifetime, Component name, kind and resulting data. For an
 
 Attach a recorder to the open Store through its Writer. The same busy and authority checks as for inspection apply before option validation. Each Recording starts empty at attachment. It observes subsequent Store writes independently of other recorders and the Host's Change set. Taking or discarding that set has no effect on recording. Pending TypeScript edits enter a Recording only on successful flush and commit.
 
-Use the [Change set rules](#change-sets) with a fresh baseline for each standalone atomic write or successful outer commit. Releasing the outermost savepoint commits. Inner releases remain tentative, and rolling back a savepoint discards its changes. Failed writes and rolled-back work contribute nothing. A commit with no open transaction leaves the recorder unchanged. Never publish Component changes on an unconfirmed commit or release. If the transaction remains open its notes remain tentative until the Host commits or rolls back. If the backend has ended the transaction, discard all tentative notes, including those of enclosing savepoints.
+Use the [Change set rules](#change-sets) with a fresh baseline for each standalone atomic write or successful outer commit. Releasing the outermost savepoint commits. Inner releases remain tentative, and rolling back a savepoint discards its changes. Failed writes and rolled-back work contribute nothing. A commit with no open transaction is refused and leaves the recorder unchanged. Never publish Component changes on an unconfirmed commit or release. If the transaction remains open its notes remain tentative until the Host commits or rolls back. If the backend has ended the transaction, discard all tentative notes, including those of enclosing savepoints.
 
 Within each Recording, number records by increasing `sequence` and non-empty commits by increasing `commit`, both starting at 1. Order a commit's changes by Entity ID then Component name. Each `change` record has the same identity, Component, kind and resulting data as an inspected change. With `previous` enabled, include the original lifetime and data, or null for an addition. When a commit replaces an Entity under the same ID, a changed Component identifies the replacement and its previous value identifies the original.
 
@@ -198,11 +198,21 @@ Return a page in the supplied order. Include the name, interval, source, recorde
 
 Changes to World state take part in transactions, including Entities, Components, definitions and System schedules. The open Store’s Entity ID counter survives rollback. A transaction is opened by `begin` and ended by `commit` or `rollback`.
 
-**Savepoints** nest within a transaction or within one another. Each is named. A savepoint opened outside a transaction starts one, which ends when the savepoint does.
+**Savepoints** nest within a transaction or within one another. Each is named, and names are case-sensitive. When open savepoints share a name, it means the innermost. A savepoint opened outside a transaction starts one, which ends when the savepoint does.
 
 - **`savepoint(name)`** opens one.
-- **`release(name)`** ends it and keeps its work in whatever encloses it.
-- **`rollback_to(name)`** undoes everything since it opened, including released savepoints opened within it, and ends it.
+- **`release(name)`** ends it, and any savepoints still open inside it, and keeps its work in whatever encloses it.
+- **`rollback_to(name)`** undoes everything since it opened, including savepoints opened within it, released or not, and ends it.
+
+`commit` and `rollback` also end every savepoint still open in the transaction, and the transaction itself when a savepoint started it.
+
+**Misuse** is `invalid_transaction`. The Store refuses it before calling the backend, and leaves the World, the Change set, Recordings and any open transaction as they were:
+
+- `begin` while a transaction or savepoint is open. Nest with a savepoint instead;
+- `commit` or `rollback` with nothing open;
+- `release` or `rollback_to` with a name that isn't an open savepoint.
+
+A transfer that meets an open transaction reports [`uncommitted_transaction`](#moving-a-world-between-backends) instead.
 
 A released savepoint's work is still undone if anything enclosing it rolls back. After `rollback` or `rollback_to`, the Store's definitions match the World's as they were before the transaction or savepoint. Once a savepoint ends, its name can be used again.
 
@@ -309,6 +319,7 @@ A failed operation reports one of these codes. Every backend reports the same co
 | `dangling_reference`  | a stored Reference to an entity that doesn't exist, found when an older World's References are brought up to date |
 | `referenced`          | a delete refused by a `restrict` Reference                                                                        |
 | `constraint`          | a unique clash, or a Reference to an entity that doesn't exist                                                    |
+| `invalid_transaction`     | `begin` with a transaction or savepoint open, or ending a transaction or savepoint that isn't open               |
 | `newer_format`            | opening a World file whose format is newer than the library reads ([`storage.md`](storage.md#the-format))         |
 | `invalid_format`          | opening a World file whose format marker isn't valid ([`storage.md`](storage.md#the-format))                      |
 | `unavailable_backend`     | requesting a storage backend that is not installed or configured                                                  |

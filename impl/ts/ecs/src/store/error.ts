@@ -5,7 +5,7 @@ import { ECSError } from '../error';
  * `unknown_component`, `unknown_entity`, `unknown_property`,
  * `invalid_value`, `missing_value`, `invalid_component`, `reserved_column`,
  * `incompatible_change`, `dangling_reference`, `referenced`, `constraint`,
- * `newer_format`, `invalid_format`.
+ * `invalid_transaction`, `newer_format`, `invalid_format`.
  */
 export class StoreError extends ECSError {
   constructor(code: string, message: string) {

@@ -873,22 +873,62 @@ defmodule OdgnEcs do
   # baseline. An empty map is a saved baseline that rollback must restore.
   @empty_generations %{entities: %{}, changes: nil}
 
-  @doc "Starts a transaction."
+  @doc """
+  Starts a transaction. With a transaction or savepoint already open, it
+  returns an `:invalid_transaction` error. Nest with `savepoint/2`.
+  """
   def begin(world), do: begin_transaction(world, :transaction)
 
   @doc false
   def begin_replacement(world), do: begin_transaction(world, :replacement)
 
   defp begin_transaction(%__MODULE__{backend: backend, state: state, cache: cache} = world, kind) do
-    with :ok <- backend.begin(state) do
+    with :ok <- check_idle(world), :ok <- backend.begin(state) do
       push_gen_frame(cache, {:tx, @empty_generations})
       Recording.boundary(world, {:open, kind})
       :ok
     end
   end
 
+  # Refuse misuse before the backend sees it (spec/store.md#transactions).
+  defp check_idle(%__MODULE__{backend: backend, state: state}) do
+    if backend.in_transaction?(state) do
+      {:error,
+       Error.new(
+         :invalid_transaction,
+         "A transaction or savepoint is already open. Nest with a savepoint."
+       )}
+    else
+      :ok
+    end
+  end
+
+  defp check_open(%__MODULE__{backend: backend, state: state}) do
+    if backend.in_transaction?(state),
+      do: :ok,
+      else: {:error, Error.new(:invalid_transaction, "No transaction is open.")}
+  end
+
+  defp check_savepoint(%__MODULE__{cache: cache} = world, name) do
+    with :ok <- check_open(world) do
+      # If the opener exited, its names are gone and only the backend knows.
+      if cache == nil or :ets.info(cache) == :undefined or
+           Enum.any?(get_gen_stack(cache), &match?({:savepoint, ^name, _}, &1)),
+         do: :ok,
+         else: {:error, Error.new(:invalid_transaction, "No savepoint named '#{name}' is open.")}
+    end
+  end
+
   @doc "Commits the transaction."
-  def commit(%__MODULE__{backend: backend, state: state, cache: cache} = world) do
+  def commit(%__MODULE__{} = world) do
+    with :ok <- check_open(world), do: do_commit(world)
+  catch
+    kind, reason ->
+      Recording.boundary(world, :unconfirmed)
+      :erlang.raise(kind, reason, __STACKTRACE__)
+  end
+
+  defp do_commit(%__MODULE__{backend: backend, state: state, cache: cache} = world) do
     case backend.commit(state) do
       :ok ->
         Recording.boundary(world, {:commit, :transaction})
@@ -908,15 +948,11 @@ defmodule OdgnEcs do
 
         err
     end
-  catch
-    kind, reason ->
-      Recording.boundary(world, :unconfirmed)
-      :erlang.raise(kind, reason, __STACKTRACE__)
   end
 
   @doc "Rolls back the transaction."
   def rollback(%__MODULE__{backend: backend, state: state, cache: cache} = world) do
-    with :ok <- backend.rollback(state) do
+    with :ok <- check_open(world), :ok <- backend.rollback(state) do
       Recording.boundary(world, {:rollback, :transaction})
       rollback_gen_frame(cache)
       notify_entities(cache, :rollback)
@@ -937,7 +973,15 @@ defmodule OdgnEcs do
   end
 
   @doc "Keeps the changes since the savepoint, and closes it."
-  def release(%__MODULE__{backend: backend, state: state, cache: cache} = world, name) do
+  def release(%__MODULE__{} = world, name) do
+    with :ok <- check_savepoint(world, name), do: do_release(world, name)
+  catch
+    kind, reason ->
+      Recording.boundary(world, {:unconfirmed_release, name})
+      :erlang.raise(kind, reason, __STACKTRACE__)
+  end
+
+  defp do_release(%__MODULE__{backend: backend, state: state, cache: cache} = world, name) do
     case backend.release(state, name) do
       :ok ->
         Recording.boundary(world, {:commit, {:savepoint, name}})
@@ -958,15 +1002,11 @@ defmodule OdgnEcs do
 
         err
     end
-  catch
-    kind, reason ->
-      Recording.boundary(world, {:unconfirmed_release, name})
-      :erlang.raise(kind, reason, __STACKTRACE__)
   end
 
   @doc "Undoes the changes since the savepoint, and closes it."
   def rollback_to(%__MODULE__{backend: backend, state: state, cache: cache} = world, name) do
-    with :ok <- backend.rollback_to(state, name) do
+    with :ok <- check_savepoint(world, name), :ok <- backend.rollback_to(state, name) do
       Recording.boundary(world, {:rollback, {:savepoint, name}})
       rollback_gen_to(cache, name)
       notify_entities(cache, :rollback)
