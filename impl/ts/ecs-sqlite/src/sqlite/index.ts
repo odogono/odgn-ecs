@@ -314,7 +314,14 @@ const plan = (
     const a = aliasOf.get(c.name)!;
     return [
       `${a}.eid AS p${i}`,
-      ...c.columns.map((col, j) => `${a}.${ident(col.name)} AS v${i}_${j}`)
+      ...c.columns.map((col, j) => {
+        const expr = `${a}.${ident(col.name)}`;
+        const value =
+          col.type === 'int' || col.type === 'eid'
+            ? `CASE WHEN typeof(${expr}) = 'real' THEN 'real' ELSE ${expr} END`
+            : expr;
+        return `${value} AS v${i}_${j}`;
+      })
     ];
   });
 
@@ -341,7 +348,12 @@ const plan = (
       }
       const component: Data = {};
       for (const col of reader.columns) {
-        component[col.name] = decodeValue(col.type, row[col.key]);
+        component[col.name] = decodeValue(
+          col.type,
+          row[col.key],
+          reader.name,
+          col.name
+        );
       }
       data[reader.name] = component;
     }

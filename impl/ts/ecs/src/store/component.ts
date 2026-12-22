@@ -7,6 +7,7 @@
  * (`impl/ts/ecs-sqlite/src/sqlite/sql.ts`).
  */
 import { StoreError } from './error';
+import { INVALID_SAFE_JSON, snapshotSafeJson } from './json';
 
 export const COLUMN_TYPES = [
   'string',
@@ -227,12 +228,12 @@ const checkValue = (name: string, col: Column, v: unknown): unknown => {
   switch (col.type) {
     case 'int':
     case 'eid':
-      if (typeof v === 'number' && Number.isInteger(v)) {
-        return v;
+      if (typeof v === 'number' && Number.isSafeInteger(v)) {
+        return v === 0 ? 0 : v;
       }
       throw bad();
     case 'float':
-      if (typeof v === 'number') {
+      if (typeof v === 'number' && Number.isFinite(v)) {
         return v;
       }
       throw bad();
@@ -241,13 +242,22 @@ const checkValue = (name: string, col: Column, v: unknown): unknown => {
         return v;
       }
       throw bad();
-    case 'json':
-      return v;
-    case 'array':
-      if (Array.isArray(v)) {
-        return v;
+    case 'json': {
+      const checked = snapshotSafeJson(v);
+      if (checked !== INVALID_SAFE_JSON) {
+        return checked;
       }
       throw bad();
+    }
+    case 'array': {
+      if (Array.isArray(v)) {
+        const checked = snapshotSafeJson(v);
+        if (checked !== INVALID_SAFE_JSON) {
+          return checked;
+        }
+      }
+      throw bad();
+    }
     default:
       if (typeof v === 'string') {
         return v;

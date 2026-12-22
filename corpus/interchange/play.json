@@ -1,5 +1,15 @@
 {
  "after": {
+  "garden_bounds": {
+   "max": 9007199254740991,
+   "min": -9007199254740991
+  },
+  "garden_meta": {
+   "props": {
+    "max": 9007199254740991,
+    "min": -9007199254740991
+   }
+  },
   "guard": false,
   "key_stats": {
    "hp": 4,

@@ -234,7 +234,14 @@ A default lives in the definition (`default`), never in SQL. The library applies
 
 **World time and timer instants** are capped at `8,060,514,454,740` ms (`9,007,199,254,740,000` µs since the Unix epoch, falling in the year 2255), the last whole World millisecond whose timer instant stays within ±(2<sup>53</sup> − 1) ([ADR 0014](../docs/adr/0014-keep-shared-integers-within-the-safe-range.md)). In JavaScript a whole float such as `5.0` is the same number as `5` and is accepted, while Elixir distinguishes floats from integers and refuses `5.0`. A file that already holds a fractional, negative, non-numeric or out-of-range `ecs_engine_meta.world_time` gets no tolerance: opening the file succeeds, and reading World time, starting the engine or inspecting clocks refuses it with the language's argument error. The TypeScript Frame time in `ecs_meta` is a separate clock and stays fractional.
 
-**Integers** are 64-bit signed in the file. TypeScript reads them as JavaScript numbers, which are exact only to ±2<sup>53</sup> − 1. **(gap)** A value outside that range loses precision in TypeScript, so shared data must stay inside it. Timer instants do, until the year 2255.
+**Integers** are 64-bit signed in SQLite, but shared integers are bounded to `−9,007,199,254,740,991..9,007,199,254,740,991` (`±(2^53 − 1)`, [ADR 0014](../docs/adr/0014-keep-shared-integers-within-the-safe-range.md)). Both Stores refuse writes outside that range with `invalid_value` in `int` and `eid` columns and nested anywhere in `json` and `array` columns, accept whole-number floats such as `2.0` in `int` and `eid` columns and store them as integers, and leave `float` columns exempt (accepting any finite IEEE double). Timer instants stay within the same safe range until the year 2255.
+
+Existing files holding larger values keep format 2 and are not upgraded automatically:
+
+- Opening the World still succeeds.
+- Elixir keeps reading an exact 64-bit SQLite `INTEGER` beyond `±(2^53 − 1)`.
+- TypeScript refuses to read a component whose `int`, `eid`, `json`, or `array` column holds an integer outside `±(2^53 − 1)`, throwing `StoreError('invalid_value')` instead of returning a rounded number.
+- Both languages refuse to read a SQLite `REAL` stored in an `int` or `eid` column, reporting `invalid_value`.
 
 **Floats** are IEEE doubles. **Text and JSON** have no limit but SQLite's.
 

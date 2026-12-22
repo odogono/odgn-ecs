@@ -55,7 +55,7 @@ Every backend accepts the same thirteen types:
 
 A value of the wrong type is `invalid_value`. A `json` property holding JSON `null` reads back as null, the same as one that is unset.
 
-Integers that both languages share must stay within ±(2<sup>53</sup> − 1). See `storage.md` for the range in a World file.
+Shared integers must stay within `−9,007,199,254,740,991..9,007,199,254,740,991` (`±(2^53 − 1)`, [ADR 0014](../docs/adr/0014-keep-shared-integers-within-the-safe-range.md)). Both Stores refuse whole numbers outside that range as `invalid_value` in `int` and `eid` properties and nested anywhere in `json` and `array` properties. Whole-number floats such as `2.0` are accepted in `int` and `eid` properties and stored as integers. `float` properties accept any finite IEEE double and are exempt from the safe-integer range. See [`storage.md`](storage.md#units-and-ranges) for reading legacy World files that already hold larger integers or `REAL` values in `int` or `eid` columns.
 
 ### Redefinition
 
@@ -81,6 +81,7 @@ Anything else is `incompatible_change`, and the World stays as it was. That incl
 - **A write replaces the whole component.** A property the data leaves out takes its default, or null. Writing a component an entity already has, with the same data, is no change.
 - **Defaults** are applied when a write leaves a property out. An explicit null is kept, and is refused if the property is required. The time defaults `current_timestamp`, `current_date` and `current_time` are resolved when the component is written, as UTC ISO-8601 text.
 - **A required property** with no value and no default is `missing_value`. So is an explicit null.
+- **Integer range and whole-number floats:** whole numbers outside `±9,007,199,254,740,991` in `int`, `eid`, `json`, or `array` properties are refused as `invalid_value` before reaching any backend; whole-number floats such as `2.0` in `int` or `eid` properties are accepted and stored as integers; `float` properties accept any finite number. On SQLite reads of existing files, both languages refuse a stored `REAL` in an `int` or `eid` column with `invalid_value`, and TypeScript also refuses an integer outside `±9,007,199,254,740,991` in `int`, `eid`, `json`, or `array` columns (see [`storage.md`](storage.md#units-and-ranges)).
 - **A property the definition doesn't have** is `unknown_property`.
 - **A component that isn't defined** is `unknown_component`.
 - **Writing to an entity that doesn't exist** is `unknown_entity`.

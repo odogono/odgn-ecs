@@ -4,7 +4,9 @@
  * one row per entity, with foreign keys and triggers for References and
  * temporary triggers for Change sets.
  */
+import { isSafeJson } from '@odgn/ecs/experimental/store';
 import {
+  StoreError,
   defaultValue,
   normalise,
   type Column,
@@ -171,18 +173,73 @@ export const queryValue = (col: Column, v: unknown) =>
       ? JSON.stringify(v)
       : (v ?? null);
 
-export const decodeValue = (type: ColumnType, v: unknown) =>
-  v === null || v === undefined
-    ? null
-    : type === 'boolean'
-      ? v === 1 || v === 1n
-      : type === 'json' || type === 'array'
-        ? JSON.parse(v as string)
-        : typeof v === 'bigint'
-          ? Number(v)
-          : v;
+const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+
+const invalidRead = (
+  component: string | undefined,
+  column: string | undefined,
+  detail: string
+) =>
+  new StoreError(
+    'invalid_value',
+    component && column
+      ? `Component '${component}' '${column}' ${detail}`
+      : `Stored value ${detail}`
+  );
+
+export const decodeValue = (
+  type: ColumnType,
+  v: unknown,
+  component?: string,
+  column?: string
+) => {
+  if (v === null || v === undefined) {
+    return null;
+  }
+  if (type === 'boolean') {
+    return v === 1 || v === 1n;
+  }
+  if (type === 'int' || type === 'eid') {
+    if (typeof v === 'bigint') {
+      if (v < MIN_SAFE_BIGINT || v > MAX_SAFE_BIGINT) {
+        throw invalidRead(
+          component,
+          column,
+          `holds integer ${v} outside the safe range.`
+        );
+      }
+      return Number(v);
+    }
+    if (typeof v === 'number' && Number.isSafeInteger(v)) {
+      return v === 0 ? 0 : v;
+    }
+    throw invalidRead(
+      component,
+      column,
+      v === 'real'
+        ? 'holds a REAL value instead of an integer.'
+        : `holds invalid integer value ${String(v)}.`
+    );
+  }
+  if (type === 'json' || type === 'array') {
+    const parsed: unknown = JSON.parse(v as string);
+    if (!isSafeJson(parsed)) {
+      throw invalidRead(
+        component,
+        column,
+        'holds a JSON number outside the safe integer range.'
+      );
+    }
+    return parsed;
+  }
+  return typeof v === 'bigint' ? Number(v) : v;
+};
 
 export const decode = (c: Component, values: unknown[]) =>
   Object.fromEntries(
-    c.columns.map((col, i) => [col.name, decodeValue(col.type, values[i])])
+    c.columns.map((col, i) => [
+      col.name,
+      decodeValue(col.type, values[i], c.name, col.name)
+    ])
   ) as Record<string, unknown>;

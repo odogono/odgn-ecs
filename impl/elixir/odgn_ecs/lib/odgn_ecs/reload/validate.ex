@@ -178,26 +178,11 @@ defmodule OdgnEcs.Reload.Validate do
     do: {:ok, ref}
 
   defp checked(defn, col, value) do
-    if safe?(value) do
-      v =
-        if col.type in [:int, :eid] and is_float(value) and trunc(value) == value,
-          do: trunc(value),
-          else: value
-
-      case Component.check(%{defn | columns: [%{col | default: nil}]}, %{col.name => v}) do
-        {:ok, [checked]} -> {:ok, checked}
-        error -> error
-      end
-    else
-      {:error, OdgnEcs.Error.new(:invalid_value, "Number outside the shared range.")}
+    case Component.check(%{defn | columns: [%{col | default: nil}]}, %{col.name => value}) do
+      {:ok, [checked]} -> {:ok, checked}
+      error -> error
     end
   end
-
-  defp safe?(v) when is_number(v), do: trunc(v) != v or abs(v) <= 9_007_199_254_740_991
-  defp safe?(%Ref{}), do: true
-  defp safe?(v) when is_map(v), do: Enum.all?(Map.values(v), &safe?/1)
-  defp safe?(v) when is_list(v), do: Enum.all?(v, &safe?/1)
-  defp safe?(_), do: true
 
   # Check unique values in complete projections, never a partially applied swap.
   def constraints(defs, rows, retained, live) do

@@ -33,8 +33,10 @@ import {
 import {
   armSystems,
   closeStore,
+  component,
   components as componentsOf,
   createEntity,
+  define,
   defineCollection,
   deleteEntity,
   entities as entitiesOf,
@@ -342,6 +344,23 @@ const play = async (target: Target) => {
   const keyStats = get(store, id('key'), 'stats');
   // a Reference to an entity the new text added
   put(store, id('garden'), 'holder', { item: id('key') });
+  // boundary safe integers in an `int` property and nested in `json` (ADR 0014)
+  define(
+    store,
+    component('bounds', [
+      { name: 'max', type: 'int' },
+      { name: 'min', type: 'int' }
+    ])
+  );
+  put(store, id('garden'), 'bounds', {
+    max: 9_007_199_254_740_991,
+    min: -9_007_199_254_740_991
+  });
+  put(store, id('garden'), 'meta', {
+    props: { max: 9_007_199_254_740_991, min: -9_007_199_254_740_991 }
+  });
+  const gardenBounds = get(store, id('garden'), 'bounds');
+  const gardenMeta = get(store, id('garden'), 'meta');
   // an entity made in this language, after the ones the other made;
   // omitted properties (`described.note`, `meta.props`) must read back as null
   const quinn = world.create({
@@ -380,6 +399,8 @@ const play = async (target: Target) => {
 
   const report = {
     after: {
+      garden_bounds: gardenBounds,
+      garden_meta: gardenMeta,
       guard: exists(store, guard),
       key_stats: keyStats,
       quinn,

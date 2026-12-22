@@ -1617,17 +1617,29 @@ defmodule OdgnEcs.SQLite do
 
   defp query_value(_, v), do: v
 
-  defp decode(%Component{columns: columns}, values) do
+  defp decode(%Component{name: name, columns: columns}, values) do
     columns
     |> Enum.zip(values)
-    |> Map.new(fn {col, v} -> {col.name, decode_value(col.type, v)} end)
+    |> Map.new(fn {col, v} -> {col.name, decode_value(name, col, v)} end)
   end
 
-  defp decode_value(_, nil), do: nil
-  defp decode_value(:boolean, v), do: v == 1
-  defp decode_value(:float, v), do: v / 1
-  defp decode_value(t, v) when t in [:json, :array], do: JSON.decode!(v)
-  defp decode_value(_, v), do: v
+  defp decode_value(_name, _col, nil), do: nil
+  defp decode_value(_name, %Column{type: :boolean}, v), do: v == 1
+  defp decode_value(_name, %Column{type: :float}, v), do: v / 1
+  defp decode_value(_name, %Column{type: t}, v) when t in [:json, :array], do: JSON.decode!(v)
+
+  defp decode_value(name, %Column{type: t} = col, v) when t in [:int, :eid] do
+    if is_integer(v) do
+      v
+    else
+      raise Error.new(
+              :invalid_value,
+              "Component '#{name}' '#{col.name}' holds non-integer value #{inspect(v)}."
+            )
+    end
+  end
+
+  defp decode_value(_name, _col, v), do: v
 
   # -- SQL --------------------------------------------------------------------
 

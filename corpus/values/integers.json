@@ -1,0 +1,377 @@
+{
+  "components": [
+    {
+      "name": "nums",
+      "columns": [
+        { "name": "i", "type": "int" },
+        { "name": "ref", "type": "eid" },
+        { "name": "j", "type": "json" },
+        { "name": "a", "type": "array" },
+        { "name": "f", "type": "float" }
+      ]
+    }
+  ],
+  "entities": [{ "id": "a" }, { "id": "b" }],
+  "cases": [
+    {
+      "name": "whole-number float 2.0 is accepted in int and eid and stored as an integer",
+      "ops": [
+        [
+          "put",
+          "a",
+          "nums",
+          { "i": 2.0, "ref": 2.0, "j": { "v": 2.0 }, "a": [2.0], "f": 2.0 }
+        ],
+        [
+          "get",
+          "a",
+          "nums",
+          {
+            "i": 2,
+            "ref": { "$ref": "b" },
+            "j": { "v": 2 },
+            "a": [2],
+            "f": 2.0
+          }
+        ]
+      ]
+    },
+    {
+      "name": "boundary safe integers ±9,007,199,254,740,991 are accepted in int, json, array and float, and pass eid range check",
+      "ops": [
+        [
+          "put",
+          "a",
+          "nums",
+          {
+            "i": 9007199254740991,
+            "j": { "pos": 9007199254740991, "neg": -9007199254740991 },
+            "a": [9007199254740991, -9007199254740991],
+            "f": 9007199254740991
+          }
+        ],
+        [
+          "get",
+          "a",
+          "nums",
+          {
+            "i": 9007199254740991,
+            "ref": null,
+            "j": { "pos": 9007199254740991, "neg": -9007199254740991 },
+            "a": [9007199254740991, -9007199254740991],
+            "f": 9007199254740991.0
+          }
+        ],
+        [
+          "put",
+          "b",
+          "nums",
+          {
+            "i": -9007199254740991,
+            "j": -9007199254740991,
+            "a": [-9007199254740991],
+            "f": -9007199254740991
+          }
+        ],
+        [
+          "get",
+          "b",
+          "nums",
+          {
+            "i": -9007199254740991,
+            "ref": null,
+            "j": -9007199254740991,
+            "a": [-9007199254740991],
+            "f": -9007199254740991.0
+          }
+        ],
+        [
+          "fails",
+          "constraint",
+          ["put", "a", "nums", { "ref": 9007199254740991 }]
+        ],
+        [
+          "fails",
+          "constraint",
+          ["put", "a", "nums", { "ref": -9007199254740991 }]
+        ]
+      ]
+    },
+    {
+      "name": "int and eid refuse out-of-range whole numbers at ±(2^53), ±(2^63-1), beyond 64 bits, and ±1e20",
+      "ops": [
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "i": 9007199254740992 }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "i": -9007199254740992 }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "i": 9223372036854775807 }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "i": -9223372036854775807 }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "i": 12345678901234567890 }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "i": -12345678901234567890 }]
+        ],
+        ["fails", "invalid_value", ["put", "a", "nums", { "i": 1e20 }]],
+        ["fails", "invalid_value", ["put", "a", "nums", { "i": -1e20 }]],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "ref": 9007199254740992 }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "ref": -9007199254740992 }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "ref": 9223372036854775807 }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "ref": -9223372036854775807 }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "ref": 12345678901234567890 }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "ref": -12345678901234567890 }]
+        ],
+        ["fails", "invalid_value", ["put", "a", "nums", { "ref": 1e20 }]],
+        ["fails", "invalid_value", ["put", "a", "nums", { "ref": -1e20 }]],
+        ["get", "a", "nums", null]
+      ],
+      "expect": []
+    },
+    {
+      "name": "json and array refuse out-of-range whole numbers at ±(2^53), ±(2^63-1), beyond 64 bits, and ±1e20",
+      "ops": [
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "j": 9007199254740992 }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "j": -9007199254740992 }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "j": { "nested": [9223372036854775807] } }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "j": { "nested": [-9223372036854775807] } }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "j": { "nested": 12345678901234567890 } }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "j": { "nested": -12345678901234567890 } }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "j": { "nested": 1e20 } }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "j": { "nested": -1e20 } }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "a": [9007199254740992] }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "a": [-9007199254740992] }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "a": [{ "x": 9223372036854775807 }] }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "a": [{ "x": -9223372036854775807 }] }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "a": [12345678901234567890] }]
+        ],
+        [
+          "fails",
+          "invalid_value",
+          ["put", "a", "nums", { "a": [-12345678901234567890] }]
+        ],
+        ["fails", "invalid_value", ["put", "a", "nums", { "a": [1e20] }]],
+        ["fails", "invalid_value", ["put", "a", "nums", { "a": [-1e20] }]],
+        ["get", "a", "nums", null]
+      ],
+      "expect": []
+    },
+    {
+      "name": "float properties accept large whole numbers of both signs including ±1e20",
+      "ops": [
+        ["put", "a", "nums", { "f": 9007199254740992 }],
+        [
+          "get",
+          "a",
+          "nums",
+          {
+            "i": null,
+            "ref": null,
+            "j": null,
+            "a": null,
+            "f": 9007199254740992.0
+          }
+        ],
+        ["put", "a", "nums", { "f": -9007199254740992 }],
+        [
+          "get",
+          "a",
+          "nums",
+          {
+            "i": null,
+            "ref": null,
+            "j": null,
+            "a": null,
+            "f": -9007199254740992.0
+          }
+        ],
+        ["put", "a", "nums", { "f": 9223372036854775807 }],
+        [
+          "get",
+          "a",
+          "nums",
+          {
+            "i": null,
+            "ref": null,
+            "j": null,
+            "a": null,
+            "f": 9.223372036854776e18
+          }
+        ],
+        ["put", "a", "nums", { "f": -9223372036854775807 }],
+        [
+          "get",
+          "a",
+          "nums",
+          {
+            "i": null,
+            "ref": null,
+            "j": null,
+            "a": null,
+            "f": -9.223372036854776e18
+          }
+        ],
+        ["put", "a", "nums", { "f": 12345678901234567890 }],
+        [
+          "get",
+          "a",
+          "nums",
+          {
+            "i": null,
+            "ref": null,
+            "j": null,
+            "a": null,
+            "f": 1.2345678901234567e19
+          }
+        ],
+        ["put", "a", "nums", { "f": -12345678901234567890 }],
+        [
+          "get",
+          "a",
+          "nums",
+          {
+            "i": null,
+            "ref": null,
+            "j": null,
+            "a": null,
+            "f": -1.2345678901234567e19
+          }
+        ],
+        ["put", "a", "nums", { "f": 1e20 }],
+        [
+          "get",
+          "a",
+          "nums",
+          { "i": null, "ref": null, "j": null, "a": null, "f": 1e20 }
+        ],
+        ["put", "a", "nums", { "f": -1e20 }],
+        [
+          "get",
+          "a",
+          "nums",
+          { "i": null, "ref": null, "j": null, "a": null, "f": -1e20 }
+        ]
+      ]
+    },
+    {
+      "name": "refused out-of-range write in put_many and savepoint rolls back cleanly",
+      "ops": [
+        ["put", "a", "nums", { "i": 10 }],
+        ["savepoint", "sp"],
+        ["put", "a", "nums", { "i": 20 }],
+        [
+          "fails",
+          "invalid_value",
+          [
+            "put_many",
+            "nums",
+            [
+              ["b", { "i": 30 }],
+              ["a", { "i": 12345678901234567890 }]
+            ]
+          ]
+        ],
+        ["get", "b", "nums", null],
+        ["rollback_to", "sp"],
+        [
+          "get",
+          "a",
+          "nums",
+          { "i": 10, "ref": null, "j": null, "a": null, "f": null }
+        ],
+        ["get", "b", "nums", null]
+      ]
+    }
+  ]
+}

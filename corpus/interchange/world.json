@@ -5,6 +5,7 @@
   "index i_c_location_in",
   "index i_c_stats_hp",
   "index i_c_tether_to",
+  "table c_bounds",
   "table c_described",
   "table c_door",
   "table c_edl_definition",
@@ -35,6 +36,20 @@
   "trigger t_c_tether_to"
  ],
  "tables": {
+  "c_bounds": {
+   "columns": [
+    "eid",
+    "max",
+    "min"
+   ],
+   "rows": [
+    [
+     11,
+     9007199254740991,
+     -9007199254740991
+    ]
+   ]
+  },
   "c_described": {
    "columns": [
     "eid",
@@ -220,6 +235,10 @@
      "{\"id\":\"tower\"}"
     ],
     [
+     11,
+     "{\"max\":9007199254740991,\"min\":-9007199254740991}"
+    ],
+    [
      12,
      null
     ]
@@ -254,6 +273,10 @@
     "columns"
    ],
    "rows": [
+    [
+     "bounds",
+     "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"max\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"int\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"min\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"int\",\"unique\":false}],\"play_state\":false}"
+    ],
     [
      "described",
      "{\"buildable\":false,\"columns\":[{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"name\",\"on_delete\":\"restrict\",\"optional\":false,\"type\":\"string\",\"unique\":false},{\"case_insensitive\":false,\"default\":null,\"index\":false,\"name\":\"note\",\"on_delete\":\"restrict\",\"optional\":true,\"type\":\"string\",\"unique\":false}],\"play_state\":false}"
