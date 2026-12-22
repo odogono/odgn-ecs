@@ -12,11 +12,6 @@ Found by running both implementations side by side for [#5](https://github.com/o
 
 ### EDL
 
-**E8. Syntax error positions.**
-
-- **Position:** an Elixir syntax error is placed at the start of the definition that failed, so on its first line even when the error is on a later one. TypeScript gives the line and column of the first character it can't accept, counting Unicode code points, or the end of the input.
-- **Intended:** TypeScript's placement, checked by the parse step ([plan](../docs/plans/edl-validation.md#4-syntax-error-positions-e8)).
-
 **E10. The Migration plan's shape.**
 
 - **Order:**
@@ -89,6 +84,7 @@ Both are tolerances of format 1 ([storage](storage.md#format-1s-tolerances)): th
 
 [EDL validation (#113)](https://github.com/odogono/odgn-ecs/issues/113):
 
+- **E8. Syntax error positions.** Both languages now place a syntax error at the source file (or `<input>` for unnamed text), the 1-based line and the 1-based Unicode code point column of the first character the parser cannot accept, or at the end of the input when the input ends too early (`corpus/edl/parse.json`). Error message wording may still differ.
 - **E4, E7 and S6. Safe integer range and whole-number floats.** Both Stores now refuse whole numbers outside `±9,007,199,254,740,991` (`±(2^53 − 1)`) as `invalid_value` (reported as `store` in EDL and rolled back) in `int`, `eid`, `json` and `array` properties, accept whole-number floats such as `2.0` in `int` and `eid` properties and store integers, and leave `float` properties exempt (`corpus/values/integers.json`, `corpus/edl/integers.json`, [ADR 0014](../docs/adr/0014-keep-shared-integers-within-the-safe-range.md)). Reload Preflight now uses the Store's check directly and accepts large whole numbers in `float` properties. On SQLite reads of existing files, both languages refuse a stored `REAL` in an `int` or `eid` column with `invalid_value`, TypeScript refuses integers outside `±(2^53 − 1)` in `int`, `eid`, `json` and `array` columns with `invalid_value`, and Elixir keeps reading exact 64-bit SQLite `INTEGER`s beyond the range.
 - **E3, E5, E12 and S7. Unknown and omitted properties.** Both languages' EDL Builds and Migrations and TypeScript's World API (`world.create`, `addComponent` and proxies) now follow the Store's value rules (`corpus/edl/properties.json`): unknown properties fail with `unknown_property`, omitted properties take their declared default or `null`, explicit `null` bypasses defaults, and omitted or `null` required (`not null`) properties fail with `missing_value`. TypeScript's World layer no longer fills omissions with `""`, `0`, `false`, `[]` or the current time, and Elixir Migrations return `{:error, %OdgnEdl.Error{kind: :ecs}}` and roll back instead of raising `MatchError` on Store refusals.
 - **S8. Fractional World time.** Both languages now refuse any World time that isn't an integer from `0` to `8,060,514,454,740` ms (and any timer instant outside `−9,007,199,254,740,991..9,007,199,254,740,000` µs) before writing, with `TypeError` in TypeScript and `ArgumentError` in Elixir, across Store writes, engine start time, `step` with `at`, and `advance` (`corpus/steps/world-time.json`). Both languages also refuse an existing SQLite file holding a fractional or out-of-range `ecs_engine_meta.world_time` when reading World time or starting the engine. TypeScript's Frame time in `ecs_meta` stays fractional.
@@ -97,7 +93,7 @@ Both are tolerances of format 1 ([storage](storage.md#format-1s-tolerances)): th
 
 - **E1 and E2.** Both languages reject duplicate Atom and Entity names and unknown Atom bases. TypeScript previously accepted both.
 - **E6.** A path through null or a numeric step into a map now fails with `missing_property` in both languages.
-- **E8, semantic errors.** Both report independent errors together with original token locations. The parser difference for malformed syntax remains open.
+- **E8, semantic errors.** Both report independent errors together with original token locations (parser syntax error positions were aligned under #113).
 - **E9.** TypeScript now preserves blank lines inside strings and `#` inside single quotes when composing text.
 
 **T1. A Request whose Segment destroys its own Receiver.** Fixed in [#63](https://github.com/odogono/odgn-ecs/pull/63). With reactor 0.41.0, the deleting Segment replies before held work is cancelled. The shared lifetime case checks the reply and the follow-up Step. See [NorthTalk #2572](https://github.com/odogono/odgn-talk/issues/2572).

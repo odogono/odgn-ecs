@@ -108,4 +108,4 @@ The grammar is a rule-by-rule port of [`edl.peggy`](../../ts/ecs/src/edl/edl.peg
 - **Definitions are structs:** `OdgnEdl.Atom`, `OdgnEdl.Entity`, `OdgnEdl.Override`, `OdgnEdl.ComponentDef` and `OdgnEdl.Column`.
 - **References are `OdgnEdl.Ref` structs, not strings:** `$parent.items.1` parses to `%Ref{name: "parent", path: ["items", 1]}`.
 - **Property names are kept as written:** they are not camelCased, so `is_closed` stays `is_closed`.
-- **Errors are values:** `parse/1` returns `{:error, %OdgnEdl.Error{}}` with a line and column, and `parse!/1` raises it.
+- **Errors are values:** `parse/1` and `read/2` return `{:error, %OdgnEdl.Error{}}` (and `parse!/1` raises it) placed at the source file (`"<input>"` when unnamed), the 1-based line and the 1-based Unicode code point column of the first character the parser cannot accept, or at the end of the input when the input ends too early, matching TypeScript (message wording may differ).

@@ -199,7 +199,7 @@ if (isEDLChanged(world, edl)) {
 
 ## Error Handling
 
-- Parse errors include a line/column frame.
+- Parse errors report the source file (`<input>` for unnamed text), the 1-based line and the 1-based Unicode code point column of the first character the parser cannot accept (or the end of the input when the input ends too early), along with a line/column frame.
 - Circular inheritance and circular value references are reported.
 - Unknown entity references in `$` paths or `entity ... :` lists are reported.
 - An unknown Atom base is an error, even in an unused Atom.

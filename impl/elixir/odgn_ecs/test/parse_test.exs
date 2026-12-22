@@ -237,7 +237,28 @@ defmodule OdgnEdl.ParseTest do
     atom broken { thing { size: } }
     """
 
-    assert {:error, %Error{kind: :syntax, line: 3}} = OdgnEdl.parse(edl)
+    assert {:error, %Error{kind: :syntax, source: "<input>", line: 3, column: 29}} =
+             OdgnEdl.parse(edl)
+  end
+
+  test "places syntax errors at the offending character or end of input with code point columns" do
+    assert {:error, %Error{kind: :syntax, source: "<input>", line: 5, column: 3}} =
+             OdgnEdl.parse("""
+             entity a {
+               c {
+                 x: 1
+                 y:
+               }
+             }
+             """)
+
+    assert {:error, %Error{kind: :syntax, source: "<input>", line: 2, column: 20}} =
+             OdgnEdl.parse("entity a {\n  c { x: \"héllo 😀\" ! }\n}\n")
+
+    assert {:error, %Error{kind: :syntax, source: "<input>", line: 1, column: 22}} =
+             OdgnEdl.parse("entity a { c { x: \"😀\"")
+
+    assert {:ok, [%Atom{name: "ok", meta: nil}]} = OdgnEdl.parse("atom ok {}")
   end
 
   test "parse!/1 raises the error" do
