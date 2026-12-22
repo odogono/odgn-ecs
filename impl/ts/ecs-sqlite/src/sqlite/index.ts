@@ -177,6 +177,19 @@ const execAll = (db: Database, sql: string) => {
 
 /** Rows per statement in `write`, before the parameter limit */
 const PUT_BATCH = 256;
+/** Entity IDs per `IN (…)` statement in `deleteEntity` */
+const DELETE_BATCH = 500;
+
+const forEachEidChunk = (
+  eids: readonly Eid[],
+  run: (chunk: readonly Eid[], placeholders: string) => void
+) => {
+  for (let i = 0; i < eids.length; i += DELETE_BATCH) {
+    const chunk = eids.slice(i, i + DELETE_BATCH);
+    const placeholders = chunk.map((_, j) => `?${j + 1}`).join(', ');
+    run(chunk, placeholders);
+  }
+};
 /** SQLite's limit on a statement's bound parameters */
 const MAX_PARAMS = 32_766;
 /** SQLite joins at most 64 tables in one statement */
@@ -527,6 +540,43 @@ export const sqliteBackend = (
       db,
       'SELECT name, columns FROM ecs_components'
     ).map(({ columns, name }) => readDefinition(name, columns));
+
+  const readRefDefinitions = () =>
+    all<{ columns: string; name: string }>(
+      db,
+      "SELECT name, columns FROM ecs_components WHERE columns LIKE '%eid%'"
+    ).map(({ columns, name }) => readDefinition(name, columns));
+
+  const cascadeClosure = (
+    root: Eid,
+    cascadeCols: readonly [string, string][]
+  ): Eid[] => {
+    if (cascadeCols.length === 0) {
+      return [root];
+    }
+    const toDelete = new Set<Eid>([root]);
+    let frontier: Eid[] = [root];
+    while (frontier.length > 0) {
+      const next: Eid[] = [];
+      forEachEidChunk(frontier, (chunk, placeholders) => {
+        for (const [table, col] of cascadeCols) {
+          for (const row of all<{ eid: Eid }>(
+            db,
+            `SELECT eid FROM ${table} WHERE ${col} IN (${placeholders})`,
+            chunk
+          )) {
+            const holder = Number(row.eid);
+            if (!toDelete.has(holder)) {
+              toDelete.add(holder);
+              next.push(holder);
+            }
+          }
+        }
+      });
+      frontier = next;
+    }
+    return [...toDelete].sort((a, b) => a - b);
+  };
 
   // -- Definitions ----------------------------------------------------------
 
@@ -1353,69 +1403,51 @@ export const sqliteBackend = (
     },
     definitions: readDefinitions,
     deleteEntity: eid => {
-      if (!exists(eid)) {
-        return;
-      }
       try {
+        const refDefs = readRefDefinitions();
+        const refTables: string[] = [];
+        const cascadeCols: [string, string][] = [];
+        for (const c of refDefs) {
+          let hasRef = false;
+          const tbl = ident(tableName(c));
+          for (const col of c.columns) {
+            if (col.type !== 'eid') {
+              continue;
+            }
+            if (col.onDelete === 'cascade') {
+              hasRef = true;
+              cascadeCols.push([tbl, ident(col.name)]);
+            } else if (col.onDelete === 'restrict') {
+              hasRef = true;
+            }
+          }
+          if (hasRef) {
+            refTables.push(tbl);
+          }
+        }
+        if (refTables.length === 0) {
+          db.exec('DELETE FROM entities WHERE eid = ?1', [eid]);
+          return;
+        }
+        if (!exists(eid)) {
+          return;
+        }
         inSavepoint('odgn_ecs_delete', () => {
-          const defs = readDefinitions();
-          const cascadeCols: [string, string][] = [];
-          for (const c of defs.values()) {
-            for (const col of c.columns) {
-              if (col.type === 'eid' && col.onDelete === 'cascade') {
-                cascadeCols.push([ident(tableName(c)), ident(col.name)]);
-              }
-            }
-          }
-          const toDelete = new Set<Eid>([eid]);
-          let frontier: Eid[] = [eid];
-          while (frontier.length > 0 && cascadeCols.length > 0) {
-            const next: Eid[] = [];
-            for (let i = 0; i < frontier.length; i += 500) {
-              const chunk = frontier.slice(i, i + 500);
-              const placeholders = chunk.map((_, j) => `?${j + 1}`).join(', ');
-              for (const [table, col] of cascadeCols) {
-                for (const row of all<{ eid: Eid }>(
-                  db,
-                  `SELECT eid FROM ${table} WHERE ${col} IN (${placeholders})`,
-                  chunk
-                )) {
-                  const holder = Number(row.eid);
-                  if (!toDelete.has(holder)) {
-                    toDelete.add(holder);
-                    next.push(holder);
-                  }
-                }
-              }
-            }
-            frontier = next;
-          }
-          const doomed = [...toDelete].sort((a, b) => a - b);
-          const refTables = [...defs.values()].filter(c =>
-            c.columns.some(
-              col =>
-                col.type === 'eid' &&
-                (col.onDelete === 'restrict' || col.onDelete === 'cascade')
-            )
-          );
-          for (let i = 0; i < doomed.length; i += 500) {
-            const chunk = doomed.slice(i, i + 500);
-            const placeholders = chunk.map((_, j) => `?${j + 1}`).join(', ');
-            for (const c of refTables) {
+          const doomed = cascadeClosure(eid, cascadeCols);
+          forEachEidChunk(doomed, (chunk, placeholders) => {
+            for (const tbl of refTables) {
               db.exec(
-                `DELETE FROM ${ident(tableName(c))} WHERE eid IN (${placeholders})`,
+                `DELETE FROM ${tbl} WHERE eid IN (${placeholders})`,
                 chunk
               );
             }
-          }
-          for (let i = 0; i < doomed.length; i += 500) {
-            const chunk = doomed.slice(i, i + 500);
-            const placeholders = chunk.map((_, j) => `?${j + 1}`).join(', ');
+          });
+          forEachEidChunk(doomed, (chunk, placeholders) => {
             db.exec(
               `DELETE FROM entities WHERE eid IN (${placeholders})`,
               chunk
             );
-          }
+          });
         });
       } catch (error) {
         if (

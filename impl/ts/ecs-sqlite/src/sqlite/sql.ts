@@ -67,8 +67,10 @@ const cascadeTrigger = (table: string, col: string) =>
 /**
  * Triggers that delete an entity holding a `cascade` Reference to one being
  * deleted, and drop those of any other column in `c`, so it can run on every
- * definition. Columns removed by a redefinition are no longer in `c`, so
- * `dropCascadeSql(previous)` drops `previous`'s cascade triggers beforehand.
+ * definition. Store `deleteEntity` removes cascaded holders itself; the
+ * trigger stays for raw SQL deletes. Columns removed by a redefinition are
+ * no longer in `c`, so `dropCascadeSql(previous)` drops `previous`'s cascade
+ * triggers beforehand.
  */
 export const cascadeSql = (c: Component) => {
   const table = tableName(c);

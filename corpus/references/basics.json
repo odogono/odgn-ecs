@@ -165,6 +165,42 @@
         ["lid", "part", "removed", null],
         ["note", "mark", "changed", { "on": null }]
       ]
+    },
+    {
+      "name": "a two-entity cascade cycle deletes both entities",
+      "ops": [
+        ["create", "p"],
+        ["create", "q"],
+        ["put", "p", "held", { "by": { "$ref": "q" } }],
+        ["put", "q", "held", { "by": { "$ref": "p" } }],
+        ["discard_changes"],
+        ["delete", "p"],
+        ["exists", "p", false],
+        ["exists", "q", false]
+      ],
+      "expect": [
+        ["p", "held", "removed", null],
+        ["q", "held", "removed", null]
+      ]
+    },
+    {
+      "name": "a nullify Reference on a cascaded holder is reported as removed",
+      "ops": [
+        ["put", "box", "mark", { "on": { "$ref": "room" } }],
+        ["discard_changes"],
+        ["delete", "room"],
+        ["exists", "room", false],
+        ["exists", "box", false],
+        ["exists", "lid", false],
+        ["exists", "note", true]
+      ],
+      "expect": [
+        ["room", "place", "removed", null],
+        ["box", "held", "removed", null],
+        ["box", "mark", "removed", null],
+        ["lid", "part", "removed", null],
+        ["note", "mark", "changed", { "on": null }]
+      ]
     }
   ]
 }

@@ -3,4 +3,4 @@ type: fix
 scope: store
 ---
 
-Remove Component rows for the full cascade closure inside a savepoint before deleting from `entities` on both TypeScript and Elixir SQLite backends, so `restrict` and `cascade` self-references and `restrict` References held by cascade-deleted entities match memory and Mnesia.
+Deleting an entity on SQLite no longer fails with `referenced` when the only `restrict` References to it are its own or belong to entities its deletion cascades away.
