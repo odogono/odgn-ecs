@@ -248,6 +248,29 @@
             "line": 1,
             "column": 18
           }
+        },
+        {
+          "parse": "entity a { c { x: $b.-",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 1,
+            "column": 23
+          }
+        }
+      ]
+    },
+    {
+      "name": "a syntax error after a multiline string whose line begins with ! is a syntax error, not a command",
+      "steps": [
+        {
+          "parse": "entity a { c { x: \"hi\n!wow\" @ } }\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 2,
+            "column": 7
+          }
         }
       ]
     },

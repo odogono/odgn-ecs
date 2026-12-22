@@ -79,10 +79,7 @@ defmodule OdgnEdl.Parser do
     |> repeat(
       ignore(string("."))
       |> then(mark)
-      |> choice([
-        identifier,
-        ascii_string([?0..?9], min: 1) |> then(mark) |> map({String, :to_integer, []})
-      ])
+      |> choice([identifier, int_lit])
     )
     |> reduce({__MODULE__, :to_ref, []})
     |> pre_traverse(:locate_ref)

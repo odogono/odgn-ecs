@@ -42,16 +42,15 @@ defmodule OdgnEdl do
 
       {:error, _reason, _rest, _, _line_info, offset} ->
         best = max(offset, :atomics.get(furthest, 1))
-        {line, column, line_text} = line_and_column(source, best)
-        rest = binary_part(source, best, byte_size(source) - best)
-        near = rest |> String.split(~r/\r?\n/, parts: 2) |> hd() |> String.trim()
+        {line, column, col_prefix, col_suffix} = line_and_column(source, best)
+        near = String.trim(col_suffix)
         location = %{source: file || "<input>", line: line, column: column}
 
-        if line_text |> String.trim() |> String.starts_with?("!") do
+        if String.trim(col_prefix) == "" and String.starts_with?(col_suffix, "!") do
           Error.collect([
             Error.at(
               :command,
-              "EDL has no commands, at line #{line}: #{String.trim(line_text)}\nwrite the value inline on the entity or atom instead",
+              "EDL has no commands, at line #{line}: #{near}\nwrite the value inline on the entity or atom instead",
               location
             )
           ])
@@ -78,7 +77,7 @@ defmodule OdgnEdl do
 
     rest = binary_part(source, offset, byte_size(source) - offset)
     col_suffix = rest |> String.split(~r/\r?\n/, parts: 2) |> hd()
-    {line, column, col_prefix <> col_suffix}
+    {line, column, col_prefix, col_suffix}
   end
 
   @doc "Parses EDL source, raising `OdgnEdl.Error` if it is invalid."
