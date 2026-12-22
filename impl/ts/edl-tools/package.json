@@ -1,0 +1,28 @@
+{
+  "name": "@odgn/edl-tools",
+  "description": "Command-line tools for checking, comparing and formatting EDL",
+  "version": "0.5.0",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/odogono/odgn-ecs.git"
+  },
+  "homepage": "https://github.com/odogono/odgn-ecs",
+  "bin": {
+    "edl": "./src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint --cache .",
+    "lint:fix": "eslint --fix .",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@odgn/ecs": "workspace:*"
+  }
+}

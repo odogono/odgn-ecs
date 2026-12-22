@@ -1,0 +1,7 @@
+{
+  "entries": ["world.edl"],
+  "roots": {
+    "shared": "./shared"
+  },
+  "catalogue": "components.json"
+}

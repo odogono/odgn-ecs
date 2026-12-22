@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "components": [
+    {
+      "name": "door",
+      "play_state": true,
+      "buildable": false,
+      "columns": [
+        {
+          "name": "locked",
+          "type": "boolean",
+          "optional": false,
+          "unique": false,
+          "default": false,
+          "index": false,
+          "case_insensitive": false,
+          "on_delete": "restrict"
+        },
+        {
+          "name": "target",
+          "type": "eid",
+          "optional": true,
+          "unique": false,
+          "default": null,
+          "index": false,
+          "case_insensitive": false,
+          "on_delete": "restrict"
+        }
+      ]
+    },
+    {
+      "name": "label",
+      "play_state": false,
+      "buildable": false,
+      "columns": [
+        {
+          "name": "title",
+          "type": "string",
+          "optional": false,
+          "unique": false,
+          "default": null,
+          "index": false,
+          "case_insensitive": false,
+          "on_delete": "restrict"
+        },
+        {
+          "name": "slug",
+          "type": "string",
+          "optional": true,
+          "unique": true,
+          "default": null,
+          "index": false,
+          "case_insensitive": true,
+          "on_delete": "restrict"
+        }
+      ]
+    },
+    {
+      "name": "position",
+      "play_state": true,
+      "buildable": false,
+      "columns": [
+        {
+          "name": "x",
+          "type": "int",
+          "optional": false,
+          "unique": false,
+          "default": 0,
+          "index": false,
+          "case_insensitive": false,
+          "on_delete": "restrict"
+        },
+        {
+          "name": "y",
+          "type": "int",
+          "optional": false,
+          "unique": false,
+          "default": 0,
+          "index": false,
+          "case_insensitive": false,
+          "on_delete": "restrict"
+        }
+      ]
+    },
+    {
+      "name": "tag",
+      "play_state": false,
+      "buildable": false,
+      "columns": []
+    }
+  ]
+}

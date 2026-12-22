@@ -60,7 +60,7 @@ export const formatReleaseNotes = ({
     ? `[\`published\` job](${publishRunUrl})`
     : '`published` job';
   return [
-    `All six libraries are released together as ${version}, from [\`${shortCommit}\`](https://github.com/odogono/odgn-ecs/commit/${commit}).`,
+    `All seven libraries are released together as ${version}, from [\`${shortCommit}\`](https://github.com/odogono/odgn-ecs/commit/${commit}).`,
     '',
     `World files use **storage format ${storageFormat}** ([ADR 0002](https://github.com/odogono/odgn-ecs/blob/${tag}/docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md)).`,
     '',
@@ -69,6 +69,7 @@ export const formatReleaseNotes = ({
     `| \`@odgn/ecs\` | npm, with provenance | SHA-256 \`${npmShas['@odgn/ecs']}\` |`,
     `| \`@odgn/ecs-sqlite\` | npm, with provenance | SHA-256 \`${npmShas['@odgn/ecs-sqlite']}\` |`,
     `| \`@odgn/ecs-talk\` | npm, with provenance | SHA-256 \`${npmShas['@odgn/ecs-talk']}\` |`,
+    `| \`@odgn/edl-tools\` | npm, with provenance | SHA-256 \`${npmShas['@odgn/edl-tools']}\` |`,
     `| \`odgn_ecs\` | Hex | checksum \`${hexChecksums.odgn_ecs}\` |`,
     `| \`odgn_ecs_sqlite\` | Hex | checksum \`${hexChecksums.odgn_ecs_sqlite}\` |`,
     `| \`odgn_ecs_talk\` | Git, this tag, \`subdir: "impl/elixir/odgn_ecs_talk"\` | locked at \`${shortCommit}\` |`,
@@ -76,8 +77,8 @@ export const formatReleaseNotes = ({
     `**NorthTalk pairing:** \`@northtalk/ts\` ${northTalkTsVersion} and \`north_talk\` [${northTalkHexVersion}](https://hex.pm/packages/north_talk/${northTalkHexVersion}).`,
     '',
     '```jsonc',
-    '// package.json: add @odgn/ecs-sqlite and @odgn/ecs-talk only if you use them',
-    `"@odgn/ecs": "${version}", "@odgn/ecs-sqlite": "${version}", "@odgn/ecs-talk": "${version}"`,
+    '// package.json: add @odgn/ecs-sqlite, @odgn/ecs-talk and @odgn/edl-tools only if you use them',
+    `"@odgn/ecs": "${version}", "@odgn/ecs-sqlite": "${version}", "@odgn/ecs-talk": "${version}", "@odgn/edl-tools": "${version}"`,
     '```',
     '',
     '```elixir',
@@ -87,7 +88,7 @@ export const formatReleaseNotes = ({
     `{:odgn_ecs_talk, git: "https://github.com/odogono/odgn-ecs.git", tag: "${tag}", subdir: "impl/elixir/odgn_ecs_talk"}`,
     '```',
     '',
-    `Publish's ${publishLink} installed and verified all six packages from the public registries.`,
+    `Publish's ${publishLink} installed and verified all seven packages from the public registries.`,
     '',
     changelogSection,
     ''
@@ -145,7 +146,12 @@ if (import.meta.main) {
     commit = rev.stdout.toString().trim();
   }
 
-  const npmNames = ['@odgn/ecs', '@odgn/ecs-sqlite', '@odgn/ecs-talk'] as const;
+  const npmNames = [
+    '@odgn/ecs',
+    '@odgn/ecs-sqlite',
+    '@odgn/ecs-talk',
+    '@odgn/edl-tools'
+  ] as const;
   const npmShas = Object.fromEntries(
     npmNames.map(name => [
       name,

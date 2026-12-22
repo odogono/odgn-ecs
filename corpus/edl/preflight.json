@@ -675,6 +675,13 @@
             "status": "invalid",
             "issues": [["invalid_definition", null, ["bad"]]]
           }
+        },
+        {
+          "preflight": "def bad { id: int }\nentity a {}",
+          "expect": {
+            "status": "invalid",
+            "issues": [["invalid_definition", null, ["bad"]]]
+          }
         }
       ]
     },

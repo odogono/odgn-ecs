@@ -1,0 +1,14 @@
+# Authored entry point composing the generated layout with Overrides.
+
+include "generated.edl"
+
+override north_gate {
+  position { x: 6 }
+  door { locked: false }
+}
+
+entity keeper {
+  label { title: "Gate Keeper" slug: "keeper" }
+  position { x: $north_gate.position.x y: 0 }
+  door { target: $courtyard }
+}

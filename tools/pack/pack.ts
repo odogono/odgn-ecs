@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Builds the three TypeScript packages and packs each as npm would publish
+// Builds the four TypeScript packages and packs each as npm would publish
 // it: ESM in dist/, declarations beside it, and a manifest whose exports
 // point there and whose workspace dependencies name exact versions.
 //
@@ -12,6 +12,7 @@
 // The workspace's own package.json files keep exporting src/, so the
 // workspace runs the TypeScript directly; only the packed manifests change.
 import {
+  chmodSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
@@ -36,10 +37,12 @@ export const STAGE_ROOT = join(ROOT, 'dist/stage');
 export const PACKAGES = [
   { dir: 'impl/ts/ecs', name: '@odgn/ecs' },
   { dir: 'impl/ts/ecs-sqlite', name: '@odgn/ecs-sqlite' },
-  { dir: 'impl/ts/ecs-talk', name: '@odgn/ecs-talk' }
+  { dir: 'impl/ts/ecs-talk', name: '@odgn/ecs-talk' },
+  { dir: 'impl/ts/edl-tools', name: '@odgn/edl-tools' }
 ] as const;
 
 type Manifest = {
+  bin?: Record<string, string>;
   dependencies?: Record<string, string>;
   description?: string;
   exports: Record<string, string>;
@@ -77,6 +80,14 @@ export const publishManifest = (
       return [name, version];
     })
   );
+  const bin = manifest.bin
+    ? Object.fromEntries(
+        Object.entries(manifest.bin).map(([cmd, src]) => [
+          cmd,
+          `${distBase(src)}.js`
+        ])
+      )
+    : undefined;
   const sideEffects = Array.isArray(manifest.sideEffects)
     ? manifest.sideEffects.map(src => `${distBase(src)}.js`)
     : (manifest.sideEffects ?? false);
@@ -90,6 +101,7 @@ export const publishManifest = (
     repository: manifest.repository,
     type: 'module',
     version: manifest.version,
+    ...(bin ? { bin } : {}),
     exports: Object.fromEntries(
       Object.entries(manifest.exports).map(([path, src]) => [
         path,
@@ -143,8 +155,16 @@ const build = async (
 ) => {
   const manifest = readManifest(dir);
   const pkg = join(ROOT, dir);
-  const entrypoints = [...new Set(Object.values(manifest.exports))].map(src =>
-    join(pkg, src)
+  const entrypoints = [
+    ...new Set([
+      ...Object.values(manifest.exports),
+      ...Object.values(manifest.bin ?? {})
+    ])
+  ].map(src => join(pkg, src));
+  const binOutputs = new Set(
+    Object.values(manifest.bin ?? {}).map(src =>
+      join(stage, `${distBase(src)}.js`)
+    )
   );
 
   const result = await Bun.build({
@@ -169,7 +189,7 @@ const build = async (
     packages: 'external',
     root: join(pkg, 'src'),
     splitting: true,
-    target: 'browser'
+    target: manifest.bin ? 'node' : 'browser'
   });
   if (!result.success) {
     throw new AggregateError(result.logs, `${manifest.name} did not build`);
@@ -177,8 +197,11 @@ const build = async (
   // Bun marks where each module began with its path in this repository,
   // which means nothing to whoever installs the package
   for (const output of result.outputs) {
-    const text = await output.text();
-    await Bun.write(output.path, stripSourcePaths(text));
+    const text = stripSourcePaths(await output.text());
+    await Bun.write(output.path, text);
+    if (binOutputs.has(output.path)) {
+      chmodSync(output.path, 0o755);
+    }
   }
 
   // declarations, typechecked against the packages built before this one
