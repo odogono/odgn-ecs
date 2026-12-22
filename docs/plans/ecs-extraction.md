@@ -2,6 +2,15 @@
 
 > This plan records the 0.1.0 extraction. [ADR 0003](../adr/0003-package-the-store-edl-and-engine-together.md) describes the subsequent package changes.
 
+Stages 5, 7 and 8 belong to Hero World. See the [implementation issues](#implementation-issues) for its side of the cutover.
+
+| Stage | Implementation | Current rules |
+| --- | --- | --- |
+| 1–2. Baseline and import | Merged [#10](https://github.com/odogono/odgn-ecs/pull/10) | [Specification](../../spec/README.md) |
+| 3. Standalone layout and packages | Merged [#12](https://github.com/odogono/odgn-ecs/pull/12), [#13](https://github.com/odogono/odgn-ecs/pull/13) | [Packages](../../README.md#packages) |
+| 4. Interchange, Arcade and CI | Merged [#14](https://github.com/odogono/odgn-ecs/pull/14), [#15](https://github.com/odogono/odgn-ecs/pull/15), [#16](https://github.com/odogono/odgn-ecs/pull/16) | [Storage](../../spec/storage.md) |
+| 6. Release 0.1.0 | Merged [#17](https://github.com/odogono/odgn-ecs/pull/17), [#18](https://github.com/odogono/odgn-ecs/pull/18), [#19](https://github.com/odogono/odgn-ecs/pull/19) | [Release process](../release.md) |
+
 **Status** — Planned, 14 December 2026. The 12 implementation issues are open. Start with [Hero World #338](https://github.com/odogono/hero-world/issues/338).
 
 **Goal** — Release ODGN ECS 0.1.0 as an independent MIT-licensed library. A developer can use the SQLite store without NorthTalk, build a World from EDL, or add scripting and the engine. Hero World becomes the first external consumer. Its server and browser must keep opening existing Worlds.
@@ -145,22 +154,22 @@ Land phases 7 and 8 as separately reviewable commits in one Hero World PR once t
 
 ## Implementation issues
 
-**E** identifies ODGN ECS issues and **H** identifies Hero World issues. GitHub tracks the dependencies across both repositories. Each issue inherits its phase’s exit checks.
+**ECS-** identifies ODGN ECS issues and **HW-** identifies Hero World issues. GitHub tracks the dependencies across both repositories. Each issue inherits its phase’s exit checks.
 
 | Issue | Work and acceptance evidence | Depends on |
 | --- | --- | --- |
-| [H1 · #338](https://github.com/odogono/hero-world/issues/338) | Capture baseline revision, tests, sample Worlds, browser saves and benchmark results. | — |
-| [E1 · #1](https://github.com/odogono/odgn-ecs/issues/1) | Import selected history, compare tree manifests and retain the commit map. | H1 |
-| [E2 · #2](https://github.com/odogono/odgn-ecs/issues/2) | Establish layout, licence, tooling, documentation and independent language checks. | E1 |
-| [E3 · #3](https://github.com/odogono/odgn-ecs/issues/3) | Decouple TypeScript, internalise helpers, verify generators and test packed ESM and declarations. | E2 |
-| [E4 · #4](https://github.com/odogono/odgn-ecs/issues/4) | Prepare the four Mix projects, test Hex and Git dependency resolution and verify NorthTalk pins. | E2 |
-| [E5 · #5](https://github.com/odogono/odgn-ecs/issues/5) | Document storage, transfer the existing corpus and add EDL and bidirectional file tests. | E2, H1 |
-| [E6 · #6](https://github.com/odogono/odgn-ecs/issues/6) | Move Arcade and prove the browser example, benchmark and Worker tests run independently. | E3 |
-| [E7 · #7](https://github.com/odogono/odgn-ecs/issues/7) | Automate standalone checks and release validation. Run a publishing dry run and check account access. | E3–E6 |
-| [H2 · #339](https://github.com/odogono/hero-world/issues/339) | Preserve Mua integration coverage and implement reversible local overrides and candidate CI. | E3, E4 |
-| [H3 · #340](https://github.com/odogono/hero-world/issues/340) | Prepare the dependency switch and prove the unpublished candidate passes the integration and image checks. | H2, E7 |
-| [E8 · #8](https://github.com/odogono/odgn-ecs/issues/8) | Reconcile final source changes, tag 0.1.0, publish and verify clean external installs. | H3 |
-| [H4 · #341](https://github.com/odogono/hero-world/issues/341) | Pin released dependencies, remove transferred copies, verify rollback and merge the cutover. | E8, H3 |
+| [HW-1 · #338](https://github.com/odogono/hero-world/issues/338) | Capture baseline revision, tests, sample Worlds, browser saves and benchmark results. | — |
+| [ECS-1 · #1](https://github.com/odogono/odgn-ecs/issues/1) | Import selected history, compare tree manifests and retain the commit map. | HW-1 |
+| [ECS-2 · #2](https://github.com/odogono/odgn-ecs/issues/2) | Establish layout, licence, tooling, documentation and independent language checks. | ECS-1 |
+| [ECS-3 · #3](https://github.com/odogono/odgn-ecs/issues/3) | Decouple TypeScript, internalise helpers, verify generators and test packed ESM and declarations. | ECS-2 |
+| [ECS-4 · #4](https://github.com/odogono/odgn-ecs/issues/4) | Prepare the four Mix projects, test Hex and Git dependency resolution and verify NorthTalk pins. | ECS-2 |
+| [ECS-5 · #5](https://github.com/odogono/odgn-ecs/issues/5) | Document storage, transfer the existing corpus and add EDL and bidirectional file tests. | ECS-2, HW-1 |
+| [ECS-6 · #6](https://github.com/odogono/odgn-ecs/issues/6) | Move Arcade and prove the browser example, benchmark and Worker tests run independently. | ECS-3 |
+| [ECS-7 · #7](https://github.com/odogono/odgn-ecs/issues/7) | Automate standalone checks and release validation. Run a publishing dry run and check account access. | ECS-3–ECS-6 |
+| [HW-2 · #339](https://github.com/odogono/hero-world/issues/339) | Preserve Mua integration coverage and implement reversible local overrides and candidate CI. | ECS-3, ECS-4 |
+| [HW-3 · #340](https://github.com/odogono/hero-world/issues/340) | Prepare the dependency switch and prove the unpublished candidate passes the integration and image checks. | HW-2, ECS-7 |
+| [ECS-8 · #8](https://github.com/odogono/odgn-ecs/issues/8) | Reconcile final source changes, tag 0.1.0, publish and verify clean external installs. | HW-3 |
+| [HW-4 · #341](https://github.com/odogono/hero-world/issues/341) | Pin released dependencies, remove transferred copies, verify rollback and merge the cutover. | ECS-8, HW-3 |
 
 ### Follow-up work
 

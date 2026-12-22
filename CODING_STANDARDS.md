@@ -8,6 +8,7 @@ Read during review. Linting, formatting, types, commit subjects, changelog fragm
 | --- | --- |
 | A change to shared behaviour updates the spec rule, a corpus case and every implementation in one PR, with the TypeScript-only exceptions listed | [ADR 0001](docs/adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md) |
 | A difference between the languages is either fixed or listed, and a fix moves its entry to Resolved | [`spec/discrepancies.md`](spec/discrepancies.md) |
+| The PR description links the relevant issue or plan when one exists and identifies the stage for staged work | [PR guidance](docs/agents/commits.md) |
 | Names follow the glossary, including its _Avoid_ lists | [`GLOSSARY.md`](GLOSSARY.md), [`docs/agents/domain.md`](docs/agents/domain.md) |
 | A storage format change brings its upgrade step and an older-format fixture, and its notes say it can't be rolled back | [ADR 0002](docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md) |
 | Corpus case shapes | [`corpus/README.md`](corpus/README.md) |
@@ -21,6 +22,7 @@ When the diff does the left-hand thing, the PR also updates the right-hand doc. 
 
 | The diff | Also update |
 | --- | --- |
+| implements a stage of a [plan](docs/plans/README.md) | the stage’s status, implementation PR and current spec link in that plan. Date earlier behaviour by version or commit. Update the index when the plan finishes |
 | adds or changes a public TypeScript export of `@odgn/ecs` | [`impl/ts/ecs/docs/api.md`](impl/ts/ecs/docs/api.md) |
 | adds or changes an engine option, Step input or engine function | [`impl/ts/ecs/docs/engine.md`](impl/ts/ecs/docs/engine.md) and [`impl/elixir/odgn_ecs/ENGINE.md`](impl/elixir/odgn_ecs/ENGINE.md) |
 | changes EDL syntax or behaviour | [`impl/ts/ecs/docs/EDL.md`](impl/ts/ecs/docs/EDL.md) and [`impl/elixir/odgn_ecs/EDL.md`](impl/elixir/odgn_ecs/EDL.md) |

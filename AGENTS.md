@@ -1,6 +1,6 @@
 # ODGN ECS — Agent Guidelines
 
-An entity-component store on SQLite in TypeScript and Elixir, with EDL, a NorthTalk Host Adapter and an engine. Package `AGENTS.md` files override this one inside their trees.
+An entity-component store in TypeScript and Elixir. Both default to private memory. See [Choosing a storage backend](README.md#choosing-a-storage-backend) for SQLite, Mnesia and portability. Package `AGENTS.md` files override this one inside their trees.
 
 ## Layout
 
@@ -14,7 +14,7 @@ An entity-component store on SQLite in TypeScript and Elixir, with EDL, a NorthT
 - `spec/ecs-baseline/`: the pre-extraction evidence. Its generators only run in Hero World. Don't regenerate it here.
 - `examples/arcade`, `bench/`, `tools/`. `tools/interchange` passes World files between the languages: run `bun run check:interchange` after changing storage, EDL or the engine.
 - `docs/adr/` and `GLOSSARY.md`: decisions and terms (`docs/agents/domain.md`).
-- `docs/plans/ecs-extraction.md`: the plan this repository is following. `docs/import/`: how the code came from Hero World.
+- [Plans](docs/plans/README.md) link issues to stages, implementation PRs and current specs. `docs/import/`: how the code came from Hero World.
 
 ## The rule that matters most
 
@@ -28,13 +28,13 @@ A change to shared behaviour updates, in the same PR:
 
 ## Workflow
 
+- **Investigating an issue or current behaviour:** fetch `origin/main` and compare with `git rev-list --left-right --count HEAD...origin/main` before exploring. Use the requested revision or, for current behaviour, the fetched main. State which revision you checked.
 - **Reviewing:** `CODING_STANDARDS.md` lists the standards sources and the docs that change with the code.
-
 - **Setup:** `bun run setup` runs `bun install`, which turns on the git hooks in `.githooks/`, then `mix deps.get` in each Mix project.
-- **Checks:** `bun run check` runs everything. `check:ts` and `check:elixir` run one language each ([docs/agents/checks.md](docs/agents/checks.md)).
+- **Checks:** `bun run check` runs the local language checks. `check:ts` and `check:elixir` run one language each ([docs/agents/checks.md](docs/agents/checks.md)).
 - **One Mix project:** `mix deps.get`, `mix test` and `mix format`, from its directory.
 - **Commit subjects and changelog fragments:** [docs/agents/commits.md](docs/agents/commits.md).
-- **Issues:** GitHub Issues on `odogono/odgn-ecs` ([docs/agents/issue-tracker.md](docs/agents/issue-tracker.md); labels in [docs/agents/triage-labels.md](docs/agents/triage-labels.md)).
+- **Reading issues:** `gh issue view <n> --json title,body,labels,comments` on `odogono/odgn-ecs`. See [issue tracking](docs/agents/issue-tracker.md) for creation and dependencies and [triage labels](docs/agents/triage-labels.md) for triage.
 
 ## Conventions
 
@@ -49,10 +49,6 @@ A change to shared behaviour updates, in the same PR:
 - **Hero World:** [odogono/hero-world](https://github.com/odogono/hero-world) is where this code began, and its first consumer. Its ADRs 0001–0029 explain earlier decisions; this repo cites them as "Hero World ADR NNNN", and a bare "ADR NNNN" is in `docs/adr/`.
 
 ## Agent skills
-
-### Issue tracker
-
-Issues live in GitHub Issues for `odogono/odgn-ecs` (via the `gh` CLI). See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

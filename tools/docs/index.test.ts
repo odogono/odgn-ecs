@@ -1,8 +1,6 @@
-// Checks that the docs agents navigate by still match the tree: every
-// package is in the root AGENTS.md's Layout, and corpus/README.md has a row
-// for every suite and names only runners that exist (CODING_STANDARDS.md).
+// Keep the navigation in agent guides, plans and corpus docs in sync with the tree.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import { expect, test } from 'bun:test';
 
@@ -48,4 +46,97 @@ test('every runner corpus/README.md names exists', () => {
   const paths = [...readme.matchAll(/`(impl\/[^`\s]+)`/g)].map(m => m[1]!);
   expect(paths.length).toBeGreaterThan(0);
   expect(paths.filter(path => !existsSync(join(ROOT, path)))).toEqual([]);
+});
+
+const markdownFiles = (folder: string) =>
+  readdirSync(join(ROOT, folder))
+    .filter(name => name.endsWith('.md'))
+    .map(name => join(folder, name));
+
+const plans = markdownFiles('docs/plans');
+const planIndex = 'docs/plans/README.md';
+
+// Bun resolves reference links and skips Markdown examples inside code fences.
+const localLinks = (source: string) => {
+  const links: string[] = [];
+  Bun.markdown.render(read(source), {
+    link(text, { href }) {
+      if (!/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(href)) links.push(href);
+      return text;
+    }
+  });
+  return links;
+};
+
+const target = (source: string, href: string) => {
+  const path = decodeURIComponent(href.split(/[?#]/)[0]!);
+  return path
+    ? join(path.startsWith('/') ? '.' : dirname(source), path)
+    : source;
+};
+
+test('the plans index links every implementation plan', () => {
+  const indexed = localLinks(planIndex).map(link => target(planIndex, link));
+  expect(
+    plans.filter(plan => plan !== planIndex && !indexed.includes(plan))
+  ).toEqual([]);
+});
+
+const headingIds = (file: string) => {
+  const ids = new Set<string>();
+  Bun.markdown.render(read(file), {
+    heading(text) {
+      const slug = text
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}_ -]/gu, '')
+        .replaceAll(' ', '-');
+      let id = slug;
+      for (let n = 1; ids.has(id); n++) id = slug + '-' + n;
+      ids.add(id);
+      return text;
+    }
+  });
+  return ids;
+};
+
+test('local links in agent guides and plans reach existing files and headings', () => {
+  const sources = [
+    'AGENTS.md',
+    ...new Bun.Glob('impl/*/*/AGENTS.md').scanSync(ROOT),
+    'GLOSSARY.md',
+    'spec/README.md',
+    'corpus/README.md',
+    'CODING_STANDARDS.md',
+    ...markdownFiles('docs/agents'),
+    ...plans
+  ];
+  const broken: string[] = [];
+  for (const source of sources) {
+    for (const href of localLinks(source)) {
+      const file = target(source, href);
+      const anchor = href.split('#')[1];
+      if (
+        !existsSync(join(ROOT, file)) ||
+        (anchor &&
+          file.endsWith('.md') &&
+          !headingIds(file).has(decodeURIComponent(anchor)))
+      ) {
+        broken.push(source + ' -> ' + href);
+      }
+    }
+  }
+  expect(broken).toEqual([]);
+});
+
+test('plan discrepancy IDs exist in the open or resolved register', () => {
+  const entries = read('spec/discrepancies.md').matchAll(
+    /^(?:- )?\*\*([A-Z]\d+)\./gm
+  );
+  const known = new Set(Array.from(entries, match => match[1]!));
+  const missing = plans.flatMap(plan =>
+    [...read(plan).matchAll(/\b[A-Z]\d+\b/g)]
+      .filter(([id]) => !known.has(id))
+      .map(([id]) => plan + ' -> ' + id)
+  );
+  expect(missing).toEqual([]);
 });

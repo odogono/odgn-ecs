@@ -1,6 +1,15 @@
 # Host-controlled resumable NorthTalk execution
 
-[Issue #77](https://github.com/odogono/odgn-ecs/issues/77) delivers [ADR 0013](../adr/0013-host-controlled-resumable-script-execution.md) across `@odgn/ecs-talk` and `OdgnEcsTalk` in four stages. Each shared stage lands its spec updates, named corpus cases, and both implementations under [ADR 0001](../adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md). Keep all game-specific dialogue and input-queue policy out of `odgn-ecs`.
+[Issue #77](https://github.com/odogono/odgn-ecs/issues/77) delivered [ADR 0013](../adr/0013-host-controlled-resumable-script-execution.md) across `@odgn/ecs-talk` and `OdgnEcsTalk` in four stages. Each shared stage lands its spec updates, named corpus cases, and both implementations under [ADR 0001](../adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md). Keep all game-specific dialogue and input-queue policy out of `odgn-ecs`.
+
+| Stage | Implementation | Current rules |
+| --- | --- | --- |
+| 1. Access, loading and delivery | Merged [#101](https://github.com/odogono/odgn-ecs/pull/101) | [Script execution](../../spec/engine.md#host-controlled-script-execution) |
+| 2. Checkpoints and Pending calls | Merged [#102](https://github.com/odogono/odgn-ecs/pull/102) | [Checkpoints](../../spec/engine.md#adapter-checkpoints-and-pending-calls) |
+| 3. Budgets and fault handling | Merged [#103](https://github.com/odogono/odgn-ecs/pull/103) | [Run budgets](../../spec/engine.md#shared-run-budgets-fault-propagation-and-segment-unwind-ordering) |
+| 4. Browser entry points | Merged [#104](https://github.com/odogono/odgn-ecs/pull/104) | [Compatibility](../../spec/engine.md#northtalk-compatibility-and-browser-entry-points) |
+
+> The design below records the work completed at `b6c0a99`. For current behaviour, follow the rules linked above.
 
 ## Public API shape
 

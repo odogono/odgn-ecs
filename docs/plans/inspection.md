@@ -1,6 +1,14 @@
 # Read-only World and System inspection
 
-[Issue #79](https://github.com/odogono/odgn-ecs/issues/79) delivers [ADR 0010](../adr/0010-keep-inspection-independent-of-gameplay.md) in three independently usable stages. Keep the issue open through all three. Each stage lands the shared rules, applicable corpus cases and both implementations together under [ADR 0001](../adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md). Exercise memory and SQLite in both languages and Mnesia in Elixir.
+[Issue #79](https://github.com/odogono/odgn-ecs/issues/79) delivered [ADR 0010](../adr/0010-keep-inspection-independent-of-gameplay.md) in three independently usable stages. Each stage lands the shared rules, applicable corpus cases and both implementations together under [ADR 0001](../adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md). Exercise memory and SQLite in both languages and Mnesia in Elixir.
+
+| Stage | Implementation | Current rules |
+| --- | --- | --- |
+| 1. World, References and schedules | Merged [#90](https://github.com/odogono/odgn-ecs/pull/90), [#91](https://github.com/odogono/odgn-ecs/pull/91), [#92](https://github.com/odogono/odgn-ecs/pull/92) | [Inspection](../../spec/store.md#read-only-inspection) |
+| 2. Changes and System execution | Merged [#94](https://github.com/odogono/odgn-ecs/pull/94), [#97](https://github.com/odogono/odgn-ecs/pull/97) | [Inspection](../../spec/store.md#read-only-inspection) |
+| 3. Active Runs | Merged [#100](https://github.com/odogono/odgn-ecs/pull/100) | [Script inspection](../../spec/engine.md#inspecting-scripts-and-active-runs) |
+
+> The design below records the work completed at `665fce7`. For current behaviour, follow the rules linked above.
 
 ## 1. Inspect the current World
 

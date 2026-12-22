@@ -2,6 +2,13 @@
 
 [Issue #113](https://github.com/odogono/odgn-ecs/issues/113) closes the open differences in how the languages check values, so the same EDL source or Host write gives the same World, or the same refusal, in both. It ships as four PRs, in the order below. Each one carries the spec rule, shared cases and both implementations under [ADR 0001](../adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md), and moves its entries in [the discrepancies](../../spec/discrepancies.md) to Resolved. Keep the issue open until all four ship.
 
+| Stage | Implementation | Current rules |
+| --- | --- | --- |
+| 1. World time and timers | Merged [#127](https://github.com/odogono/odgn-ecs/pull/127) | [Engine](../../spec/engine.md) |
+| 2. Unknown and omitted properties | In review [#128](https://github.com/odogono/odgn-ecs/pull/128) | [Component writes](../../spec/store.md#writing-and-reading-components) and [EDL](../../spec/edl.md) |
+| 3. Integer range | Planned | [Store](../../spec/store.md) and [EDL](../../spec/edl.md) |
+| 4. Syntax error positions | Planned | [EDL](../../spec/edl.md) |
+
 Each PR:
 
 - covers refused writes and rollback for Build, Migration and direct Store writes;
@@ -10,13 +17,13 @@ Each PR:
 - updates the spec files and guides listed under its section, following "Docs that change with the code" in [`CODING_STANDARDS.md`](../../CODING_STANDARDS.md);
 - adds a changelog fragment marked `breaking: true` where it changes what a caller in either language gets, with a migration note. The four go out together in the next coordinated minor release.
 
-Reload Preflight already follows 2 below, and 3 apart from `float` properties (`reload/validate.ts`, `reload/validate.ex`). Its checks are private, so the fixes move them into the Store and Preflight then uses them there.
+In 0.5.0, Reload Preflight followed stage 2 and stage 3 apart from `float` properties (`reload/validate.ts`, `reload/validate.ex`). Its checks are private, so the fixes move them into the Store and Preflight then uses them there.
 
 ## 1. World time is a safe integer (S8)
 
 Refuse a World time that isn't an integer from 0 to 8,060,514,454,740 ms before anything is written, with the language's argument error. This covers `NaN`, negatives and fractions. The upper bound is the last World time whose timer instant, in microseconds since the Unix epoch, stays within ±(2^53 − 1) ([ADR 0014](../adr/0014-keep-shared-integers-within-the-safe-range.md), [storage](../../spec/storage.md#units-and-ranges)). It falls in 2255. Refuse a timer whose instant falls past it in the same way.
 
-The rule applies to the Store's write and the engine's start time, `step` with `at`, and `advance`, in both languages. Today TypeScript's `advance(1.5)` stores `"1.5"` and `advance(NaN)` stores `"NaN"`, and Elixir then raises when it starts its engine on that file.
+The rule applies to the Store's write and the engine's start time, `step` with `at`, and `advance`, in both languages. In 0.5.0, TypeScript's `advance(1.5)` stored `"1.5"` and `advance(NaN)` stored `"NaN"`. Elixir then raised when it started its engine on that file.
 
 The TypeScript Frame time in `ecs_meta` is a separate clock and stays fractional ([store.md](../../spec/store.md#inspecting-clocks-and-system-schedules)).
 
@@ -32,7 +39,7 @@ A file that already holds a fractional World time gets no tolerance. Elixir keep
 
 EDL and the TypeScript World API follow [the Store's rules](../../spec/store.md#writing-and-reading-components):
 
-- **An unknown property** is `unknown_property` everywhere: EDL, `world.create` and assignment through a proxy. TypeScript's World layer drops it today.
+- **An unknown property** is `unknown_property` everywhere: EDL, `world.create` and assignment through a proxy. In 0.5.0, TypeScript's World layer dropped it.
 - **An omitted property** takes its declared default, or null.
 - **An explicit null** bypasses the default.
 - **A required property** that is omitted, or set to null, is `missing_value`. EDL reports both as `store`.
@@ -70,12 +77,12 @@ Follow [ADR 0014](../adr/0014-keep-shared-integers-within-the-safe-range.md):
 
 - The Store refuses, as `invalid_value`, a whole number outside ±9,007,199,254,740,991 in `int` and `eid` properties, and nested in `json` and `array` properties. EDL reports `store`.
 - `float` properties are exempt.
-- Both languages accept a whole-number float in an `int` or `eid` property and store an integer. Today Elixir refuses `2.0`.
+- Both languages accept a whole-number float in an `int` or `eid` property and store an integer. In 0.5.0, Elixir refused `2.0`.
 - Preflight uses the Store's check, and so stops refusing large whole numbers in `float` properties.
 - Check every value before writing, so Elixir no longer raises `ArgumentError` from SQLite beyond 64 bits, and TypeScript no longer stores a `REAL`.
 - On read, TypeScript refuses an integer outside the range with `invalid_value` instead of rounding it. Both languages refuse a `REAL` in an `int` or `eid` column. `storage.md` documents both, with no format change.
 
-This breaks Elixir callers too. Elixir refuses writes it accepts today, beyond ±(2^53 − 1), and refuses to read a `REAL` from an `int` column, which it returns as a float today.
+This breaks Elixir callers too. In 0.5.0, Elixir accepted writes beyond ±(2^53 − 1) and returned a `REAL` from an `int` column as a float. This stage refuses both.
 
 Cases try both signs at each of these values, and try `2.0`:
 
@@ -94,7 +101,7 @@ Each value goes through EDL and through the Store, in `int`, `eid`, `json`, `arr
 
 ## 4. Syntax error positions (E8)
 
-Both languages place a syntax error as TypeScript does today:
+Both languages place a syntax error as TypeScript did in 0.5.0:
 
 - at the source file, and the 1-based line and column of the first character the parser can't accept;
 - at the end of the input when the input ends too early;
