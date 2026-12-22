@@ -1353,8 +1353,70 @@ export const sqliteBackend = (
     },
     definitions: readDefinitions,
     deleteEntity: eid => {
+      if (!exists(eid)) {
+        return;
+      }
       try {
-        db.exec('DELETE FROM entities WHERE eid = ?1', [eid]);
+        inSavepoint('odgn_ecs_delete', () => {
+          const defs = readDefinitions();
+          const cascadeCols: [string, string][] = [];
+          for (const c of defs.values()) {
+            for (const col of c.columns) {
+              if (col.type === 'eid' && col.onDelete === 'cascade') {
+                cascadeCols.push([ident(tableName(c)), ident(col.name)]);
+              }
+            }
+          }
+          const toDelete = new Set<Eid>([eid]);
+          let frontier: Eid[] = [eid];
+          while (frontier.length > 0 && cascadeCols.length > 0) {
+            const next: Eid[] = [];
+            for (let i = 0; i < frontier.length; i += 500) {
+              const chunk = frontier.slice(i, i + 500);
+              const placeholders = chunk.map((_, j) => `?${j + 1}`).join(', ');
+              for (const [table, col] of cascadeCols) {
+                for (const row of all<{ eid: Eid }>(
+                  db,
+                  `SELECT eid FROM ${table} WHERE ${col} IN (${placeholders})`,
+                  chunk
+                )) {
+                  const holder = Number(row.eid);
+                  if (!toDelete.has(holder)) {
+                    toDelete.add(holder);
+                    next.push(holder);
+                  }
+                }
+              }
+            }
+            frontier = next;
+          }
+          const doomed = [...toDelete].sort((a, b) => a - b);
+          const refTables = [...defs.values()].filter(c =>
+            c.columns.some(
+              col =>
+                col.type === 'eid' &&
+                (col.onDelete === 'restrict' || col.onDelete === 'cascade')
+            )
+          );
+          for (let i = 0; i < doomed.length; i += 500) {
+            const chunk = doomed.slice(i, i + 500);
+            const placeholders = chunk.map((_, j) => `?${j + 1}`).join(', ');
+            for (const c of refTables) {
+              db.exec(
+                `DELETE FROM ${ident(tableName(c))} WHERE eid IN (${placeholders})`,
+                chunk
+              );
+            }
+          }
+          for (let i = 0; i < doomed.length; i += 500) {
+            const chunk = doomed.slice(i, i + 500);
+            const placeholders = chunk.map((_, j) => `?${j + 1}`).join(', ');
+            db.exec(
+              `DELETE FROM entities WHERE eid IN (${placeholders})`,
+              chunk
+            );
+          }
+        });
       } catch (error) {
         if (
           String((error as Error).message).includes('FOREIGN KEY constraint')

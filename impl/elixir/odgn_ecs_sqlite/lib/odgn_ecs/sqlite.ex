@@ -587,13 +587,74 @@ defmodule OdgnEcs.SQLite do
     do: SQL.one!(conn, "SELECT 1 FROM entities WHERE eid = ?1", [eid]) != nil
 
   @impl true
-  def delete(%__MODULE__{conn: conn}, eid) do
-    SQL.run!(conn, "DELETE FROM entities WHERE eid = ?1", [eid])
+  def delete(%__MODULE__{conn: conn} = state, eid) do
+    if not exists?(state, eid) do
+      :ok
+    else
+      in_savepoint(state, "odgn_ecs_delete", fn ->
+        defs = definitions(state)
+
+        cascade_cols =
+          for c <- defs,
+              col <- c.columns,
+              col.type == :eid and col.on_delete == :cascade,
+              do: {SQL.ident(table(c)), SQL.ident(col.name)}
+
+        doomed =
+          cascade_closure(conn, cascade_cols, MapSet.new([eid]), [eid])
+          |> MapSet.to_list()
+          |> Enum.sort()
+
+        ref_tables =
+          Enum.filter(defs, fn c ->
+            Enum.any?(c.columns, &(&1.type == :eid and &1.on_delete in [:restrict, :cascade]))
+          end)
+
+        for chunk <- Enum.chunk_every(doomed, 500) do
+          placeholders = Enum.map_join(1..length(chunk), ", ", &"?#{&1}")
+
+          for c <- ref_tables do
+            SQL.run!(
+              conn,
+              "DELETE FROM #{SQL.ident(table(c))} WHERE eid IN (#{placeholders})",
+              chunk
+            )
+          end
+        end
+
+        for chunk <- Enum.chunk_every(doomed, 500) do
+          placeholders = Enum.map_join(1..length(chunk), ", ", &"?#{&1}")
+          SQL.run!(conn, "DELETE FROM entities WHERE eid IN (#{placeholders})", chunk)
+        end
+
+        :ok
+      end)
+    end
   rescue
     e in Error ->
       if e.message =~ "FOREIGN KEY constraint failed",
         do: {:error, Error.new(:referenced, "Entity #{eid} can't be deleted.")},
         else: reraise(e, __STACKTRACE__)
+  end
+
+  defp cascade_closure(_conn, [], acc, _frontier), do: acc
+  defp cascade_closure(_conn, _cols, acc, []), do: acc
+
+  defp cascade_closure(conn, cols, acc, frontier) do
+    {next_acc, next_frontier} =
+      for chunk <- Enum.chunk_every(frontier, 500),
+          placeholders = Enum.map_join(1..length(chunk), ", ", &"?#{&1}"),
+          {tbl, col} <- cols,
+          [holder] <-
+            SQL.all!(conn, "SELECT eid FROM #{tbl} WHERE #{col} IN (#{placeholders})", chunk),
+          reduce: {acc, []} do
+        {seen, newly} ->
+          if MapSet.member?(seen, holder),
+            do: {seen, newly},
+            else: {MapSet.put(seen, holder), [holder | newly]}
+      end
+
+    cascade_closure(conn, cols, next_acc, next_frontier)
   end
 
   @impl true

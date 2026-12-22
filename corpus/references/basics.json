@@ -130,6 +130,41 @@
         ["get", "note", "mark", { "on": { "$ref": "room" } }]
       ],
       "expect": []
+    },
+    {
+      "name": "a restrict self-reference does not block deleting its own entity",
+      "ops": [
+        ["put", "note", "pin", { "to": { "$ref": "note" } }],
+        ["delete", "note"],
+        ["exists", "note", false]
+      ],
+      "expect": [["note", "mark", "removed", null]]
+    },
+    {
+      "name": "a cascade self-reference deletes its own entity without error",
+      "ops": [
+        ["put", "note", "held", { "by": { "$ref": "note" } }],
+        ["delete", "note"],
+        ["exists", "note", false]
+      ],
+      "expect": [["note", "mark", "removed", null]]
+    },
+    {
+      "name": "a restrict Reference on a cascaded holder does not block deleting the target",
+      "ops": [
+        ["put", "box", "pin", { "to": { "$ref": "room" } }],
+        ["delete", "room"],
+        ["exists", "room", false],
+        ["exists", "box", false],
+        ["exists", "lid", false],
+        ["exists", "note", true]
+      ],
+      "expect": [
+        ["room", "place", "removed", null],
+        ["box", "held", "removed", null],
+        ["lid", "part", "removed", null],
+        ["note", "mark", "changed", { "on": null }]
+      ]
     }
   ]
 }
