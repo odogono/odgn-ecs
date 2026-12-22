@@ -381,17 +381,38 @@ defmodule OdgnEcs.SQLite do
     ])
   end
 
-  defp define_table(state, previous, c, changes) do
-    if Component.to_json(previous) == Component.to_json(c),
-      do: :ok,
-      else: change_table(state, c, changes)
+  defp define_table(%{conn: conn} = state, previous, c, changes) do
+    if Component.to_json(previous) == Component.to_json(c) do
+      :ok
+    else
+      for %Column{type: :eid, on_delete: :cascade, name: col_name} <- previous.columns do
+        SQL.exec!(conn, "DROP TRIGGER IF EXISTS #{SQL.ident("t_#{table(previous)}_#{col_name}")}")
+      end
+
+      change_table(state, previous, c, changes)
+    end
   end
 
-  defp change_table(%{conn: conn} = state, %Component{name: name} = c, changes) do
+  defp change_table(%{conn: conn} = state, previous, %Component{name: name} = c, changes) do
     table = SQL.ident(table(c))
+    prev_by_name = Map.new(previous.columns, &{&1.name, &1})
 
     fills = for {:fill, col} <- changes, do: col
-    rebuild? = :rebuild in changes or Enum.any?(fills, & &1.unique)
+
+    drop_needs_rebuild? =
+      Enum.any?(changes, fn
+        {:drop, col_name} ->
+          case Map.get(prev_by_name, col_name) do
+            %Column{unique: true} -> true
+            %Column{type: :eid} -> true
+            _ -> false
+          end
+
+        _ ->
+          false
+      end)
+
+    rebuild? = :rebuild in changes or Enum.any?(fills, & &1.unique) or drop_needs_rebuild?
 
     for change <- changes do
       case change do
@@ -406,18 +427,21 @@ defmodule OdgnEcs.SQLite do
           unless rebuild?, do: fill(conn, table, c, col, " WHERE #{SQL.ident(col.name)} IS NULL")
 
         {:drop, column} ->
-          # SQLite won't drop an indexed column
+          # SQLite won't drop an indexed, UNIQUE, or foreign-key column directly;
+          # when rebuilding, rebuild() recreates the table without the column.
           SQL.exec!(conn, "DROP INDEX IF EXISTS #{SQL.ident("i_#{table(c)}_#{column}")}")
 
-          case SQL.exec(conn, "ALTER TABLE #{table} DROP COLUMN #{SQL.ident(column)}") do
-            :ok ->
-              :ok
+          unless rebuild? do
+            case SQL.exec(conn, "ALTER TABLE #{table} DROP COLUMN #{SQL.ident(column)}") do
+              :ok ->
+                :ok
 
-            {:error, error} ->
-              throw(
-                {:incompatible,
-                 "Component '#{name}' can't drop column '#{column}': #{error.message}"}
-              )
+              {:error, error} ->
+                throw(
+                  {:incompatible,
+                   "Component '#{name}' can't drop column '#{column}': #{error.message}"}
+                )
+            end
           end
       end
     end

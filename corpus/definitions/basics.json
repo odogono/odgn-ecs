@@ -721,6 +721,166 @@
           }
         ]
       ]
+    },
+    {
+      "name": "dropping a unique property keeps the remaining data",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "badge",
+            "columns": [
+              {
+                "name": "rank",
+                "type": "int",
+                "default": 1
+              },
+              {
+                "name": "code",
+                "type": "string",
+                "unique": true,
+                "case_insensitive": true
+              }
+            ]
+          }
+        ],
+        [
+          "put",
+          "a",
+          "badge",
+          {
+            "rank": 7,
+            "code": "Alpha"
+          }
+        ],
+        [
+          "define",
+          {
+            "name": "badge",
+            "columns": [
+              {
+                "name": "rank",
+                "type": "int",
+                "default": 2
+              }
+            ]
+          }
+        ],
+        [
+          "get",
+          "a",
+          "badge",
+          {
+            "rank": 7
+          }
+        ]
+      ]
+    },
+    {
+      "name": "changing a cascade Reference property to nullify updates its delete action",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "link",
+            "columns": [
+              {
+                "name": "target",
+                "type": "eid",
+                "on_delete": "cascade"
+              }
+            ]
+          }
+        ],
+        [
+          "put",
+          "b",
+          "link",
+          {
+            "target": {
+              "$ref": "a"
+            }
+          }
+        ],
+        [
+          "define",
+          {
+            "name": "link",
+            "columns": [
+              {
+                "name": "target",
+                "type": "eid",
+                "on_delete": "nullify"
+              }
+            ]
+          }
+        ],
+        ["delete", "a"],
+        ["exists", "b", true],
+        [
+          "get",
+          "b",
+          "link",
+          {
+            "target": null
+          }
+        ]
+      ]
+    },
+    {
+      "name": "dropping a cascade Reference property removes its cascade on delete",
+      "ops": [
+        [
+          "define",
+          {
+            "name": "link",
+            "columns": [
+              {
+                "name": "target",
+                "type": "eid",
+                "on_delete": "cascade"
+              },
+              {
+                "name": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        [
+          "put",
+          "b",
+          "link",
+          {
+            "target": {
+              "$ref": "a"
+            },
+            "note": "keep"
+          }
+        ],
+        [
+          "define",
+          {
+            "name": "link",
+            "columns": [
+              {
+                "name": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        ["delete", "a"],
+        ["exists", "b", true],
+        [
+          "get",
+          "b",
+          "link",
+          {
+            "note": "keep"
+          }
+        ]
+      ]
     }
   ]
 }

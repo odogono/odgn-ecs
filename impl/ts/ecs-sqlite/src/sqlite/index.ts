@@ -634,11 +634,23 @@ export const sqliteBackend = (
     }
   };
 
-  const changeTable = (c: Component, steps: readonly Change[]) => {
+  const changeTable = (
+    previous: Component,
+    c: Component,
+    steps: readonly Change[]
+  ) => {
     const table = ident(tableName(c));
-    const needsRebuild = steps.some(
-      s => s.kind === 'rebuild' || (s.kind === 'fill' && s.col.unique)
-    );
+    const prevByName = new Map(previous.columns.map(col => [col.name, col]));
+    const needsRebuild = steps.some(s => {
+      if (s.kind === 'rebuild' || (s.kind === 'fill' && s.col.unique)) {
+        return true;
+      }
+      if (s.kind === 'drop') {
+        const col = prevByName.get(s.name);
+        return col !== undefined && (col.unique || col.type === 'eid');
+      }
+      return false;
+    });
     const fills: Column[] = [];
     for (const step of steps) {
       switch (step.kind) {
@@ -654,17 +666,20 @@ export const sqliteBackend = (
           }
           break;
         case 'drop':
-          // SQLite won't drop an indexed column
+          // SQLite won't drop an indexed, UNIQUE, or foreign-key column directly;
+          // when rebuilding, rebuild() recreates the table without the column.
           db.exec(
             `DROP INDEX IF EXISTS ${ident(`i_${tableName(c)}_${step.name}`)}`
           );
-          try {
-            db.exec(`ALTER TABLE ${table} DROP COLUMN ${ident(step.name)}`);
-          } catch (error) {
-            throw new StoreError(
-              'incompatible_change',
-              `Component '${c.name}' can't drop column '${step.name}': ${(error as Error).message}`
-            );
+          if (!needsRebuild) {
+            try {
+              db.exec(`ALTER TABLE ${table} DROP COLUMN ${ident(step.name)}`);
+            } catch (error) {
+              throw new StoreError(
+                'incompatible_change',
+                `Component '${c.name}' can't drop column '${step.name}': ${(error as Error).message}`
+              );
+            }
           }
           break;
         case 'rebuild':
@@ -696,7 +711,14 @@ export const sqliteBackend = (
             [next.name, toJSON(next)]
           );
         } else if (toJSON(previous) !== toJSON(next)) {
-          changeTable(next, steps);
+          for (const col of previous.columns) {
+            if (col.type === 'eid' && col.onDelete === 'cascade') {
+              db.exec(
+                `DROP TRIGGER IF EXISTS ${ident(`t_${tableName(previous)}_${col.name}`)}`
+              );
+            }
+          }
+          changeTable(previous, next, steps);
         }
         ensureKeys(next);
         // Every time, so a World made before a column was indexed or
