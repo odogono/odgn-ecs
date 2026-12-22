@@ -1,0 +1,328 @@
+{
+  "components": [
+    {
+      "name": "stats",
+      "columns": [
+        {
+          "name": "hp",
+          "type": "int"
+        }
+      ]
+    },
+    {
+      "name": "link",
+      "columns": [
+        {
+          "name": "target",
+          "type": "eid",
+          "on_delete": "nullify"
+        }
+      ]
+    },
+    {
+      "name": "tag",
+      "columns": []
+    }
+  ],
+  "entities": [
+    {
+      "id": "a",
+      "components": {
+        "stats": {
+          "hp": 10
+        }
+      }
+    },
+    {
+      "id": "b",
+      "components": {
+        "stats": {
+          "hp": 5
+        },
+        "link": {
+          "target": {
+            "$ref": "a"
+          }
+        },
+        "tag": {}
+      }
+    }
+  ],
+  "cases": [
+    {
+      "name": "query and select observe uncommitted writes inside a transaction while inspection is busy",
+      "ops": [
+        ["begin"],
+        ["inspect_busy", "a"],
+        ["create", "c"],
+        [
+          "put",
+          "c",
+          "stats",
+          {
+            "hp": 20
+          }
+        ],
+        [
+          "query",
+          {
+            "where": [["stats", "hp", ">=", 10]],
+            "order_by": [["stats", "hp", "desc"]]
+          },
+          ["c", "a"]
+        ],
+        [
+          "query",
+          {
+            "with": ["stats"],
+            "order_by": [["stats", "hp"]],
+            "select": ["stats", "tag"]
+          },
+          [
+            [
+              "b",
+              {
+                "stats": {
+                  "hp": 5
+                },
+                "tag": {}
+              }
+            ],
+            [
+              "a",
+              {
+                "stats": {
+                  "hp": 10
+                }
+              }
+            ],
+            [
+              "c",
+              {
+                "stats": {
+                  "hp": 20
+                }
+              }
+            ]
+          ]
+        ],
+        ["rollback"],
+        [
+          "query",
+          {
+            "with": ["stats"],
+            "order_by": [["stats", "hp"]]
+          },
+          ["b", "a"]
+        ]
+      ],
+      "expect": []
+    },
+    {
+      "name": "query reflects savepoint writes, Reference nullify and rollback_to",
+      "ops": [
+        ["begin"],
+        ["savepoint", "sp"],
+        ["inspect_busy", "b"],
+        ["delete", "a"],
+        [
+          "query",
+          {
+            "with": ["link"],
+            "where": [["link", "target", null]],
+            "select": ["link"]
+          },
+          [
+            [
+              "b",
+              {
+                "link": {
+                  "target": null
+                }
+              }
+            ]
+          ]
+        ],
+        [
+          "query",
+          {
+            "with": ["stats"]
+          },
+          ["b"]
+        ],
+        ["rollback_to", "sp"],
+        [
+          "query",
+          {
+            "where": [
+              [
+                "link",
+                "target",
+                {
+                  "$ref": "a"
+                }
+              ]
+            ],
+            "select": ["link"]
+          },
+          [
+            [
+              "b",
+              {
+                "link": {
+                  "target": {
+                    "$ref": "a"
+                  }
+                }
+              }
+            ]
+          ]
+        ],
+        [
+          "query",
+          {
+            "with": ["stats"]
+          },
+          ["a", "b"]
+        ],
+        ["commit"]
+      ],
+      "expect": []
+    },
+    {
+      "name": "query sees uncommitted redefinition inside a savepoint and restores on rollback",
+      "ops": [
+        ["savepoint", "redef"],
+        ["inspect_busy", "a"],
+        [
+          "define",
+          {
+            "name": "stats",
+            "columns": [
+              {
+                "name": "hp",
+                "type": "int"
+              },
+              {
+                "name": "mp",
+                "type": "int",
+                "default": 3
+              }
+            ]
+          }
+        ],
+        [
+          "query",
+          {
+            "where": [["stats", "mp", 3]],
+            "select": ["stats"]
+          },
+          [
+            [
+              "a",
+              {
+                "stats": {
+                  "hp": 10,
+                  "mp": 3
+                }
+              }
+            ],
+            [
+              "b",
+              {
+                "stats": {
+                  "hp": 5,
+                  "mp": 3
+                }
+              }
+            ]
+          ]
+        ],
+        ["rollback_to", "redef"],
+        [
+          "query",
+          {
+            "with": ["stats"],
+            "select": ["stats"]
+          },
+          [
+            [
+              "a",
+              {
+                "stats": {
+                  "hp": 10
+                }
+              }
+            ],
+            [
+              "b",
+              {
+                "stats": {
+                  "hp": 5
+                }
+              }
+            ]
+          ]
+        ]
+      ],
+      "expect": []
+    },
+    {
+      "name": "query observes uncommitted remove and a deletion released from a savepoint",
+      "ops": [
+        ["begin"],
+        ["remove", "b", "tag"],
+        [
+          "query",
+          {
+            "with": ["tag"]
+          },
+          []
+        ],
+        ["savepoint", "del"],
+        ["delete", "a"],
+        ["release", "del"],
+        [
+          "query",
+          {
+            "with": ["stats"],
+            "select": ["stats", "link"]
+          },
+          [
+            [
+              "b",
+              {
+                "stats": {
+                  "hp": 5
+                },
+                "link": {
+                  "target": null
+                }
+              }
+            ]
+          ]
+        ],
+        ["commit"],
+        [
+          "query",
+          {
+            "with": ["stats"]
+          },
+          ["b"]
+        ]
+      ],
+      "expect": [
+        ["a", "stats", "removed", null],
+        [
+          "b",
+          "link",
+          "changed",
+          {
+            "target": null
+          }
+        ],
+        ["b", "tag", "removed", null]
+      ]
+    }
+  ]
+}

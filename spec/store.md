@@ -123,6 +123,8 @@ Without `order_by` the results come in ascending id order. With `order_by`, ties
 
 **Select** runs the same query and returns, for each entity, the data of each named component it has. A named component that isn't defined is left out.
 
+Queries and `select` also run inside open transactions and savepoints (where [read-only inspection](#read-only-inspection) returns `busy`), observing uncommitted creates, writes, removals, deletions, Reference actions, redefinitions and rollbacks.
+
 A malformed query is the caller's mistake, not a Store error. That covers an unknown property, an unknown operator, or `in` without a list. Each language raises its argument error: `TypeError` in TypeScript, `ArgumentError` in Elixir.
 
 ## Read-only inspection
