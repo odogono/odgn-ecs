@@ -7,7 +7,7 @@
 | 1. Strict `def` blocks                 | None       | Merged [#144](https://github.com/odogono/odgn-ecs/pull/144)    | [Composition](../../spec/edl.md#composition) and [Validation and diagnostics](../../spec/edl.md#validation-and-diagnostics) |
 | 2. Component catalogue                 | None       | Merged [#146](https://github.com/odogono/odgn-ecs/pull/146)    | [Component catalogue](../../spec/store.md#component-catalogue)                                                              |
 | 3. `edl check`                         | 2          | Merged [#147](https://github.com/odogono/odgn-ecs/pull/147)    | [`impl/ts/edl-tools/README.md`](../../impl/ts/edl-tools/README.md)                                                          |
-| 4. `edl compare`                       | 3          | In progress                                                    | [`impl/ts/edl-tools/README.md`](../../impl/ts/edl-tools/README.md)                                                          |
+| 4. `edl compare`                       | 3          | In review [#148](https://github.com/odogono/odgn-ecs/pull/148) | [`impl/ts/edl-tools/README.md`](../../impl/ts/edl-tools/README.md)                                                          |
 | 5. `edl fmt`                           | 1, 3       | Planned                                                        | [`impl/ts/edl-tools/README.md`](../../impl/ts/edl-tools/README.md)                                                          |
 | 6. `edl lsp` and the VS Code extension | 4, 5       | Planned                                                        | [`impl/ts/edl-tools/README.md`](../../impl/ts/edl-tools/README.md)                                                          |
 
