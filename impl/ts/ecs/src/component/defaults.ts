@@ -13,6 +13,45 @@ type DefaultValue = NonNullable<CDefColumnInfo['default']>;
 const cloneDefault = <T>(value: T): T =>
   value !== null && typeof value === 'object' ? structuredClone(value) : value;
 
+const findColumn = <T extends Pick<CDefColumnInfo, 'name' | 'optional'>>(
+  componentName: string,
+  columns: readonly T[],
+  prop: string
+): T => {
+  const col = columns.find(c => c.name === prop);
+  if (!col) {
+    throw new StoreError(
+      'unknown_property',
+      `Component '${componentName}' has no property '${prop}'.`
+    );
+  }
+  return col;
+};
+
+/**
+ * Validates one property write against a Component Definition's columns:
+ * - Unknown properties throw `StoreError('unknown_property')`.
+ * - Required properties (`optional === false`) set to `null` or `undefined`
+ *   throw `StoreError('missing_value')`.
+ * - `undefined` on an optional property normalises to `null`.
+ */
+export const validateComponentProperty = (
+  componentName: string,
+  columns: readonly Pick<CDefColumnInfo, 'name' | 'optional'>[],
+  prop: string,
+  value: unknown
+): unknown => {
+  const col = findColumn(componentName, columns, prop);
+  const next = value === undefined ? null : value;
+  if (next === null && col.optional === false) {
+    throw new StoreError(
+      'missing_value',
+      `Component '${componentName}' needs a value for '${col.name}'.`
+    );
+  }
+  return next;
+};
+
 /**
  * Applies declared default values from a Component Definition to `data`.
  * Omitted or `undefined` properties take their declared default; explicit
@@ -30,16 +69,58 @@ export const applyDefaults = <T>(schema: CDef, data: Partial<T>): T => {
 };
 
 /**
- * Validates and prepares component data against the World's Component
- * Definition, following the Store's rules:
- * - Unknown components throw `StoreError('unknown_component')`.
+ * Validates and prepares component data against a Component Definition,
+ * following the Store's rules:
+ * - Non-map data throws `StoreError('invalid_value')`.
  * - Unknown properties throw `StoreError('unknown_property')`.
- * - Omitted properties take their declared default, or `null`.
+ * - Omitted or `undefined` properties take their declared default, or `null`.
  * - Explicit `null` bypasses any declared default.
- * - Required properties with no value and no default throw
- *   `StoreError('missing_value')`.
+ * - Required properties (`optional === false`) that are omitted with no
+ *   default, or explicitly set to `null`, throw `StoreError('missing_value')`.
  */
-export const prepareComponentData = <
+export const prepareComponent = <D extends Record<string, unknown>>(
+  def: CDef,
+  data: D
+): D => {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+    throw new StoreError(
+      'invalid_value',
+      `Component '${def.id}' data must be a map.`
+    );
+  }
+
+  const record = data as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    findColumn(def.id, def.columns, key);
+  }
+
+  const out: Record<string, unknown> = {};
+  for (const col of def.columns) {
+    let value: unknown;
+    if (Object.hasOwn(record, col.name) && record[col.name] !== undefined) {
+      value = record[col.name];
+    } else if (col.default !== undefined && col.default !== null) {
+      value = resolveDefault(col);
+    } else {
+      value = null;
+    }
+    out[col.name] = validateComponentProperty(
+      def.id,
+      def.columns,
+      col.name,
+      value
+    );
+  }
+
+  return out as D;
+};
+
+/**
+ * Applies declared defaults and validates component data against the World's
+ * Component Definition using the Store's rules. Throws `StoreError` with
+ * `unknown_component`, `invalid_value`, `unknown_property`, or `missing_value`.
+ */
+export const applyComponentDefaults = <
   T extends Components,
   D extends Record<string, unknown>
 >(
@@ -54,61 +135,8 @@ export const prepareComponentData = <
       `Unknown component '${componentName}'.`
     );
   }
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
-    throw new StoreError(
-      'invalid_value',
-      `Component '${def.name}' data must be a map.`
-    );
-  }
-
-  const record = data as Record<string, unknown>;
-  const known = new Set(def.component.columns.map(col => col.name));
-  for (const key of Object.keys(record)) {
-    if (!known.has(key)) {
-      throw new StoreError(
-        'unknown_property',
-        `Component '${def.name}' has no property '${key}'.`
-      );
-    }
-  }
-
-  const out: Record<string, unknown> = {};
-  for (let i = 0; i < def.schema.columns.length; i++) {
-    const col = def.schema.columns[i]!;
-    const storeCol = def.component.columns[i]!;
-    let value: unknown;
-    if (Object.hasOwn(record, col.name) && record[col.name] !== undefined) {
-      value = record[col.name];
-    } else if (col.default !== undefined && col.default !== null) {
-      value = getDefaultForObject(col);
-    } else {
-      value = null;
-    }
-
-    if (value === null && !storeCol.optional) {
-      throw new StoreError(
-        'missing_value',
-        `Component '${def.name}' needs a value for '${col.name}'.`
-      );
-    }
-    out[col.name] = value;
-  }
-
-  return out as D;
+  return prepareComponent(def.schema, data);
 };
-
-/**
- * Applies declared defaults and checks component data against the World's
- * Component Definition using the Store's rules.
- */
-export const applyComponentDefaults = <
-  T extends Components,
-  D extends Record<string, unknown>
->(
-  world: World<T>,
-  componentName: string,
-  data: D
-): D => prepareComponentData(world, componentName, data);
 
 /**
  * Returns only the declared default values for a Component Definition.
@@ -118,37 +146,31 @@ export const getDefaults = (def: CDef) =>
   def.columns.reduce(
     (acc, column) => {
       if (column.default !== undefined && column.default !== null) {
-        acc[column.name] = getDefaultForObject(column);
+        acc[column.name] = resolveDefault(column);
       }
       return acc;
     },
     {} as Record<string, DefaultValue>
   );
 
-export const getDefaultForObject = (column: CDefColumnInfo): DefaultValue => {
-  if (column.default !== undefined && column.default !== null) {
-    if (typeof column.default === 'string') {
-      if (column.default === 'current_timestamp') {
-        return column.type === 'datetime'
-          ? new Date()
-          : new Date().toISOString();
-      }
-      if (column.default === 'current_date') {
-        return new Date().toISOString().slice(0, 10);
-      }
-      if (column.default === 'current_time') {
-        return new Date().toISOString().slice(11, 23);
-      }
+const resolveDefault = (column: CDefColumnInfo): DefaultValue => {
+  const declared = column.default!;
+  if (typeof declared === 'string') {
+    if (declared === 'current_timestamp') {
+      return column.type === 'datetime' ? new Date() : new Date().toISOString();
     }
-    return cloneDefault(column.default);
+    if (declared === 'current_date') {
+      return new Date().toISOString().slice(0, 10);
+    }
+    if (declared === 'current_time') {
+      return new Date().toISOString().slice(11, 23);
+    }
   }
-  return getDefault(column.type, true);
+  return cloneDefault(declared);
 };
 
-export const getDefault = (
-  type: CDefColumnType,
-  forObject: boolean = false
-) => {
+/** Default sentinel/value used when `.default()` is called with no argument */
+export const getDefault = (type: CDefColumnType) => {
   switch (type) {
     case 'array':
       return [];
@@ -164,15 +186,12 @@ export const getDefault = (
     case 'boolean':
       return false;
     case 'datetime':
-      return forObject ? new Date() : 'current_timestamp';
-    case 'date':
-      return forObject ? new Date().toISOString().slice(0, 10) : 'current_date';
-    case 'time':
-      return forObject
-        ? new Date().toISOString().slice(11, 23)
-        : 'current_time';
     case 'timestamp':
-      return forObject ? new Date().toISOString() : 'current_timestamp';
+      return 'current_timestamp';
+    case 'date':
+      return 'current_date';
+    case 'time':
+      return 'current_time';
     case 'uuid':
       return crypto.randomUUID();
     default:

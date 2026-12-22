@@ -203,7 +203,7 @@ if (isEDLChanged(world, edl)) {
 - Circular inheritance and circular value references are reported.
 - Unknown entity references in `$` paths or `entity ... :` lists are reported.
 - An unknown Atom base is an error, even in an unused Atom.
-- Build and Migration follow the Store's value rules: unknown properties, invalid types, and omitted or `null` `not null` properties without defaults fail with `store` (`EDL_STORE`) and roll back. Omitted optional properties take their declared default or `null`, and explicit `null` bypasses defaults.
+- Build and Migration follow the Store's value rules: unknown properties, invalid types, and required (`not null`) properties that are omitted with no default, or set to `null`, fail with `store` (`EDL_STORE`) and roll back. Omitted optional properties take their declared default or `null`, and explicit `null` bypasses defaults.
 
 ## Tips
 

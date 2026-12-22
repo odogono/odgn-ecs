@@ -1,5 +1,17 @@
 import { StoreError } from '../../store';
 import type { Components, GenericEntity } from '../../types';
+import { validateComponentProperty } from '../defaults';
+
+const markDirty = <T extends Components>(
+  world: GenericEntity<T>['world'],
+  id: number,
+  componentName: keyof T
+) => {
+  if (!world.dirtyEntities.has(id)) {
+    world.dirtyEntities.set(id, new Set());
+  }
+  world.dirtyEntities.get(id)!.add(componentName);
+};
 
 export const makeTrackedComponent = <
   TWorldComponents extends Components,
@@ -65,35 +77,75 @@ export const makeTrackedComponent = <
   }
 
   return new Proxy(tracked, {
+    defineProperty(target, prop, descriptor) {
+      let nextDescriptor = descriptor;
+      if (typeof prop === 'string') {
+        const def = world.defs.get(componentName as string);
+        if (def) {
+          if ('get' in descriptor || 'set' in descriptor) {
+            throw new StoreError(
+              'invalid_value',
+              `Component '${def.name}' property '${prop}' must be a data property.`
+            );
+          }
+          const raw = 'value' in descriptor ? descriptor.value : target[prop];
+          const next = validateComponentProperty(
+            def.name,
+            def.component.columns,
+            prop,
+            raw
+          );
+          if ('value' in descriptor || !(prop in target)) {
+            nextDescriptor = { ...descriptor, value: next };
+          }
+        }
+      }
+      world.noteChange(id);
+      const ok = Reflect.defineProperty(target, prop, nextDescriptor);
+      if (ok) {
+        markDirty(world, id, componentName);
+      }
+      return ok;
+    },
+    deleteProperty(target, prop) {
+      if (typeof prop === 'string') {
+        const def = world.defs.get(componentName as string);
+        if (def) {
+          const next = validateComponentProperty(
+            def.name,
+            def.component.columns,
+            prop,
+            undefined
+          );
+          world.noteChange(id);
+          target[prop] = next;
+          markDirty(world, id, componentName);
+          return true;
+        }
+      }
+      world.noteChange(id);
+      const deleted = Reflect.deleteProperty(target, prop);
+      if (deleted) {
+        markDirty(world, id, componentName);
+      }
+      return deleted;
+    },
     set(target, prop, value) {
       let next = value;
       if (typeof prop === 'string') {
         const def = world.defs.get(componentName as string);
         if (def) {
-          const col = def.component.columns.find(c => c.name === prop);
-          if (!col) {
-            throw new StoreError(
-              'unknown_property',
-              `Component '${def.name}' has no property '${prop}'.`
-            );
-          }
-          if ((value === null || value === undefined) && !col.optional) {
-            throw new StoreError(
-              'missing_value',
-              `Component '${def.name}' needs a value for '${col.name}'.`
-            );
-          }
-          if (value === undefined) {
-            next = null;
-          }
+          next = validateComponentProperty(
+            def.name,
+            def.component.columns,
+            prop,
+            value
+          );
         }
       }
       world.noteChange(id);
       target[prop] = next;
-      if (!world.dirtyEntities.has(id)) {
-        world.dirtyEntities.set(id, new Set());
-      }
-      world.dirtyEntities.get(id)!.add(componentName);
+      markDirty(world, id, componentName);
       return true;
     }
   }) as TWorldComponents[TComponentName];

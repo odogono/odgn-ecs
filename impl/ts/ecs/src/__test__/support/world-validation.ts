@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   addComponent,
   addComponents,
+  applyComponentDefaults,
+  createComponent,
   defineComponent,
   s
 } from '../../component';
@@ -151,6 +153,103 @@ export const worldValidationCases = (backend: CorpusBackend) => {
         name: 'A',
         note: null
       });
+    });
+
+    test('proxy delete and Object.defineProperty validate before mutating', () => {
+      const e = world.create({
+        described: { name: 'A', note: 'hello' }
+      });
+      world.flush();
+
+      const live = world.query({ entity: e, with: ['described'] })!;
+
+      // delete on required or unknown property throws before mutating
+      expectStoreCode(() => {
+        delete (live.described as Record<string, unknown>).name;
+      }, 'missing_value');
+      expect(live.described.name).toBe('A');
+
+      expectStoreCode(() => {
+        delete (live.described as Record<string, unknown>).zz;
+      }, 'unknown_property');
+
+      // Object.defineProperty on unknown, required-null, or accessor throws
+      expectStoreCode(() => {
+        Object.defineProperty(live.described, 'zz', {
+          configurable: true,
+          enumerable: true,
+          value: 1,
+          writable: true
+        });
+      }, 'unknown_property');
+      expect('zz' in live.described).toBe(false);
+
+      expectStoreCode(() => {
+        Object.defineProperty(live.described, 'name', { value: null });
+      }, 'missing_value');
+      expect(live.described.name).toBe('A');
+
+      expectStoreCode(() => {
+        Object.defineProperty(live.described, 'name', { get: () => 'X' });
+      }, 'invalid_value');
+
+      expect(world.dirtyEntities.size).toBe(0);
+
+      // delete on an optional property normalises to null and marks dirty
+      delete (live.described as Record<string, unknown>).note;
+      expect(live.described.note).toBeNull();
+      world.flush();
+      expect(get(world.store, e.id, 'described')).toEqual({
+        name: 'A',
+        note: null
+      });
+
+      // Object.defineProperty with a valid value updates and marks dirty
+      Object.defineProperty(live.described, 'name', { value: 'B' });
+      expect(live.described.name).toBe('B');
+      world.flush();
+      expect(get(world.store, e.id, 'described')).toEqual({
+        name: 'B',
+        note: null
+      });
+    });
+
+    test('createComponent and applyComponentDefaults follow Store property rules', () => {
+      expect(createComponent(described, { name: '' })).toEqual({
+        name: '',
+        note: null as never
+      });
+      expect(createComponent(stats, { hp: 0, label: null as never })).toEqual({
+        hp: 0,
+        label: null as never,
+        tags: null as never
+      });
+      expectStoreCode(
+        () => createComponent(described, { name: 'A', zz: 1 } as never),
+        'unknown_property'
+      );
+      expectStoreCode(() => createComponent(described, {}), 'missing_value');
+      expectStoreCode(
+        () => createComponent(stats, { hp: null as never }),
+        'missing_value'
+      );
+
+      expectStoreCode(
+        () => applyComponentDefaults(world, 'no_such', {}),
+        'unknown_component'
+      );
+      expectStoreCode(
+        () => applyComponentDefaults(world, 'described', null as never),
+        'invalid_value'
+      );
+      expectStoreCode(
+        () => applyComponentDefaults(world, 'described', { name: 'A', zz: 1 }),
+        'unknown_property'
+      );
+      expectStoreCode(
+        () => applyComponentDefaults(world, 'stats', { hp: null }),
+        'missing_value'
+      );
     });
 
     test('direct Store writes and World writes roll back cleanly inside a savepoint after refusal', () => {
