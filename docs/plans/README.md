@@ -5,6 +5,7 @@ Use the [spec index](../../spec/README.md) for current behaviour. Each plan reco
 | Plan | Issue | Status |
 | --- | --- | --- |
 | [EDL authoring tools](edl-tools.md) | [#116](https://github.com/odogono/odgn-ecs/issues/116) | Planned |
+| [Generated cross-language Store conformance](conformance-generation.md) | [#114](https://github.com/odogono/odgn-ecs/issues/114) | In progress |
 | [EDL validation and portable values](edl-validation.md) | [#113](https://github.com/odogono/odgn-ecs/issues/113) | Complete |
 | [Preflight and Reload](reload.md) | [#80](https://github.com/odogono/odgn-ecs/issues/80) | Complete |
 | [Host-controlled NorthTalk execution](host-controlled-northtalk.md) | [#77](https://github.com/odogono/odgn-ecs/issues/77) | Complete |

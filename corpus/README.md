@@ -93,6 +93,7 @@ Each case builds the World from `components` and `entities`, as the query cases 
   - `["detach", name]` stops collection and keeps the history readable.
   - `["inspect_busy", label]` expects all inspection reads and recording attachment to return `busy`, including invalid pages and recording limits.
   - `["get", label, component, data]`: the entity's component, or `null` when it hasn't one.
+  - `["query", query, expect]`: runs a query (and `select` when `query` includes `"select": [component, ...]`), including inside open transactions and savepoints where inspection returns `busy`. `query` accepts the same options as `query/*.json` (`with`, `where`, `eids`, `order_by`, `limit`, plus optional `select`). Without `select`, `expect` lists labels in order; with `select`, `expect` lists `[label, {component: data}]`.
   - `["eid", label, id]` checks the numeric Entity ID assigned to a label.
   - `["exists", label, true | false]`
   - `["entities", [label, …]]`: every entity in the World, in ascending id order.
