@@ -1,0 +1,14 @@
+{
+  "name": "odgn-ecs-conformance",
+  "description": "Generates and shrinks cross-language Store conformance cases across TypeScript and Elixir backends",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "bun run.ts"
+  },
+  "dependencies": {
+    "@odgn/ecs": "workspace:*",
+    "@odgn/ecs-sqlite": "workspace:*",
+    "fast-check": "^4.5.3"
+  }
+}

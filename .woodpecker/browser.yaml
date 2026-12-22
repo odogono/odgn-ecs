@@ -2,6 +2,8 @@
 #   - Arcade's page in Chromium, its World in a Worker on sqlite-wasm;
 #   - World files passed between TypeScript, on Bun and in a Chromium
 #     Worker, and Elixir (tools/interchange);
+#   - generated cross-language Store conformance cases across TypeScript
+#     and Elixir backends (tools/conformance);
 #   - the packed npm packages, installed and used outside the workspace,
 #     a Chromium Worker among them (tools/pack).
 when:
@@ -38,6 +40,15 @@ steps:
     commands:
       - (cd impl/elixir/odgn_ecs_talk && (mix deps.get || mix deps.get))
       - bun run check:interchange
+
+  - name: conformance
+    image: odgn-ecs-ci:2026-12-14
+    depends_on: [install]
+    environment:
+      HEX_HOME: /woodpecker-go-cache/${CI_REPO}/hex
+    commands:
+      - (cd impl/elixir/odgn_ecs_sqlite && (mix deps.get || mix deps.get))
+      - bun run check:conformance
 
   - name: packages
     image: odgn-ecs-ci:2026-12-14

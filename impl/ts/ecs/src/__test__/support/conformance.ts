@@ -332,6 +332,24 @@ const OP_SUITES = [
   'inspection'
 ];
 
+/** Asserts every op expectation and final `expect` Change set of a Store-op case trace. */
+export const assertStoreCaseTrace = (c: StoreOpCase, trace: StoreTrace) => {
+  expect(trace.entries.length).toBe(c.ops.length);
+  for (let i = 0; i < c.ops.length; i++) {
+    assertOpEntry(c.ops[i]!, trace.entries[i]!, trace);
+  }
+  if (c.expect) {
+    const ids = new Map(Object.entries(trace.ids));
+    const expected = c.expect.map(([label, comp, kind, data]) => [
+      ids.get(label),
+      comp,
+      kind,
+      resolveRefs(data, ids)
+    ]);
+    expect(trace.committed.changes).toEqual(expected as never);
+  }
+};
+
 export const storeCases = (backend: CorpusBackend) => {
   describe(backend.name, () => {
     for (const [file, spec] of suite<QuerySpec>('query')) {
@@ -361,20 +379,7 @@ export const storeCases = (backend: CorpusBackend) => {
               const store = await backend.open();
               onTestFinished(() => closeStore(store));
               const trace = runStoreCase(store, spec, c);
-              expect(trace.entries.length).toBe(c.ops.length);
-              for (let i = 0; i < c.ops.length; i++) {
-                assertOpEntry(c.ops[i]!, trace.entries[i]!, trace);
-              }
-              if (c.expect) {
-                const ids = new Map(Object.entries(trace.ids));
-                const expected = c.expect.map(([label, comp, kind, data]) => [
-                  ids.get(label),
-                  comp,
-                  kind,
-                  resolveRefs(data, ids)
-                ]);
-                expect(trace.committed.changes).toEqual(expected as never);
-              }
+              assertStoreCaseTrace(c, trace);
             });
           }
         });

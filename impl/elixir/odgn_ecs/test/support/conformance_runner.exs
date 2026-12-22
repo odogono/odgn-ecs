@@ -89,9 +89,41 @@ defmodule OdgnEcs.ConformanceRunner do
       {err("argument_error"), ctx}
   end
 
+  # Must match the Errors table in spec/store.md#errors and `SHARED_ERROR_CODES`
+  # in impl/ts/ecs/src/__test__/support/conformance-runner.ts. Includes `busy`
+  # and `argument_error` because `err/1` normalises every error tuple here.
+  @shared_error_codes MapSet.new(~w(
+    authority_required
+    constraint
+    dangling_reference
+    incompatible_change
+    invalid_component
+    invalid_format
+    invalid_transaction
+    invalid_value
+    lossy_transfer
+    missing_value
+    newer_format
+    referenced
+    reserved_column
+    unavailable_backend
+    uncommitted_transaction
+    unknown_collection
+    unknown_component
+    unknown_entity
+    unknown_property
+    busy
+    argument_error
+  ))
+
   defp ok(value), do: %{"status" => "ok", "value" => value}
-  defp err(kind) when is_atom(kind), do: %{"status" => "error", "error" => Atom.to_string(kind)}
-  defp err(kind) when is_binary(kind), do: %{"status" => "error", "error" => kind}
+
+  defp err(kind) when is_atom(kind), do: err(Atom.to_string(kind))
+
+  defp err(kind) when is_binary(kind) do
+    code = if MapSet.member?(@shared_error_codes, kind), do: kind, else: "other"
+    %{"status" => "error", "error" => code}
+  end
 
   defp do_op(["import", label, eid], ctx) do
     :ok = OdgnEcs.restore_entity(ctx.world, eid)
