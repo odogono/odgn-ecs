@@ -114,7 +114,7 @@ A query lists entity ids. Its options all have to hold:
   - `!=` with a value also matches a null property, as long as the entity has the component. `!=` with null matches every property that isn't null.
   - `<`, `<=`, `>` and `>=` compare numbers numerically, strings by their code points, and booleans with `false` before `true`. They never match null, a list or an object, on either side.
   - `in` takes a list and matches any of its values. It never matches a null property, even when the list holds null. An empty list matches nothing.
-  - A `case_insensitive` property compares ignoring ASCII case.
+  - A `case_insensitive` property compares ignoring ASCII case. On a `json` property that covers a string it holds directly, not one nested in a list or an object.
   - **Values of different kinds never match.** The kinds are number, boolean, string, list and object, and nothing is converted between them: `1`, `true` and `"1"` are three different values. A condition whose value is of another kind than the property's isn't malformed. `==`, `<`, `<=`, `>` and `>=` match nothing, `!=` matches every entity with the component, and `in` skips that value and still tests the others. All numbers are one kind, so an `int` or `eid` property can be compared with `2.0` or `1.5`.
   - A `json` property compares by the kind of the value each entity holds. Lists and objects, in `json` and `array` properties, are equal when their contents are, whatever the order of an object's keys, and nested values of different kinds are unequal.
 - **`eids`**: only these entities.
@@ -123,7 +123,7 @@ A query lists entity ids. Its options all have to hold:
 
 Without `order_by` the results come in ascending id order. With `order_by`, ties are broken by ascending id.
 
-**Select** runs the same query and returns, for each entity, the data of each named component it has. A named component that isn't defined is left out.
+**Select** runs the same query and returns, for each entity, the data of each named component it has. A named component that isn't defined is left out. The conditions and the data come from one consistent read, even while another connection writes to the World.
 
 Queries and `select` also run inside open transactions and savepoints (where [read-only inspection](#read-only-inspection) returns `busy`), observing uncommitted creates, writes, removals, deletions, Reference actions, redefinitions and rollbacks.
 

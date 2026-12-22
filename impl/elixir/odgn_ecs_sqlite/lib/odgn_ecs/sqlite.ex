@@ -809,23 +809,50 @@ defmodule OdgnEcs.SQLite do
   @max_joins 60
 
   @impl true
-  def select(state, query, selected) when length(selected) > @max_joins do
-    selected
-    |> Enum.chunk_every(@max_joins)
-    |> Enum.map(&select(state, query, &1))
-    |> Enum.zip_with(fn parts ->
+  def select(%__MODULE__{conn: conn} = state, query, selected)
+      when length(selected) > @max_joins do
+    # One read transaction, or part of the one that is open, so every
+    # statement sees the same rows
+    SQL.exec!(conn, "SAVEPOINT odgn_ecs_select")
+
+    parts =
+      try do
+        selected
+        |> Enum.chunk_every(@max_joins)
+        |> Enum.map(&select(state, query, &1))
+      after
+        SQL.exec!(conn, "RELEASE odgn_ecs_select")
+      end
+
+    Enum.zip_with(parts, fn parts ->
       {eid, _} = hd(parts)
       {eid, parts |> Enum.map(&elem(&1, 1)) |> Enum.reduce(&Map.merge/2)}
     end)
   end
 
   def select(%__MODULE__{conn: conn}, query, selected) do
-    {sql, args} = plan(conn, query, selected)
-    conn |> SQL.all!(sql, args) |> Enum.map(&read_row(selected, &1))
+    {decoded, in_sql} = Enum.split_with(query.where, &decoded_condition?(query, &1))
+    {sql, args} = plan(%{query | where: in_sql}, decoded, selected)
+    rows = SQL.all!(conn, sql, args)
+
+    if decoded == [] do
+      Enum.map(rows, &read_row(selected, &1))
+    else
+      # The page is taken from the rows that meet the decoded conditions
+      matching =
+        for [eid | values] <- rows,
+            {tested, rest} = Enum.split(values, length(decoded)),
+            meets_all?(query, decoded, tested),
+            do: [eid | rest]
+
+      matching = if query.limit, do: Enum.take(matching, query.limit), else: matching
+      Enum.map(matching, &read_row(selected, &1))
+    end
   end
 
-  # The SQL for a normalised query and its arguments
-  defp plan(conn, query, selected) do
+  # The SQL for a normalised query and its arguments. Each row has its id, a
+  # value for each condition in `decoded`, then the selected components.
+  defp plan(query, decoded, selected) do
     required = query.with
 
     optional =
@@ -858,9 +885,9 @@ defmodule OdgnEcs.SQLite do
 
     {conds, args} =
       query.where
-      |> Enum.map(fn {name, prop, _op, _value} = condition ->
-        col = Enum.find(query.components[name].columns, &(&1.name == prop))
-        sql_condition(conn, alias_of[name], condition, col)
+      |> Enum.map(fn {name, prop, op, value} ->
+        col = query_column(query, name, prop)
+        sql_condition("#{alias_of[name]}.#{SQL.ident(prop)}", op, col, value)
       end)
       |> Enum.unzip()
 
@@ -888,6 +915,7 @@ defmodule OdgnEcs.SQLite do
     {limit_sql, args} =
       case query.limit do
         nil -> {"", args}
+        _ when decoded != [] -> {"", args}
         n -> {" LIMIT ?", args ++ [n]}
       end
 
@@ -897,8 +925,10 @@ defmodule OdgnEcs.SQLite do
         ["#{a}.eid" | Enum.map(c.columns, &"#{a}.#{SQL.ident(&1.name)}")]
       end)
 
+    tested = for {name, prop, _, _} <- decoded, do: "#{alias_of[name]}.#{SQL.ident(prop)}"
+
     sql =
-      "SELECT #{Enum.join([eid | cols], ", ")} FROM #{from}#{joins}" <>
+      "SELECT #{Enum.join([eid | tested ++ cols], ", ")} FROM #{from}#{joins}" <>
         "#{where_sql} ORDER BY #{order_sql}#{limit_sql}"
 
     {sql, args}
@@ -906,14 +936,26 @@ defmodule OdgnEcs.SQLite do
 
   @int64 -0x8000000000000000..0x7FFFFFFFFFFFFFFF
 
-  defp sql_condition(conn, alias_name, {name, prop, op, value}, col) do
-    lhs = "#{alias_name}.#{SQL.ident(prop)}"
+  # Whether SQL can't evaluate a condition, so its value is read with each row
+  # and compared once decoded. JSON is held as text, in which equal values can
+  # differ by key order or by how a number is written.
+  defp decoded_condition?(query, {name, prop, _op, value}),
+    do: query_column(query, name, prop).type in [:json, :array] or beyond_int64?(value)
 
+  defp meets_all?(query, conditions, values) do
+    conditions
+    |> Enum.zip(values)
+    |> Enum.all?(fn {{name, prop, op, target}, stored} ->
+      col = query_column(query, name, prop)
+      Condition.matches?(col, op, decode_value(name, col, stored), target)
+    end)
+  end
+
+  defp query_column(query, name, prop),
+    do: Enum.find(query.components[name].columns, &(&1.name == prop))
+
+  defp sql_condition(lhs, op, col, value) do
     cond do
-      col.type in [:json, :array] or beyond_int64?(value) ->
-        {"#{alias_name}.eid IN (SELECT value FROM json_each(?))",
-         [JSON.encode!(decoded_matches(conn, name, col, op, value))]}
-
       op == :in ->
         values = for v <- value, Condition.column_kind?(col, v), do: query_value(v)
         {"#{lhs} IN (SELECT value FROM json_each(?))", [JSON.encode!(values)]}
@@ -935,17 +977,6 @@ defmodule OdgnEcs.SQLite do
   # SQLite can't bind an integer this large
   defp beyond_int64?(values) when is_list(values), do: Enum.any?(values, &beyond_int64?/1)
   defp beyond_int64?(v), do: is_integer(v) and v not in @int64
-
-  # The entities whose property meets a condition SQL can't evaluate. JSON is
-  # held as text, in which equal values can differ by key order or by how a
-  # number is written, so it is compared once decoded.
-  defp decoded_matches(conn, name, col, op, value) do
-    rows = SQL.all!(conn, "SELECT eid, #{SQL.ident(col.name)} FROM #{SQL.ident(table(name))}")
-
-    for [eid, stored] <- rows,
-        Condition.matches?(col, op, decode_value(name, col, stored), value),
-        do: eid
-  end
 
   defp read_row(defs, [eid | values]) do
     {data, []} =

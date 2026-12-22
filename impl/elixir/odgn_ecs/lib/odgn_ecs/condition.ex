@@ -54,9 +54,7 @@ defmodule OdgnEcs.Condition do
   # kinds equal
   defp equal?(col, a, b), do: fold(col, a) == fold(col, b)
 
-  # `case_insensitive` is for text properties, not strings in JSON
-  defp fold(%Column{type: t}, v) when t in [:json, :array], do: v
-
+  # A string a `:json` property holds folds too, but not one nested in it
   defp fold(%Column{case_insensitive: true}, v) when is_binary(v),
     do: String.downcase(v, :ascii)
 

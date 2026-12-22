@@ -23,11 +23,12 @@ export const colEqual = (col: Column, a: unknown, b: unknown): boolean => {
   if (na === null || nb === null) {
     return na === nb;
   }
-  if (col.type === 'json' || col.type === 'array') {
-    return canonicalJson(na) === canonicalJson(nb);
-  }
+  // Before the JSON branch: a `json` property can hold a string of its own
   if (col.caseInsensitive && typeof na === 'string' && typeof nb === 'string') {
     return asciiLower(na) === asciiLower(nb);
+  }
+  if (col.type === 'json' || col.type === 'array') {
+    return canonicalJson(na) === canonicalJson(nb);
   }
   return na === nb;
 };
@@ -107,12 +108,7 @@ const compareSameKind = (
 ): number | undefined => {
   const kind = scalarKind(a);
   return kind !== undefined && kind === scalarKind(b)
-    ? compareValues(
-        // `case_insensitive` is for text properties, not strings in JSON
-        col.type === 'json' ? { ...col, caseInsensitive: false } : col,
-        a,
-        b
-      )
+    ? compareValues(col, a, b)
     : undefined;
 };
 
