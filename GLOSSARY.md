@@ -101,6 +101,10 @@ _Avoid_: high-water mark, ID ceiling
 The named schema for one kind of component. Its name is its identity.
 _Avoid_: cdef, CDef, def (outside EDL syntax), component type
 
+**Component catalogue**:
+The **Component Definitions** a **Host** supplies to its **Worlds**, written out so that authoring tools can check **EDL** without running the Host.
+_Avoid_: manifest, schema file, World file
+
 **Component**:
 One entity's data for one Component Definition.
 _Avoid_: attribute, property bag
@@ -169,6 +173,10 @@ _Avoid_: Build, Migration
 **Provenance**:
 The source history of a **Component** or property in a **Composition**, including empty blocks, earlier assignments and the **References** that contributed to the value.
 _Avoid_: Lineage, Change set
+
+**Comparison**:
+The differences between two **Compositions** in what each **Definition name**, **Atom** and **Component Definition** ends up with, and the declarations that caused them. It says nothing about changes made during play, which need a **Preflight**.
+_Avoid_: diff, Change set, Preflight
 
 **Play state**:
 Components that play changes, such as whether a door is open. A Migration changes them only where play has left them as the EDL last set them.
