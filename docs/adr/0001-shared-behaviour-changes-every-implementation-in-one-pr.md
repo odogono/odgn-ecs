@@ -21,7 +21,7 @@ The corpus defines the behaviour. Neither implementation is the reference.
 ## What isn't shared
 
 - **Language-specific extensions:** these are documented as exceptions, not held to parity. For TypeScript they are the change-tracking proxies, Events and the free-running Frame loop. A language's interface stays idiomatic.
-- **EDL authoring tools:** the formatter, comparison and language server are written once, in TypeScript ([ADR 0015](0015-write-edl-authoring-tools-once-in-typescript.md)).
+- **EDL authoring tools:** the checker, formatter, comparison and language server are written once, in TypeScript ([ADR 0015](0015-write-edl-authoring-tools-once-in-typescript.md)).
 - **New implementations:** one under `impl/go/` joins this rule capability by capability, as each part passes the corpus.
 
 ## Application decisions stay with the application

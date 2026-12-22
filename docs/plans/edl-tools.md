@@ -2,16 +2,16 @@
 
 [Issue #116](https://github.com/odogono/odgn-ecs/issues/116) gives authors a command line and an editor integration that check, compare, format and navigate EDL before a World starts. It ships as six PRs. Keep the issue open until all six ship.
 
-| Stage | Depends on | Implementation | Rules |
+| Stage | Depends on | Implementation | Current rules |
 | --- | --- | --- | --- |
 | 1. Strict `def` blocks | None | Planned, [#132](https://github.com/odogono/odgn-ecs/issues/132) | [EDL](../../spec/edl.md#validation-and-diagnostics) |
 | 2. Component catalogue | None | Planned | New section in [the Store spec](../../spec/store.md) |
-| 3. `edl check` | 2 | Planned | Package README |
-| 4. `edl compare` | 3 | Planned | Package README |
-| 5. `edl fmt` | 1, 3 | Planned | Package README |
-| 6. `edl lsp` and the VS Code extension | 4, 5 | Planned | Package README |
+| 3. `edl check` | 2 | Planned | `impl/ts/edl-tools/README.md` |
+| 4. `edl compare` | 3 | Planned | `impl/ts/edl-tools/README.md` |
+| 5. `edl fmt` | 1, 3 | Planned | `impl/ts/edl-tools/README.md` |
+| 6. `edl lsp` and the VS Code extension | 4, 5 | Planned | `impl/ts/edl-tools/README.md` |
 
-Stages 1 and 2 change shared behaviour, so each lands its spec rule, corpus cases and both implementations together under [ADR 0001](../adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md). Stages 3 to 6 are written once, in TypeScript, under [ADR 0015](../adr/0015-write-edl-authoring-tools-once-in-typescript.md).
+Stages 1 and 2 change shared behaviour, so each lands its spec rule, corpus cases and both implementations together under [ADR 0001](../adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md). The README named for stages 3 to 6 arrives with stage 3, so link it then. Those stages are written once, in TypeScript, under [ADR 0015](../adr/0015-write-edl-authoring-tools-once-in-typescript.md).
 
 The first five stages are useful without the sixth. If the editor work runs late, [0.6](https://github.com/odogono/odgn-ecs/issues/112) can ship without it.
 
@@ -26,7 +26,7 @@ Neither needs NorthTalk or a running World. Script checks belong to [#115](https
 
 Report `syntax` at the first token the column grammar doesn't recognise, including a second column on the same line. `def p { x: int }` stays valid. An unquoted `default` runs to the end of the line, so allowing several columns on one line would be ambiguous.
 
-Report `duplicate_definition` when two `def` blocks in the composed files share a name. Today the later one can drop the earlier one's columns.
+Report `duplicate_definition` when two `def` blocks in the composed files share a name. Today the later one can drop the earlier one's columns. This is a new diagnostic kind, so add it to `spec/edl.md`, the corpus and both implementations.
 
 ## 2. Component catalogue
 
@@ -62,7 +62,7 @@ An **error** means that a Build of the entry point into an empty World would fai
 - Treat the catalogue as already defined, then apply `def` blocks over it as a Build does. An incompatible change is an error. A compatible change uses the `def` and gives a warning.
 - Two Entities with the same value in a unique property give an error.
 - A raw number in an `eid` property gives a warning that suggests a `$name` Reference, because the number depends on allocation order. If the Build would also refuse it, report the error instead.
-- A mistake in an unused Atom gives a warning, as does a map that repeats a key.
+- A schema or value mistake in an unused Atom gives a warning, as does a map that repeats a key. An inheritance mistake such as a missing base is still an error, because [Composition validates every declaration](../../spec/edl.md#validation-and-diagnostics).
 - Without a catalogue, a Component that no `def` declares can't be checked. Skip its schema checks and say so.
 - When files don't parse, report the core parser's first error in each reachable file. Give no semantic diagnostics for that entry point until they are fixed.
 

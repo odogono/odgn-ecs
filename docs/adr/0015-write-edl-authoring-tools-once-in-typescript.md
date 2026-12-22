@@ -1,8 +1,8 @@
 # Write EDL authoring tools once, in TypeScript
 
-Authors need to validate, compare, format and navigate EDL before a World starts ([#116](https://github.com/odogono/odgn-ecs/issues/116)). [ADR 0001](0001-shared-behaviour-changes-every-implementation-in-one-pr.md) would have us write a formatter and a language server in every implementation. We write them once, in TypeScript, for authors using either language. No Host depends on their output, so a second copy would double the work without making any World more portable.
+Authors need to validate, compare, format and navigate EDL before a World starts ([#116](https://github.com/odogono/odgn-ecs/issues/116)). [ADR 0001](0001-shared-behaviour-changes-every-implementation-in-one-pr.md) would have us write a checker, formatter, comparison and language server in every implementation. We write them once, in TypeScript, for authors using either language. No Host depends on their output, so a second copy would double the work without making any World more portable.
 
-What EDL means stays shared: parsing, Composition, diagnostic kinds and their source locations. When a tool shows that one of those rules is wrong, change the rule in `spec/`, the corpus and every implementation first. Formatting, comparison output and editor features are a documented exception, and nothing the tools produce is normative.
+What EDL means stays shared: parsing, Composition, diagnostic kinds and their source locations. When a tool shows that one of those rules is wrong, change the rule in `spec/`, the corpus and every implementation first. The checker's warnings and output, formatting, comparison output and editor features are a documented exception, and nothing the tools produce is normative.
 
 ## The tools have their own tolerant parser
 

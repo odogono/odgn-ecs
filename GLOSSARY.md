@@ -175,7 +175,7 @@ The source history of a **Component** or property in a **Composition**, includin
 _Avoid_: Lineage, Change set
 
 **Comparison**:
-The differences between two **Compositions** in what each **Definition name**, **Atom** and **Component Definition** ends up with, and the declarations that caused them. It says nothing about changes made during play, which need a **Preflight**.
+The differences between two **Compositions** in their **Entities**, **Atoms**, **Component Definitions** and **Lineage**, and the declarations that caused them. It says nothing about changes made during play, which need a **Preflight**.
 _Avoid_: diff, Change set, Preflight
 
 **Play state**:
