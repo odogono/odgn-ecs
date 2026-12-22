@@ -1,4 +1,5 @@
 /** Shared by the core and `@odgn/edl-tools`. Outside the Host API. */
+export { compareCodePoints } from '../store/query-eval';
 export { parseNodes, type ComponentData, type EDLNode } from './compile';
 export { checkDiagnostics } from './compose';
 export type {

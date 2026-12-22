@@ -126,9 +126,9 @@ export const checkComponentDefaults = (
 export const defineFromEDL = (
   def: EDLComponentDef,
   existing?: Component,
-  options: { checkDefaults?: boolean; strictTypes?: boolean } = {}
+  options: { checkDefaults?: boolean } = {}
 ): Component => {
-  const { checkDefaults = false, strictTypes = true } = options;
+  const { checkDefaults = false } = options;
   if (def.id === 'edl_definition') {
     throw new StoreError(
       'invalid_definition',
@@ -154,14 +154,12 @@ export const defineFromEDL = (
   };
   const next = cdefToComponent(cdef, existing?.playState, existing?.buildable);
   validate(next);
-  if (strictTypes) {
-    for (const col of def.columns) {
-      if (!COLUMN_TYPES.some(t => t === col.type)) {
-        throw new StoreError(
-          'invalid_definition',
-          `Unknown column type '${col.type}'.`
-        );
-      }
+  for (const col of def.columns) {
+    if (!COLUMN_TYPES.some(t => t === col.type)) {
+      throw new StoreError(
+        'invalid_definition',
+        `Unknown column type '${col.type}'.`
+      );
     }
   }
   if (checkDefaults) {

@@ -13,6 +13,7 @@ import {
 } from '@odgn/ecs/edl';
 import {
   checkComponentDefaults,
+  compareCodePoints,
   defineFromEDL,
   dirname,
   isAbsolute,
@@ -24,7 +25,8 @@ import {
   validateEntitySchema,
   walk,
   type ComponentData,
-  type EDLNode
+  type EDLNode,
+  type ValidateEntitySchemaOptions
 } from '@odgn/ecs/internal/edl';
 import {
   StoreError,
@@ -39,7 +41,8 @@ import {
   CHECK_OUTPUT_VERSION,
   type CheckDiagnostic,
   type CheckEntryResult,
-  type CheckResult
+  type CheckResult,
+  type CheckSeverity
 } from './types';
 
 const DYNAMIC_DEFAULTS = new Set([
@@ -47,9 +50,6 @@ const DYNAMIC_DEFAULTS = new Set([
   'current_time',
   'current_date'
 ]);
-
-const compareCodePoints = (a: string, b: string) =>
-  a < b ? -1 : a > b ? 1 : 0;
 
 const sortDiagnostics = (diagnostics: CheckDiagnostic[]): CheckDiagnostic[] => {
   const sorted = [...diagnostics].sort(
@@ -182,7 +182,6 @@ const collectReachableAndParse = (
   const errors: CheckDiagnostic[] = [];
   const files: ReachableFile[] = [];
   const visited = new Set<string>();
-  const startSource = entryPath ?? '<input>';
 
   const visit = (text: string, file: string | undefined) => {
     const source = file ?? '<input>';
@@ -262,6 +261,318 @@ const collectReachableAndParse = (
   return { errors, files };
 };
 
+const checkRenames = (
+  composition: EDLComposition,
+  diagnostics: CheckDiagnostic[]
+) => {
+  const edlNames = new Set(
+    composition.entities.filter(e => e.name).map(e => e.name!)
+  );
+  for (const entity of composition.entities) {
+    if (entity.name && entity.was !== undefined && edlNames.has(entity.was)) {
+      diagnostics.push({
+        ...entity.location,
+        kind: 'invalid_rename',
+        message: `'${entity.name}' was '${entity.was}', but the EDL still defines '${entity.was}'.`,
+        name: entity.name,
+        related: [],
+        severity: 'error'
+      });
+    }
+  }
+};
+
+type PendingBadDefault = {
+  colName: string;
+  component: string;
+  location: EDLLocation;
+  message: string;
+};
+
+const applyDefinitions = (
+  composition: EDLComposition,
+  catalogue: readonly Component[] | undefined,
+  entryLabel: string,
+  diagnostics: CheckDiagnostic[]
+): {
+  defs: Map<string, Component>;
+  pendingBadDefaults: PendingBadDefault[];
+} => {
+  const defs = new Map<string, Component>(
+    (catalogue ?? []).map(c => [c.name, c])
+  );
+  const pendingBadDefaults: PendingBadDefault[] = [];
+
+  for (const def of composition.definitions) {
+    const loc: EDLLocation = def.location ?? {
+      column: 1,
+      line: 1,
+      source: entryLabel
+    };
+    const old = defs.get(def.id);
+    let next: Component;
+    try {
+      next = defineFromEDL(def, old, { checkDefaults: false });
+    } catch (error) {
+      if (!(error instanceof StoreError)) {
+        throw error;
+      }
+      diagnostics.push({
+        ...loc,
+        kind:
+          error.code === 'reserved_column'
+            ? 'reserved_column'
+            : 'invalid_definition',
+        message: error.message,
+        path: [def.id],
+        related: [],
+        severity: 'error'
+      });
+      continue;
+    }
+
+    if (!old) {
+      defs.set(def.id, next);
+      for (const { col, error } of checkComponentDefaults(next)) {
+        pendingBadDefaults.push({
+          colName: col.name,
+          component: def.id,
+          location: loc,
+          message: error.message
+        });
+      }
+      continue;
+    }
+
+    let steps;
+    try {
+      steps = changes(old, next);
+    } catch (error) {
+      if (!(error instanceof StoreError)) {
+        throw error;
+      }
+      diagnostics.push({
+        ...loc,
+        kind: error.code,
+        message: error.message,
+        path: [def.id],
+        related: [],
+        severity: 'error'
+      });
+      continue;
+    }
+
+    let fillError = false;
+    const checkedFillCols = new Set<string>();
+    for (const step of steps) {
+      if (step.kind === 'add' || step.kind === 'fill') {
+        checkedFillCols.add(step.col.name);
+        try {
+          defaultValue(next, step.col);
+        } catch (error) {
+          if (!(error instanceof StoreError)) {
+            throw error;
+          }
+          fillError = true;
+          diagnostics.push({
+            ...loc,
+            kind: error.code,
+            message: error.message,
+            path: [def.id, step.col.name],
+            related: [],
+            severity: 'error'
+          });
+        }
+      }
+    }
+    if (fillError) {
+      continue;
+    }
+
+    defs.set(def.id, next);
+    if (toJSON(old) !== toJSON(next)) {
+      diagnostics.push({
+        ...loc,
+        kind: 'compatible_schema_change',
+        message: `Component '${def.id}' redefines the catalogue definition compatibly.`,
+        path: [def.id],
+        related: [],
+        severity: 'warning'
+      });
+    }
+    for (const { col, error } of checkComponentDefaults(next)) {
+      if (!checkedFillCols.has(col.name)) {
+        pendingBadDefaults.push({
+          colName: col.name,
+          component: def.id,
+          location: loc,
+          message: error.message
+        });
+      }
+    }
+  }
+
+  return { defs, pendingBadDefaults };
+};
+
+const bindSymbolicIds = (raw: unknown, ids: ReadonlyMap<string, number>) =>
+  walk(raw, ref => ids.get(ref.path.slice(1)) ?? ref);
+
+const recordSkippedComponent =
+  (skipped: Map<string, EDLLocation>) =>
+  (comp: string, entity: ComposedEntity) => {
+    if (!skipped.has(comp)) {
+      skipped.set(comp, provenanceFor(entity, [comp]).location);
+    }
+  };
+
+const makeEidHandler = ({
+  entityCount,
+  onDiagnostic,
+  outOfRangeSeverity,
+  ownerLabel
+}: {
+  entityCount: number;
+  onDiagnostic: (diag: CheckDiagnostic) => void;
+  outOfRangeSeverity: CheckSeverity;
+  ownerLabel?: string;
+}): NonNullable<ValidateEntitySchemaOptions['onEidValue']> => {
+  const scope = ownerLabel ? `${ownerLabel} (` : "'";
+  const close = ownerLabel ? ')' : "'";
+  return ({ component, entity, path, present, raw, value }) => {
+    const outOfRange = value < 1 || value > entityCount;
+    if (!outOfRange && (!present || isReference(raw))) {
+      return;
+    }
+    if (ownerLabel && (!present || isReference(raw))) {
+      return;
+    }
+    const { location, related } = provenanceFor(entity, path);
+    const prop = `${component}.${path[1]}`;
+    onDiagnostic({
+      ...location,
+      kind: outOfRange ? 'unknown_reference' : 'raw_eid_reference',
+      message: outOfRange
+        ? `Entity ID ${value} in ${scope}${prop}${close} does not exist in this Build.`
+        : `Raw entity ID ${value} in ${scope}${prop}${close} depends on allocation order; use a $name Reference instead.`,
+      name: entity.name,
+      path,
+      related,
+      severity: outOfRange ? outOfRangeSeverity : 'warning'
+    });
+  };
+};
+
+const checkEntities = ({
+  composition,
+  defs,
+  diagnostics,
+  hasCatalogue,
+  ids,
+  skippedComponents
+}: {
+  composition: EDLComposition;
+  defs: ReadonlyMap<string, Component>;
+  diagnostics: CheckDiagnostic[];
+  hasCatalogue: boolean;
+  ids: ReadonlyMap<string, number>;
+  skippedComponents: Map<string, EDLLocation>;
+}) => {
+  const triggeredBadDefaults = new Set<string>();
+  const materialised: { data: ComponentData; entity: ComposedEntity }[] = [];
+  const onEidValue = makeEidHandler({
+    entityCount: composition.entities.length,
+    onDiagnostic: diag => diagnostics.push(diag),
+    outOfRangeSeverity: 'error'
+  });
+  const onUnknownComponent = recordSkippedComponent(skippedComponents);
+
+  for (const entity of composition.entities) {
+    const data = validateEntitySchema(entity, defs, {
+      allowUnknownComponents: !hasCatalogue,
+      onEidValue,
+      onIssue: found => {
+        if (
+          found.kind === 'invalid_value' &&
+          found.path.length === 2 &&
+          !Object.hasOwn(
+            found.entity.components[found.path[0]!] ?? {},
+            found.path[1]!
+          )
+        ) {
+          triggeredBadDefaults.add(`${found.path[0]}.${found.path[1]}`);
+        }
+        diagnostics.push({
+          ...found.location,
+          kind: found.kind,
+          message: found.message,
+          name: found.entity.name,
+          path: found.path,
+          related: found.related,
+          severity: 'error'
+        });
+      },
+      onUnknownComponent,
+      resolveProperty: ({ present, raw }) => ({
+        value: present ? bindSymbolicIds(raw, ids) : undefined
+      })
+    });
+    materialised.push({ data, entity });
+  }
+
+  return { materialised, triggeredBadDefaults };
+};
+
+const checkUniqueness = (
+  defs: ReadonlyMap<string, Component>,
+  materialised: readonly { data: ComponentData; entity: ComposedEntity }[],
+  diagnostics: CheckDiagnostic[]
+) => {
+  for (const [name, def] of defs) {
+    for (const col of def.columns) {
+      if (!col.unique) {
+        continue;
+      }
+      const path = [name, col.name];
+      const seenValues = new Map<string, ComposedEntity>();
+      for (const { data, entity } of materialised) {
+        const compData = data[name];
+        if (!compData) {
+          continue;
+        }
+        const omittedDynamic =
+          !Object.hasOwn(entity.components[name] ?? {}, col.name) &&
+          typeof col.default === 'string' &&
+          DYNAMIC_DEFAULTS.has(col.default);
+        if (omittedDynamic) {
+          continue;
+        }
+        const raw = compData[col.name];
+        if (raw == null) {
+          continue;
+        }
+        const key = uniqueKey(uniqueValue(raw, col));
+        const other = seenValues.get(key);
+        if (other) {
+          const { location, related } = provenanceFor(entity, path);
+          const otherLocation = provenanceFor(other, path).location;
+          diagnostics.push({
+            ...location,
+            kind: 'unique_conflict',
+            message: `Another Entity has the same unique value for '${name}.${col.name}'.`,
+            name: entity.name,
+            path,
+            related: [...related, otherLocation],
+            severity: 'error'
+          });
+        } else {
+          seenValues.set(key, entity);
+        }
+      }
+    }
+  }
+};
+
 const findUsedAtoms = (composition: EDLComposition): Set<string> => {
   const atomsByName = new Map(composition.atoms.map(a => [a.name, a]));
   const used = new Set<string>();
@@ -289,14 +600,15 @@ const findUsedAtoms = (composition: EDLComposition): Set<string> => {
 const resolveAtomComponents = (
   atom: ComposedEntity & { name: string },
   entities: readonly ComposedEntity[],
-  warnings: CheckDiagnostic[]
-): ComponentData => {
+  pushWarning: (warning: CheckDiagnostic) => void
+): { components: ComponentData; failedPaths: Set<string> } => {
   const named = new Map<string, ComposedEntity>();
   for (const entity of entities) {
     if (entity.name) {
       named.set(entity.name, entity);
     }
   }
+  const failedPaths = new Set<string>();
   const active = new Set<object>();
   const resolveValue = (value: unknown, basePath: string[]): unknown =>
     walk(
@@ -304,7 +616,10 @@ const resolveAtomComponents = (
       (ref, path) => {
         const location = ref.location ?? provenanceFor(atom, path).location;
         const warn = (kind: string, message: string) => {
-          warnings.push({
+          if (path.length >= 2) {
+            failedPaths.add(`${path[0]}.${path[1]}`);
+          }
+          pushWarning({
             ...location,
             kind,
             message,
@@ -363,15 +678,96 @@ const resolveAtomComponents = (
       basePath
     );
 
-  const out: ComponentData = Object.create(null);
+  const components: ComponentData = Object.create(null);
   for (const [comp, fields] of Object.entries(atom.components)) {
     const resolvedFields: Record<string, unknown> = Object.create(null);
     for (const [prop, val] of Object.entries(fields)) {
       resolvedFields[prop] = resolveValue(val, [comp, prop]);
     }
-    out[comp] = resolvedFields;
+    components[comp] = resolvedFields;
   }
-  return out;
+  return { components, failedPaths };
+};
+
+const checkUnusedAtoms = ({
+  composition,
+  defs,
+  diagnostics,
+  hasCatalogue,
+  ids,
+  skippedComponents
+}: {
+  composition: EDLComposition;
+  defs: ReadonlyMap<string, Component>;
+  diagnostics: CheckDiagnostic[];
+  hasCatalogue: boolean;
+  ids: ReadonlyMap<string, number>;
+  skippedComponents: Map<string, EDLLocation>;
+}) => {
+  const usedAtoms = findUsedAtoms(composition);
+  // Report an inherited mistake once at its winning token (for the first
+  // unused Atom in declaration order) rather than repeating it for every child.
+  const seenAtomSites = new Set<string>();
+  const pushAtomWarning = (warning: CheckDiagnostic) => {
+    const siteKey = JSON.stringify([
+      warning.source,
+      warning.line,
+      warning.column,
+      warning.kind,
+      warning.path ?? null
+    ]);
+    if (seenAtomSites.has(siteKey)) {
+      return;
+    }
+    seenAtomSites.add(siteKey);
+    diagnostics.push(warning);
+  };
+  const onUnknownComponent = recordSkippedComponent(skippedComponents);
+
+  for (const atom of composition.atoms) {
+    if (usedAtoms.has(atom.name)) {
+      continue;
+    }
+    const { components, failedPaths } = resolveAtomComponents(
+      atom,
+      composition.entities,
+      pushAtomWarning
+    );
+    const resolvedAtom: ComposedEntity = { ...atom, components };
+    const onEidValue = makeEidHandler({
+      entityCount: composition.entities.length,
+      onDiagnostic: pushAtomWarning,
+      outOfRangeSeverity: 'warning',
+      ownerLabel: `unused Atom '${atom.name}'`
+    });
+
+    validateEntitySchema(resolvedAtom, defs, {
+      allowUnknownComponents: !hasCatalogue,
+      checkOmittedRequired: false,
+      onEidValue,
+      onIssue: found => {
+        pushAtomWarning({
+          ...found.location,
+          kind: found.kind,
+          message: found.message,
+          name: atom.name,
+          path: found.path,
+          related: found.related,
+          severity: 'warning'
+        });
+      },
+      onUnknownComponent,
+      resolveProperty: ({ col, component, present, raw }) => {
+        if (!present) {
+          return { skip: true, value: undefined };
+        }
+        if (raw === undefined && failedPaths.has(`${component}.${col.name}`)) {
+          return { skip: true, value: undefined };
+        }
+        return { value: bindSymbolicIds(raw, ids) };
+      }
+    });
+  }
 };
 
 export type CheckEntryOptions = {
@@ -403,8 +799,7 @@ export const checkEntry = (options: CheckEntryOptions): CheckEntryResult => {
   const entryText =
     options.text !== undefined ? options.text : readFile(entryPath!);
 
-  // 1. Parse every reachable file first. On any parse/include error, emit no
-  // semantic diagnostics for this entry point.
+  // 1. Parse every reachable file first; emit no semantic diagnostics on syntax/include errors.
   const { errors: parseErrors, files } = collectReachableAndParse(
     entryText,
     entryPath,
@@ -412,24 +807,21 @@ export const checkEntry = (options: CheckEntryOptions): CheckEntryResult => {
     readFile
   );
   if (parseErrors.length > 0) {
-    const diagnostics = sortDiagnostics(parseErrors);
     return {
-      diagnostics,
+      diagnostics: sortDiagnostics(parseErrors),
       entry: entryLabel,
       ok: false
     };
   }
 
   const diagnostics: CheckDiagnostic[] = [];
-
-  // 2. Warn on map literals that repeat a key across all reachable files.
   const textByPath = new Map<string, string>();
   for (const file of files) {
     textByPath.set(file.path, file.text);
     diagnostics.push(...findDuplicateMapKeys(file.text, file.path));
   }
 
-  // 3. Compose using the already-read file snapshots.
+  // 2. Compose using the already-read file snapshots.
   let composition: EDLComposition;
   try {
     composition = composeEDL(entryText, {
@@ -459,230 +851,42 @@ export const checkEntry = (options: CheckEntryOptions): CheckEntryResult => {
         source: entryLabel
       });
     }
-    const sorted = sortDiagnostics(diagnostics);
     return {
-      diagnostics: sorted,
+      diagnostics: sortDiagnostics(diagnostics),
       entry: entryLabel,
       ok: false
     };
   }
 
-  // 4. Check `was` renames against current Definition names (Build rejects
-  // `entity b was a` when `a` is also defined in the EDL).
-  const edlNames = new Set(
-    composition.entities.filter(e => e.name).map(e => e.name!)
-  );
-  for (const entity of composition.entities) {
-    if (entity.name && entity.was !== undefined && edlNames.has(entity.was)) {
-      diagnostics.push({
-        ...entity.location,
-        kind: 'invalid_rename',
-        message: `'${entity.name}' was '${entity.was}', but the EDL still defines '${entity.was}'.`,
-        name: entity.name,
-        related: [],
-        severity: 'error'
-      });
-    }
-  }
+  // 3. Semantic and schema checks matching an empty-World Build.
+  checkRenames(composition, diagnostics);
 
-  // 5. Apply `def` blocks over the catalogue as a Build does.
   const hasCatalogue = catalogue !== undefined;
-  const defs = new Map<string, Component>(
-    (catalogue ?? []).map(c => [c.name, c])
+  const { defs, pendingBadDefaults } = applyDefinitions(
+    composition,
+    catalogue,
+    entryLabel,
+    diagnostics
   );
-  const pendingBadDefaults: {
-    colName: string;
-    component: string;
-    location: EDLLocation;
-    message: string;
-  }[] = [];
 
-  for (const def of composition.definitions) {
-    const loc: EDLLocation = def.location ?? {
-      column: 1,
-      line: 1,
-      source: entryLabel
-    };
-    const old = defs.get(def.id);
-    let next: Component;
-    try {
-      next = defineFromEDL(def, old, {
-        checkDefaults: false,
-        strictTypes: true
-      });
-    } catch (error) {
-      if (!(error instanceof StoreError)) {
-        throw error;
-      }
-      diagnostics.push({
-        ...loc,
-        kind:
-          error.code === 'reserved_column'
-            ? 'reserved_column'
-            : 'invalid_definition',
-        message: error.message,
-        path: [def.id],
-        related: [],
-        severity: 'error'
-      });
-      continue;
-    }
-
-    if (old) {
-      let steps;
-      try {
-        steps = changes(old, next);
-      } catch (error) {
-        if (!(error instanceof StoreError)) {
-          throw error;
-        }
-        diagnostics.push({
-          ...loc,
-          kind: error.code,
-          message: error.message,
-          path: [def.id],
-          related: [],
-          severity: 'error'
-        });
-        continue;
-      }
-      let fillError = false;
-      const checkedFillCols = new Set<string>();
-      for (const step of steps) {
-        if (step.kind === 'add' || step.kind === 'fill') {
-          checkedFillCols.add(step.col.name);
-          try {
-            defaultValue(next, step.col);
-          } catch (error) {
-            if (!(error instanceof StoreError)) {
-              throw error;
-            }
-            fillError = true;
-            diagnostics.push({
-              ...loc,
-              kind: error.code,
-              message: error.message,
-              path: [def.id, step.col.name],
-              related: [],
-              severity: 'error'
-            });
-          }
-        }
-      }
-      if (fillError) {
-        continue;
-      }
-      defs.set(def.id, next);
-      if (toJSON(old) !== toJSON(next)) {
-        diagnostics.push({
-          ...loc,
-          kind: 'compatible_schema_change',
-          message: `Component '${def.id}' redefines the catalogue definition compatibly.`,
-          path: [def.id],
-          related: [],
-          severity: 'warning'
-        });
-      }
-      for (const { col, error } of checkComponentDefaults(next)) {
-        if (!checkedFillCols.has(col.name)) {
-          pendingBadDefaults.push({
-            colName: col.name,
-            component: def.id,
-            location: loc,
-            message: error.message
-          });
-        }
-      }
-    } else {
-      defs.set(def.id, next);
-      for (const { col, error } of checkComponentDefaults(next)) {
-        pendingBadDefaults.push({
-          colName: col.name,
-          component: def.id,
-          location: loc,
-          message: error.message
-        });
-      }
-    }
-  }
-
-  // 6. Validate every composed Entity (named and anonymous) against `defs`.
   // In an empty-World Build, entities receive sequential IDs 1..N in order.
-  const entityCount = composition.entities.length;
   const ids = new Map<string, number>();
   for (const [i, entity] of composition.entities.entries()) {
     if (entity.name) {
       ids.set(entity.name, i + 1);
     }
   }
-
   const skippedComponents = new Map<string, EDLLocation>();
-  const triggeredBadDefaults = new Set<string>();
-  const materialised: { data: ComponentData; entity: ComposedEntity }[] = [];
 
-  for (const entity of composition.entities) {
-    const data = validateEntitySchema(entity, defs, {
-      allowUnknownComponents: !hasCatalogue,
-      onEidValue: ({ component, entity: ent, path, present, raw, value }) => {
-        const { location, related } = provenanceFor(ent, path);
-        if (value < 1 || value > entityCount) {
-          diagnostics.push({
-            ...location,
-            kind: 'unknown_reference',
-            message: `Entity ID ${value} in '${component}.${path[1]}' does not exist in this Build.`,
-            name: ent.name,
-            path,
-            related,
-            severity: 'error'
-          });
-        } else if (present && !isReference(raw)) {
-          diagnostics.push({
-            ...location,
-            kind: 'raw_eid_reference',
-            message: `Raw entity ID ${value} in '${component}.${path[1]}' depends on allocation order; use a $name Reference instead.`,
-            name: ent.name,
-            path,
-            related,
-            severity: 'warning'
-          });
-        }
-      },
-      onIssue: found => {
-        if (
-          found.kind === 'invalid_value' &&
-          found.path.length === 2 &&
-          !Object.hasOwn(
-            found.entity.components[found.path[0]!] ?? {},
-            found.path[1]!
-          )
-        ) {
-          triggeredBadDefaults.add(`${found.path[0]}.${found.path[1]}`);
-        }
-        diagnostics.push({
-          ...found.location,
-          kind: found.kind,
-          message: found.message,
-          name: found.entity.name,
-          path: found.path,
-          related: found.related,
-          severity: 'error'
-        });
-      },
-      onUnknownComponent: (comp, ent) => {
-        if (!skippedComponents.has(comp)) {
-          skippedComponents.set(comp, provenanceFor(ent, [comp]).location);
-        }
-      },
-      resolveProperty: ({ present, raw }) => ({
-        value: present
-          ? walk(raw, ref => ids.get(ref.path.slice(1)) ?? ref)
-          : undefined
-      })
-    });
-    materialised.push({ data, entity });
-  }
+  const { materialised, triggeredBadDefaults } = checkEntities({
+    composition,
+    defs,
+    diagnostics,
+    hasCatalogue,
+    ids,
+    skippedComponents
+  });
 
-  // 7. Warn on unused invalid `def` defaults that no Entity triggered.
   for (const bad of pendingBadDefaults) {
     if (!triggeredBadDefaults.has(`${bad.component}.${bad.colName}`)) {
       diagnostics.push({
@@ -696,129 +900,16 @@ export const checkEntry = (options: CheckEntryOptions): CheckEntryResult => {
     }
   }
 
-  // 8. Check uniqueness constraints across all Entities.
-  for (const [name, def] of defs) {
-    for (const col of def.columns) {
-      if (!col.unique) {
-        continue;
-      }
-      const path = [name, col.name];
-      const seenValues = new Map<string, ComposedEntity>();
-      for (const { data, entity } of materialised) {
-        const compData = data[name];
-        if (!compData) {
-          continue;
-        }
-        const omittedDynamic =
-          !Object.hasOwn(entity.components[name] ?? {}, col.name) &&
-          typeof col.default === 'string' &&
-          DYNAMIC_DEFAULTS.has(col.default);
-        if (omittedDynamic) {
-          continue;
-        }
-        const raw = compData[col.name];
-        if (raw == null) {
-          continue;
-        }
-        const key = uniqueKey(uniqueValue(raw, col));
-        const other = seenValues.get(key);
-        if (other) {
-          const { location, related } = provenanceFor(entity, path);
-          const otherLocation = provenanceFor(other, path).location;
-          diagnostics.push({
-            ...location,
-            kind: 'unique_conflict',
-            message: `Another Entity has the same unique value for '${name}.${col.name}'.`,
-            name: entity.name,
-            path,
-            related: [...related, otherLocation],
-            severity: 'error'
-          });
-        } else {
-          seenValues.set(key, entity);
-        }
-      }
-    }
-  }
+  checkUniqueness(defs, materialised, diagnostics);
+  checkUnusedAtoms({
+    composition,
+    defs,
+    diagnostics,
+    hasCatalogue,
+    ids,
+    skippedComponents
+  });
 
-  // 9. Warn on schema or value mistakes in unused Atoms.
-  const usedAtoms = findUsedAtoms(composition);
-  for (const atom of composition.atoms) {
-    if (usedAtoms.has(atom.name)) {
-      continue;
-    }
-    const atomWarnings: CheckDiagnostic[] = [];
-    const resolvedComponents = resolveAtomComponents(
-      atom,
-      composition.entities,
-      atomWarnings
-    );
-    diagnostics.push(...atomWarnings);
-    const resolvedAtom: ComposedEntity = {
-      ...atom,
-      components: resolvedComponents
-    };
-    validateEntitySchema(resolvedAtom, defs, {
-      allowUnknownComponents: !hasCatalogue,
-      checkOmittedRequired: false,
-      onEidValue: ({ component, entity: ent, path, present, raw, value }) => {
-        if (!present || isReference(raw)) {
-          return;
-        }
-        const { location, related } = provenanceFor(ent, path);
-        diagnostics.push({
-          ...location,
-          kind:
-            value < 1 || value > entityCount
-              ? 'unknown_reference'
-              : 'raw_eid_reference',
-          message:
-            value < 1 || value > entityCount
-              ? `Entity ID ${value} in unused Atom '${atom.name}' (${component}.${path[1]}) does not exist in this Build.`
-              : `Raw entity ID ${value} in unused Atom '${atom.name}' (${component}.${path[1]}) depends on allocation order; use a $name Reference instead.`,
-          name: atom.name,
-          path,
-          related,
-          severity: 'warning'
-        });
-      },
-      onIssue: found => {
-        diagnostics.push({
-          ...found.location,
-          kind: found.kind,
-          message: found.message,
-          name: atom.name,
-          path: found.path,
-          related: found.related,
-          severity: 'warning'
-        });
-      },
-      onUnknownComponent: (comp, ent) => {
-        if (!skippedComponents.has(comp)) {
-          skippedComponents.set(comp, provenanceFor(ent, [comp]).location);
-        }
-      },
-      resolveProperty: ({ col, component, present, raw }) => {
-        if (!present) {
-          return { skip: true, value: undefined };
-        }
-        // Skip values that already failed Reference resolution above.
-        if (
-          raw === undefined &&
-          atomWarnings.some(
-            w => w.path?.[0] === component && w.path?.[1] === col.name
-          )
-        ) {
-          return { skip: true, value: undefined };
-        }
-        return {
-          value: walk(raw, ref => ids.get(ref.path.slice(1)) ?? ref)
-        };
-      }
-    });
-  }
-
-  // 10. Report Components whose schema checks were skipped without a catalogue.
   for (const [comp, location] of skippedComponents) {
     diagnostics.push({
       ...location,

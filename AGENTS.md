@@ -8,7 +8,7 @@ An entity-component store in TypeScript and Elixir. Both default to private memo
   - `ecs` (`@odgn/ecs`): the store, EDL and engine, with the memory backend. Read `impl/ts/ecs/AGENTS.md`.
   - `ecs-sqlite` (`@odgn/ecs-sqlite`): the optional SQLite backend, drivers and World file helpers.
   - `ecs-talk` (`@odgn/ecs-talk`): the NorthTalk adapter.
-  - `edl-tools` (`@odgn/edl-tools`): the `edl` command-line authoring tools (Node and Bun, ADR 0015).
+  - `edl-tools` (`@odgn/edl-tools`): the `edl` command-line authoring tools (ADR 0015; runs on Node and Bun).
 - `impl/elixir/`: three Mix projects, mirroring the packages: `odgn_ecs`, `odgn_ecs_sqlite` and `odgn_ecs_talk`, the last two depending on `odgn_ecs` by relative path. Each builds and tests with Mix alone.
 - `spec/`: the written rules, indexed in `spec/README.md`. `spec/discrepancies.md` lists where the languages still differ; check there before taking a difference for a bug, and move an entry to Resolved when you fix it.
 - `corpus/`: the shared cases every implementation runs. `corpus/README.md` has their format and the one table of which test runs each suite.
@@ -38,7 +38,7 @@ A change to shared behaviour updates, in the same PR:
 
 ## Conventions
 
-- In TypeScript, use Bun throughout: `bun`, `bunx`, `bun:test` and `bun:sqlite`.
+- In TypeScript, use Bun throughout: `bun`, `bunx`, `bun:test` and `bun:sqlite`. Exception: `impl/ts/edl-tools` targets both Node.js and Bun, so its runtime code uses `node:*` built-ins and `#!/usr/bin/env node` (tests still use `bun:test`).
 - Files: `kebab-case.ts`. Tests sit in `src/**/__test__/*.test.ts`.
 - Imports inside `ecs` are relative, not aliases, so other packages can typecheck its sources.
 - Name things as `GLOSSARY.md` does.

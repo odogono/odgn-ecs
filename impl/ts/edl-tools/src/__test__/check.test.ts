@@ -450,6 +450,27 @@ entity a {}
     );
   });
 
+  test('reports an inherited unused-Atom mistake once across a chain of unused Atoms', () => {
+    const result = checkEntry({
+      catalogue: CATALOGUE,
+      text: `atom p { position { x: "bad" } }
+atom q : p {}
+atom r : q {}
+entity a {}
+`
+    });
+    expect(result.ok).toBe(true);
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0]).toMatchObject({
+      column: 21,
+      kind: 'invalid_value',
+      line: 1,
+      name: 'p',
+      path: ['position', 'x'],
+      severity: 'warning'
+    });
+  });
+
   test('without a catalogue, skips undeclared Components with a warning and still checks defs', () => {
     const result = checkEntry({
       text: `

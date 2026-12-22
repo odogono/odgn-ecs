@@ -30,8 +30,7 @@ export const schemas = (
       }
       seen.add(id);
       const next = defineFromEDL(def, old, {
-        checkDefaults: true,
-        strictTypes: true
+        checkDefaults: true
       });
       if (old && !equal(old, next)) {
         errors.push(
