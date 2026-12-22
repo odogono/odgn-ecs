@@ -7,7 +7,7 @@
 | 1. World time and timers | Merged [#127](https://github.com/odogono/odgn-ecs/pull/127) | [Engine](../../spec/engine.md) |
 | 2. Unknown and omitted properties | Merged [#128](https://github.com/odogono/odgn-ecs/pull/128) | [Component writes](../../spec/store.md#writing-and-reading-components) and [EDL](../../spec/edl.md) |
 | 3. Integer range | Merged [#130](https://github.com/odogono/odgn-ecs/pull/130) | [Types](../../spec/store.md#types), [Storage](../../spec/storage.md#units-and-ranges), and [EDL](../../spec/edl.md) |
-| 4. Syntax error positions | In review | [EDL diagnostics](../../spec/edl.md#validation-and-diagnostics) |
+| 4. Syntax error positions | In review [#131](https://github.com/odogono/odgn-ecs/pull/131) | [EDL diagnostics](../../spec/edl.md#validation-and-diagnostics) |
 
 Each PR:
 
