@@ -1,0 +1,10 @@
+# Shared base Atoms for the EDL authoring example.
+
+atom room {
+  tag {}
+}
+
+atom gate {
+  position { x: 0 y: 0 }
+  door { locked: true }
+}

@@ -8,11 +8,12 @@ An entity-component store in TypeScript and Elixir. Both default to private memo
   - `ecs` (`@odgn/ecs`): the store, EDL and engine, with the memory backend. Read `impl/ts/ecs/AGENTS.md`.
   - `ecs-sqlite` (`@odgn/ecs-sqlite`): the optional SQLite backend, drivers and World file helpers.
   - `ecs-talk` (`@odgn/ecs-talk`): the NorthTalk adapter.
+  - `edl-tools` (`@odgn/edl-tools`): the `edl` command-line authoring tools (Node and Bun, ADR 0015).
 - `impl/elixir/`: three Mix projects, mirroring the packages: `odgn_ecs`, `odgn_ecs_sqlite` and `odgn_ecs_talk`, the last two depending on `odgn_ecs` by relative path. Each builds and tests with Mix alone.
 - `spec/`: the written rules, indexed in `spec/README.md`. `spec/discrepancies.md` lists where the languages still differ; check there before taking a difference for a bug, and move an entry to Resolved when you fix it.
 - `corpus/`: the shared cases every implementation runs. `corpus/README.md` has their format and the one table of which test runs each suite.
 - `spec/ecs-baseline/`: the pre-extraction evidence. Its generators only run in Hero World. Don't regenerate it here.
-- `examples/arcade`, `bench/`, `tools/`. `tools/interchange` passes World files between the languages (`bun run check:interchange`), and `tools/conformance` runs generated Store-op cases across every backend (`bun run check:conformance`).
+- `examples/arcade`, `examples/edl`, `bench/`, `tools/`. `tools/interchange` passes World files between the languages (`bun run check:interchange`), and `tools/conformance` runs generated Store-op cases across every backend (`bun run check:conformance`).
 - `docs/adr/` and `GLOSSARY.md`: decisions and terms (`docs/agents/domain.md`).
 - [Plans](docs/plans/README.md) link issues to stages, implementation PRs and current specs. `docs/import/`: how the code came from Hero World.
 

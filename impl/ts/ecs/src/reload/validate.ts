@@ -1,18 +1,14 @@
 import type { ComponentData } from '../edl/compile';
 import type { ComposedEntity, EDLComposition } from '../edl/compose';
 import { isReference } from '../edl/grammar-types';
-import { cdefFromEDL } from '../edl/helpers';
 import { walk } from '../edl/references';
 import {
-  StoreError,
-  normalise,
-  validate,
-  type Column,
-  type Component,
-  type Store
-} from '../store';
-import { cdefToComponent } from '../store/cdef';
-import { COLUMN_TYPES } from '../store/component';
+  defineFromEDL,
+  uniqueKey,
+  uniqueValue,
+  validateEntitySchema
+} from '../edl/validate';
+import { StoreError, type Component, type Store } from '../store';
 import { equal, issue, type ReloadDiagnostic } from './reconcile';
 
 export const schemas = (
@@ -25,34 +21,18 @@ export const schemas = (
   for (const def of composition.definitions) {
     const { id } = def;
     const old = defs.get(id);
-    const next = cdefToComponent(
-      cdefFromEDL(def),
-      old?.playState,
-      old?.buildable
-    );
     try {
-      if (seen.has(id) || id === 'edl_definition') {
+      if (seen.has(id)) {
         throw new StoreError(
           'invalid_definition',
           'Repeated or reserved Component Definition.'
         );
       }
       seen.add(id);
-      validate(next);
-      for (const col of def.columns) {
-        if (!COLUMN_TYPES.some(t => t === col.type)) {
-          throw new StoreError(
-            'invalid_definition',
-            `Unknown column type '${col.type}'.`
-          );
-        }
-      }
-      for (const col of next.columns) {
-        if (col.default != null) {
-          // Check the type of time sentinels as strings without resolving the clock.
-          normalise({ ...next, columns: [col] }, { [col.name]: col.default });
-        }
-      }
+      const next = defineFromEDL(def, old, {
+        checkDefaults: true,
+        strictTypes: true
+      });
       if (old && !equal(old, next)) {
         errors.push(
           issue(
@@ -92,41 +72,35 @@ export const materialise = (
   baseline: ComponentData,
   { defs, ids, live, missing }: Context,
   errors: ReloadDiagnostic[]
-) => {
-  const data: ComponentData = Object.create(null);
-  for (const [name, fields] of Object.entries(entity.components)) {
-    const def = defs.get(name);
-    if (!def || name === 'edl_definition') {
-      errors.push(
-        issue(
-          'invalid',
-          'unknown_component',
-          'Unknown or reserved Component.',
-          entity,
-          [name]
-        )
-      );
-      continue;
-    }
-    for (const field of Object.keys(fields)) {
-      if (!def.columns.some(col => col.name === field)) {
+) =>
+  validateEntitySchema(entity, defs, {
+    onEidValue: ({ path, value }) => {
+      if (!live.has(value)) {
         errors.push(
           issue(
-            'invalid',
-            'unknown_property',
-            'Unknown Component property.',
+            'conflict',
+            'unknown_reference',
+            'Reference has no live target.',
             entity,
-            [name, field]
+            path
           )
         );
       }
-    }
-    const row: Record<string, unknown> = Object.create(null);
-    data[name] = row;
-    for (const col of def.columns) {
-      const key = col.name,
-        path = [name, key];
-      const present = Object.hasOwn(fields, key);
+    },
+    onIssue: found => {
+      errors.push({
+        ...found.location,
+        kind: found.kind,
+        message: found.message,
+        name: found.entity.name,
+        path: found.path,
+        provenance: found.provenance,
+        related: found.related,
+        status: 'invalid'
+      });
+    },
+    resolveProperty: ({ col, component: name, path, present, raw }) => {
+      const key = col.name;
       const prior = previous?.components[name];
       const reuse =
         !present &&
@@ -147,12 +121,12 @@ export const materialise = (
             )
           );
         }
-        continue;
+        return { skip: true, value: undefined };
       }
       const value = reuse
         ? baseline[name]![key]
         : present
-          ? walk(fields[key], (ref, suffix) => {
+          ? walk(raw, (ref, suffix) => {
               const target = ref.path.slice(1);
               if (missing.has(target)) {
                 errors.push(
@@ -168,39 +142,9 @@ export const materialise = (
               return ids.get(target) ?? ref;
             })
           : undefined;
-      try {
-        // Unknown IDs stay symbolic. Only a numeric destination can receive one.
-        const symbolic =
-          isReference(value) && ['int', 'eid', 'float'].includes(col.type);
-        const checked = symbolic
-          ? value
-          : normalise({ ...def, columns: [col] }, { [key]: value })[0];
-        if (
-          col.type === 'eid' &&
-          typeof checked === 'number' &&
-          !live.has(checked)
-        ) {
-          errors.push(
-            issue(
-              'conflict',
-              'unknown_reference',
-              'Reference has no live target.',
-              entity,
-              path
-            )
-          );
-        }
-        row[key] = present ? checked : structuredClone(checked);
-      } catch (error) {
-        if (!(error instanceof StoreError)) {
-          throw error;
-        }
-        errors.push(issue('invalid', error.code, error.message, entity, path));
-      }
+      return { value };
     }
-  }
-  return data;
-};
+  });
 
 type Projection = {
   authored: ComponentData;
@@ -307,26 +251,3 @@ const contains = (v: unknown, predicate: (v: unknown) => boolean): boolean =>
     typeof v === 'object' &&
     !isReference(v) &&
     Object.values(v).some(child => contains(child, predicate)));
-
-const uniqueValue = (value: unknown, col: Column) =>
-  col.caseInsensitive && typeof value === 'string'
-    ? value.replaceAll(/[A-Z]/g, s => s.toLowerCase())
-    : value;
-
-// Use distinct keys for symbolic References, including inside JSON data.
-const uniqueKey = (value: unknown): string => {
-  if (isReference(value)) {
-    return 'ref:' + JSON.stringify(value.path);
-  }
-  if (Array.isArray(value)) {
-    return '[' + value.map(uniqueKey).join(',') + ']';
-  }
-  if (value && typeof value === 'object') {
-    const data = value as Record<string, unknown>;
-    const entries = Object.keys(data)
-      .sort()
-      .map(k => JSON.stringify(k) + ':' + uniqueKey(data[k]));
-    return '{' + entries.join(',') + '}';
-  }
-  return JSON.stringify(value);
-};

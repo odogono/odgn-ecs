@@ -60,6 +60,7 @@ const tarball = (name: string) => {
 };
 
 type Manifest = {
+  bin?: Record<string, string>;
   dependencies?: Record<string, string>;
   exports: Record<string, { import: string; types: string }>;
   name: string;
@@ -141,6 +142,20 @@ for (const name of NAMES) {
     ),
     `${name}: every export has its .js and .d.ts`
   );
+  if (manifest.bin) {
+    const binPaths = Object.values(manifest.bin);
+    check(
+      binPaths.every(b => existsSync(join(pkg, b))),
+      `${name}: every bin entry exists in dist/`
+    );
+    const binTexts = await Promise.all(
+      binPaths.map(b => Bun.file(join(pkg, b)).text())
+    );
+    check(
+      binTexts.every(t => t.startsWith('#!/usr/bin/env node\n')),
+      `${name}: every bin entry starts with #!/usr/bin/env node`
+    );
+  }
 }
 for (const [name, manifest] of manifests) {
   for (const [dep, range] of Object.entries(manifest.dependencies ?? {})) {
@@ -857,7 +872,64 @@ check(
   `SQLite reopens a file without NorthTalk: ${sqliteRun.out.trim()}`
 );
 
-for (const dir of [unpacked, full, alone, talkOnly, sqliteOnly]) {
+// -- 9. @odgn/edl-tools CLI on Node.js ----------------------------------------
+const edlToolsOnly = consumer(['@odgn/edl-tools']);
+install(edlToolsOnly);
+check(
+  !existsSync(join(edlToolsOnly, 'node_modules/@northtalk')) &&
+    !existsSync(join(edlToolsOnly, 'node_modules/@odgn/ecs-sqlite')) &&
+    !existsSync(join(edlToolsOnly, 'node_modules/@sqlite.org')),
+  '@odgn/edl-tools installs without SQLite or NorthTalk'
+);
+const edlBin = join(edlToolsOnly, 'node_modules/.bin/edl');
+const edlExample = join(ROOT, 'examples/edl');
+const edlNodeOk = sh(
+  ['node', edlBin, 'check', '--json', edlExample],
+  edlToolsOnly
+);
+check(
+  edlNodeOk.ok &&
+    (JSON.parse(edlNodeOk.out) as { ok?: boolean; version?: number }).ok ===
+      true &&
+    (JSON.parse(edlNodeOk.out) as { diagnostics?: unknown[] }).diagnostics
+      ?.length === 0,
+  `Node.js runs packed edl check on examples/edl`
+);
+await Bun.write(
+  join(edlToolsOnly, 'bad.edl'),
+  'def p { x: int not null }\nentity a { p { x: "oops" } }\n'
+);
+const edlNodeBad = Bun.spawnSync(
+  [
+    'node',
+    edlBin,
+    'check',
+    '--no-config',
+    '--json',
+    join(edlToolsOnly, 'bad.edl')
+  ],
+  { cwd: edlToolsOnly, stderr: 'pipe', stdout: 'pipe' }
+);
+check(
+  edlNodeBad.exitCode === 1 &&
+    (
+      JSON.parse(edlNodeBad.stdout.toString()) as {
+        diagnostics?: { kind?: string; severity?: string }[];
+        ok?: boolean;
+      }
+    ).diagnostics?.[0]?.kind === 'invalid_value',
+  `Node.js runs packed edl check and reports exit 1 on errors`
+);
+const edlNodeMissing = Bun.spawnSync(
+  ['node', edlBin, 'check', join(edlToolsOnly, 'missing.edl')],
+  { cwd: edlToolsOnly, stderr: 'pipe', stdout: 'pipe' }
+);
+check(
+  edlNodeMissing.exitCode === 2,
+  `Node.js runs packed edl check and reports exit 2 on unreadable entry`
+);
+
+for (const dir of [unpacked, full, alone, talkOnly, sqliteOnly, edlToolsOnly]) {
   rmSync(dir, { force: true, recursive: true });
 }
 console.log(failed ? 'packages: FAILED' : 'packages: all checks passed');

@@ -48,6 +48,20 @@ test('maps sideEffects entries to dist when declared', () => {
   expect(manifest.sideEffects).toEqual(['./dist/index.js']);
 });
 
+test('maps bin entries to dist when declared', () => {
+  const manifest = publishManifest(
+    {
+      bin: { edl: './src/cli.ts' },
+      dependencies: { '@odgn/ecs': 'workspace:*' },
+      exports: { '.': './src/index.ts' },
+      name: '@odgn/edl-tools',
+      version: '0.1.0'
+    },
+    versions
+  );
+  expect(manifest.bin).toEqual({ edl: './dist/cli.js' });
+});
+
 test("names a scoped package's tarball as npm and Bun pack it", () => {
   expect(tarballPrefix('@odgn/ecs-talk')).toBe('odgn-ecs-talk');
   expect(tarballName('@odgn/ecs', '0.1.0')).toBe('odgn-ecs-0.1.0.tgz');

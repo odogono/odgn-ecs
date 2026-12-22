@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Prepares a coordinated release PR for all six libraries (docs/release.md):
+// Prepares a coordinated release PR for all seven libraries (docs/release.md):
 // optionally bumps every manifest, updates the SQLite README snippet and
 // bun.lock, folds changelog/unreleased/*.md into CHANGELOG.md with the
 // NorthTalk pairing intro, and removes the folded fragments.
@@ -77,7 +77,7 @@ export const releaseIntro = ({
   storageFormat?: number;
   version: string;
 }): string =>
-  `All six libraries share v${version}. The adapters pair \`@northtalk/ts\` ${northTalkTsVersion} with Elixir \`north_talk\` ${northTalkHexVersion}, and World files use storage format ${storageFormat}.`;
+  `All seven libraries share v${version}. The adapters pair \`@northtalk/ts\` ${northTalkTsVersion} with Elixir \`north_talk\` ${northTalkHexVersion}, and World files use storage format ${storageFormat}.`;
 
 /** Inserts `intro` between the section's `## ...` heading and its body */
 export const withIntro = (section: string, intro: string): string => {

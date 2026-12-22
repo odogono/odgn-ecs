@@ -11,6 +11,7 @@ const PROJECTS = [
   'impl/ts/ecs',
   'impl/ts/ecs-sqlite',
   'impl/ts/ecs-talk',
+  'impl/ts/edl-tools',
   'examples/arcade',
   'tools',
   'bench'
