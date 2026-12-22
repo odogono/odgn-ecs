@@ -1,6 +1,6 @@
 # Implementation plans
 
-Use the [spec index](../../spec/README.md) for current behaviour. Each plan records the decisions and implementation PRs for its stages. For a new plan, add a row here and track each stage in the plan with its status, PR and spec link.
+Use the [spec index](../../spec/README.md) for current behaviour. Each plan records the decisions and implementation PRs for its stages. For a new plan, add a row here and track each stage in the plan with its status, PR and spec link. Cite [discrepancies](../../spec/discrepancies.md) in parentheses, for example (E3, S7).
 
 | Plan | Issue | Status |
 | --- | --- | --- |

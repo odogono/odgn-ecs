@@ -34,7 +34,6 @@ A change to shared behaviour updates, in the same PR:
 - **Checks:** `bun run check` runs the local language checks. `check:ts` and `check:elixir` run one language each ([docs/agents/checks.md](docs/agents/checks.md)).
 - **One Mix project:** `mix deps.get`, `mix test` and `mix format`, from its directory.
 - **Commit subjects and changelog fragments:** [docs/agents/commits.md](docs/agents/commits.md).
-- **Reading issues:** `gh issue view <n> --json title,body,labels,comments` on `odogono/odgn-ecs`. See [issue tracking](docs/agents/issue-tracker.md) for creation and dependencies and [triage labels](docs/agents/triage-labels.md) for triage.
 
 ## Conventions
 
@@ -50,9 +49,13 @@ A change to shared behaviour updates, in the same PR:
 
 ## Agent skills
 
+### Issue tracker
+
+Read GitHub issues on `odogono/odgn-ecs` with `gh issue view <n> --json title,body,labels,comments`. See [issue tracking](docs/agents/issue-tracker.md) for creation and dependencies.
+
 ### Triage labels
 
-Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+[Default vocabulary](docs/agents/triage-labels.md): `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 

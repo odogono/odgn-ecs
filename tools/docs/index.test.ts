@@ -99,12 +99,16 @@ const headingIds = (file: string) => {
   return ids;
 };
 
-test('local links in agent guides and plans reach existing files and headings', () => {
+test('local links in guides, plans, ADRs and specs reach existing files and headings', () => {
   const sources = [
     'AGENTS.md',
-    ...new Bun.Glob('impl/*/*/AGENTS.md').scanSync(ROOT),
+    'README.md',
+    ...new Bun.Glob('impl/*/*.md').scanSync(ROOT),
+    ...new Bun.Glob('impl/*/*/*.md').scanSync(ROOT),
+    ...new Bun.Glob('impl/*/*/docs/*.md').scanSync(ROOT),
     'GLOSSARY.md',
-    'spec/README.md',
+    ...markdownFiles('spec'),
+    ...markdownFiles('docs/adr'),
     'corpus/README.md',
     'CODING_STANDARDS.md',
     ...markdownFiles('docs/agents'),
@@ -128,15 +132,37 @@ test('local links in agent guides and plans reach existing files and headings', 
   expect(broken).toEqual([]);
 });
 
-test('plan discrepancy IDs exist in the open or resolved register', () => {
-  const entries = read('spec/discrepancies.md').matchAll(
-    /^(?:- )?\*\*([A-Z]\d+)\./gm
+const registerIds = (markdown: string) => {
+  const entries = markdown.matchAll(/^(?:- )?\*\*([^*\n]+)\*\*/gm);
+  return new Set(
+    [...entries].flatMap(([, label]) => label!.match(/\b[A-Z]\d+\b/g) ?? [])
   );
-  const known = new Set(Array.from(entries, match => match[1]!));
+};
+
+const citedIds = (markdown: string) => {
+  const prose = Bun.markdown.render(markdown, {
+    code: () => '',
+    codespan: () => ''
+  });
+  const citations = prose.matchAll(/\([A-Z]\d+(?:\s*[,–-]\s*[A-Z]\d+)*\)/g);
+  return [...citations].flatMap(([group]) => group.match(/[A-Z]\d+/g) ?? []);
+};
+
+test('discrepancy citations distinguish grouped entries from examples and task labels', () => {
+  expect([
+    ...registerIds('- **E1 and E2.** Text\n- **E8, semantic errors.**')
+  ]).toEqual(['E1', 'E2', 'E8']);
+  expect(
+    citedIds('P0 H1 V2 [example](E4) `(S5)` (E1, E2) (S8)\n\n~~~\n(E9)\n~~~')
+  ).toEqual(['E1', 'E2', 'S8']);
+});
+
+test('plan discrepancy IDs exist in the open or resolved register', () => {
+  const known = registerIds(read('spec/discrepancies.md'));
   const missing = plans.flatMap(plan =>
-    [...read(plan).matchAll(/\b[A-Z]\d+\b/g)]
-      .filter(([id]) => !known.has(id))
-      .map(([id]) => plan + ' -> ' + id)
+    citedIds(read(plan))
+      .filter(id => !known.has(id))
+      .map(id => plan + ' -> ' + id)
   );
   expect(missing).toEqual([]);
 });

@@ -21,13 +21,13 @@ In 0.5.0, Reload Preflight followed stage 2 and stage 3 apart from `float` prope
 
 ## 1. World time is a safe integer (S8)
 
-Refuse a World time that isn't an integer from 0 to 8,060,514,454,740 ms before anything is written, with the language's argument error. This covers `NaN`, negatives and fractions. The upper bound is the last World time whose timer instant, in microseconds since the Unix epoch, stays within ±(2^53 − 1) ([ADR 0014](../adr/0014-keep-shared-integers-within-the-safe-range.md), [storage](../../spec/storage.md#units-and-ranges)). It falls in 2255. Refuse a timer whose instant falls past it in the same way.
+Refuse a World time that isn't an integer from 0 to 8,060,514,454,740 ms before anything is written, with the language's argument error. This covers `NaN`, negatives and fractions. The upper bound is the last World time whose timer instant, in microseconds since the Unix epoch, stays within ±(2^53 − 1) ([ADR 0014](../adr/0014-keep-shared-integers-within-the-safe-range.md), [storage](../../spec/storage.md#units-and-ranges)). It falls in 2255. Both languages require an integer timer instant from −9,007,199,254,740,991 to 9,007,199,254,740,000 µs inclusive ([engine rules](../../spec/engine.md)).
 
 The rule applies to the Store's write and the engine's start time, `step` with `at`, and `advance`, in both languages. In 0.5.0, TypeScript's `advance(1.5)` stored `"1.5"` and `advance(NaN)` stored `"NaN"`. Elixir then raised when it started its engine on that file.
 
 The TypeScript Frame time in `ecs_meta` is a separate clock and stays fractional ([store.md](../../spec/store.md#inspecting-clocks-and-system-schedules)).
 
-A file that already holds a fractional World time gets no tolerance. Elixir keeps refusing it, and `storage.md` says so. The interchange stages add a World time beyond 2^32 ms.
+Both languages can open a file containing a fractional, negative, non-numeric or out-of-range World time. Reading World time, starting the engine or inspecting clocks then raises the language’s argument error ([storage rules](../../spec/storage.md#units-and-ranges)). The interchange stages add a World time beyond 2^32 ms.
 
 - **Spec:**
   - `spec/store.md`, under Engine state;
