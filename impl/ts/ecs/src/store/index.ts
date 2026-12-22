@@ -38,6 +38,13 @@ import { memoryBackend } from './memory';
 import { StoreTransactions } from './transactions';
 
 export type { ChangeSetEntry } from './changes';
+export {
+  CATALOGUE_VERSION,
+  exportCatalogue,
+  parseCatalogue,
+  type CatalogueInput,
+  type ComponentCatalogue
+} from './catalogue';
 export * from './component';
 export { StoreError } from './error';
 export * from './format';

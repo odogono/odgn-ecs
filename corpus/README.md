@@ -11,6 +11,7 @@ This table is the one index of suites and runners; other docs point here rather 
 | [`changes/`](changes)         | transactions, savepoints and change sets                                                         | the same                                                                                               | the same                                                                                                             |
 | [`references/`](references)   | Reference actions on delete                                                                      | the same                                                                                               | the same                                                                                                             |
 | [`definitions/`](definitions) | Component Definitions and redefinition                                                           | the same                                                                                               | the same                                                                                                             |
+| [`catalogue/`](catalogue)     | Component catalogue canonical export and parsing                                                 | `impl/ts/ecs/src/store/__test__/catalogue.test.ts`, `impl/elixir/odgn_ecs/test/catalogue_test.exs`     | none: independent of storage backend                                                                                 |
 | [`values/`](values)           | writing and reading values, defaults and their errors                                            | the same                                                                                               | the same                                                                                                             |
 | [`host/`](host)               | transactional Host collections                                                                   | the same                                                                                               | the same                                                                                                             |
 | [`systems/`](systems)         | System schedules and runs                                                                        | the same                                                                                               | the same                                                                                                             |
@@ -275,6 +276,15 @@ Cases for [the storage format](../spec/storage.md#the-format). Each case writes 
   - `tables`: every table's name, sorted;
   - `rows` (optional): each named table's rows, as lists, ordered by their first column;
   - `journal_mode` (optional): the file's journal mode, which shows a refused file's header wasn't written.
+
+## Catalogue cases (`catalogue/*.json`)
+
+Cases for [Component catalogues](../spec/store.md#component-catalogue). Each file has a `cases` list with one `kind` per case:
+
+- **`export`**: builds Component Definitions from `components`, exports them, checks exact byte equality against `expect_json`, and checks that parsing and re-exporting yields the exact same bytes.
+- **`export_error`**: builds Component Definitions from `components` and expects export to fail with `expect_error` (`invalid_component`, `reserved_column`, or `invalid_value`).
+- **`parse`**: parses the raw JSON string in `input`, checks `expect_version`, checks the parsed Component Definitions (and, when given, `expect_json` on re-export).
+- **`parse_error`**: parses the raw JSON string in `input` and expects failure with `expect_error` (`invalid_format`, `newer_format`, `invalid_component`, `reserved_column`, or `invalid_value`).
 
 ## Transfer cases (`transfer/*.json`)
 

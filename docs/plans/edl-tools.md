@@ -2,14 +2,14 @@
 
 [Issue #116](https://github.com/odogono/odgn-ecs/issues/116) gives authors a command line and an editor integration that check, compare, format and navigate EDL before a World starts. It ships as six PRs. Keep the issue open until all six ship.
 
-| Stage | Depends on | Implementation | Current rules |
-| --- | --- | --- | --- |
-| 1. Strict `def` blocks | None | In review [#144](https://github.com/odogono/odgn-ecs/pull/144) | [Composition](../../spec/edl.md#composition) and [Validation and diagnostics](../../spec/edl.md#validation-and-diagnostics) |
-| 2. Component catalogue | None | Planned | New section in [the Store spec](../../spec/store.md) |
-| 3. `edl check` | 2 | Planned | `impl/ts/edl-tools/README.md` |
-| 4. `edl compare` | 3 | Planned | `impl/ts/edl-tools/README.md` |
-| 5. `edl fmt` | 1, 3 | Planned | `impl/ts/edl-tools/README.md` |
-| 6. `edl lsp` and the VS Code extension | 4, 5 | Planned | `impl/ts/edl-tools/README.md` |
+| Stage                                  | Depends on | Implementation                                              | Current rules                                                                                                               |
+| -------------------------------------- | ---------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| 1. Strict `def` blocks                 | None       | Merged [#144](https://github.com/odogono/odgn-ecs/pull/144) | [Composition](../../spec/edl.md#composition) and [Validation and diagnostics](../../spec/edl.md#validation-and-diagnostics) |
+| 2. Component catalogue                 | None       | In review                                                   | [Component catalogue](../../spec/store.md#component-catalogue)                                                              |
+| 3. `edl check`                         | 2          | Planned                                                     | `impl/ts/edl-tools/README.md`                                                                                               |
+| 4. `edl compare`                       | 3          | Planned                                                     | `impl/ts/edl-tools/README.md`                                                                                               |
+| 5. `edl fmt`                           | 1, 3       | Planned                                                     | `impl/ts/edl-tools/README.md`                                                                                               |
+| 6. `edl lsp` and the VS Code extension | 4, 5       | Planned                                                     | `impl/ts/edl-tools/README.md`                                                                                               |
 
 Stages 1 and 2 change shared behaviour, so each lands its spec rule, corpus cases and both implementations together under [ADR 0001](../adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md). The README named for stages 3 to 6 arrives with stage 3, so link it then. Those stages are written once, in TypeScript, under [ADR 0015](../adr/0015-write-edl-authoring-tools-once-in-typescript.md).
 
@@ -72,11 +72,11 @@ Test the error rule directly: for a set of valid and invalid sources, `edl check
 
 Print `file:line:column` with the message for people. `--json` prints one object with a `version` field and the existing diagnostic shape plus a severity.
 
-| Exit status | Meaning |
-| --- | --- |
-| 0 | Success |
-| 1 | `check` found errors, `fmt --check` found unformatted files or `compare --check` found differences |
-| 2 | The command couldn't run: bad usage, an unreadable entry file or invalid input to `compare` |
+| Exit status | Meaning                                                                                            |
+| ----------- | -------------------------------------------------------------------------------------------------- |
+| 0           | Success                                                                                            |
+| 1           | `check` found errors, `fmt --check` found unformatted files or `compare --check` found differences |
+| 2           | The command couldn't run: bad usage, an unreadable entry file or invalid input to `compare`        |
 
 Start `examples/edl` in this stage, with a generated file, authored Overrides, a catalogue and an `edl.json`. CI runs `edl check` on it. Extend the package check to install the packed tarball and run `edl` on Node.
 
