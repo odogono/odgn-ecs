@@ -477,6 +477,131 @@
           }
         }
       ]
+    },
+    {
+      "name": "repeated def blocks fail Composition with duplicate_definition and leave the World unchanged",
+      "steps": [
+        {
+          "compose": "def p { x: int }\ndef p { y: int }\n",
+          "expect": {
+            "error": "duplicate_definition",
+            "diagnostics": [
+              [
+                "duplicate_definition",
+                "main.edl",
+                2,
+                5,
+                "p",
+                null,
+                [["main.edl", 1, 5]]
+              ]
+            ]
+          }
+        },
+        {
+          "compose": "def p { x: int }\ndef p { x: int }\n",
+          "expect": {
+            "error": "duplicate_definition",
+            "diagnostics": [
+              [
+                "duplicate_definition",
+                "main.edl",
+                2,
+                5,
+                "p",
+                null,
+                [["main.edl", 1, 5]]
+              ]
+            ]
+          }
+        },
+        {
+          "files": {
+            "defs.edl": "def p { x: int }\n"
+          },
+          "compose": "include \"defs.edl\"\ndef p { x: int }\n",
+          "expect": {
+            "error": "duplicate_definition",
+            "diagnostics": [
+              [
+                "duplicate_definition",
+                "main.edl",
+                2,
+                5,
+                "p",
+                null,
+                [["defs.edl", 1, 5]]
+              ]
+            ]
+          }
+        },
+        {
+          "compose": "def p { x: int }\nentity a {}\ndef p { y: int }\noverride gone {}\n",
+          "expect": {
+            "error": "duplicate_definition",
+            "diagnostics": [
+              [
+                "duplicate_definition",
+                "main.edl",
+                3,
+                5,
+                "p",
+                null,
+                [["main.edl", 1, 5]]
+              ],
+              ["missing_target", "main.edl", 4, 10, "gone", null, []]
+            ]
+          }
+        },
+        {
+          "build": "def p { x: int }\ndef p { y: int }\nentity a { p { x: 1 } }\n",
+          "expect": {
+            "error": "duplicate_definition",
+            "file": "main.edl",
+            "line": 2,
+            "column": 5,
+            "world": {},
+            "names": {},
+            "components": ["meta", "position", "script", "tag"]
+          }
+        },
+        {
+          "build": "include \"defs.edl\"\ninclude \"defs.edl\"\nentity a { p { x: 1 } }\n",
+          "expect": {
+            "names": {
+              "a": 1
+            },
+            "components": ["meta", "p", "position", "script", "tag"],
+            "world": {
+              "a": {
+                "p": {
+                  "x": 1
+                }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "def p { x: int }\ndef q { z: int }\ndef p { y: int }\nentity a { p { x: 2 } }\n",
+          "expect": {
+            "error": "duplicate_definition",
+            "file": "main.edl",
+            "line": 3,
+            "column": 5,
+            "names": {
+              "a": 1
+            },
+            "components": ["meta", "p", "position", "script", "tag"],
+            "world": {
+              "a": {
+                "p": {
+                  "x": 1
+                }
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

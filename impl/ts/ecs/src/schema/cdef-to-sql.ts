@@ -72,6 +72,13 @@ const normalizeDefault = (
   if (typeof val === 'boolean') {
     return `DEFAULT ${val ? '1' : '0'}`;
   }
+  if (
+    typeof val === 'object' &&
+    val !== null &&
+    Object.prototype.toString.call(val) !== '[object Date]'
+  ) {
+    return `DEFAULT '${JSON.stringify(val)}'`;
+  }
   return `DEFAULT '${String(val)}'`;
 };
 

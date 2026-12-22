@@ -20,7 +20,7 @@ def connected {
 }
 
 def authenticated {
-  token: string optional
+  token: string null
 }
 
 def withAdmin {

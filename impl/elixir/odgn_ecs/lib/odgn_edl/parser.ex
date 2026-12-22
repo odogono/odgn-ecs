@@ -205,6 +205,86 @@ defmodule OdgnEdl.Parser do
 
   # -- Component definitions --------------------------------------------------
 
+  hsp = ignore(ascii_string([?\s, ?\t], min: 0)) |> then(mark)
+  hsp1 = ignore(ascii_string([?\s, ?\t], min: 1)) |> then(mark)
+  line_break = ignore(choice([string("\r\n"), string("\n")])) |> then(mark)
+  ident_char = ascii_char([?A..?Z, ?a..?z, ?0..?9, ?_])
+
+  flag_end =
+    lookahead_not(utf8_char(not: ?\s, not: ?\t, not: ?\r, not: ?\n, not: ?#, not: ?}))
+
+  column_line_end =
+    hsp
+    |> optional(ignore(comment) |> then(mark))
+    |> choice([line_break, lookahead(string("}"))])
+
+  column_flag =
+    choice([
+      ignore(string("not"))
+      |> concat(flag_end)
+      |> then(mark)
+      |> concat(hsp1)
+      |> ignore(string("null"))
+      |> concat(flag_end)
+      |> then(mark)
+      |> concat(replace(empty(), {:optional, false})),
+      ignore(string("null"))
+      |> concat(flag_end)
+      |> then(mark)
+      |> concat(replace(empty(), :noop)),
+      ignore(string("is_unique"))
+      |> concat(flag_end)
+      |> then(mark)
+      |> concat(replace(empty(), {:unique, true}))
+    ])
+
+  default_quoted =
+    string("\"")
+    |> then(mark)
+    |> repeat(
+      choice([
+        string("\\") |> then(mark) |> utf8_char(not: ?\r, not: ?\n) |> then(mark),
+        utf8_char(not: ?", not: ?\\, not: ?\r, not: ?\n) |> then(mark)
+      ])
+    )
+    |> string("\"")
+    |> then(mark)
+
+  default_tail =
+    lookahead_not(ascii_char([?\s, ?\t, ?#, ?\r, ?\n, ?}]))
+    |> times(
+      choice([
+        default_quoted,
+        utf8_char(not: ?", not: ?#, not: ?\r, not: ?\n, not: ?}) |> then(mark)
+      ]),
+      min: 1
+    )
+    |> reduce({__MODULE__, :to_default_tail, []})
+
+  column_default =
+    ignore(string("default"))
+    |> concat(flag_end)
+    |> then(mark)
+    |> concat(hsp1)
+    |> unwrap_and_tag(default_tail, :default)
+
+  json_default_value =
+    choice([
+      object,
+      array,
+      lookahead_not(string("{"))
+      |> lookahead_not(string("["))
+      |> concat(default_tail)
+      |> map({__MODULE__, :decode_json_default, []})
+    ])
+
+  json_default =
+    ignore(string("default"))
+    |> concat(flag_end)
+    |> then(mark)
+    |> concat(hsp1)
+    |> unwrap_and_tag(json_default_value, :default)
+
   json_column =
     identifier
     |> concat(ws)
@@ -212,13 +292,12 @@ defmodule OdgnEdl.Parser do
     |> then(mark)
     |> concat(ws)
     |> string("json")
+    |> lookahead_not(ident_char)
     |> then(mark)
-    |> concat(ws)
-    |> ignore(string("default"))
-    |> then(mark)
-    |> concat(ws)
-    |> choice([object, array])
-    |> reduce({__MODULE__, :to_json_column, []})
+    |> repeat(hsp1 |> concat(column_flag))
+    |> optional(hsp1 |> concat(json_default))
+    |> concat(column_line_end)
+    |> reduce({__MODULE__, :to_column, []})
 
   column =
     identifier
@@ -226,16 +305,18 @@ defmodule OdgnEdl.Parser do
     |> ignore(string(":"))
     |> then(mark)
     |> concat(ws)
+    |> lookahead_not(string("json") |> lookahead_not(ident_char))
     |> concat(identifier)
-    |> utf8_string([not: ?\n, not: ?\r, not: ?}], min: 0)
-    |> then(mark)
+    |> repeat(hsp1 |> concat(column_flag))
+    |> optional(hsp1 |> concat(column_default))
+    |> concat(column_line_end)
     |> reduce({__MODULE__, :to_column, []})
 
   component_def =
     ignore(string("def"))
     |> then(mark)
     |> concat(sp)
-    |> concat(identifier)
+    |> concat(key)
     |> concat(ws)
     |> ignore(string("{"))
     |> then(mark)
@@ -315,44 +396,31 @@ defmodule OdgnEdl.Parser do
   end
 
   @doc false
-  def to_json_column([name, type, default]), do: %Column{name: name, type: type, default: default}
-
-  @doc false
-  def to_column([name, type, rest]) do
-    rest |> strip_comment() |> String.split() |> flags(%Column{name: name, type: type})
+  def to_default_tail(parts) do
+    parts
+    |> List.to_string()
+    |> String.replace(~r/[ \t]+$/, "")
   end
 
   @doc false
-  def to_component_def([name | columns]), do: %ComponentDef{name: name, columns: columns}
-
-  defp flags([], col), do: col
-  defp flags(["not", "null" | rest], col), do: flags(rest, %{col | optional: false})
-  defp flags(["null" | rest], col), do: flags(rest, col)
-  defp flags(["is_unique" | rest], col), do: flags(rest, %{col | unique: true})
-  defp flags(["default"], col), do: col
-
-  defp flags(["default" | value], col),
-    do: %{col | default: default(col.type, Enum.join(value, " "))}
-
-  defp flags([_ | rest], col), do: flags(rest, col)
-
-  defp default("json", value) do
+  def decode_json_default(value) do
     case JSON.decode(value) do
       {:ok, decoded} -> decoded
       {:error, _} -> value
     end
   end
 
-  defp default(_type, value), do: value
+  @doc false
+  def to_column([name, type | opts]) do
+    Enum.reduce(opts, %Column{name: name, type: type}, fn
+      {:optional, false}, col -> %{col | optional: false}
+      {:unique, true}, col -> %{col | unique: true}
+      {:default, value}, col -> %{col | default: value}
+      :noop, col -> col
+    end)
+  end
 
-  @doc "Cuts a line at its first `#` outside double quotes."
-  def strip_comment(line), do: strip_comment(line, false, "")
-
-  defp strip_comment(<<>>, _q, acc), do: acc
-  defp strip_comment(<<"\\\"", rest::binary>>, q, acc), do: strip_comment(rest, q, acc <> "\\\"")
-  defp strip_comment(<<?", rest::binary>>, q, acc), do: strip_comment(rest, not q, acc <> "\"")
-  defp strip_comment(<<?#, _::binary>>, false, acc), do: acc
-
-  defp strip_comment(<<c::utf8, rest::binary>>, q, acc),
-    do: strip_comment(rest, q, acc <> <<c::utf8>>)
+  @doc false
+  def to_component_def([{name, location} | columns]),
+    do: %ComponentDef{name: name, columns: columns, location: location}
 end

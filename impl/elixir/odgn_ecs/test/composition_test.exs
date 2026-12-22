@@ -44,4 +44,15 @@ defmodule OdgnEdl.CompositionTest do
             %Error{diagnostics: [%{source: "root.edl", line: 2, column: 3, kind: :include}]}} =
              OdgnEdl.compose("\n  include 'absent:file'", path: "root.edl")
   end
+
+  test "duplicate def blocks report duplicate_definition with the earlier location" do
+    assert {:error,
+            %Error{
+              kind: :duplicate_definition,
+              name: "p",
+              line: 2,
+              column: 5,
+              related: [%{source: "<input>", line: 1, column: 5}]
+            }} = OdgnEdl.compose("def p { x: int }\ndef p { x: int }\n")
+  end
 end

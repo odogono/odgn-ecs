@@ -9,13 +9,16 @@ Overview
 Syntax
 
 - Column: `<name>: <type> [flags...]`
+  - Write one column per line (a single column may sit on the same line as `{` and `}`, as in `def p { x: int }`).
   - Flags
     - `null` — optional (default); emitted as no `optional` field
     - `not null` — required; emitted as `optional: false`
     - `is_unique` — unique; emitted as `isUnique: true`
-    - `default <value...>` — default; emitted as `default: '<raw string>'`
-      - Everything after `default` on the same line becomes the default value string
+    - `default <value...>` — default; emitted as `default: '<raw string>'` (or parsed value for `json` columns)
+      - Everything after `default` on the same line (up to an unquoted `#` comment, line break, or `}`) becomes the default value string
       - Quotes and spaces are preserved, e.g. `default "hello world"`
+  - Any unrecognised token on a column line (including a second column on the same line, misspelt flags, or `default` with no value) is a `syntax` error at the first unrecognised token.
+- Repeating a `def` name across composed files fails Composition with `duplicate_definition`, even when both declarations are identical.
 
 Example
 
