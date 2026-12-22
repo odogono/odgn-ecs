@@ -1405,7 +1405,7 @@ export const sqliteBackend = (
       );
     },
     release: name => {
-      txn(`RELEASE ${ident(name)}`);
+      txn(`RELEASE ${savepointName(name)}`);
       const idx = openSavepoints.lastIndexOf(name);
       if (idx !== -1) {
         openSavepoints.length = idx;
@@ -1423,8 +1423,9 @@ export const sqliteBackend = (
       refreshWorldId();
     },
     rollbackTo: name => {
-      txn(`ROLLBACK TO ${ident(name)}`);
-      txn(`RELEASE ${ident(name)}`);
+      const sp = savepointName(name);
+      txn(`ROLLBACK TO ${sp}`);
+      txn(`RELEASE ${sp}`);
       const idx = openSavepoints.lastIndexOf(name);
       if (idx !== -1) {
         openSavepoints.length = idx;
@@ -1435,7 +1436,7 @@ export const sqliteBackend = (
       refreshWorldId();
     },
     savepoint: name => {
-      txn(`SAVEPOINT ${ident(name)}`);
+      txn(`SAVEPOINT ${savepointName(name)}`);
       openSavepoints.push(name);
     },
     select: (q, selected) => selectSql(q, selected, undefined),
@@ -1513,6 +1514,15 @@ export const sqliteBackend = (
     }
   };
 };
+
+/**
+ * SQLite ignores ASCII case in savepoint names, and the Store doesn't. The
+ * code units in hex keep every name distinct, and apart from our own.
+ */
+const savepointName = (name: string) =>
+  `sp_${Array.from({ length: name.length }, (_, i) =>
+    name.charCodeAt(i).toString(16).padStart(4, '0')
+  ).join('')}`;
 
 const hostTableName = (keyType: HostKeyType): string =>
   keyType === 'int' ? 'ecs_host_items_int' : 'ecs_host_items_string';

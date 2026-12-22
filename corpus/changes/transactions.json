@@ -1,0 +1,508 @@
+{
+  "components": [
+    {
+      "name": "stats",
+      "columns": [
+        {
+          "name": "hp",
+          "type": "int"
+        }
+      ]
+    }
+  ],
+  "entities": [
+    {
+      "id": "a",
+      "components": {
+        "stats": {
+          "hp": 1
+        }
+      }
+    }
+  ],
+  "cases": [
+    {
+      "name": "begin inside a transaction is refused, and the transaction stays open",
+      "ops": [
+        ["begin"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["fails", "invalid_transaction", ["begin"]],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["rollback"],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 1
+          }
+        ],
+        ["fails", "invalid_transaction", ["rollback"]]
+      ],
+      "expect": []
+    },
+    {
+      "name": "begin inside a savepoint is refused, and the savepoint stays open",
+      "ops": [
+        ["savepoint", "s"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["fails", "invalid_transaction", ["begin"]],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["release", "s"],
+        ["fails", "invalid_transaction", ["commit"]]
+      ],
+      "expect": [
+        [
+          "a",
+          "stats",
+          "changed",
+          {
+            "hp": 2
+          }
+        ]
+      ]
+    },
+    {
+      "name": "nothing can end when nothing is open",
+      "ops": [
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["fails", "invalid_transaction", ["commit"]],
+        ["fails", "invalid_transaction", ["rollback"]],
+        ["fails", "invalid_transaction", ["release", "s"]],
+        ["fails", "invalid_transaction", ["rollback_to", "s"]],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["begin"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 3
+          }
+        ],
+        ["rollback"],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ]
+      ],
+      "expect": [
+        [
+          "a",
+          "stats",
+          "changed",
+          {
+            "hp": 2
+          }
+        ]
+      ]
+    },
+    {
+      "name": "an unknown savepoint name leaves the transaction and its savepoints open",
+      "ops": [
+        ["begin"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["savepoint", "s"],
+        ["create", "b"],
+        ["fails", "invalid_transaction", ["release", "t"]],
+        ["fails", "invalid_transaction", ["rollback_to", "t"]],
+        ["rollback_to", "s"],
+        ["exists", "b", false],
+        ["fails", "invalid_transaction", ["release", "s"]],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["commit"]
+      ],
+      "expect": [
+        [
+          "a",
+          "stats",
+          "changed",
+          {
+            "hp": 2
+          }
+        ]
+      ]
+    },
+    {
+      "name": "commit ends a transaction a savepoint started",
+      "ops": [
+        ["savepoint", "s"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["commit"],
+        ["fails", "invalid_transaction", ["release", "s"]],
+        ["fails", "invalid_transaction", ["rollback"]],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ]
+      ],
+      "expect": [
+        [
+          "a",
+          "stats",
+          "changed",
+          {
+            "hp": 2
+          }
+        ]
+      ]
+    },
+    {
+      "name": "rollback ends a transaction a savepoint started",
+      "ops": [
+        ["savepoint", "s"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["rollback"],
+        ["fails", "invalid_transaction", ["rollback_to", "s"]],
+        ["fails", "invalid_transaction", ["commit"]],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 1
+          }
+        ]
+      ],
+      "expect": []
+    },
+    {
+      "name": "commit ends the savepoints still open inside it",
+      "ops": [
+        ["begin"],
+        ["savepoint", "s"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["commit"],
+        ["fails", "invalid_transaction", ["release", "s"]],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ]
+      ],
+      "expect": [
+        [
+          "a",
+          "stats",
+          "changed",
+          {
+            "hp": 2
+          }
+        ]
+      ]
+    },
+    {
+      "name": "releasing an outermost savepoint ends those inside it and the transaction",
+      "ops": [
+        ["savepoint", "outer"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["savepoint", "inner"],
+        ["release", "outer"],
+        ["fails", "invalid_transaction", ["release", "inner"]],
+        ["fails", "invalid_transaction", ["commit"]],
+        ["inspect_entities", {}, ["a"]],
+        ["begin"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 3
+          }
+        ],
+        ["rollback"],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ]
+      ],
+      "expect": [
+        [
+          "a",
+          "stats",
+          "changed",
+          {
+            "hp": 2
+          }
+        ]
+      ]
+    },
+    {
+      "name": "rolling back to an outermost savepoint ends those inside it and the transaction",
+      "ops": [
+        ["savepoint", "outer"],
+        ["savepoint", "inner"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["rollback_to", "outer"],
+        ["fails", "invalid_transaction", ["rollback_to", "inner"]],
+        ["inspect_entities", {}, ["a"]],
+        ["begin"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["commit"]
+      ],
+      "expect": [
+        [
+          "a",
+          "stats",
+          "changed",
+          {
+            "hp": 2
+          }
+        ]
+      ]
+    },
+    {
+      "name": "savepoint names that differ only in case are different names",
+      "ops": [
+        ["savepoint", "S"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["savepoint", "s"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 3
+          }
+        ],
+        ["rollback_to", "S"],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 1
+          }
+        ],
+        ["fails", "invalid_transaction", ["rollback_to", "s"]]
+      ],
+      "expect": []
+    },
+    {
+      "name": "a savepoint name in another case isn't open",
+      "ops": [
+        ["savepoint", "S"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["fails", "invalid_transaction", ["release", "s"]],
+        ["fails", "invalid_transaction", ["rollback_to", "s"]],
+        ["release", "S"]
+      ],
+      "expect": [
+        [
+          "a",
+          "stats",
+          "changed",
+          {
+            "hp": 2
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a reused savepoint name means the innermost one",
+      "ops": [
+        ["savepoint", "s"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["savepoint", "s"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 3
+          }
+        ],
+        ["rollback_to", "s"],
+        [
+          "get",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["release", "s"],
+        ["fails", "invalid_transaction", ["release", "s"]]
+      ],
+      "expect": [
+        [
+          "a",
+          "stats",
+          "changed",
+          {
+            "hp": 2
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a savepoint name can be any text",
+      "ops": [
+        ["savepoint", "it's \"é\"; 1"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["rollback_to", "it's \"é\"; 1"],
+        ["savepoint", ""],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 2
+          }
+        ],
+        ["release", ""]
+      ],
+      "expect": [
+        [
+          "a",
+          "stats",
+          "changed",
+          {
+            "hp": 2
+          }
+        ]
+      ]
+    }
+  ]
+}

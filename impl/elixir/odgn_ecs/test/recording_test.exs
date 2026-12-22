@@ -203,18 +203,6 @@ defmodule OdgnEcs.RecordingTest do
     assert run.(true) == run.(false)
   end
 
-  test "an idle memory commit leaves recorders active" do
-    {world, id} = setup_world()
-    {:ok, history} = Inspection.start_recording(world)
-    :ok = OdgnEcs.commit(world)
-    :ok = OdgnEcs.put(world, id, "label", %{"v" => "one"})
-
-    assert %{status: :active, latest: 1, records: [%{commit: 1, data: %{"v" => "one"}}]} =
-             Recording.read(history)
-
-    :ok = OdgnEcs.close(world)
-  end
-
   test "losing the outer transaction on release drops all tentative changes" do
     on_release = fn state, "inner" ->
       :ok = OdgnEcs.Memory.rollback(state)

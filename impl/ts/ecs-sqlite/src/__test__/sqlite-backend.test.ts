@@ -148,7 +148,7 @@ describe('@odgn/ecs-sqlite backend selection and drivers', () => {
       expect.objectContaining({ code: 'sqlite' })
     );
     expect(() => rollback(store)).toThrow(
-      expect.objectContaining({ code: 'sqlite' })
+      expect.objectContaining({ code: 'invalid_transaction' })
     );
     closeStore(store);
   });

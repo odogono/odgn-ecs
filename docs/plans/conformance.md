@@ -4,7 +4,7 @@
 
 | Stage | Implementation | Current rules |
 | --- | --- | --- |
-| 1. Transaction misuse and savepoint names | Planned | [Transactions](../../spec/store.md#transactions) and [Errors](../../spec/store.md#errors) |
+| 1. Transaction misuse and savepoint names | In review [#136](https://github.com/odogono/odgn-ecs/pull/136) | [Transactions](../../spec/store.md#transactions) and [Errors](../../spec/store.md#errors) |
 | 2. Shared interpreters and the `query` op | Planned | [Store-op cases](../../corpus/README.md) |
 | 3. Generator, workers and CI | Planned | [Checks](../agents/checks.md) |
 
