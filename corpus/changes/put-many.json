@@ -7,7 +7,7 @@
       "columns": [{ "name": "name", "type": "string", "unique": true }]
     },
     {
-      "name": "link",
+      "name": "ref",
       "columns": [{ "name": "to", "type": "eid" }]
     }
   ],
@@ -96,7 +96,7 @@
           "constraint",
           [
             "put_many",
-            "link",
+            "ref",
             [
               ["c", { "to": { "$ref": "a" } }],
               ["a", { "to": { "$ref": "b" } }],
@@ -104,8 +104,8 @@
             ]
           ]
         ],
-        ["get", "c", "link", null],
-        ["get", "a", "link", null]
+        ["get", "c", "ref", null],
+        ["get", "a", "ref", null]
       ],
       "expect": [["b", "tag", "removed", null]]
     }

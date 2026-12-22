@@ -1482,12 +1482,15 @@ export const sqliteBackend = (
         eid,
         ...values.map((v, i) => toStored(c.columns[i]!, v))
       ]);
-      if (encoded.length === 1) {
+      const writeRow = (row: unknown[]) => {
         try {
-          db.exec(upsertSql(c, 1), encoded[0]);
+          db.exec(upsertSql(c, 1), row);
         } catch (error) {
-          throw writeError(encoded[0]![0] as Eid, c.name, error);
+          throw writeError(row[0] as Eid, c.name, error);
         }
+      };
+      if (encoded.length === 1) {
+        writeRow(encoded[0]!);
         return;
       }
       // SQLite checks foreign keys at statement end, so a later row for the
@@ -1505,19 +1508,16 @@ export const sqliteBackend = (
       inSavepoint('ecs_put_many', () => {
         for (let i = 0; i < encoded.length; i += perStatement) {
           const batch = encoded.slice(i, i + perStatement);
+          if (batch.length === 1) {
+            writeRow(batch[0]!);
+            continue;
+          }
           try {
             db.exec(upsertSql(c, batch.length), batch.flat());
-          } catch (error) {
-            if (batch.length === 1) {
-              throw writeError(batch[0]![0] as Eid, c.name, error);
-            }
+          } catch {
             // A failed statement writes nothing; row by row finds the culprit
             for (const row of batch) {
-              try {
-                db.exec(upsertSql(c, 1), row);
-              } catch (rowError) {
-                throw writeError(row[0] as Eid, c.name, rowError);
-              }
+              writeRow(row);
             }
           }
         }
