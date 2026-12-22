@@ -4,8 +4,8 @@
 
 | Stage | Implementation | Current rules |
 | --- | --- | --- |
-| 1. Transaction misuse and savepoint names | In review [#136](https://github.com/odogono/odgn-ecs/pull/136) | [Transactions](../../spec/store.md#transactions) and [Errors](../../spec/store.md#errors) |
-| 2. Shared interpreters and the `query` op | Planned | [Store-op cases](../../corpus/README.md) |
+| 1. Transaction misuse and savepoint names | Merged [#136](https://github.com/odogono/odgn-ecs/pull/136) | [Transactions](../../spec/store.md#transactions) and [Errors](../../spec/store.md#errors) |
+| 2. Shared interpreters and the `query` op | Merged [#133](https://github.com/odogono/odgn-ecs/pull/133) | [Store-op cases](../../corpus/README.md) |
 | 3. Generator, workers and CI | Planned | [Checks](../agents/checks.md) |
 
 A bug the generator finds gets its own fix PR, with a permanent shared case, under [ADR 0001](../adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md). Run the generator from stage 3's branch to find them, and merge the fixes before stage 3, so its CI step passes from the start.
@@ -40,26 +40,16 @@ Transfer keeps its own code. A snapshot, Restore or Fork that meets an open tran
 
 ## 2. Shared interpreters and the `query` op
 
-Each language gets one Store-op interpreter, in its core test support, that runs a case and returns a trace. It imports no test framework, so the corpus suites and stage 3's workers can both use it. In Elixir it is an `.exs` file under `impl/elixir/odgn_ecs/test/support/`, loaded with `Code.require_file/2`, as `odgn_ecs_sqlite`'s tests already load the shared runners. It stays out of the published packages.
+Each language has one Store-op interpreter in its core test support, [`conformance-runner.ts`](../../impl/ts/ecs/src/__test__/support/conformance-runner.ts) and [`conformance_runner.exs`](../../impl/elixir/odgn_ecs/test/support/conformance_runner.exs). It runs a case and returns a trace, and imports no test framework, so the corpus suites and stage 3's workers both use it. The suites assert on the trace. `odgn_ecs_sqlite` loads the Elixir one with `Code.require_file/2`, and neither is in the published packages.
 
-- **It covers** every op that writes, reads, handles transactions or uses Host collections. The suites compare its results with the case's expectations.
-- **It leaves out** inspection, Recording and System ops, which keep their current assertions on top of it. The generator doesn't use them.
+It covers every Store op, including the inspection, Recording and System ops that the generator doesn't use. A trace holds:
 
-A trace holds:
+- **One entry per op:** `{status: "ok", value}` or `{status: "error", error}`. Entity IDs are the real numbers, since [the spec fixes their allocation](../../spec/store.md#entities). Error messages are left out.
+- **The committed state:** roll back a transaction that is still open, then record the Change set, definitions, Entities and Components, and Host collections.
 
-- **One entry per op:** its result, or its error kind. Entity IDs are the real numbers, since [the spec fixes their allocation](../../spec/store.md#entities). Error messages are left out.
-- **The final state:** roll back a transaction that is still open, then record the Change set, definitions, Entities and Components.
+The language's argument error (`TypeError` or `ArgumentError`) is `argument_error`. The Store's codes are returned as they are, including those under a backend's own name, which stage 3 normalises.
 
-Error kinds are normalised:
-
-- a [shared code](../../spec/store.md#errors) stays as it is;
-- the language's argument error (`TypeError` or `ArgumentError`) is `argument_error`;
-- a code under a backend's own name is `other`, because the spec doesn't define those.
-
-The `query` op is `["query", options, [labels]]`, with the options the query cases use. It also runs inside transactions and savepoints, where inspection returns `busy`. A malformed query is `["fails", "argument_error", ["query", options]]`, without the labels, as other failing reads such as `host_get` leave out their expected value. Selecting Component data stays in the `query/` suite.
-
-- **Cases:** a query before, inside and after a rolled-back savepoint, including the issue's example: create a Reference, delete its target inside a savepoint, roll back, then compare a query and the next Change set.
-- **Docs:** `corpus/README.md`, for the op and `argument_error`.
+The `query` op is `["query", options, expect]`, with an optional `select` in its options. It also runs inside transactions and savepoints, where inspection returns `busy`. The cases are in [`corpus/changes/queries.json`](../../corpus/changes/queries.json).
 
 ## 3. Generator, workers and CI
 
@@ -89,6 +79,8 @@ fast-check generates and shrinks abstract steps, such as "delete the third Entit
 Not generated at first: Host collections, `import`, the allocation floor, inspection, Recordings, Systems, EDL and the engine. Host collections are the likely first addition.
 
 ### Comparing
+
+Before comparing, an error code under a backend's own name (`memory`, `sqlite` or `mnesia`) becomes `other`, because [the spec](../../spec/store.md#errors) doesn't define those.
 
 Compare each backend's trace with TypeScript memory's. That is a fixed point for comparison, not the reference. Objects compare without regard to key order, and numbers by value, so `2` equals `2.0` (S3).
 
