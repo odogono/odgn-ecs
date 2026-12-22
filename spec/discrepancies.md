@@ -12,20 +12,6 @@ Found by running both implementations side by side for [#5](https://github.com/o
 
 ### EDL
 
-**E4. A float written to an `int` property.**
-
-- **Reproduction:** `entity a { stats { hp: 2.0 } }`.
-- **Elixir:** fails with `store`.
-- **TypeScript:** stores `2`. Its parser reads `2.0` as the number 2.
-- **Intended:** accept a whole-number float in an `int` or `eid` property and store an integer, in the Store of both languages, as Reload Preflight already does ([ADR 0014](../docs/adr/0014-keep-shared-integers-within-the-safe-range.md)).
-
-**E7. Integers beyond 64 bits in EDL.**
-
-- **Reproduction:** `entity a { shape { x: 12345678901234567890 } }`.
-- **TypeScript:** rounds the number silently and stores it as a `REAL` in the `int` column, as `1.2345678901234567e+19`. A `json` property keeps the rounded `12345678901234567000`.
-- **Elixir:** raises an `ArgumentError` from SQLite instead of returning an EDL error, in Build, Migration and a direct `put`. The savepoint is rolled back first.
-- **Intended:** fail with `store`, from the Store's range check ([ADR 0014](../docs/adr/0014-keep-shared-integers-within-the-safe-range.md)).
-
 **E8. Syntax error positions.**
 
 - **Position:** an Elixir syntax error is placed at the start of the definition that failed, so on its first line even when the error is on a later one. TypeScript gives the line and column of the first character it can't accept, counting Unicode code points, or the end of the input.
@@ -77,13 +63,6 @@ Found by running both implementations side by side for [#5](https://github.com/o
 
 **S5. Time defaults.** `current_timestamp` and `current_time` resolve to milliseconds in TypeScript and microseconds in Elixir. `current_date` is the same in both.
 
-**S6. Integer range in TypeScript.**
-
-- **Reads:** TypeScript reads integers as JavaScript numbers, which lose precision beyond ±2<sup>53</sup> − 1, with no error. That includes integers in `json` values. Writing such a value back stores a `REAL` in an `int` column.
-- **Writes:** its `int` check accepts any whole-number double. One beyond 2<sup>63</sup>, such as `1e20`, is stored as a `REAL` in an `int` column.
-- **Elixir:** accepts only integers in an `int` column, and stores and reads any 64-bit integer exactly, beyond ±2<sup>53</sup> − 1. It reads a `REAL` in an `int` column as a float.
-- **Intended:** shared data stays within ±2<sup>53</sup> − 1. Both Stores refuse a write outside it, and TypeScript refuses a read outside it ([ADR 0014](../docs/adr/0014-keep-shared-integers-within-the-safe-range.md)).
-
 **S9. Connection settings.**
 
 - **Elixir:** opens with `journal_mode = WAL`, `synchronous = FULL` and an exclusive lock.
@@ -110,6 +89,7 @@ Both are tolerances of format 1 ([storage](storage.md#format-1s-tolerances)): th
 
 [EDL validation (#113)](https://github.com/odogono/odgn-ecs/issues/113):
 
+- **E4, E7 and S6. Safe integer range and whole-number floats.** Both Stores now refuse whole numbers outside `±9,007,199,254,740,991` (`±(2^53 − 1)`) as `invalid_value` (reported as `store` in EDL and rolled back) in `int`, `eid`, `json` and `array` properties, accept whole-number floats such as `2.0` in `int` and `eid` properties and store integers, and leave `float` properties exempt (`corpus/values/integers.json`, `corpus/edl/integers.json`, [ADR 0014](../docs/adr/0014-keep-shared-integers-within-the-safe-range.md)). Reload Preflight now uses the Store's check directly and accepts large whole numbers in `float` properties. On SQLite reads of existing files, both languages refuse a stored `REAL` in an `int` or `eid` column with `invalid_value`, TypeScript refuses integers outside `±(2^53 − 1)` in `int`, `eid`, `json` and `array` columns with `invalid_value`, and Elixir keeps reading exact 64-bit SQLite `INTEGER`s beyond the range.
 - **E3, E5, E12 and S7. Unknown and omitted properties.** Both languages' EDL Builds and Migrations and TypeScript's World API (`world.create`, `addComponent` and proxies) now follow the Store's value rules (`corpus/edl/properties.json`): unknown properties fail with `unknown_property`, omitted properties take their declared default or `null`, explicit `null` bypasses defaults, and omitted or `null` required (`not null`) properties fail with `missing_value`. TypeScript's World layer no longer fills omissions with `""`, `0`, `false`, `[]` or the current time, and Elixir Migrations return `{:error, %OdgnEdl.Error{kind: :ecs}}` and roll back instead of raising `MatchError` on Store refusals.
 - **S8. Fractional World time.** Both languages now refuse any World time that isn't an integer from `0` to `8,060,514,454,740` ms (and any timer instant outside `−9,007,199,254,740,991..9,007,199,254,740,000` µs) before writing, with `TypeError` in TypeScript and `ArgumentError` in Elixir, across Store writes, engine start time, `step` with `at`, and `advance` (`corpus/steps/world-time.json`). Both languages also refuse an existing SQLite file holding a fractional or out-of-range `ecs_engine_meta.world_time` when reading World time or starting the engine. TypeScript's Frame time in `ecs_meta` stays fractional.
 

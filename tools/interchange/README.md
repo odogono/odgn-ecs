@@ -31,7 +31,7 @@ The browser takes a file in as bytes, as loading a save does (`replaceDatabase`)
    - reopens the World;
    - reports the change set it starts with (empty), the input left waiting (reported abandoned) and the stored World time;
    - writes `stats` without `speed`, so the default fills it;
-   - gives the new `garden` a Reference to the key;
+   - gives the new `garden` a Reference to the key, and writes `±9,007,199,254,740,991` in an `int` property (`bounds`) and nested in `json` (`meta.props`);
    - creates an entity with omitted optional properties (`described.note` and `meta.props`), which must read back as null;
    - deletes the guard, which deletes the shadow tethered to it;
    - runs the engine on to 6500, where the timer fires with its arguments and the System runs, then commits a keyed Step at 5,000,000,000 ms (beyond 2^32 ms).

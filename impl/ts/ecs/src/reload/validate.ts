@@ -51,12 +51,6 @@ export const schemas = (
         if (col.default != null) {
           // Check the type of time sentinels as strings without resolving the clock.
           normalise({ ...next, columns: [col] }, { [col.name]: col.default });
-          if (!safe(col.default)) {
-            throw new StoreError(
-              'invalid_definition',
-              'Number outside the shared range.'
-            );
-          }
         }
       }
       if (old && !equal(old, next)) {
@@ -84,20 +78,6 @@ export const schemas = (
 };
 
 const dynamic = new Set(['current_timestamp', 'current_time', 'current_date']);
-const safe = (value: unknown): boolean => {
-  if (typeof value === 'number') {
-    return (
-      Number.isFinite(value) &&
-      (!Number.isInteger(value) || Number.isSafeInteger(value))
-    );
-  }
-  return (
-    !value ||
-    typeof value !== 'object' ||
-    isReference(value) ||
-    Object.values(value).every(safe)
-  );
-};
 
 type Context = {
   defs: Map<string, Component>;
@@ -195,12 +175,6 @@ export const materialise = (
         const checked = symbolic
           ? value
           : normalise({ ...def, columns: [col] }, { [key]: value })[0];
-        if (!safe(checked)) {
-          throw new StoreError(
-            'invalid_value',
-            'Number outside the shared range.'
-          );
-        }
         if (
           col.type === 'eid' &&
           typeof checked === 'number' &&

@@ -1,5 +1,5 @@
 import type {
-  BindingSpec,
+  SqlValue,
   Database as Sqlite3Database,
   Sqlite3Static
 } from '@sqlite.org/sqlite-wasm';
@@ -11,6 +11,73 @@ import type {
   Statement,
   StatementArgs
 } from './index';
+
+const isLargeWholeDouble = (value: unknown): value is number =>
+  typeof value === 'number' &&
+  Number.isInteger(value) &&
+  !Number.isSafeInteger(value);
+
+// `@sqlite.org/sqlite-wasm` binds any JS number where `Number.isInteger(v)` is
+// true via `sqlite3_bind_int64`, overflowing 64-bit integers for large doubles
+// such as `2^63` or `1e20`. Bind those explicitly as IEEE doubles instead.
+const bindOne = (
+  sqlite3: Sqlite3Static,
+  stmt: ReturnType<Sqlite3Database['prepare']>,
+  idx: number,
+  val: unknown
+) => {
+  if (isLargeWholeDouble(val)) {
+    sqlite3.capi.sqlite3_bind_double(stmt.pointer!, idx, val);
+  } else {
+    stmt.bind(idx, val as SqlValue);
+  }
+};
+
+const bindArgs = (
+  sqlite3: Sqlite3Static,
+  stmt: ReturnType<Sqlite3Database['prepare']>,
+  args: StatementArgs
+) => {
+  if (Array.isArray(args)) {
+    for (let i = 0; i < args.length; i++) {
+      bindOne(sqlite3, stmt, i + 1, args[i]);
+    }
+    return;
+  }
+  if (isObject(args)) {
+    const ptr = stmt.pointer!;
+    for (const [key, val] of Object.entries(convertKeysToNamedParams(args))) {
+      const idx = sqlite3.capi.sqlite3_bind_parameter_index(ptr, key);
+      if (idx > 0) {
+        bindOne(sqlite3, stmt, idx, val);
+      }
+    }
+    return;
+  }
+  bindOne(sqlite3, stmt, 1, args);
+};
+
+const selectObjectsWithArgs = (
+  db: Sqlite3Database,
+  sqlite3: Sqlite3Static,
+  sql: string,
+  args: StatementArgs | undefined
+): unknown[] => {
+  if (!args) {
+    return db.selectObjects(sql);
+  }
+  const stmt = db.prepare(sql);
+  try {
+    bindArgs(sqlite3, stmt, args);
+    const rows: unknown[] = [];
+    while (stmt.step()) {
+      rows.push(stmt.get({}));
+    }
+    return rows;
+  } finally {
+    stmt.finalize();
+  }
+};
 
 // Wrapper for SQLite WASM database
 export class WasmDatabaseWrapper implements Database {
@@ -38,7 +105,7 @@ export class WasmDatabaseWrapper implements Database {
     if (!args) {
       this.db.exec(sql);
     } else {
-      this.db.selectObjects(sql, args as unknown as BindingSpec);
+      selectObjectsWithArgs(this.db, this.sqlite3, sql, args);
     }
   }
 
@@ -48,32 +115,16 @@ export class WasmDatabaseWrapper implements Database {
     ...rest: StatementArgs[]
   ): unknown[] {
     const args = parseArgs(input, ...rest);
-    return !args
-      ? this.db.selectObjects(sql)
-      : this.db.selectObjects(sql, args as unknown as BindingSpec);
+    return selectObjectsWithArgs(this.db, this.sqlite3, sql, args);
   }
 
   prepare(sql: string): Statement {
     // console.log('prepare', sql);
     const stmt = this.db.prepare(sql);
+    const sqlite3 = this.sqlite3;
     return {
-      all: (args?: StatementArgs) => {
-        const results = this.db.selectObjects(
-          sql,
-          args as unknown as BindingSpec
-        );
-        // this.db.exec('BEGIN');
-        // stmt.reset();
-        // console.log('all', sql, args);
-        // // throw new Error('test');
-        // stmt.bind(args as unknown as BindingSpec);
-        // const results: unknown[] = [];
-        // while (stmt.step()) {
-        //   results.push(stmt.get({}));
-        // }
-        // this.db.exec('COMMIT');
-        return results;
-      },
+      all: (args?: StatementArgs) =>
+        selectObjectsWithArgs(this.db, sqlite3, sql, args),
       finalize: () => {
         throw new Error('Method not implemented.');
       },
@@ -82,7 +133,7 @@ export class WasmDatabaseWrapper implements Database {
         // console.log('get', sql, args);
         stmt.reset();
         if (args) {
-          stmt.bind(args as unknown as BindingSpec);
+          bindArgs(sqlite3, stmt, args);
         }
         if (stmt.step()) {
           const result = stmt.get({});
@@ -97,7 +148,7 @@ export class WasmDatabaseWrapper implements Database {
       iterate: (args?: StatementArgs) => {
         stmt.reset();
         if (args) {
-          stmt.bind(args as unknown as BindingSpec);
+          bindArgs(sqlite3, stmt, args);
         }
         return {
           *[Symbol.iterator]() {
@@ -111,12 +162,7 @@ export class WasmDatabaseWrapper implements Database {
         const args = parseArgs(input, ...rest);
         stmt.reset();
         if (args) {
-          if (Array.isArray(args)) {
-            stmt.bind(args as BindingSpec);
-          } else if (isObject(args)) {
-            // console.log('run', sql, args);
-            stmt.bind(convertKeysToNamedParams(args) as BindingSpec);
-          }
+          bindArgs(sqlite3, stmt, args);
         }
         stmt.step();
         return {

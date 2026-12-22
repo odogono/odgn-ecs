@@ -80,6 +80,8 @@ defmodule OdgnEcs.Component do
 
   @reserved ~w(id eid)
   @time_now ~w(current_timestamp current_date current_time)
+  @max_safe_int 9_007_199_254_740_991
+  @min_safe_int -9_007_199_254_740_991
 
   @doc "Checks a definition before it is stored."
   def validate(%__MODULE__{name: name, columns: columns}) do
@@ -271,33 +273,52 @@ defmodule OdgnEcs.Component do
 
   defp check_value(name, %Column{type: type} = col, v) do
     case {type, v} do
-      {t, v} when t in [:int, :eid] and is_integer(v) ->
+      {t, v}
+      when t in [:int, :eid] and is_integer(v) and v >= @min_safe_int and v <= @max_safe_int ->
         {:ok, v}
 
+      {t, v}
+      when t in [:int, :eid] and is_float(v) and trunc(v) == v and abs(v) <= @max_safe_int ->
+        {:ok, trunc(v)}
+
       {:float, v} when is_number(v) ->
-        {:ok, v / 1}
+        try do
+          {:ok, v / 1}
+        rescue
+          ArithmeticError -> invalid_value(name, col, v)
+        end
 
       {:boolean, v} when is_boolean(v) ->
         {:ok, v}
 
       {:json, v} ->
-        {:ok, v}
+        if safe_json?(v), do: {:ok, v}, else: invalid_value(name, col, v)
 
       {:array, v} when is_list(v) ->
-        {:ok, v}
+        if safe_json?(v), do: {:ok, v}, else: invalid_value(name, col, v)
 
       {t, v}
       when t in [:string, :email, :enum, :datetime, :date, :time, :timestamp] and is_binary(v) ->
         {:ok, v}
 
       _ ->
-        {:error,
-         Error.new(
-           :invalid_value,
-           "Component '#{name}' '#{col.name}' must be #{type}, not #{inspect(v)}."
-         )}
+        invalid_value(name, col, v)
     end
   end
+
+  defp invalid_value(name, col, v),
+    do:
+      {:error,
+       Error.new(
+         :invalid_value,
+         "Component '#{name}' '#{col.name}' must be #{col.type}, not #{inspect(v)}."
+       )}
+
+  defp safe_json?(v) when is_integer(v), do: v >= @min_safe_int and v <= @max_safe_int
+  defp safe_json?(v) when is_float(v), do: trunc(v) != v or abs(v) <= @max_safe_int
+  defp safe_json?(v) when is_list(v), do: Enum.all?(v, &safe_json?/1)
+  defp safe_json?(v) when is_map(v), do: Enum.all?(Map.values(v), &safe_json?/1)
+  defp safe_json?(_), do: true
 
   @doc false
   def to_json(%__MODULE__{columns: columns, play_state: play_state, buildable: buildable}) do

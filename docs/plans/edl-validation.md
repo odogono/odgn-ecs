@@ -5,8 +5,8 @@
 | Stage | Implementation | Current rules |
 | --- | --- | --- |
 | 1. World time and timers | Merged [#127](https://github.com/odogono/odgn-ecs/pull/127) | [Engine](../../spec/engine.md) |
-| 2. Unknown and omitted properties | In review [#128](https://github.com/odogono/odgn-ecs/pull/128) | [Component writes](../../spec/store.md#writing-and-reading-components) and [EDL](../../spec/edl.md) |
-| 3. Integer range | Planned | [Store](../../spec/store.md) and [EDL](../../spec/edl.md) |
+| 2. Unknown and omitted properties | Merged [#128](https://github.com/odogono/odgn-ecs/pull/128) | [Component writes](../../spec/store.md#writing-and-reading-components) and [EDL](../../spec/edl.md) |
+| 3. Integer range | In review [#130](https://github.com/odogono/odgn-ecs/pull/130) | [Types](../../spec/store.md#types), [Storage](../../spec/storage.md#units-and-ranges), and [EDL](../../spec/edl.md) |
 | 4. Syntax error positions | Planned | [EDL](../../spec/edl.md) |
 
 Each PR:

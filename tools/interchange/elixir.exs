@@ -210,6 +210,29 @@ defmodule Interchange do
     key_stats = OdgnEcs.get(world, id.("key"), "stats")
     # a Reference to an entity the new text added
     :ok = OdgnEcs.put(world, id.("garden"), "holder", %{"item" => id.("key")})
+    # boundary safe integers in an `int` property and nested in `json` (ADR 0014)
+    {:ok, world} =
+      OdgnEcs.define(world, %OdgnEcs.Component{
+        name: "bounds",
+        columns: [
+          %OdgnEcs.Column{name: "max", type: :int},
+          %OdgnEcs.Column{name: "min", type: :int}
+        ]
+      })
+
+    :ok =
+      OdgnEcs.put(world, id.("garden"), "bounds", %{
+        "max" => 9_007_199_254_740_991,
+        "min" => -9_007_199_254_740_991
+      })
+
+    :ok =
+      OdgnEcs.put(world, id.("garden"), "meta", %{
+        "props" => %{"max" => 9_007_199_254_740_991, "min" => -9_007_199_254_740_991}
+      })
+
+    garden_bounds = OdgnEcs.get(world, id.("garden"), "bounds")
+    garden_meta = OdgnEcs.get(world, id.("garden"), "meta")
     # an entity made in this language, after the ones the other made;
     # omitted properties (`described.note`, `meta.props`) must read back as null
     {:ok, quinn} = OdgnEcs.create(world)
@@ -247,6 +270,8 @@ defmodule Interchange do
 
     report = %{
       "after" => %{
+        "garden_bounds" => garden_bounds,
+        "garden_meta" => garden_meta,
         "guard" => OdgnEcs.exists?(world, guard),
         "key_stats" => key_stats,
         "quinn" => quinn,

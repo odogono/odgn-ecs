@@ -28,6 +28,9 @@ defmodule OdgnEdl.Migrate do
           {:error, reason} -> {:error, Error.new(:check_failed, to_string(reason))}
         end
       rescue
+        e in OdgnEcs.Error ->
+          {:error, Error.new(:ecs, e.message)}
+
         e ->
           :ok = OdgnEcs.rollback_to(world, @savepoint)
           reraise e, __STACKTRACE__

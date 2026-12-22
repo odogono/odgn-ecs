@@ -1,0 +1,708 @@
+{
+  "components": [
+    {
+      "name": "nums",
+      "columns": [
+        { "name": "i", "type": "int" },
+        { "name": "ref", "type": "eid" },
+        { "name": "j", "type": "json" },
+        { "name": "a", "type": "array" },
+        { "name": "f", "type": "float" }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "name": "whole-number float 2.0 in int and eid stores an integer in Build and Migration",
+      "steps": [
+        {
+          "build": "entity a { nums { i: 2.0 ref: 2.0 j: { v: 2.0 } a: [2.0] f: 2.0 } }\nentity b {}",
+          "expect": {
+            "world": {
+              "a": {
+                "nums": {
+                  "i": 2,
+                  "ref": { "$ref": "b" },
+                  "j": { "v": 2 },
+                  "a": [2],
+                  "f": 2.0
+                }
+              },
+              "b": {}
+            },
+            "edl_values": {
+              "a": {
+                "nums": {
+                  "i": 2,
+                  "ref": { "$ref": "b" },
+                  "j": { "v": 2 },
+                  "a": [2],
+                  "f": 2.0
+                }
+              },
+              "b": {}
+            }
+          }
+        },
+        {
+          "migrate": "entity a { nums { i: 4.0 ref: 2.0 j: { v: 4.0 } a: [4.0] f: 4.0 } }\nentity b {}",
+          "expect": {
+            "plan": {
+              "updated": [
+                { "name": "a", "added": [], "changed": ["nums"], "removed": [] }
+              ]
+            },
+            "world": {
+              "a": {
+                "nums": {
+                  "i": 4,
+                  "ref": { "$ref": "b" },
+                  "j": { "v": 4 },
+                  "a": [4],
+                  "f": 4.0
+                }
+              },
+              "b": {}
+            },
+            "edl_values": {
+              "a": {
+                "nums": {
+                  "i": 4,
+                  "ref": { "$ref": "b" },
+                  "j": { "v": 4 },
+                  "a": [4],
+                  "f": 4.0
+                }
+              },
+              "b": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "safe integer boundaries ±9,007,199,254,740,991 succeed in int, json, array and float across Build and Migration",
+      "steps": [
+        {
+          "build": "entity a { nums { i: 9007199254740991 j: { max: 9007199254740991 min: -9007199254740991 } a: [9007199254740991 -9007199254740991] f: 9007199254740991 } }",
+          "expect": {
+            "world": {
+              "a": {
+                "nums": {
+                  "i": 9007199254740991,
+                  "ref": null,
+                  "j": { "max": 9007199254740991, "min": -9007199254740991 },
+                  "a": [9007199254740991, -9007199254740991],
+                  "f": 9007199254740991.0
+                }
+              }
+            },
+            "edl_values": {
+              "a": {
+                "nums": {
+                  "i": 9007199254740991,
+                  "ref": null,
+                  "j": { "max": 9007199254740991, "min": -9007199254740991 },
+                  "a": [9007199254740991, -9007199254740991],
+                  "f": 9007199254740991.0
+                }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity a { nums { i: -9007199254740991 j: -9007199254740991 a: [-9007199254740991] f: -9007199254740991 } }",
+          "expect": {
+            "plan": {
+              "updated": [
+                { "name": "a", "added": [], "changed": ["nums"], "removed": [] }
+              ]
+            },
+            "world": {
+              "a": {
+                "nums": {
+                  "i": -9007199254740991,
+                  "ref": null,
+                  "j": -9007199254740991,
+                  "a": [-9007199254740991],
+                  "f": -9007199254740991.0
+                }
+              }
+            },
+            "edl_values": {
+              "a": {
+                "nums": {
+                  "i": -9007199254740991,
+                  "ref": null,
+                  "j": -9007199254740991,
+                  "a": [-9007199254740991],
+                  "f": -9007199254740991.0
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "out-of-range integers fail with store and roll back earlier valid entities in Build across int, eid, json and array",
+      "steps": [
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { i: 9007199254740992 } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { i: -9007199254740992 } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { i: 9223372036854775807 } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { i: -9223372036854775807 } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { i: 12345678901234567890 } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { i: -12345678901234567890 } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { ref: 9007199254740992 } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { ref: -9007199254740992 } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { ref: 9223372036854775807 } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { ref: -9223372036854775807 } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { ref: 12345678901234567890 } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { ref: -12345678901234567890 } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { j: { n: 9007199254740992 } } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { j: { n: -9007199254740992 } } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { j: { n: 9223372036854775807 } } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { j: { n: -9223372036854775807 } } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { j: { n: 12345678901234567890 } } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { j: { n: -12345678901234567890 } } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { a: [9007199254740992] } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { a: [-9007199254740992] } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { a: [9223372036854775807] } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { a: [-9223372036854775807] } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { a: [12345678901234567890] } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { a: [-12345678901234567890] } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        }
+      ]
+    },
+    {
+      "name": "out-of-range integers fail with store and roll back earlier valid updates in Migration across all 24 combinations",
+      "steps": [
+        {
+          "build": "entity ok { nums { i: 1 } }\nentity a { nums { i: 5 } }",
+          "expect": {
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { i: 9007199254740992 } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { i: -9007199254740992 } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { i: 9223372036854775807 } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { i: -9223372036854775807 } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { i: 12345678901234567890 } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { i: -12345678901234567890 } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { ref: 9007199254740992 } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { ref: -9007199254740992 } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { ref: 9223372036854775807 } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { ref: -9223372036854775807 } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { ref: 12345678901234567890 } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { ref: -12345678901234567890 } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { j: { x: 9007199254740992 } } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { j: { x: -9007199254740992 } } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { j: { x: 9223372036854775807 } } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { j: { x: -9223372036854775807 } } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { j: { x: 12345678901234567890 } } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { j: { x: -12345678901234567890 } } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { a: [9007199254740992] } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { a: [-9007199254740992] } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { a: [9223372036854775807] } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { a: [-9223372036854775807] } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { a: [12345678901234567890] } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity ok { nums { i: 2 } }\nentity a { nums { a: [-12345678901234567890] } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "ok": {
+                "nums": { "i": 1, "ref": null, "j": null, "a": null, "f": null }
+              },
+              "a": {
+                "nums": { "i": 5, "ref": null, "j": null, "a": null, "f": null }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "float properties accept large whole numbers in Build, Migration and Preflight",
+      "steps": [
+        {
+          "build": "entity a { nums { f: 9007199254740992 } }",
+          "expect": {
+            "world": {
+              "a": {
+                "nums": {
+                  "i": null,
+                  "ref": null,
+                  "j": null,
+                  "a": null,
+                  "f": 9007199254740992.0
+                }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity a { nums { f: -9223372036854775807 } }",
+          "expect": {
+            "plan": {
+              "updated": [
+                { "name": "a", "added": [], "changed": ["nums"], "removed": [] }
+              ]
+            },
+            "world": {
+              "a": {
+                "nums": {
+                  "i": null,
+                  "ref": null,
+                  "j": null,
+                  "a": null,
+                  "f": -9.223372036854776e18
+                }
+              }
+            }
+          }
+        },
+        {
+          "preflight": "entity a { nums { f: 12345678901234567890 } }",
+          "expect": {
+            "status": "ready",
+            "issues": [],
+            "projected": {
+              "a": {
+                "nums": {
+                  "i": null,
+                  "ref": null,
+                  "j": null,
+                  "a": null,
+                  "f": 1.2345678901234567e19
+                }
+              }
+            }
+          }
+        },
+        {
+          "apply": true,
+          "expect": {
+            "status": "applied",
+            "world": {
+              "a": {
+                "nums": {
+                  "i": null,
+                  "ref": null,
+                  "j": null,
+                  "a": null,
+                  "f": 1.2345678901234567e19
+                }
+              }
+            }
+          }
+        },
+        {
+          "preflight": "entity a { nums { f: -12345678901234567890 } }",
+          "expect": {
+            "status": "ready",
+            "issues": [],
+            "projected": {
+              "a": {
+                "nums": {
+                  "i": null,
+                  "ref": null,
+                  "j": null,
+                  "a": null,
+                  "f": -1.2345678901234567e19
+                }
+              }
+            }
+          }
+        },
+        {
+          "preflight": "entity a { nums { j: { x: 9007199254740992 } a: [-12345678901234567890] } }",
+          "expect": {
+            "status": "invalid",
+            "issues": [
+              ["invalid_value", "a", ["nums", "j"]],
+              ["invalid_value", "a", ["nums", "a"]]
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
