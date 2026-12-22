@@ -14,7 +14,7 @@ defmodule OdgnEcs.SQLite do
 
   @behaviour OdgnEcs.Store
 
-  alias OdgnEcs.{Column, Component, Error, Format, SQL}
+  alias OdgnEcs.{Column, Component, Condition, Error, Format, SQL}
   alias OdgnEcs.SQLite.Format, as: SQLiteFormat
   alias Exqlite.Sqlite3
 
@@ -820,12 +820,12 @@ defmodule OdgnEcs.SQLite do
   end
 
   def select(%__MODULE__{conn: conn}, query, selected) do
-    {sql, args} = plan(query, selected)
+    {sql, args} = plan(conn, query, selected)
     conn |> SQL.all!(sql, args) |> Enum.map(&read_row(selected, &1))
   end
 
   # The SQL for a normalised query and its arguments
-  defp plan(query, selected) do
+  defp plan(conn, query, selected) do
     required = query.with
 
     optional =
@@ -858,9 +858,9 @@ defmodule OdgnEcs.SQLite do
 
     {conds, args} =
       query.where
-      |> Enum.map(fn {name, prop, op, value} ->
+      |> Enum.map(fn {name, prop, _op, _value} = condition ->
         col = Enum.find(query.components[name].columns, &(&1.name == prop))
-        sql_condition("#{alias_of[name]}.#{SQL.ident(prop)}", op, col, value)
+        sql_condition(conn, alias_of[name], condition, col)
       end)
       |> Enum.unzip()
 
@@ -904,15 +904,48 @@ defmodule OdgnEcs.SQLite do
     {sql, args}
   end
 
-  defp sql_condition(lhs, :==, col, value), do: {"#{lhs} IS ?", [query_value(col, value)]}
-  defp sql_condition(lhs, :!=, col, value), do: {"#{lhs} IS NOT ?", [query_value(col, value)]}
+  @int64 -0x8000000000000000..0x7FFFFFFFFFFFFFFF
 
-  defp sql_condition(lhs, :in, col, values) do
-    {"#{lhs} IN (SELECT value FROM json_each(?))",
-     [JSON.encode!(Enum.map(values, &query_value(col, &1)))]}
+  defp sql_condition(conn, alias_name, {name, prop, op, value}, col) do
+    lhs = "#{alias_name}.#{SQL.ident(prop)}"
+
+    cond do
+      col.type in [:json, :array] or beyond_int64?(value) ->
+        {"#{alias_name}.eid IN (SELECT value FROM json_each(?))",
+         [JSON.encode!(decoded_matches(conn, name, col, op, value))]}
+
+      op == :in ->
+        values = for v <- value, Condition.column_kind?(col, v), do: query_value(v)
+        {"#{lhs} IN (SELECT value FROM json_each(?))", [JSON.encode!(values)]}
+
+      # SQLite would convert or order a value of another kind instead of
+      # finding it unequal
+      value != nil and not Condition.column_kind?(col, value) ->
+        {if(op == :!=, do: "1", else: "0"), []}
+
+      true ->
+        {"#{lhs} #{sql_op(op)} ?", [query_value(value)]}
+    end
   end
 
-  defp sql_condition(lhs, op, col, value), do: {"#{lhs} #{op} ?", [query_value(col, value)]}
+  defp sql_op(:==), do: "IS"
+  defp sql_op(:!=), do: "IS NOT"
+  defp sql_op(op), do: Atom.to_string(op)
+
+  # SQLite can't bind an integer this large
+  defp beyond_int64?(values) when is_list(values), do: Enum.any?(values, &beyond_int64?/1)
+  defp beyond_int64?(v), do: is_integer(v) and v not in @int64
+
+  # The entities whose property meets a condition SQL can't evaluate. JSON is
+  # held as text, in which equal values can differ by key order or by how a
+  # number is written, so it is compared once decoded.
+  defp decoded_matches(conn, name, col, op, value) do
+    rows = SQL.all!(conn, "SELECT eid, #{SQL.ident(col.name)} FROM #{SQL.ident(table(name))}")
+
+    for [eid, stored] <- rows,
+        Condition.matches?(col, op, decode_value(name, col, stored), value),
+        do: eid
+  end
 
   defp read_row(defs, [eid | values]) do
     {data, []} =
@@ -1728,13 +1761,9 @@ defmodule OdgnEcs.SQLite do
   defp stored(%Column{type: t}, v) when t in [:json, :array], do: JSON.encode!(v)
   defp stored(_col, v), do: v
 
-  # One value of a column, as it is compared in a query
-  defp query_value(%Column{type: :boolean}, v) when is_boolean(v), do: if(v, do: 1, else: 0)
-
-  defp query_value(%Column{type: t}, v) when t in [:json, :array] and not is_nil(v),
-    do: JSON.encode!(v)
-
-  defp query_value(_, v), do: v
+  # One value of a column's kind, as it is compared in a query
+  defp query_value(v) when is_boolean(v), do: if(v, do: 1, else: 0)
+  defp query_value(v), do: v
 
   defp decode(%Component{name: name, columns: columns}, values) do
     columns

@@ -11,7 +11,7 @@ defmodule OdgnEcs.Memory do
 
   @behaviour OdgnEcs.Store
 
-  alias OdgnEcs.{Column, Component, Error, Format}
+  alias OdgnEcs.{Column, Component, Condition, Error, Format}
 
   defstruct [:table, :world_id]
 
@@ -604,29 +604,9 @@ defmodule OdgnEcs.Memory do
         row ->
           comp = Map.get(comps, comp_name) || Map.get(data.definitions, comp_name)
           col = Enum.find(comp.columns, &(&1.name == prop))
-          matches_condition?(col, op, Map.get(row, prop), target)
+          Condition.matches?(col, op, Map.get(row, prop), target)
       end
     end)
-  end
-
-  defp matches_condition?(col, :==, actual, target), do: col_equal?(col, actual, target)
-  defp matches_condition?(col, :!=, actual, target), do: not col_equal?(col, actual, target)
-
-  defp matches_condition?(_col, op, nil, _target) when op in [:<, :<=, :>, :>=, :in], do: false
-  defp matches_condition?(_col, op, _actual, nil) when op in [:<, :<=, :>, :>=], do: false
-
-  defp matches_condition?(col, :<, actual, target), do: compare_values(col, actual, target) == :lt
-
-  defp matches_condition?(col, :<=, actual, target),
-    do: compare_values(col, actual, target) in [:lt, :eq]
-
-  defp matches_condition?(col, :>, actual, target), do: compare_values(col, actual, target) == :gt
-
-  defp matches_condition?(col, :>=, actual, target),
-    do: compare_values(col, actual, target) in [:gt, :eq]
-
-  defp matches_condition?(col, :in, actual, list) when is_list(list) do
-    Enum.any?(list, fn item -> item != nil and col_equal?(col, actual, item) end)
   end
 
   defp compare_eids(_data, [], a, b), do: a <= b

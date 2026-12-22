@@ -208,7 +208,7 @@ Store Systems report the match count. A positive `maxMatchedIds` requests a pref
 
 `QueryOptions`: `with`, `without`, `maybe` (included only when present), `where`, `orderBy`, `limit`, `offset`, `entity`, `asProxy`.
 
-- `where` is a list of conditions, as in `odgn_ecs`: `[component, property, value]` for equality (`null` matches a missing value), or `[component, property, op, value]` with `op` one of `==`, `!=`, `<`, `<=`, `>`, `>=` and `in` (with a list). A condition implies its component.
+- `where` is a list of conditions, as in `odgn_ecs`: `[component, property, value]` for equality (`null` matches a missing value), or `[component, property, op, value]` with `op` one of `==`, `!=`, `<`, `<=`, `>`, `>=` and `in` (with a list). A condition implies its component. Values of different kinds never match: `1`, `true` and `"1"` are all unequal and have no order ([the rule](../../../../spec/store.md#queries)).
 - Only `queryEntitiesSql` and `queryEntitySql` from `@odgn/ecs-sqlite` accept a World `where` written as raw SQL in which each component is joined under its own name: `'location.in = ?1'` with `args: [roomId]`. A dotted path into a `json` column (`meta.props.id`) becomes a JSON lookup.
 - `orderBy`: `[[component, property, 'desc'?], …]`. Entity id breaks ties, and is the order without it.
 - `with` narrows the result type: `query({ with: ['stats'] })!.stats` is typed.

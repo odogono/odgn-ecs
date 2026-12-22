@@ -94,6 +94,9 @@ type PayloadChoice = {
   strVal: string;
 };
 
+/** A condition on any property, whose value may be of another kind */
+type CrossCondition = { colIdx: number; op: string; value: unknown };
+
 export type AbstractOp =
   | { kind: 'begin' }
   | { kind: 'changes' }
@@ -119,6 +122,7 @@ export type AbstractOp =
       compIdx: number;
       eids: EntityRef[] | null;
       fault: QueryFault;
+      cross: CrossCondition | null;
       filterMode: 'eq' | 'gt' | 'in' | 'neq' | 'none' | 'null';
       filterVal: number | string;
       kind: 'query';
@@ -339,6 +343,39 @@ const putManyArb: fc.Arbitrary<AbstractOp> = fc.record({
   })
 });
 
+/** Query values of every kind, near the values payloads store */
+const crossValueArb: fc.Arbitrary<unknown> = fc.constantFrom<unknown[]>(
+  null,
+  true,
+  false,
+  0,
+  1,
+  2,
+  1.5,
+  '1',
+  '10',
+  'a',
+  'true',
+  [1, 2],
+  { b: 'x', a: 1 }
+);
+
+const crossArb: fc.Arbitrary<CrossCondition | null> = fc.option(
+  fc
+    .record({
+      colIdx: fc.nat({ max: 2 }),
+      op: fc.constantFrom('==', '!=', '<', '<=', '>', '>=', 'in'),
+      value: crossValueArb,
+      values: fc.array(crossValueArb, { maxLength: 3 })
+    })
+    .map(({ colIdx, op, value, values }) => ({
+      colIdx,
+      op,
+      value: op === 'in' ? values : value
+    })),
+  { freq: 1 }
+);
+
 const queryArb: fc.Arbitrary<AbstractOp> = fc.record({
   compIdx: fc.integer({ max: COMP_NAMES.length - 1, min: 0 }),
   eids: fc.oneof(
@@ -359,6 +396,7 @@ const queryArb: fc.Arbitrary<AbstractOp> = fc.record({
       weight: 3
     }
   ),
+  cross: crossArb,
   filterMode: fc.constantFrom<'eq' | 'gt' | 'in' | 'neq' | 'none' | 'null'>(
     'none',
     'eq',
@@ -687,11 +725,17 @@ export const renderCase = (abstractCase: AbstractCase): ConformanceCase => {
               ?.name ?? 'hp';
           q.where = [[compName, col, 'in', 1]];
         } else if (schema && schema.columns.length > 0) {
+          const { cross } = step;
           const first = schema.columns[0] as unknown as {
             name: string;
             type: string;
           };
-          if (step.filterMode === 'null') {
+          if (cross) {
+            const col = schema.columns[
+              cross.colIdx % schema.columns.length
+            ] as unknown as { name: string };
+            q.where = [[compName, col.name, cross.op, cross.value]];
+          } else if (step.filterMode === 'null') {
             q.where = [[compName, first.name, null]];
           } else if (step.filterMode === 'eq') {
             const v =

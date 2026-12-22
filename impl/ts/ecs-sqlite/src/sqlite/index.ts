@@ -6,6 +6,7 @@
  */
 import {
   entityAllocation,
+  matchesCondition,
   parseStoredWorldTime,
   type ChangeNote,
   type HostGetResult,
@@ -51,6 +52,7 @@ import {
   foreignKeys,
   ident,
   indexSql,
+  isColumnKind,
   queryValue,
   sqlColumn,
   storedDefault,
@@ -225,23 +227,50 @@ const readDefinition = (name: string, json: string): Component => {
   }
 };
 
+/**
+ * The entities whose `json` or `array` property meets a condition. SQLite
+ * holds these as text, in which equal values can differ by key order or by
+ * how a number is written, so they are compared once decoded.
+ */
+const jsonMatches = (db: Database, cond: StoreCondition): Eid[] =>
+  all<{ eid: Eid; value: unknown }>(
+    db,
+    `SELECT eid, ${ident(cond.prop)} AS value FROM ${ident(tableName(cond.name))}`
+  )
+    .filter(row =>
+      matchesCondition(
+        cond,
+        decodeValue(cond.column.type, row.value, cond.name, cond.prop)
+      )
+    )
+    .map(row => Number(row.eid));
+
 const sqlCondition = (
-  lhs: string,
-  { column: col, op, value }: StoreCondition
+  db: Database,
+  alias: string,
+  cond: StoreCondition
 ): [string, unknown[]] => {
-  switch (op) {
-    case '==':
-      return [`${lhs} IS ?`, [queryValue(col, value)]];
-    case '!=':
-      return [`${lhs} IS NOT ?`, [queryValue(col, value)]];
-    case 'in':
-      return [
-        `${lhs} IN (SELECT value FROM json_each(?))`,
-        [JSON.stringify((value as unknown[]).map(v => queryValue(col, v)))]
-      ];
-    default:
-      return [`${lhs} ${op} ?`, [queryValue(col, value)]];
+  const { column: col, op, prop } = cond;
+  const value = cond.value ?? null;
+  const lhs = `${alias}.${ident(prop)}`;
+  if (col.type === 'json' || col.type === 'array') {
+    return [
+      `${alias}.eid IN (SELECT value FROM json_each(?))`,
+      [JSON.stringify(jsonMatches(db, cond))]
+    ];
   }
+  if (op === 'in') {
+    const values = (value as unknown[]).filter(v => isColumnKind(col, v));
+    return [
+      `${lhs} IN (SELECT value FROM json_each(?))`,
+      [JSON.stringify(values.map(queryValue))]
+    ];
+  }
+  if (value !== null && !isColumnKind(col, value)) {
+    return [op === '!=' ? '1' : '0', []];
+  }
+  const sqlOp = op === '==' ? 'IS' : op === '!=' ? 'IS NOT' : op;
+  return [`${lhs} ${sqlOp} ?`, [queryValue(value)]];
 };
 
 /**
@@ -249,6 +278,7 @@ const sqlCondition = (
  * component it requires is defined, which the Store has checked.
  */
 const plan = (
+  db: Database,
   q: StoreQuery,
   selected: readonly Component[],
   raw: RawSql | undefined
@@ -284,7 +314,7 @@ const plan = (
   const conds: string[] = [];
   const args: unknown[] = [];
   for (const c of q.where) {
-    const [sql, a] = sqlCondition(`${aliasOf.get(c.name)}.${ident(c.prop)}`, c);
+    const [sql, a] = sqlCondition(db, aliasOf.get(c.name)!, c);
     conds.push(sql);
     args.push(...a);
   }
@@ -798,7 +828,7 @@ export const sqliteBackend = (
         Object.assign({}, ...parts.map(p => p[row]![1])) as Record<string, Data>
       ]);
     }
-    const p = plan(q, selected, raw);
+    const p = plan(db, q, selected, raw);
     return all(db, p.sql, p.args).map(p.read);
   };
 

@@ -83,6 +83,43 @@ export const compareOrderValues = (
   return dir === 'asc' ? cmp : -cmp;
 };
 
+/**
+ * What a `where` condition may compare a value with: only another of its
+ * kind. Undefined for null, NaN, lists, objects and anything that isn't a
+ * JSON value, none of which has an order.
+ */
+export const scalarKind = (
+  v: unknown
+): 'boolean' | 'number' | 'string' | undefined => {
+  const kind = typeof v;
+  return kind === 'boolean' ||
+    kind === 'string' ||
+    (kind === 'number' && !Number.isNaN(v))
+    ? kind
+    : undefined;
+};
+
+/** `compareValues` for two values of one kind, or undefined when they have no order */
+const compareSameKind = (
+  col: Column,
+  a: unknown,
+  b: unknown
+): number | undefined => {
+  const kind = scalarKind(a);
+  return kind !== undefined && kind === scalarKind(b)
+    ? compareValues(
+        // `case_insensitive` is for text properties, not strings in JSON
+        col.type === 'json' ? { ...col, caseInsensitive: false } : col,
+        a,
+        b
+      )
+    : undefined;
+};
+
+/**
+ * Whether a property's value meets a condition (`spec/store.md#queries`).
+ * Values of different kinds are unequal and have no order.
+ */
 export const matchesCondition = (
   cond: StoreCondition,
   raw: unknown
@@ -94,38 +131,28 @@ export const matchesCondition = (
       return colEqual(cond.column, actual, target);
     case '!=':
       return !colEqual(cond.column, actual, target);
-    case '<':
+    case 'in':
       return (
         actual !== null &&
-        target !== null &&
-        compareValues(cond.column, actual, target) < 0
+        (target as readonly unknown[]).some(item =>
+          colEqual(cond.column, actual, item)
+        )
       );
-    case '<=':
-      return (
-        actual !== null &&
-        target !== null &&
-        compareValues(cond.column, actual, target) <= 0
-      );
-    case '>':
-      return (
-        actual !== null &&
-        target !== null &&
-        compareValues(cond.column, actual, target) > 0
-      );
-    case '>=':
-      return (
-        actual !== null &&
-        target !== null &&
-        compareValues(cond.column, actual, target) >= 0
-      );
-    case 'in': {
-      if (actual === null) {
+    default: {
+      const order = compareSameKind(cond.column, actual, target);
+      if (order === undefined) {
         return false;
       }
-      const list = target as readonly unknown[];
-      return list.some(
-        item => item !== null && colEqual(cond.column, actual, item)
-      );
+      switch (cond.op) {
+        case '<':
+          return order < 0;
+        case '<=':
+          return order <= 0;
+        case '>':
+          return order > 0;
+        case '>=':
+          return order >= 0;
+      }
     }
   }
 };
