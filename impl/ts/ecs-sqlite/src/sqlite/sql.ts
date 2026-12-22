@@ -4,7 +4,7 @@
  * one row per entity, with foreign keys and triggers for References and
  * temporary triggers for Change sets.
  */
-import { isSafeJson } from '@odgn/ecs/experimental/store';
+import { isSafeJson, scalarKind } from '@odgn/ecs/experimental/store';
 import {
   StoreError,
   defaultValue,
@@ -179,17 +179,33 @@ export const storedDefault = (c: Component, col: Column) =>
 export const encode = (c: Component, data: unknown): unknown[] =>
   normalise(c, data).map((v, i) => toStored(c.columns[i]!, v));
 
-/** One value of a column, as it is compared in a query */
-export const queryValue = (col: Column, v: unknown) =>
-  col.type === 'boolean' && typeof v === 'boolean'
-    ? v
-      ? 1
-      : 0
-    : (col.type === 'json' || col.type === 'array') &&
-        v !== null &&
-        v !== undefined
-      ? JSON.stringify(v)
-      : (v ?? null);
+/** The kind of value a column holds, or undefined for `json` and `array` */
+const columnKind = (type: ColumnType) => {
+  switch (type) {
+    case 'int':
+    case 'eid':
+    case 'float':
+      return 'number';
+    case 'boolean':
+      return 'boolean';
+    case 'json':
+    case 'array':
+      return undefined;
+    default:
+      return 'string';
+  }
+};
+
+/**
+ * Whether `v` is of the kind a column holds. SQLite would otherwise convert
+ * or order a value of another kind instead of finding it unequal.
+ */
+export const isColumnKind = (col: Column, v: unknown) =>
+  scalarKind(v) !== undefined && scalarKind(v) === columnKind(col.type);
+
+/** One value of a column's kind, as it is compared in a query */
+export const queryValue = (v: unknown) =>
+  typeof v === 'boolean' ? Number(v) : v;
 
 const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);

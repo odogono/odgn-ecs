@@ -1,0 +1,1856 @@
+{
+  "components": [
+    {
+      "name": "v",
+      "columns": [
+        {
+          "name": "i",
+          "type": "int"
+        },
+        {
+          "name": "f",
+          "type": "float"
+        },
+        {
+          "name": "b",
+          "type": "boolean"
+        },
+        {
+          "name": "s",
+          "type": "string"
+        },
+        {
+          "name": "ci",
+          "type": "string",
+          "case_insensitive": true
+        },
+        {
+          "name": "at",
+          "type": "datetime"
+        },
+        {
+          "name": "j",
+          "type": "json"
+        },
+        {
+          "name": "a",
+          "type": "array"
+        }
+      ]
+    },
+    {
+      "name": "link",
+      "columns": [
+        {
+          "name": "to",
+          "type": "eid"
+        }
+      ]
+    }
+  ],
+  "entities": [
+    {
+      "id": "one",
+      "components": {
+        "v": {
+          "i": 1,
+          "f": 1,
+          "b": true,
+          "s": "1",
+          "ci": "True",
+          "at": "2026-01-01T00:00:00Z",
+          "j": {
+            "a": 1,
+            "b": [
+              2,
+              {
+                "c": true,
+                "d": null
+              }
+            ]
+          },
+          "a": [1, "x"]
+        },
+        "link": {
+          "to": {
+            "$ref": "one"
+          }
+        }
+      }
+    },
+    {
+      "id": "zero",
+      "components": {
+        "v": {
+          "i": 0,
+          "f": 0,
+          "b": false,
+          "s": "0",
+          "ci": "a",
+          "at": "2026-01-02T00:00:00Z",
+          "j": 1,
+          "a": []
+        }
+      }
+    },
+    {
+      "id": "ten",
+      "components": {
+        "v": {
+          "i": 10,
+          "f": 10.5,
+          "b": true,
+          "s": "10",
+          "ci": "B",
+          "at": "1",
+          "j": "1",
+          "a": [true]
+        }
+      }
+    },
+    {
+      "id": "word",
+      "components": {
+        "v": {
+          "i": 2,
+          "f": 2,
+          "b": false,
+          "s": "true",
+          "ci": "1",
+          "at": "true",
+          "j": true,
+          "a": ["1"]
+        }
+      }
+    },
+    {
+      "id": "none",
+      "components": {
+        "v": {},
+        "link": {
+          "to": null
+        }
+      }
+    },
+    {
+      "id": "other",
+      "components": {}
+    }
+  ],
+  "cases": [
+    {
+      "name": "an int never equals true",
+      "query": {
+        "where": [["v", "i", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int != true matches every entity with the component",
+      "query": {
+        "where": [["v", "i", "!=", true]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "an int < true finds nothing",
+      "query": {
+        "where": [["v", "i", "<", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int <= true finds nothing",
+      "query": {
+        "where": [["v", "i", "<=", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int > true finds nothing",
+      "query": {
+        "where": [["v", "i", ">", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int >= true finds nothing",
+      "query": {
+        "where": [["v", "i", ">=", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int never equals false",
+      "query": {
+        "where": [["v", "i", false]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int != false matches every entity with the component",
+      "query": {
+        "where": [["v", "i", "!=", false]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "an int < false finds nothing",
+      "query": {
+        "where": [["v", "i", "<", false]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int <= false finds nothing",
+      "query": {
+        "where": [["v", "i", "<=", false]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int > false finds nothing",
+      "query": {
+        "where": [["v", "i", ">", false]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int >= false finds nothing",
+      "query": {
+        "where": [["v", "i", ">=", false]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int never equals the string \"1\"",
+      "query": {
+        "where": [["v", "i", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int != the string \"1\" matches every entity with the component",
+      "query": {
+        "where": [["v", "i", "!=", "1"]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "an int < the string \"1\" finds nothing",
+      "query": {
+        "where": [["v", "i", "<", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int <= the string \"1\" finds nothing",
+      "query": {
+        "where": [["v", "i", "<=", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int > the string \"1\" finds nothing",
+      "query": {
+        "where": [["v", "i", ">", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int >= the string \"1\" finds nothing",
+      "query": {
+        "where": [["v", "i", ">=", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int never equals a list",
+      "query": {
+        "where": [["v", "i", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int != a list matches every entity with the component",
+      "query": {
+        "where": [["v", "i", "!=", [1]]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "an int < a list finds nothing",
+      "query": {
+        "where": [["v", "i", "<", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int <= a list finds nothing",
+      "query": {
+        "where": [["v", "i", "<=", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int > a list finds nothing",
+      "query": {
+        "where": [["v", "i", ">", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int >= a list finds nothing",
+      "query": {
+        "where": [["v", "i", ">=", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int never equals an object",
+      "query": {
+        "where": [
+          [
+            "v",
+            "i",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int != an object matches every entity with the component",
+      "query": {
+        "where": [
+          [
+            "v",
+            "i",
+            "!=",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "an int < an object finds nothing",
+      "query": {
+        "where": [
+          [
+            "v",
+            "i",
+            "<",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int <= an object finds nothing",
+      "query": {
+        "where": [
+          [
+            "v",
+            "i",
+            "<=",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int > an object finds nothing",
+      "query": {
+        "where": [
+          [
+            "v",
+            "i",
+            ">",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int >= an object finds nothing",
+      "query": {
+        "where": [
+          [
+            "v",
+            "i",
+            ">=",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "an int in a list of other kinds finds nothing",
+      "query": {
+        "where": [
+          [
+            "v",
+            "i",
+            "in",
+            [
+              true,
+              false,
+              "1",
+              [1],
+              {
+                "a": 1
+              }
+            ]
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "an eid never equals true",
+      "query": {
+        "where": [["link", "to", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an eid != true matches every entity with the component",
+      "query": {
+        "where": [["link", "to", "!=", true]]
+      },
+      "expect": ["one", "none"]
+    },
+    {
+      "name": "an eid < true finds nothing",
+      "query": {
+        "where": [["link", "to", "<", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an eid <= true finds nothing",
+      "query": {
+        "where": [["link", "to", "<=", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an eid > true finds nothing",
+      "query": {
+        "where": [["link", "to", ">", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an eid >= true finds nothing",
+      "query": {
+        "where": [["link", "to", ">=", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an eid never equals the string \"1\"",
+      "query": {
+        "where": [["link", "to", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an eid != the string \"1\" matches every entity with the component",
+      "query": {
+        "where": [["link", "to", "!=", "1"]]
+      },
+      "expect": ["one", "none"]
+    },
+    {
+      "name": "an eid < the string \"1\" finds nothing",
+      "query": {
+        "where": [["link", "to", "<", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an eid <= the string \"1\" finds nothing",
+      "query": {
+        "where": [["link", "to", "<=", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an eid > the string \"1\" finds nothing",
+      "query": {
+        "where": [["link", "to", ">", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an eid >= the string \"1\" finds nothing",
+      "query": {
+        "where": [["link", "to", ">=", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an eid never equals a list",
+      "query": {
+        "where": [["link", "to", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an eid != a list matches every entity with the component",
+      "query": {
+        "where": [["link", "to", "!=", [1]]]
+      },
+      "expect": ["one", "none"]
+    },
+    {
+      "name": "an eid < a list finds nothing",
+      "query": {
+        "where": [["link", "to", "<", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an eid <= a list finds nothing",
+      "query": {
+        "where": [["link", "to", "<=", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an eid > a list finds nothing",
+      "query": {
+        "where": [["link", "to", ">", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an eid >= a list finds nothing",
+      "query": {
+        "where": [["link", "to", ">=", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an eid in a list of other kinds finds nothing",
+      "query": {
+        "where": [["link", "to", "in", [true, "1", [1]]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float never equals true",
+      "query": {
+        "where": [["v", "f", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float != true matches every entity with the component",
+      "query": {
+        "where": [["v", "f", "!=", true]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "a float < true finds nothing",
+      "query": {
+        "where": [["v", "f", "<", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float <= true finds nothing",
+      "query": {
+        "where": [["v", "f", "<=", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float > true finds nothing",
+      "query": {
+        "where": [["v", "f", ">", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float >= true finds nothing",
+      "query": {
+        "where": [["v", "f", ">=", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float never equals false",
+      "query": {
+        "where": [["v", "f", false]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float != false matches every entity with the component",
+      "query": {
+        "where": [["v", "f", "!=", false]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "a float < false finds nothing",
+      "query": {
+        "where": [["v", "f", "<", false]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float <= false finds nothing",
+      "query": {
+        "where": [["v", "f", "<=", false]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float > false finds nothing",
+      "query": {
+        "where": [["v", "f", ">", false]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float >= false finds nothing",
+      "query": {
+        "where": [["v", "f", ">=", false]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float never equals the string \"1\"",
+      "query": {
+        "where": [["v", "f", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float != the string \"1\" matches every entity with the component",
+      "query": {
+        "where": [["v", "f", "!=", "1"]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "a float < the string \"1\" finds nothing",
+      "query": {
+        "where": [["v", "f", "<", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float <= the string \"1\" finds nothing",
+      "query": {
+        "where": [["v", "f", "<=", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float > the string \"1\" finds nothing",
+      "query": {
+        "where": [["v", "f", ">", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float >= the string \"1\" finds nothing",
+      "query": {
+        "where": [["v", "f", ">=", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float never equals a list",
+      "query": {
+        "where": [["v", "f", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float != a list matches every entity with the component",
+      "query": {
+        "where": [["v", "f", "!=", [1]]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "a float < a list finds nothing",
+      "query": {
+        "where": [["v", "f", "<", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float <= a list finds nothing",
+      "query": {
+        "where": [["v", "f", "<=", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float > a list finds nothing",
+      "query": {
+        "where": [["v", "f", ">", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float >= a list finds nothing",
+      "query": {
+        "where": [["v", "f", ">=", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a float in a list of other kinds finds nothing",
+      "query": {
+        "where": [["v", "f", "in", [true, false, "1", [1]]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean never equals the number 1",
+      "query": {
+        "where": [["v", "b", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean != the number 1 matches every entity with the component",
+      "query": {
+        "where": [["v", "b", "!=", 1]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "a boolean < the number 1 finds nothing",
+      "query": {
+        "where": [["v", "b", "<", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean <= the number 1 finds nothing",
+      "query": {
+        "where": [["v", "b", "<=", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean > the number 1 finds nothing",
+      "query": {
+        "where": [["v", "b", ">", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean >= the number 1 finds nothing",
+      "query": {
+        "where": [["v", "b", ">=", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean never equals the number 0",
+      "query": {
+        "where": [["v", "b", 0]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean != the number 0 matches every entity with the component",
+      "query": {
+        "where": [["v", "b", "!=", 0]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "a boolean < the number 0 finds nothing",
+      "query": {
+        "where": [["v", "b", "<", 0]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean <= the number 0 finds nothing",
+      "query": {
+        "where": [["v", "b", "<=", 0]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean > the number 0 finds nothing",
+      "query": {
+        "where": [["v", "b", ">", 0]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean >= the number 0 finds nothing",
+      "query": {
+        "where": [["v", "b", ">=", 0]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean never equals the string \"true\"",
+      "query": {
+        "where": [["v", "b", "true"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean != the string \"true\" matches every entity with the component",
+      "query": {
+        "where": [["v", "b", "!=", "true"]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "a boolean < the string \"true\" finds nothing",
+      "query": {
+        "where": [["v", "b", "<", "true"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean <= the string \"true\" finds nothing",
+      "query": {
+        "where": [["v", "b", "<=", "true"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean > the string \"true\" finds nothing",
+      "query": {
+        "where": [["v", "b", ">", "true"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean >= the string \"true\" finds nothing",
+      "query": {
+        "where": [["v", "b", ">=", "true"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean never equals the string \"1\"",
+      "query": {
+        "where": [["v", "b", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean != the string \"1\" matches every entity with the component",
+      "query": {
+        "where": [["v", "b", "!=", "1"]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "a boolean < the string \"1\" finds nothing",
+      "query": {
+        "where": [["v", "b", "<", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean <= the string \"1\" finds nothing",
+      "query": {
+        "where": [["v", "b", "<=", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean > the string \"1\" finds nothing",
+      "query": {
+        "where": [["v", "b", ">", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean >= the string \"1\" finds nothing",
+      "query": {
+        "where": [["v", "b", ">=", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean never equals a list",
+      "query": {
+        "where": [["v", "b", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean != a list matches every entity with the component",
+      "query": {
+        "where": [["v", "b", "!=", [1]]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "a boolean < a list finds nothing",
+      "query": {
+        "where": [["v", "b", "<", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean <= a list finds nothing",
+      "query": {
+        "where": [["v", "b", "<=", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean > a list finds nothing",
+      "query": {
+        "where": [["v", "b", ">", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean >= a list finds nothing",
+      "query": {
+        "where": [["v", "b", ">=", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a boolean in a list of other kinds finds nothing",
+      "query": {
+        "where": [["v", "b", "in", [1, 0, "true", "1", [1]]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string never equals the number 1",
+      "query": {
+        "where": [["v", "s", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string != the number 1 matches every entity with the component",
+      "query": {
+        "where": [["v", "s", "!=", 1]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "a string < the number 1 finds nothing",
+      "query": {
+        "where": [["v", "s", "<", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string <= the number 1 finds nothing",
+      "query": {
+        "where": [["v", "s", "<=", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string > the number 1 finds nothing",
+      "query": {
+        "where": [["v", "s", ">", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string >= the number 1 finds nothing",
+      "query": {
+        "where": [["v", "s", ">=", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string never equals true",
+      "query": {
+        "where": [["v", "s", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string != true matches every entity with the component",
+      "query": {
+        "where": [["v", "s", "!=", true]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "a string < true finds nothing",
+      "query": {
+        "where": [["v", "s", "<", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string <= true finds nothing",
+      "query": {
+        "where": [["v", "s", "<=", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string > true finds nothing",
+      "query": {
+        "where": [["v", "s", ">", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string >= true finds nothing",
+      "query": {
+        "where": [["v", "s", ">=", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string never equals a list",
+      "query": {
+        "where": [["v", "s", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string != a list matches every entity with the component",
+      "query": {
+        "where": [["v", "s", "!=", [1]]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "a string < a list finds nothing",
+      "query": {
+        "where": [["v", "s", "<", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string <= a list finds nothing",
+      "query": {
+        "where": [["v", "s", "<=", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string > a list finds nothing",
+      "query": {
+        "where": [["v", "s", ">", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string >= a list finds nothing",
+      "query": {
+        "where": [["v", "s", ">=", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string never equals an object",
+      "query": {
+        "where": [
+          [
+            "v",
+            "s",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string != an object matches every entity with the component",
+      "query": {
+        "where": [
+          [
+            "v",
+            "s",
+            "!=",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "a string < an object finds nothing",
+      "query": {
+        "where": [
+          [
+            "v",
+            "s",
+            "<",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string <= an object finds nothing",
+      "query": {
+        "where": [
+          [
+            "v",
+            "s",
+            "<=",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string > an object finds nothing",
+      "query": {
+        "where": [
+          [
+            "v",
+            "s",
+            ">",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string >= an object finds nothing",
+      "query": {
+        "where": [
+          [
+            "v",
+            "s",
+            ">=",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "a string in a list of other kinds finds nothing",
+      "query": {
+        "where": [
+          [
+            "v",
+            "s",
+            "in",
+            [
+              1,
+              true,
+              [1],
+              {
+                "a": 1
+              }
+            ]
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "a case_insensitive string never equals the number 1",
+      "query": {
+        "where": [["v", "ci", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a case_insensitive string != the number 1 matches every entity with the component",
+      "query": {
+        "where": [["v", "ci", "!=", 1]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "a case_insensitive string < the number 1 finds nothing",
+      "query": {
+        "where": [["v", "ci", "<", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a case_insensitive string <= the number 1 finds nothing",
+      "query": {
+        "where": [["v", "ci", "<=", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a case_insensitive string > the number 1 finds nothing",
+      "query": {
+        "where": [["v", "ci", ">", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a case_insensitive string >= the number 1 finds nothing",
+      "query": {
+        "where": [["v", "ci", ">=", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a case_insensitive string never equals true",
+      "query": {
+        "where": [["v", "ci", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a case_insensitive string != true matches every entity with the component",
+      "query": {
+        "where": [["v", "ci", "!=", true]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "a case_insensitive string < true finds nothing",
+      "query": {
+        "where": [["v", "ci", "<", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a case_insensitive string <= true finds nothing",
+      "query": {
+        "where": [["v", "ci", "<=", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a case_insensitive string > true finds nothing",
+      "query": {
+        "where": [["v", "ci", ">", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a case_insensitive string >= true finds nothing",
+      "query": {
+        "where": [["v", "ci", ">=", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a case_insensitive string in a list of other kinds finds nothing",
+      "query": {
+        "where": [["v", "ci", "in", [1, true]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a datetime never equals the number 1",
+      "query": {
+        "where": [["v", "at", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a datetime != the number 1 matches every entity with the component",
+      "query": {
+        "where": [["v", "at", "!=", 1]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "a datetime < the number 1 finds nothing",
+      "query": {
+        "where": [["v", "at", "<", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a datetime <= the number 1 finds nothing",
+      "query": {
+        "where": [["v", "at", "<=", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a datetime > the number 1 finds nothing",
+      "query": {
+        "where": [["v", "at", ">", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a datetime >= the number 1 finds nothing",
+      "query": {
+        "where": [["v", "at", ">=", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a datetime never equals true",
+      "query": {
+        "where": [["v", "at", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a datetime != true matches every entity with the component",
+      "query": {
+        "where": [["v", "at", "!=", true]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "a datetime < true finds nothing",
+      "query": {
+        "where": [["v", "at", "<", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a datetime <= true finds nothing",
+      "query": {
+        "where": [["v", "at", "<=", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a datetime > true finds nothing",
+      "query": {
+        "where": [["v", "at", ">", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a datetime >= true finds nothing",
+      "query": {
+        "where": [["v", "at", ">=", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "a datetime in a list of other kinds finds nothing",
+      "query": {
+        "where": [["v", "at", "in", [1, true]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array never equals the number 1",
+      "query": {
+        "where": [["v", "a", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array != the number 1 matches every entity with the component",
+      "query": {
+        "where": [["v", "a", "!=", 1]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "an array < the number 1 finds nothing",
+      "query": {
+        "where": [["v", "a", "<", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array <= the number 1 finds nothing",
+      "query": {
+        "where": [["v", "a", "<=", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array > the number 1 finds nothing",
+      "query": {
+        "where": [["v", "a", ">", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array >= the number 1 finds nothing",
+      "query": {
+        "where": [["v", "a", ">=", 1]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array never equals true",
+      "query": {
+        "where": [["v", "a", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array != true matches every entity with the component",
+      "query": {
+        "where": [["v", "a", "!=", true]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "an array < true finds nothing",
+      "query": {
+        "where": [["v", "a", "<", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array <= true finds nothing",
+      "query": {
+        "where": [["v", "a", "<=", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array > true finds nothing",
+      "query": {
+        "where": [["v", "a", ">", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array >= true finds nothing",
+      "query": {
+        "where": [["v", "a", ">=", true]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array never equals the string \"1\"",
+      "query": {
+        "where": [["v", "a", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array != the string \"1\" matches every entity with the component",
+      "query": {
+        "where": [["v", "a", "!=", "1"]]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "an array < the string \"1\" finds nothing",
+      "query": {
+        "where": [["v", "a", "<", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array <= the string \"1\" finds nothing",
+      "query": {
+        "where": [["v", "a", "<=", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array > the string \"1\" finds nothing",
+      "query": {
+        "where": [["v", "a", ">", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array >= the string \"1\" finds nothing",
+      "query": {
+        "where": [["v", "a", ">=", "1"]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array never equals an object",
+      "query": {
+        "where": [
+          [
+            "v",
+            "a",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array != an object matches every entity with the component",
+      "query": {
+        "where": [
+          [
+            "v",
+            "a",
+            "!=",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": ["one", "zero", "ten", "word", "none"]
+    },
+    {
+      "name": "an array < an object finds nothing",
+      "query": {
+        "where": [
+          [
+            "v",
+            "a",
+            "<",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array <= an object finds nothing",
+      "query": {
+        "where": [
+          [
+            "v",
+            "a",
+            "<=",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array > an object finds nothing",
+      "query": {
+        "where": [
+          [
+            "v",
+            "a",
+            ">",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array >= an object finds nothing",
+      "query": {
+        "where": [
+          [
+            "v",
+            "a",
+            ">=",
+            {
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array in a list of other kinds finds nothing",
+      "query": {
+        "where": [
+          [
+            "v",
+            "a",
+            "in",
+            [
+              1,
+              true,
+              "1",
+              {
+                "a": 1
+              }
+            ]
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "in skips values of other kinds and keeps the rest",
+      "query": {
+        "where": [["v", "i", "in", [true, "10", null, 2, [0]]]]
+      },
+      "expect": ["word"]
+    },
+    {
+      "name": "in on a boolean skips numbers",
+      "query": {
+        "where": [["v", "b", "in", [1, 0, "true", false]]]
+      },
+      "expect": ["zero", "word"]
+    },
+    {
+      "name": "in on a string skips numbers",
+      "query": {
+        "where": [["v", "s", "in", [1, 10, "0"]]]
+      },
+      "expect": ["zero"]
+    },
+    {
+      "name": "an int compares with a fraction",
+      "query": {
+        "where": [["v", "i", ">", 1.5]]
+      },
+      "expect": ["ten", "word"]
+    },
+    {
+      "name": "an int equals a whole-number float",
+      "query": {
+        "where": [["v", "i", 2.0]]
+      },
+      "expect": ["word"]
+    },
+    {
+      "name": "a boolean orders false before true",
+      "query": {
+        "where": [["v", "b", "<", true]]
+      },
+      "expect": ["zero", "word"]
+    },
+    {
+      "name": "a boolean >= true",
+      "query": {
+        "where": [["v", "b", ">=", true]]
+      },
+      "expect": ["one", "ten"]
+    },
+    {
+      "name": "a json object equals one with its keys in another order",
+      "query": {
+        "where": [
+          [
+            "v",
+            "j",
+            {
+              "b": [
+                2,
+                {
+                  "d": null,
+                  "c": true
+                }
+              ],
+              "a": 1
+            }
+          ]
+        ]
+      },
+      "expect": ["one"]
+    },
+    {
+      "name": "a json object differs from one with other values",
+      "query": {
+        "where": [
+          [
+            "v",
+            "j",
+            {
+              "a": 1,
+              "b": [2]
+            }
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "a json number equals only a number",
+      "query": {
+        "where": [["v", "j", 1]]
+      },
+      "expect": ["zero"]
+    },
+    {
+      "name": "a json string equals only a string",
+      "query": {
+        "where": [["v", "j", "1"]]
+      },
+      "expect": ["ten"]
+    },
+    {
+      "name": "a json boolean equals only a boolean",
+      "query": {
+        "where": [["v", "j", true]]
+      },
+      "expect": ["word"]
+    },
+    {
+      "name": "a json property equals null when unset",
+      "query": {
+        "where": [["v", "j", null]]
+      },
+      "expect": ["none"]
+    },
+    {
+      "name": "a json property != null",
+      "query": {
+        "where": [["v", "j", "!=", null]]
+      },
+      "expect": ["one", "zero", "ten", "word"]
+    },
+    {
+      "name": "json != keeps other kinds and null",
+      "query": {
+        "where": [["v", "j", "!=", 1]]
+      },
+      "expect": ["one", "ten", "word", "none"]
+    },
+    {
+      "name": "json in compares each value by its kind",
+      "query": {
+        "where": [["v", "j", "in", [true, "1", null, [1]]]]
+      },
+      "expect": ["ten", "word"]
+    },
+    {
+      "name": "json < a number compares only numbers",
+      "query": {
+        "where": [["v", "j", "<", 5]]
+      },
+      "expect": ["zero"]
+    },
+    {
+      "name": "json >= a number compares only numbers",
+      "query": {
+        "where": [["v", "j", ">=", 1]]
+      },
+      "expect": ["zero"]
+    },
+    {
+      "name": "json <= a string compares only strings",
+      "query": {
+        "where": [["v", "j", "<=", "2"]]
+      },
+      "expect": ["ten"]
+    },
+    {
+      "name": "json > a boolean compares only booleans",
+      "query": {
+        "where": [["v", "j", ">", false]]
+      },
+      "expect": ["word"]
+    },
+    {
+      "name": "json <= an equal object finds nothing",
+      "query": {
+        "where": [
+          [
+            "v",
+            "j",
+            "<=",
+            {
+              "a": 1,
+              "b": [
+                2,
+                {
+                  "c": true,
+                  "d": null
+                }
+              ]
+            }
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array equals an equal list",
+      "query": {
+        "where": [["v", "a", [1, "x"]]]
+      },
+      "expect": ["one"]
+    },
+    {
+      "name": "an array tells its items' kinds apart",
+      "query": {
+        "where": [["v", "a", [1]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array != a list keeps null",
+      "query": {
+        "where": [["v", "a", "!=", ["1"]]]
+      },
+      "expect": ["one", "zero", "ten", "none"]
+    },
+    {
+      "name": "an array in a list of lists",
+      "query": {
+        "where": [["v", "a", "in", [[true], [], 1]]]
+      },
+      "expect": ["zero", "ten"]
+    },
+    {
+      "name": "an array >= a list finds nothing",
+      "query": {
+        "where": [["v", "a", ">=", []]]
+      },
+      "expect": []
+    },
+    {
+      "name": "an array < a list finds nothing",
+      "query": {
+        "where": [["v", "a", "<", [9]]]
+      },
+      "expect": []
+    },
+    {
+      "name": "limit counts only json matches",
+      "query": {
+        "where": [["v", "j", "!=", 1]],
+        "limit": 2,
+        "eids": ["zero", "ten", "word", "none"]
+      },
+      "expect": ["ten", "word"]
+    }
+  ]
+}

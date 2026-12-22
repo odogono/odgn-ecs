@@ -6,6 +6,7 @@
  */
 import {
   entityAllocation,
+  matchesCondition,
   parseStoredWorldTime,
   type ChangeNote,
   type HostGetResult,
@@ -51,6 +52,7 @@ import {
   foreignKeys,
   ident,
   indexSql,
+  isColumnKind,
   queryValue,
   sqlColumn,
   storedDefault,
@@ -225,23 +227,30 @@ const readDefinition = (name: string, json: string): Component => {
   }
 };
 
+/**
+ * Whether a condition is on JSON. SQLite holds it as text, in which equal
+ * values can differ by key order or by how a number is written, so `plan`
+ * reads the value with each row and it is compared once decoded.
+ */
+const isJsonCondition = ({ column }: StoreCondition) =>
+  column.type === 'json' || column.type === 'array';
+
 const sqlCondition = (
   lhs: string,
-  { column: col, op, value }: StoreCondition
+  { column: col, op, value = null }: StoreCondition
 ): [string, unknown[]] => {
-  switch (op) {
-    case '==':
-      return [`${lhs} IS ?`, [queryValue(col, value)]];
-    case '!=':
-      return [`${lhs} IS NOT ?`, [queryValue(col, value)]];
-    case 'in':
-      return [
-        `${lhs} IN (SELECT value FROM json_each(?))`,
-        [JSON.stringify((value as unknown[]).map(v => queryValue(col, v)))]
-      ];
-    default:
-      return [`${lhs} ${op} ?`, [queryValue(col, value)]];
+  if (op === 'in') {
+    const values = (value as unknown[]).filter(v => isColumnKind(col, v));
+    return [
+      `${lhs} IN (SELECT value FROM json_each(?))`,
+      [JSON.stringify(values.map(queryValue))]
+    ];
   }
+  if (value !== null && !isColumnKind(col, value)) {
+    return [op === '!=' ? '1' : '0', []];
+  }
+  const sqlOp = op === '==' ? 'IS' : op === '!=' ? 'IS NOT' : op;
+  return [`${lhs} ${sqlOp} ?`, [queryValue(value)]];
 };
 
 /**
@@ -283,7 +292,11 @@ const plan = (
 
   const conds: string[] = [];
   const args: unknown[] = [];
+  const jsonConds = q.where.filter(isJsonCondition);
   for (const c of q.where) {
+    if (isJsonCondition(c)) {
+      continue;
+    }
     const [sql, a] = sqlCondition(`${aliasOf.get(c.name)}.${ident(c.prop)}`, c);
     conds.push(sql);
     args.push(...a);
@@ -315,12 +328,14 @@ const plan = (
     eid
   ].join(', ');
 
+  // With JSON conditions the page is taken from the rows that meet them
+  const pageInSql = jsonConds.length === 0;
   let limitSql = '';
-  if (q.limit !== undefined) {
+  if (pageInSql && q.limit !== undefined) {
     limitSql = ' LIMIT ?';
     args.push(q.limit);
   }
-  if (q.offset !== undefined) {
+  if (pageInSql && q.offset !== undefined) {
     limitSql = `${limitSql || ' LIMIT -1'} OFFSET ?`;
     args.push(q.offset);
   }
@@ -340,8 +355,12 @@ const plan = (
     ];
   });
 
+  const jsonCols = jsonConds.map(
+    (c, i) => `${aliasOf.get(c.name)}.${ident(c.prop)} AS j${i}`
+  );
+
   const sql =
-    `SELECT ${[`${eid} AS eid`, ...cols].join(', ')} FROM ${from}${joins}${without}` +
+    `SELECT ${[`${eid} AS eid`, ...jsonCols, ...cols].join(', ')} FROM ${from}${joins}${without}` +
     `${whereSql} ORDER BY ${orderSql}${limitSql}`;
 
   // The row keys are worked out once per query, not once per row
@@ -375,7 +394,27 @@ const plan = (
     return [Number(row.eid), data];
   };
 
-  return { args, read, sql };
+  const readAll = (
+    rows: Record<string, unknown>[]
+  ): [Eid, Record<string, Data>][] => {
+    if (pageInSql) {
+      return rows.map(read);
+    }
+    const start = q.offset ?? 0;
+    return rows
+      .filter(row =>
+        jsonConds.every((c, i) =>
+          matchesCondition(
+            c,
+            decodeValue(c.column.type, row[`j${i}`], c.name, c.prop)
+          )
+        )
+      )
+      .slice(start, q.limit === undefined ? undefined : start + q.limit)
+      .map(read);
+  };
+
+  return { args, readAll, sql };
 };
 
 export type SqliteBackendOptions = {
@@ -790,16 +829,20 @@ export const sqliteBackend = (
   ): [Eid, Record<string, Data>][] => {
     if (selected.length > MAX_JOINS) {
       const parts: [Eid, Record<string, Data>][][] = [];
-      for (let i = 0; i < selected.length; i += MAX_JOINS) {
-        parts.push(selectSql(q, selected.slice(i, i + MAX_JOINS), raw));
-      }
+      // One read transaction, or part of the one that is open, so every
+      // statement sees the same rows
+      inSavepoint('odgn_ecs_select', () => {
+        for (let i = 0; i < selected.length; i += MAX_JOINS) {
+          parts.push(selectSql(q, selected.slice(i, i + MAX_JOINS), raw));
+        }
+      });
       return parts[0]!.map(([eid], row) => [
         eid,
         Object.assign({}, ...parts.map(p => p[row]![1])) as Record<string, Data>
       ]);
     }
     const p = plan(q, selected, raw);
-    return all(db, p.sql, p.args).map(p.read);
+    return p.readAll(all(db, p.sql, p.args));
   };
 
   const tableExists = (name: string) =>

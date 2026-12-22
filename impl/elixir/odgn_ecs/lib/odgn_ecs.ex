@@ -697,7 +697,8 @@ defmodule OdgnEcs do
       tests equality, and a `nil` value matches a missing one.
       `{component, property, op, value}` takes an `op` from `:==`, `:!=`,
       `:<`, `:<=`, `:>`, `:>=` and `:in` (with a list). A condition implies
-      its component.
+      its component. Values of different kinds, such as `1`, `true` and
+      `"1"`, are unequal and have no order.
     * `:eids` - only these entities.
     * `:order_by` - `{component, property}` or `{component, property, :desc}`,
       or a list of them. Entity id breaks ties.
@@ -739,12 +740,15 @@ defmodule OdgnEcs do
     if Enum.any?(required, &is_nil(component(world, &1))) do
       nil
     else
-      for {name, prop, op, value} <- where do
-        fetch_column!(world, name, prop)
+      where =
+        for {name, prop, op, value} <- where do
+          col = fetch_column!(world, name, prop)
 
-        if op == :in and not is_list(value),
-          do: raise(ArgumentError, "Bad value for :in: #{inspect(value)}")
-      end
+          if op == :in and not is_list(value),
+            do: raise(ArgumentError, "Bad value for :in: #{inspect(value)}")
+
+          {name, prop, op, condition_value(col, value)}
+        end
 
       for {name, prop, _} <- order_by, do: fetch_column!(world, name, prop)
 
@@ -773,6 +777,16 @@ defmodule OdgnEcs do
 
   defp condition(other),
     do: raise(ArgumentError, "Unknown query condition: #{inspect(other)}")
+
+  # A value for a JSON property as it would read back once stored, so
+  # backends compare like with like
+  defp condition_value(%{type: t}, value) when t in [:json, :array] do
+    value |> JSON.encode!() |> JSON.decode!()
+  rescue
+    _ -> reraise ArgumentError, "Not a JSON value: #{inspect(value)}", __STACKTRACE__
+  end
+
+  defp condition_value(_col, value), do: value
 
   defp order({name, prop}), do: {name, prop, :asc}
   defp order({name, prop, dir}) when dir in [:asc, :desc], do: {name, prop, dir}

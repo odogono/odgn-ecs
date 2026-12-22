@@ -128,11 +128,11 @@ const emptyState = (worldId: string): MemoryState => ({
 });
 
 const uniqueKey = (col: Column, value: unknown): string => {
-  if (col.type === 'json' || col.type === 'array') {
-    return `j:${canonicalJson(value)}`;
-  }
   if (col.caseInsensitive && typeof value === 'string') {
     return `s:${asciiLower(value)}`;
+  }
+  if (col.type === 'json' || col.type === 'array') {
+    return `j:${canonicalJson(value)}`;
   }
   return `${typeof value}:${String(value)}`;
 };

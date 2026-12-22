@@ -1,0 +1,69 @@
+{
+  "components": [
+    {
+      "name": "v",
+      "columns": [{ "name": "j", "type": "json", "case_insensitive": true }]
+    }
+  ],
+  "entities": [
+    { "id": "upper", "components": { "v": { "j": "A" } } },
+    { "id": "lower", "components": { "v": { "j": "a" } } },
+    { "id": "b", "components": { "v": { "j": "B" } } },
+    { "id": "list", "components": { "v": { "j": ["A"] } } },
+    { "id": "object", "components": { "v": { "j": { "k": "A" } } } },
+    { "id": "number", "components": { "v": { "j": 1 } } },
+    { "id": "none", "components": { "v": { "j": null } } }
+  ],
+  "cases": [
+    {
+      "name": "== ignores the case of a string",
+      "query": { "where": [["v", "j", "==", "a"]] },
+      "expect": ["upper", "lower"]
+    },
+    {
+      "name": "!= ignores the case of a string",
+      "query": { "where": [["v", "j", "!=", "a"]] },
+      "expect": ["b", "list", "object", "number", "none"]
+    },
+    {
+      "name": "< ignores the case of a string",
+      "query": { "where": [["v", "j", "<", "a"]] },
+      "expect": []
+    },
+    {
+      "name": "<= ignores the case of a string",
+      "query": { "where": [["v", "j", "<=", "a"]] },
+      "expect": ["upper", "lower"]
+    },
+    {
+      "name": "> ignores the case of a string",
+      "query": { "where": [["v", "j", ">", "A"]] },
+      "expect": ["b"]
+    },
+    {
+      "name": ">= ignores the case of a string",
+      "query": { "where": [["v", "j", ">=", "B"]] },
+      "expect": ["b"]
+    },
+    {
+      "name": "in ignores the case of a string",
+      "query": { "where": [["v", "j", "in", [true, "a"]]] },
+      "expect": ["upper", "lower"]
+    },
+    {
+      "name": "a string nested in a list keeps its case",
+      "query": { "where": [["v", "j", "==", ["a"]]] },
+      "expect": []
+    },
+    {
+      "name": "a string nested in an object keeps its case",
+      "query": { "where": [["v", "j", "==", { "k": "a" }]] },
+      "expect": []
+    },
+    {
+      "name": "an equal list still matches",
+      "query": { "where": [["v", "j", "==", ["A"]]] },
+      "expect": ["list"]
+    }
+  ]
+}

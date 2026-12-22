@@ -34,7 +34,10 @@ defmodule OdgnEcs.Store do
     * `:with` - components every result has, each defined, including
       those `:where` names.
     * `:where` - `{component, property, op, value}`, every property known
-      and every op valid; `:in` always has a list.
+      and every op valid; `:in` always has a list. A value may be of another
+      kind than its property, and then equals nothing and has no order
+      (`OdgnEcs.Condition`). For a `:json` or `:array` property it is JSON
+      as it would read back.
     * `:eids` - only these entities, or `nil`.
     * `:order_by` - `{component, property, :asc | :desc}`.
     * `:limit` - at most this many, or `nil`.
