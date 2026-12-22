@@ -12,7 +12,7 @@ An entity-component store in TypeScript and Elixir. Both default to private memo
 - `spec/`: the written rules, indexed in `spec/README.md`. `spec/discrepancies.md` lists where the languages still differ; check there before taking a difference for a bug, and move an entry to Resolved when you fix it.
 - `corpus/`: the shared cases every implementation runs. `corpus/README.md` has their format and the one table of which test runs each suite.
 - `spec/ecs-baseline/`: the pre-extraction evidence. Its generators only run in Hero World. Don't regenerate it here.
-- `examples/arcade`, `bench/`, `tools/`. `tools/interchange` passes World files between the languages: run `bun run check:interchange` after changing storage, EDL or the engine.
+- `examples/arcade`, `bench/`, `tools/`. `tools/interchange` passes World files between the languages (`bun run check:interchange`), and `tools/conformance` runs generated Store-op cases across every backend (`bun run check:conformance`).
 - `docs/adr/` and `GLOSSARY.md`: decisions and terms (`docs/agents/domain.md`).
 - [Plans](docs/plans/README.md) link issues to stages, implementation PRs and current specs. `docs/import/`: how the code came from Hero World.
 

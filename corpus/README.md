@@ -76,7 +76,7 @@ Each case builds the World from `components` and `entities`, as the query cases 
   - `["savepoint", name]`, `["release", name]` and `["rollback_to", name]`. `rollback_to` also ends the savepoint.
   - `["host_define", name, key_type]`, `["host_put", collection, key, value]`, `["host_delete", collection, key]`
 - **`ops`**, which check it:
-  - `["fails", kind, op]` runs `op` and expects it to fail with that error kind, such as `unknown_entity` or `constraint` ([the codes](../spec/store.md#errors)).
+  - `["fails", kind, op]` runs `op` and expects it to fail with that error kind, such as `unknown_entity`, `constraint`, `invalid_transaction` ([the codes](../spec/store.md#errors)), or `argument_error` for the language's argument error (such as a malformed `query`).
   - `["inspect_definitions", page, names]` checks a page of Component Definition names.
   - `["inspect_entities", query, labels]` checks Entity identities in query order. Both lists accept `offset` and `limit`.
   - `["inspect_entity", label, components]` checks an Entity's Components, or `null` for an absent Entity.

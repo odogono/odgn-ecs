@@ -261,6 +261,28 @@ export const buildStore = (
   };
 };
 
+const SHARED_ERROR_CODES = new Set([
+  'authority_required',
+  'constraint',
+  'dangling_reference',
+  'incompatible_change',
+  'invalid_component',
+  'invalid_format',
+  'invalid_transaction',
+  'invalid_value',
+  'lossy_transfer',
+  'missing_value',
+  'newer_format',
+  'referenced',
+  'reserved_column',
+  'unavailable_backend',
+  'uncommitted_transaction',
+  'unknown_collection',
+  'unknown_component',
+  'unknown_entity',
+  'unknown_property'
+]);
+
 // Wrap only the Store / Inspect call itself so interpreter mistakes outside
 // the library call (such as missing test labels or systems) are never hidden
 // as `argument_error`.
@@ -269,7 +291,10 @@ const callStore = (fn: () => unknown): TraceEntry => {
     return { status: 'ok', value: fn() };
   } catch (error) {
     if (error instanceof StoreError) {
-      return { error: error.code, status: 'error' };
+      return {
+        error: SHARED_ERROR_CODES.has(error.code) ? error.code : 'other',
+        status: 'error'
+      };
     }
     if (error instanceof TypeError) {
       return { error: 'argument_error', status: 'error' };

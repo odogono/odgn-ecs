@@ -2,23 +2,23 @@
 
 [Issue #114](https://github.com/odogono/odgn-ecs/issues/114) generates Store-op cases, runs each on every storage backend in both languages, and shrinks any disagreement to a case the corpus runners can run. It ships as three PRs, in the order below. Keep the issue open until all three ship.
 
-| Stage | Implementation | Current rules |
-| --- | --- | --- |
-| 1. Transaction misuse and savepoint names | Merged [#136](https://github.com/odogono/odgn-ecs/pull/136) | [Transactions](../../spec/store.md#transactions) and [Errors](../../spec/store.md#errors) |
-| 2. Shared interpreters and the `query` op | Merged [#133](https://github.com/odogono/odgn-ecs/pull/133) | [Store-op cases](../../corpus/README.md) |
-| 3. Generator, workers and CI | Planned | [Checks](../agents/checks.md) |
+| Stage                                     | Implementation                                                 | Current rules                                                                             |
+| ----------------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| 1. Transaction misuse and savepoint names | Merged [#136](https://github.com/odogono/odgn-ecs/pull/136)    | [Transactions](../../spec/store.md#transactions) and [Errors](../../spec/store.md#errors) |
+| 2. Shared interpreters and the `query` op | Merged [#133](https://github.com/odogono/odgn-ecs/pull/133)    | [Store-op cases](../../corpus/README.md)                                                  |
+| 3. Generator, workers and CI              | In review [#141](https://github.com/odogono/odgn-ecs/pull/141) | [Checks](../agents/checks.md)                                                             |
 
-A bug the generator finds gets its own fix PR, with a permanent shared case, under [ADR 0001](../adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md). Run the generator from stage 3's branch to find them, and merge the fixes before stage 3, so its CI step passes from the start.
+A bug the generator finds gets its own fix PR, with a permanent shared case, under [ADR 0001](../adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md). Run the generator from stage 3's branch to find them, and merge the fixes before stage 3, so its CI step passes from the start. Bugs found before stage 3 landed were fixed in [#138](https://github.com/odogono/odgn-ecs/pull/138), [#139](https://github.com/odogono/odgn-ecs/pull/139) and [#140](https://github.com/odogono/odgn-ecs/pull/140).
 
 ## 1. Transaction misuse and savepoint names
 
 At `0b91d12`, backends in the same language disagree, with no rule in the spec for the first two rows:
 
-| Sequence | Memory in both languages, and Mnesia | SQLite in both languages |
-| --- | --- | --- |
-| `begin` inside a transaction or savepoint | nests, so one `rollback` undoes only the inner part | fails, and `rollback` then undoes everything |
-| `commit` with nothing open | succeeds | fails |
-| savepoints `A` then `a`, then `rollback_to A` | undoes both | undoes only `a`, since SQLite ignores case in savepoint names |
+| Sequence                                      | Memory in both languages, and Mnesia                | SQLite in both languages                                      |
+| --------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------- |
+| `begin` inside a transaction or savepoint     | nests, so one `rollback` undoes only the inner part | fails, and `rollback` then undoes everything                  |
+| `commit` with nothing open                    | succeeds                                            | fails                                                         |
+| savepoints `A` then `a`, then `rollback_to A` | undoes both                                         | undoes only `a`, since SQLite ignores case in savepoint names |
 
 The new rules:
 
@@ -47,7 +47,7 @@ It covers every Store op, including the inspection, Recording and System ops tha
 - **One entry per op:** `{status: "ok", value}` or `{status: "error", error}`. Entity IDs are the real numbers, since [the spec fixes their allocation](../../spec/store.md#entities). Error messages are left out.
 - **The committed state:** roll back a transaction that is still open, then record the Change set, definitions, Entities and Components, and Host collections.
 
-The language's argument error (`TypeError` or `ArgumentError`) is `argument_error`. The Store's codes are returned as they are, including those under a backend's own name, which stage 3 normalises.
+The language's argument error (`TypeError` or `ArgumentError`) is `argument_error`. Shared error codes in [`spec/store.md`](../../spec/store.md#errors) are returned as they are, and codes under a backend's own name (`memory`, `sqlite`, `mnesia`) are normalised to `other` inside the interpreters.
 
 The `query` op is `["query", options, expect]`, with an optional `select` in its options. It also runs inside transactions and savepoints, where inspection returns `busy`. The cases are in [`corpus/changes/queries.json`](../../corpus/changes/queries.json).
 
@@ -59,11 +59,11 @@ The tool lives in `tools/conformance/`. Its README documents the worker protocol
 
 One long-lived process per language speaks JSON lines. The TypeScript worker serves memory and SQLite. The Elixir worker is a script run with `mix run` from `odgn_ecs_sqlite`. It loads the interpreter by relative path and serves memory, SQLite and Mnesia.
 
-| Message | Shape |
-| --- | --- |
-| Start, from the worker | the protocol version and its backends |
-| Request | `{id, backend, case}`, with `case` in the corpus format |
-| Reply | `{id, trace}`, or `{id, crash}` when the interpreter itself fails |
+| Message                | Shape                                                             |
+| ---------------------- | ----------------------------------------------------------------- |
+| Start, from the worker | the protocol version and its backends                             |
+| Request                | `{id, backend, case}`, with `case` in the corpus format           |
+| Reply                  | `{id, trace}`, or `{id, crash}` when the interpreter itself fails |
 
 Only protocol messages go to standard output. Each request gets a fresh World. A crash or a timeout fails that case and restarts the worker.
 
@@ -80,7 +80,7 @@ Not generated at first: Host collections, `import`, the allocation floor, inspec
 
 ### Comparing
 
-Before comparing, an error code under a backend's own name (`memory`, `sqlite` or `mnesia`) becomes `other`, because [the spec](../../spec/store.md#errors) doesn't define those.
+Error codes under a backend's own name (`memory`, `sqlite` or `mnesia`) are normalised to `other` by the interpreters, because [the spec](../../spec/store.md#errors) doesn't define those.
 
 Compare each backend's trace with TypeScript memory's. That is a fixed point for comparison, not the reference. Objects compare without regard to key order, and numbers by value, so `2` equals `2.0` (S3).
 

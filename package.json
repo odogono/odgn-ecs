@@ -5,6 +5,7 @@
   "workspaces": [
     "impl/ts/*",
     "examples/*",
+    "tools/conformance",
     "tools/interchange"
   ],
   "scripts": {
@@ -21,6 +22,7 @@
     "typecheck": "bun tools/typecheck/check.ts",
     "test": "bun test tools && bun run --filter @odgn/ecs --filter @odgn/ecs-sqlite --filter @odgn/ecs-talk --filter arcade test",
     "changelog": "bun tools/commits/changelog.ts",
+    "check:conformance": "bun run --cwd tools/conformance check",
     "check:interchange": "bun run --cwd tools/interchange check",
     "bench": "bun bench/arcade.ts",
     "bench:stores": "bun examples/arcade/scripts/bench-stores.ts",

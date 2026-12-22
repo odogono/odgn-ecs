@@ -323,6 +323,58 @@
         ],
         ["b", "tag", "removed", null]
       ]
+    },
+    {
+      "name": "a malformed query fails with argument_error without disturbing an open transaction",
+      "ops": [
+        ["begin"],
+        [
+          "put",
+          "a",
+          "stats",
+          {
+            "hp": 15
+          }
+        ],
+        [
+          "fails",
+          "argument_error",
+          [
+            "query",
+            {
+              "where": [["stats", "no_such", 1]]
+            }
+          ]
+        ],
+        [
+          "fails",
+          "argument_error",
+          [
+            "query",
+            {
+              "where": [["stats", "hp", "in", 1]]
+            }
+          ]
+        ],
+        [
+          "query",
+          {
+            "where": [["stats", "hp", 15]]
+          },
+          ["a"]
+        ],
+        ["commit"]
+      ],
+      "expect": [
+        [
+          "a",
+          "stats",
+          "changed",
+          {
+            "hp": 15
+          }
+        ]
+      ]
     }
   ]
 }
