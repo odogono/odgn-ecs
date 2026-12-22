@@ -39,9 +39,13 @@ end
 
 defmodule OdgnEdl.ComponentDef do
   @moduledoc "A component definition: a `def` block declaring a component's columns."
-  defstruct name: nil, columns: []
+  defstruct name: nil, columns: [], location: nil
 
-  @type t :: %__MODULE__{name: String.t(), columns: [OdgnEdl.Column.t()]}
+  @type t :: %__MODULE__{
+          name: String.t(),
+          columns: [OdgnEdl.Column.t()],
+          location: map() | nil
+        }
 end
 
 defmodule OdgnEdl.Column do

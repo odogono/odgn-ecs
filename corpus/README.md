@@ -214,7 +214,7 @@ A `parse`, `compose`, `build` or `migrate` step may have an `expect`. It checks 
   - `missing_component`
   - `missing_property`
   - `circular`
-  - `empty_name`, `duplicate_name`, `duplicate_component`, `duplicate_property`
+  - `empty_name`, `duplicate_name`, `duplicate_definition`, `duplicate_component`, `duplicate_property`
   - `unknown_atom`, `missing_target`, `override_conflict`
   - `invalid_extend`
   - `already_built`

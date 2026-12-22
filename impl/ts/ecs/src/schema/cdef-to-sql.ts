@@ -49,6 +49,8 @@ const toSqlType = (col: CDefColumnInfo, columnName: string): string => {
   }
 };
 
+const escapeSqlString = (value: string): string => value.replaceAll("'", "''");
+
 const normalizeDefault = (
   val: unknown,
   type?: CDefColumnInfo['type']
@@ -61,7 +63,7 @@ const normalizeDefault = (
     if (up === 'CURRENT_TIMESTAMP') {
       return 'DEFAULT CURRENT_TIMESTAMP';
     }
-    return `DEFAULT '${val}'`;
+    return `DEFAULT '${escapeSqlString(val)}'`;
   }
   if (typeof val === 'number') {
     if (type === 'float' && Number.isInteger(val)) {
@@ -72,7 +74,14 @@ const normalizeDefault = (
   if (typeof val === 'boolean') {
     return `DEFAULT ${val ? '1' : '0'}`;
   }
-  return `DEFAULT '${String(val)}'`;
+  if (
+    typeof val === 'object' &&
+    val !== null &&
+    Object.prototype.toString.call(val) !== '[object Date]'
+  ) {
+    return `DEFAULT '${escapeSqlString(JSON.stringify(val))}'`;
+  }
+  return `DEFAULT '${escapeSqlString(String(val))}'`;
 };
 
 const buildColumnDef = (

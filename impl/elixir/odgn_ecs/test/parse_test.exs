@@ -181,6 +181,7 @@ defmodule OdgnEdl.ParseTest do
     def user {
       props: json default { "name": "John", "age": 30 }
       list: json default [1, 2]
+      settings: json null is_unique default {"mode": "auto"}
     }
     entity anon {
       user { props: { name: "Jane", age: 25, favs: [1, 2, 3] } }
@@ -192,7 +193,13 @@ defmodule OdgnEdl.ParseTest do
                name: "user",
                columns: [
                  %Column{name: "props", type: "json", default: %{"name" => "John", "age" => 30}},
-                 %Column{name: "list", type: "json", default: [1, 2]}
+                 %Column{name: "list", type: "json", default: [1, 2]},
+                 %Column{
+                   name: "settings",
+                   type: "json",
+                   unique: true,
+                   default: %{"mode" => "auto"}
+                 }
                ]
              },
              %Entity{
@@ -202,6 +209,41 @@ defmodule OdgnEdl.ParseTest do
                }
              }
            ]
+  end
+
+  test "keeps single-line defs and unquoted defaults valid and rejects unrecognised tokens" do
+    assert [%ComponentDef{name: "p", columns: [%Column{name: "x", type: "int"}]}] =
+             parse!("def p { x: int }")
+
+    assert [
+             %ComponentDef{
+               name: "note",
+               columns: [
+                 %Column{name: "title", type: "string", default: "hello world"},
+                 %Column{name: "width", type: "string", default: ~s(5" wide)},
+                 %Column{name: "raw", type: "string", default: ~s("abc)}
+               ]
+             }
+           ] =
+             parse!(~s"""
+             def note {
+               title: string default hello world # comment
+               width: string default 5" wide # comment
+               raw: string default "abc
+             }
+             """)
+
+    assert {:error, %Error{kind: :syntax, source: "<input>", line: 1, column: 16}} =
+             OdgnEdl.parse("def p { x: int y: int }")
+
+    assert {:error, %Error{kind: :syntax, source: "<input>", line: 2, column: 14}} =
+             OdgnEdl.parse("def p {\n  x: int not nul defualt 3\n}")
+
+    assert {:error, %Error{kind: :syntax, source: "<input>", line: 1, column: 24}} =
+             OdgnEdl.parse("def p { x: int default }")
+
+    assert {:error, %Error{kind: :syntax, source: "<input>", line: 1, column: 21}} =
+             OdgnEdl.parse("def p { x: int # c }")
   end
 
   test "parses definitions of every kind mixed together" do

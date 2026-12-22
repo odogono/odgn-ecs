@@ -4,7 +4,7 @@
 
 | Stage | Depends on | Implementation | Current rules |
 | --- | --- | --- | --- |
-| 1. Strict `def` blocks | None | Planned, [#132](https://github.com/odogono/odgn-ecs/issues/132) | [EDL](../../spec/edl.md#validation-and-diagnostics) |
+| 1. Strict `def` blocks | None | In review [#144](https://github.com/odogono/odgn-ecs/pull/144) | [Composition](../../spec/edl.md#composition) and [Validation and diagnostics](../../spec/edl.md#validation-and-diagnostics) |
 | 2. Component catalogue | None | Planned | New section in [the Store spec](../../spec/store.md) |
 | 3. `edl check` | 2 | Planned | `impl/ts/edl-tools/README.md` |
 | 4. `edl compare` | 3 | Planned | `impl/ts/edl-tools/README.md` |

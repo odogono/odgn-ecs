@@ -20,6 +20,7 @@ defmodule OdgnEdl.Composition do
     defs = for %ComponentDef{} = d <- nodes, do: d
     declarations = Enum.reject(nodes, &is_struct(&1, ComponentDef))
     {layers, errors} = Enum.map_reduce(declarations, [], &layer/2)
+    errors = check_duplicate_defs(defs, errors)
     {edits, subjects} = Enum.split_with(layers, &is_struct(&1, Override))
     edits = Enum.reject(edits, &(&1.name == ""))
     {named, errors} = Enum.reduce(subjects, {%{}, errors}, &declare/2)
@@ -79,6 +80,33 @@ defmodule OdgnEdl.Composition do
          entities: entities
        }}
     end
+  end
+
+  defp check_duplicate_defs(defs, errors) do
+    {_seen, errors} =
+      Enum.reduce(defs, {%{}, errors}, fn %ComponentDef{name: name, location: loc} = d,
+                                          {seen, errors} ->
+        case seen[name] do
+          nil ->
+            {Map.put(seen, name, d), errors}
+
+          prev ->
+            {seen,
+             [
+               Error.at(
+                 :duplicate_definition,
+                 "Component Definition '#{name}' is defined more than once",
+                 loc,
+                 name,
+                 nil,
+                 [prev.location]
+               )
+               | errors
+             ]}
+        end
+      end)
+
+    errors
   end
 
   defp declare(%{name: name}, {_, _} = state) when name in [nil, ""], do: state

@@ -64,6 +64,8 @@ Use `component_provenance` to trace the blocks that supplied a Component. Even a
 
 A named Entity can have several Overrides assigning distinct properties. Competing assignments conflict even for equal values. Provenance records the winner and all original assignments with locations. Follow `%OdgnEdl.Ref{}` values to inspect indirect changes. Bare References bind to Entity IDs during application.
 
+Each `def` block name must be unique across composed files. Repeating a `def` name — even with identical columns — fails Composition with `:duplicate_definition`, pointing to the later block and including the earlier block in `related`.
+
 On failure, `{:error, %OdgnEdl.Error{}}` reports the first error and its `diagnostics` list contains the ordered source errors with related locations. See the [shared rules](../../../spec/edl.md#composition).
 
 ## Building a World
@@ -108,4 +110,4 @@ The grammar is a rule-by-rule port of [`edl.peggy`](../../ts/ecs/src/edl/edl.peg
 - **Definitions are structs:** `OdgnEdl.Atom`, `OdgnEdl.Entity`, `OdgnEdl.Override`, `OdgnEdl.ComponentDef` and `OdgnEdl.Column`.
 - **References are `OdgnEdl.Ref` structs, not strings:** `$parent.items.1` parses to `%Ref{name: "parent", path: ["items", 1]}`.
 - **Property names are kept as written:** they are not camelCased, so `is_closed` stays `is_closed`.
-- **Errors are values:** `parse/1` and `read/2` return `{:error, %OdgnEdl.Error{}}` (and `parse!/1` raises it) placed at the source file (`"<input>"` when unnamed), the 1-based line and the 1-based Unicode code point column of the first character the parser cannot accept, or at the end of the input when the input ends too early, matching TypeScript (message wording may differ).
+- **Errors are values:** `parse/1` and `read/2` return `{:error, %OdgnEdl.Error{}}` (and `parse!/1` raises it) placed at the source file (`"<input>"` when unnamed), the 1-based line and the 1-based Unicode code point column of the first character the parser cannot accept, or at the end of the input when the input ends too early, matching TypeScript (message wording may differ). Inside `def` blocks, columns sit one per line (single-column `def p { x: int }`, `#` comments, and unquoted defaults running to the end of the line are valid), and any unrecognised token — including a second column on the same line, a misspelt flag, or `default` with no value — fails with `:syntax`.

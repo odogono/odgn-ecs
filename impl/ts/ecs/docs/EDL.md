@@ -147,10 +147,14 @@ def user {
 ```
 
 - Columns: `<name>: <type> [flags...]`
+  - Write one column per line (a single column may sit on the same line as `{` and `}`, as in `def p { x: int }`).
   - Flags
     - `null` (default), `not null` (required)
     - `is_unique`
-    - `default <raw tail of line>` (quotes/spaces preserved)
+    - `default <raw tail of line>` (quotes and spaces preserved; runs to an unquoted `#`, line break, or `}`; for `json` columns, an object or array literal is also accepted)
+  - Inline `#` comments are allowed at the end of a column line.
+  - Any token the column grammar does not recognise — including a second column on the same line (such as `def p { x: int y: int }`), a misspelt flag, or `default` with no value — fails parsing with `syntax` at the first unrecognised token.
+- Each `def` name may be declared only once across composed files. Repeating a `def` name, even with identical columns, fails Composition with `duplicate_definition`, pointing to the later block with the earlier block as a related location.
 
 ## Scripts
 
@@ -199,7 +203,8 @@ if (isEDLChanged(world, edl)) {
 
 ## Error Handling
 
-- Parse errors report the source file (`<input>` for unnamed text), the 1-based line and the 1-based Unicode code point column of the first character the parser cannot accept (or the end of the input when the input ends too early), along with a line/column frame.
+- Parse errors report the source file (`<input>` for unnamed text), the 1-based line and the 1-based Unicode code point column of the first character the parser cannot accept (or the end of the input when the input ends too early), along with a line/column frame. Unrecognised tokens inside `def` blocks (such as a second column on the same line or misspelt flags) are reported here.
+- Repeating a `def` name across composed files fails Composition with `duplicate_definition` (even when identical), with the earlier block in `related`.
 - Circular inheritance and circular value references are reported.
 - Unknown entity references in `$` paths or `entity ... :` lists are reported.
 - An unknown Atom base is an error, even in an unused Atom.

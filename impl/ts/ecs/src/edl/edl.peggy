@@ -15,6 +15,20 @@
     }
     return result as EDLDefinition;
   };
+  const buildColumn = (
+    name: string,
+    type: string,
+    flags: { isUnique?: boolean; optional?: boolean }[],
+    def: { value: unknown } | null
+  ): EDLComponentColumn => {
+    const col: EDLComponentColumn = { name, type };
+    for (const flag of flags) {
+      if (flag.optional === false) col.optional = false;
+      if (flag.isUnique) col.isUnique = true;
+    }
+    if (def) col.default = def.value;
+    return col;
+  };
 }
 
 Start
@@ -57,78 +71,80 @@ WasName
   = __ 'was' __ old:IdentifierOrString { return old; }
 
 // Component definition grammar
+DefName
+  = value:Identifier { return { value, location: at(location().start) }; }
+
 ComponentDef
-  = 'def' __ id:Identifier _ '{' _ body:ComponentBody? _ '}' {
-      const tableName = body?.tableName;
-      const columns = body?.columns ?? [];
-      return { type: 'component', id, tableName, columns } as EDLComponentDef;
+  = 'def' __ id:DefName _ '{' _ columns:(ColumnLine _)* '}' {
+      return {
+        type: 'component',
+        id: id.value,
+        columns: columns.map(c => c[0]),
+        ...(options.locate && { location: id.location })
+      } as EDLComponentDef;
     }
 
-ComponentBody
-  = lines:(ComponentLine _)* {
-      const columns: EDLComponentColumn[] = [];
-      let tableName: string | undefined;
-      for (const [line] of lines) {
-        if ((line as any).kind === 'table') tableName = (line as any).name;
-        else if ((line as any).kind === 'column') columns.push((line as any).col);
-      }
-      return { tableName, columns };
-    }
-
-ComponentLine
-  = ColumnLine
+ColumnFlags
+  = (HWS1 f:ColumnFlag { return f; })*
 
 ColumnLine
-  // Special-case JSON default to correctly capture braces without RestOfLine
-  = name:Identifier _ ':' _ type:'json' _ 'default' _ j:(Object / Array) {
-      const col: EDLComponentColumn = { name, type: 'json' };
-      col.default = j;
-      return { kind: 'column', col };
+  = name:Identifier _ ':' _ 'json' !IdentChar flags:ColumnFlags
+    def:(HWS1 d:JsonColumnDefault { return d; })?
+    ColumnLineEnd {
+      return buildColumn(name, 'json', flags, def);
     }
-  / name:Identifier _ ':' _ type:Identifier rest:RestOfLine {
-      // Parse flags in the remainder of the line
-      const restStr = rest?.trim?.() ?? '';
-      // Strip inline comments while respecting quoted strings
-      let tail = restStr;
-      {
-        let inQuotes = false;
-        for (let i = 0; i < restStr.length; i++) {
-          const ch = restStr[i];
-          if (ch === '"' && restStr[i - 1] !== '\\') inQuotes = !inQuotes;
-          if (ch === '#' && !inQuotes) { tail = restStr.slice(0, i).trim(); break; }
-        }
-      }
-      const col: EDLComponentColumn = { name, type };
-      if (tail.length) {
-        const tokens = tail.split(/\s+/);
-        for (let i = 0; i < tokens.length; i++) {
-          const tok = tokens[i];
-          if (tok === 'not' && tokens[i + 1] === 'null') { col.optional = false; i++; continue; }
-          if (tok === 'null') { continue; }
-          if (tok === 'is_unique') { col.isUnique = true; continue; }
-          if (tok === 'default') {
-            const value = tokens.slice(i + 1).join(' ').trim();
-            if (value.length > 0) {
-              if (type === 'json') {
-                try {
-                  col.default = JSON.parse(value);
-                } catch {
-                  // If it is not valid JSON, preserve raw string
-                  col.default = value;
-                }
-              } else {
-                col.default = value;
-              }
-            }
-            break;
-          }
-        }
-      }
-      return { kind: 'column', col };
+  / name:Identifier _ ':' _ !('json' !IdentChar) type:Identifier flags:ColumnFlags
+    def:(HWS1 d:ColumnDefault { return d; })?
+    ColumnLineEnd {
+      return buildColumn(name, type, flags, def);
     }
 
-RestOfLine
-  = s:$([^\n\r}]*) { return s; }
+ColumnFlag
+  = 'not' FlagEnd HWS1 'null' FlagEnd { return { optional: false }; }
+  / 'null' FlagEnd { return {}; }
+  / 'is_unique' FlagEnd { return { isUnique: true }; }
+
+ColumnDefault
+  = 'default' FlagEnd HWS1 value:DefaultTail { return { value }; }
+
+JsonColumnDefault
+  = 'default' FlagEnd HWS1 value:(
+      Object
+      / Array
+      / !'{' !'[' raw:DefaultTail {
+          try {
+            return JSON.parse(raw);
+          } catch {
+            return raw;
+          }
+        }
+    ) { return { value }; }
+
+DefaultTail
+  = !(HWS / '#' / LineBreak / '}') raw:DefaultChars {
+      return raw.replace(/[ \t]+$/, '');
+    }
+
+DefaultChars
+  = $( ( '"' ('\\' [^\r\n] / [^"\\\r\n])* '"' / [^#\r\n}] )+ )
+
+ColumnLineEnd
+  = HWS* Comment? (LineBreak / &'}')
+
+FlagEnd
+  = ![^ \t\r\n#}]
+
+IdentChar
+  = [A-Za-z0-9_]
+
+HWS
+  = [ \t]
+
+HWS1
+  = [ \t]+
+
+LineBreak
+  = '\r\n' / '\n'
 
 ExtendsList
   = head:Name tail:(_ Name)* { return [head, ...tail.map(t => t[1])]; }
