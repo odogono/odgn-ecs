@@ -5,6 +5,10 @@
     {
       "name": "handle",
       "columns": [{ "name": "name", "type": "string", "unique": true }]
+    },
+    {
+      "name": "link",
+      "columns": [{ "name": "to", "type": "eid" }]
     }
   ],
   "entities": [
@@ -82,6 +86,28 @@
         ]
       ],
       "expect": []
+    },
+    {
+      "name": "put_many with duplicate entity checks every row's Reference, and writes nothing",
+      "ops": [
+        ["delete", "b"],
+        [
+          "fails",
+          "constraint",
+          [
+            "put_many",
+            "link",
+            [
+              ["c", { "to": { "$ref": "a" } }],
+              ["a", { "to": { "$ref": "b" } }],
+              ["a", { "to": { "$ref": "c" } }]
+            ]
+          ]
+        ],
+        ["get", "c", "link", null],
+        ["get", "a", "link", null]
+      ],
+      "expect": [["b", "tag", "removed", null]]
     }
   ]
 }

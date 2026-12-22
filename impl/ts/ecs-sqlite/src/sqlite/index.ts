@@ -1490,22 +1490,33 @@ export const sqliteBackend = (
         }
         return;
       }
-      const perStatement = Math.max(
-        1,
-        Math.min(PUT_BATCH, Math.floor(MAX_PARAMS / (c.columns.length + 1)))
-      );
+      // SQLite checks foreign keys at statement end, so a later row for the
+      // same entity in one multi-row upsert would overwrite an earlier
+      // dangling eid Reference before it is checked.
+      const hasDuplicateEid =
+        c.columns.some(col => col.type === 'eid') &&
+        new Set(rows.map(([eid]) => eid)).size < rows.length;
+      const perStatement = hasDuplicateEid
+        ? 1
+        : Math.max(
+            1,
+            Math.min(PUT_BATCH, Math.floor(MAX_PARAMS / (c.columns.length + 1)))
+          );
       inSavepoint('ecs_put_many', () => {
         for (let i = 0; i < encoded.length; i += perStatement) {
           const batch = encoded.slice(i, i + perStatement);
           try {
             db.exec(upsertSql(c, batch.length), batch.flat());
-          } catch {
+          } catch (error) {
+            if (batch.length === 1) {
+              throw writeError(batch[0]![0] as Eid, c.name, error);
+            }
             // A failed statement writes nothing; row by row finds the culprit
             for (const row of batch) {
               try {
                 db.exec(upsertSql(c, 1), row);
-              } catch (error) {
-                throw writeError(row[0] as Eid, c.name, error);
+              } catch (rowError) {
+                throw writeError(row[0] as Eid, c.name, rowError);
               }
             }
           }
