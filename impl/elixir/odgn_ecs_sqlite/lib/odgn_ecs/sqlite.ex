@@ -693,7 +693,17 @@ defmodule OdgnEcs.SQLite do
   def write(state, c, [row]), do: write_rows(state, c, [stored_row(c, row)])
 
   def write(state, c, rows) do
-    per_statement = max(1, min(@put_batch, div(@max_params, length(c.columns) + 1)))
+    # SQLite checks foreign keys at statement end, so a later row for the
+    # same entity in one multi-row upsert would overwrite an earlier
+    # dangling eid Reference before it is checked.
+    has_duplicate_eid? =
+      Enum.any?(c.columns, &(&1.type == :eid)) and
+        length(Enum.uniq_by(rows, &elem(&1, 0))) < length(rows)
+
+    per_statement =
+      if has_duplicate_eid?,
+        do: 1,
+        else: max(1, min(@put_batch, div(@max_params, length(c.columns) + 1)))
 
     in_savepoint(state, "ecs_put_many", fn ->
       rows
