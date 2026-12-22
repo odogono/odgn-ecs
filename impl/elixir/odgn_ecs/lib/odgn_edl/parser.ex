@@ -255,7 +255,7 @@ defmodule OdgnEdl.Parser do
     |> times(
       choice([
         default_quoted,
-        utf8_char(not: ?", not: ?#, not: ?\r, not: ?\n, not: ?}) |> then(mark)
+        utf8_char(not: ?#, not: ?\r, not: ?\n, not: ?}) |> then(mark)
       ]),
       min: 1
     )
@@ -285,32 +285,27 @@ defmodule OdgnEdl.Parser do
     |> concat(hsp1)
     |> unwrap_and_tag(json_default_value, :default)
 
-  json_column =
+  column_spec = fn type_combinator, default_combinator ->
     identifier
     |> concat(ws)
     |> ignore(string(":"))
     |> then(mark)
     |> concat(ws)
-    |> string("json")
-    |> lookahead_not(ident_char)
-    |> then(mark)
+    |> concat(type_combinator)
     |> repeat(hsp1 |> concat(column_flag))
-    |> optional(hsp1 |> concat(json_default))
+    |> optional(hsp1 |> concat(default_combinator))
     |> concat(column_line_end)
     |> reduce({__MODULE__, :to_column, []})
+  end
+
+  json_column =
+    column_spec.(string("json") |> lookahead_not(ident_char) |> then(mark), json_default)
 
   column =
-    identifier
-    |> concat(ws)
-    |> ignore(string(":"))
-    |> then(mark)
-    |> concat(ws)
-    |> lookahead_not(string("json") |> lookahead_not(ident_char))
-    |> concat(identifier)
-    |> repeat(hsp1 |> concat(column_flag))
-    |> optional(hsp1 |> concat(column_default))
-    |> concat(column_line_end)
-    |> reduce({__MODULE__, :to_column, []})
+    column_spec.(
+      lookahead_not(string("json") |> lookahead_not(ident_char)) |> concat(identifier),
+      column_default
+    )
 
   component_def =
     ignore(string("def"))

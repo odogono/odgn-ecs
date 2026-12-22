@@ -370,7 +370,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
         false
       );
       const peg$e20 = peg$classExpectation(
-        ['"', '#', '\r', '\n', '}'],
+        ['#', '\r', '\n', '}'],
         true,
         false,
         false
@@ -493,7 +493,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
         } as EDLComponentDef;
       } // @ts-ignore
 
-      function peg$f11(name, f) {
+      function peg$f11(f) {
         // @ts-ignore
         return f;
       } // @ts-ignore
@@ -508,42 +508,37 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
         return buildColumn(name, 'json', flags, def);
       } // @ts-ignore
 
-      function peg$f14(name, type, f) {
-        // @ts-ignore
-        return f;
-      } // @ts-ignore
-
-      function peg$f15(name, type, flags, d) {
+      function peg$f14(name, type, flags, d) {
         // @ts-ignore
         return d;
       } // @ts-ignore
 
-      function peg$f16(name, type, flags, def) {
+      function peg$f15(name, type, flags, def) {
         // @ts-ignore
         return buildColumn(name, type, flags, def);
       } // @ts-ignore
 
-      function peg$f17() {
+      function peg$f16() {
         // @ts-ignore
         return { optional: false };
       } // @ts-ignore
 
-      function peg$f18() {
+      function peg$f17() {
         // @ts-ignore
         return {};
       } // @ts-ignore
 
-      function peg$f19() {
+      function peg$f18() {
         // @ts-ignore
         return { isUnique: true };
       } // @ts-ignore
 
-      function peg$f20(value) {
+      function peg$f19(value) {
         // @ts-ignore
         return { value };
       } // @ts-ignore
 
-      function peg$f21(raw) {
+      function peg$f20(raw) {
         // @ts-ignore
         try {
           // @ts-ignore
@@ -555,27 +550,27 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
         }
       } // @ts-ignore
 
-      function peg$f22(value) {
+      function peg$f21(value) {
         // @ts-ignore
         return { value };
       } // @ts-ignore
 
-      function peg$f23(raw) {
+      function peg$f22(raw) {
         // @ts-ignore
         return raw.replace(/[ \t]+$/, '');
       } // @ts-ignore
 
-      function peg$f24(head, tail) {
+      function peg$f23(head, tail) {
         // @ts-ignore
         return [head, ...tail.map(t => t[1])];
       } // @ts-ignore
 
-      function peg$f25(list) {
+      function peg$f24(list) {
         // @ts-ignore
         return list.map(e => e[0]);
       } // @ts-ignore
 
-      function peg$f26(name, props) {
+      function peg$f25(name, props) {
         // @ts-ignore
         return {
           name,
@@ -584,127 +579,127 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
         };
       } // @ts-ignore
 
-      function peg$f27(name, value) {
+      function peg$f26(name, value) {
         // @ts-ignore
         return { name, value, location: at(location().start) };
       } // @ts-ignore
 
-      function peg$f28(s) {
+      function peg$f27(s) {
         // @ts-ignore
         return s;
       } // @ts-ignore
 
-      function peg$f29(i) {
+      function peg$f28(i) {
         // @ts-ignore
         return i;
       } // @ts-ignore
 
-      function peg$f30(chars) {
+      function peg$f29(chars) {
         // @ts-ignore
         return chars.join('');
       } // @ts-ignore
 
-      function peg$f31(chars2) {
+      function peg$f30(chars2) {
         // @ts-ignore
         return chars2.join('');
       } // @ts-ignore
 
-      function peg$f32() {
+      function peg$f31() {
         // @ts-ignore
         return '"';
       } // @ts-ignore
 
-      function peg$f33() {
+      function peg$f32() {
         // @ts-ignore
         return '\n';
+      } // @ts-ignore
+
+      function peg$f33() {
+        // @ts-ignore
+        return '\r';
       } // @ts-ignore
 
       function peg$f34() {
         // @ts-ignore
-        return '\r';
+        return '\t';
       } // @ts-ignore
 
       function peg$f35() {
         // @ts-ignore
-        return '\t';
+        return '\\';
       } // @ts-ignore
 
       function peg$f36() {
         // @ts-ignore
-        return '\\';
+        return "'";
       } // @ts-ignore
 
       function peg$f37() {
         // @ts-ignore
-        return "'";
+        return '\n';
       } // @ts-ignore
 
       function peg$f38() {
         // @ts-ignore
-        return '\n';
+        return '\r';
       } // @ts-ignore
 
       function peg$f39() {
         // @ts-ignore
-        return '\r';
+        return '\t';
       } // @ts-ignore
 
       function peg$f40() {
         // @ts-ignore
-        return '\t';
-      } // @ts-ignore
-
-      function peg$f41() {
-        // @ts-ignore
         return '\\';
       } // @ts-ignore
 
-      function peg$f42(obj) {
+      function peg$f41(obj) {
         // @ts-ignore
         return obj;
       } // @ts-ignore
 
-      function peg$f43(ref) {
+      function peg$f42(ref) {
         // @ts-ignore
         return ref;
       } // @ts-ignore
 
-      function peg$f44(arr) {
+      function peg$f43(arr) {
         // @ts-ignore
         return arr;
       } // @ts-ignore
 
-      function peg$f45(s) {
+      function peg$f44(s) {
         // @ts-ignore
         return s;
       } // @ts-ignore
 
-      function peg$f46() {
+      function peg$f45() {
         // @ts-ignore
         return true;
       } // @ts-ignore
 
-      function peg$f47() {
+      function peg$f46() {
         // @ts-ignore
         return false;
       } // @ts-ignore
 
-      function peg$f48() {
+      function peg$f47() {
         // @ts-ignore
         return null;
       } // @ts-ignore
 
-      function peg$f49(n) {
+      function peg$f48(n) {
         // @ts-ignore
         return parseFloat(n);
       } // @ts-ignore
 
-      function peg$f50(n) {
+      function peg$f49(n) {
         // @ts-ignore
         return parseInt(n, 10);
       } // @ts-ignore
 
-      function peg$f51(head, tail) {
+      function peg$f50(head, tail) {
         // @ts-ignore
         return new EDLReference(
           '$' + head + tail.map(t => '.' + t[1]).join(''),
@@ -712,17 +707,17 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
         );
       } // @ts-ignore
 
-      function peg$f52(first, tail) {
+      function peg$f51(first, tail) {
         // @ts-ignore
         return [first, ...tail.map(t => t[3])];
       } // @ts-ignore
 
-      function peg$f53() {
+      function peg$f52() {
         // @ts-ignore
         return [];
       } // @ts-ignore
 
-      function peg$f54(head, tail) {
+      function peg$f53(head, tail) {
         // @ts-ignore
         const out: Record<string, unknown> = Object.create(null);
         // @ts-ignore
@@ -738,12 +733,12 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
         return out;
       } // @ts-ignore
 
-      function peg$f55() {
+      function peg$f54() {
         // @ts-ignore
         return {};
       } // @ts-ignore
 
-      function peg$f56(key, value) {
+      function peg$f55(key, value) {
         // @ts-ignore
         return [key, value] as [string, unknown];
       }
@@ -1987,6 +1982,56 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
 
       // @ts-ignore
       function // @ts-ignore
+      peg$parseColumnFlags() {
+        // @ts-ignore
+        let s0, s1, s2, s3;
+
+        // @ts-ignore
+        s0 = [];
+        // @ts-ignore
+        for (;;) {
+          // @ts-ignore
+          s1 = peg$currPos;
+          // @ts-ignore
+          s2 = peg$parseHWS1();
+          // @ts-ignore
+          if (s2 !== peg$FAILED) {
+            // @ts-ignore
+            s3 = peg$parseColumnFlag();
+            // @ts-ignore
+            if (s3 !== peg$FAILED) {
+              // @ts-ignore
+              peg$savedPos = s1;
+              // @ts-ignore
+              s1 = peg$f11(s3);
+              // @ts-ignore
+            } else {
+              // @ts-ignore
+              peg$currPos = s1;
+              // @ts-ignore
+              s1 = peg$FAILED;
+            }
+            // @ts-ignore
+          } else {
+            // @ts-ignore
+            peg$currPos = s1;
+            // @ts-ignore
+            s1 = peg$FAILED;
+          }
+          // @ts-ignore
+          if (s1 === peg$FAILED) {
+            break;
+          }
+          // @ts-ignore
+          s0.push(s1);
+        }
+
+        // @ts-ignore
+        return s0;
+      }
+
+      // @ts-ignore
+      function // @ts-ignore
       peg$parseColumnLine() {
         // @ts-ignore
         let s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10;
@@ -2057,44 +2102,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
               // @ts-ignore
               if (s6 !== peg$FAILED) {
                 // @ts-ignore
-                s7 = [];
-                // @ts-ignore
-                for (;;) {
-                  // @ts-ignore
-                  s8 = peg$currPos;
-                  // @ts-ignore
-                  s9 = peg$parseHWS1();
-                  // @ts-ignore
-                  if (s9 !== peg$FAILED) {
-                    // @ts-ignore
-                    s10 = peg$parseColumnFlag();
-                    // @ts-ignore
-                    if (s10 !== peg$FAILED) {
-                      // @ts-ignore
-                      peg$savedPos = s8;
-                      // @ts-ignore
-                      s8 = peg$f11(s1, s10);
-                      // @ts-ignore
-                    } else {
-                      // @ts-ignore
-                      peg$currPos = s8;
-                      // @ts-ignore
-                      s8 = peg$FAILED;
-                    }
-                    // @ts-ignore
-                  } else {
-                    // @ts-ignore
-                    peg$currPos = s8;
-                    // @ts-ignore
-                    s8 = peg$FAILED;
-                  }
-                  // @ts-ignore
-                  if (s8 === peg$FAILED) {
-                    break;
-                  }
-                  // @ts-ignore
-                  s7.push(s8);
-                }
+                s7 = peg$parseColumnFlags();
                 // @ts-ignore
                 s8 = peg$currPos;
                 // @ts-ignore
@@ -2282,44 +2290,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                 // @ts-ignore
                 if (s6 !== peg$FAILED) {
                   // @ts-ignore
-                  s7 = [];
-                  // @ts-ignore
-                  for (;;) {
-                    // @ts-ignore
-                    s8 = peg$currPos;
-                    // @ts-ignore
-                    s9 = peg$parseHWS1();
-                    // @ts-ignore
-                    if (s9 !== peg$FAILED) {
-                      // @ts-ignore
-                      s10 = peg$parseColumnFlag();
-                      // @ts-ignore
-                      if (s10 !== peg$FAILED) {
-                        // @ts-ignore
-                        peg$savedPos = s8;
-                        // @ts-ignore
-                        s8 = peg$f14(s1, s6, s10);
-                        // @ts-ignore
-                      } else {
-                        // @ts-ignore
-                        peg$currPos = s8;
-                        // @ts-ignore
-                        s8 = peg$FAILED;
-                      }
-                      // @ts-ignore
-                    } else {
-                      // @ts-ignore
-                      peg$currPos = s8;
-                      // @ts-ignore
-                      s8 = peg$FAILED;
-                    }
-                    // @ts-ignore
-                    if (s8 === peg$FAILED) {
-                      break;
-                    }
-                    // @ts-ignore
-                    s7.push(s8);
-                  }
+                  s7 = peg$parseColumnFlags();
                   // @ts-ignore
                   s8 = peg$currPos;
                   // @ts-ignore
@@ -2333,7 +2304,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                       // @ts-ignore
                       peg$savedPos = s8;
                       // @ts-ignore
-                      s8 = peg$f15(s1, s6, s7, s10);
+                      s8 = peg$f14(s1, s6, s7, s10);
                       // @ts-ignore
                     } else {
                       // @ts-ignore
@@ -2360,7 +2331,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                     // @ts-ignore
                     peg$savedPos = s0;
                     // @ts-ignore
-                    s0 = peg$f16(s1, s6, s7, s8);
+                    s0 = peg$f15(s1, s6, s7, s8);
                     // @ts-ignore
                   } else {
                     // @ts-ignore
@@ -2459,7 +2430,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                   // @ts-ignore
                   peg$savedPos = s0;
                   // @ts-ignore
-                  s0 = peg$f17();
+                  s0 = peg$f16();
                   // @ts-ignore
                 } else {
                   // @ts-ignore
@@ -2523,7 +2494,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
               // @ts-ignore
               peg$savedPos = s0;
               // @ts-ignore
-              s0 = peg$f18();
+              s0 = peg$f17();
               // @ts-ignore
             } else {
               // @ts-ignore
@@ -2566,7 +2537,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                 // @ts-ignore
                 peg$savedPos = s0;
                 // @ts-ignore
-                s0 = peg$f19();
+                s0 = peg$f18();
                 // @ts-ignore
               } else {
                 // @ts-ignore
@@ -2628,7 +2599,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                 // @ts-ignore
                 peg$savedPos = s0;
                 // @ts-ignore
-                s0 = peg$f20(s4);
+                s0 = peg$f19(s4);
                 // @ts-ignore
               } else {
                 // @ts-ignore
@@ -2780,7 +2751,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                         // @ts-ignore
                         peg$savedPos = s4;
                         // @ts-ignore
-                        s4 = peg$f21(s7);
+                        s4 = peg$f20(s7);
                         // @ts-ignore
                       } else {
                         // @ts-ignore
@@ -2809,7 +2780,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                 // @ts-ignore
                 peg$savedPos = s0;
                 // @ts-ignore
-                s0 = peg$f22(s4);
+                s0 = peg$f21(s4);
                 // @ts-ignore
               } else {
                 // @ts-ignore
@@ -2918,7 +2889,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
             // @ts-ignore
             peg$savedPos = s0;
             // @ts-ignore
-            s0 = peg$f23(s2);
+            s0 = peg$f22(s2);
             // @ts-ignore
           } else {
             // @ts-ignore
@@ -3106,8 +3077,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
             if (
               s2 !== '' &&
               !((peg$charCode = s2.charCodeAt(0)),
-              peg$charCode === 34 ||
-                peg$charCode === 35 ||
+              peg$charCode === 35 ||
                 peg$charCode === 13 ||
                 peg$charCode === 10 ||
                 peg$charCode === 125)
@@ -3480,7 +3450,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
           // @ts-ignore
           peg$savedPos = s0;
           // @ts-ignore
-          s0 = peg$f24(s1, s2);
+          s0 = peg$f23(s1, s2);
           // @ts-ignore
         } else {
           // @ts-ignore
@@ -3541,7 +3511,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
           // @ts-ignore
           peg$savedPos = s0;
           // @ts-ignore
-          s1 = peg$f25(s1);
+          s1 = peg$f24(s1);
         }
         // @ts-ignore
         s0 = s1;
@@ -3633,7 +3603,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
               // @ts-ignore
               peg$savedPos = s0;
               // @ts-ignore
-              s0 = peg$f26(s1, s5);
+              s0 = peg$f25(s1, s5);
               // @ts-ignore
             } else {
               // @ts-ignore
@@ -3700,7 +3670,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
               // @ts-ignore
               peg$savedPos = s0;
               // @ts-ignore
-              s0 = peg$f27(s1, s5);
+              s0 = peg$f26(s1, s5);
               // @ts-ignore
             } else {
               // @ts-ignore
@@ -3742,7 +3712,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
           // @ts-ignore
           peg$savedPos = s0;
           // @ts-ignore
-          s1 = peg$f28(s1);
+          s1 = peg$f27(s1);
         }
         // @ts-ignore
         s0 = s1;
@@ -3757,7 +3727,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
             // @ts-ignore
             peg$savedPos = s0;
             // @ts-ignore
-            s1 = peg$f29(s1);
+            s1 = peg$f28(s1);
           }
           // @ts-ignore
           s0 = s1;
@@ -3914,7 +3884,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
             // @ts-ignore
             peg$savedPos = s0;
             // @ts-ignore
-            s0 = peg$f30(s2);
+            s0 = peg$f29(s2);
             // @ts-ignore
           } else {
             // @ts-ignore
@@ -3983,7 +3953,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
               // @ts-ignore
               peg$savedPos = s0;
               // @ts-ignore
-              s0 = peg$f31(s2);
+              s0 = peg$f30(s2);
               // @ts-ignore
             } else {
               // @ts-ignore
@@ -4032,7 +4002,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
           // @ts-ignore
           peg$savedPos = s0;
           // @ts-ignore
-          s1 = peg$f32();
+          s1 = peg$f31();
         }
         // @ts-ignore
         s0 = s1;
@@ -4060,7 +4030,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
             // @ts-ignore
             peg$savedPos = s0;
             // @ts-ignore
-            s1 = peg$f33();
+            s1 = peg$f32();
           }
           // @ts-ignore
           s0 = s1;
@@ -4088,7 +4058,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
               // @ts-ignore
               peg$savedPos = s0;
               // @ts-ignore
-              s1 = peg$f34();
+              s1 = peg$f33();
             }
             // @ts-ignore
             s0 = s1;
@@ -4116,7 +4086,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                 // @ts-ignore
                 peg$savedPos = s0;
                 // @ts-ignore
-                s1 = peg$f35();
+                s1 = peg$f34();
               }
               // @ts-ignore
               s0 = s1;
@@ -4144,7 +4114,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                   // @ts-ignore
                   peg$savedPos = s0;
                   // @ts-ignore
-                  s1 = peg$f36();
+                  s1 = peg$f35();
                 }
                 // @ts-ignore
                 s0 = s1;
@@ -4207,7 +4177,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
           // @ts-ignore
           peg$savedPos = s0;
           // @ts-ignore
-          s1 = peg$f37();
+          s1 = peg$f36();
         }
         // @ts-ignore
         s0 = s1;
@@ -4235,7 +4205,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
             // @ts-ignore
             peg$savedPos = s0;
             // @ts-ignore
-            s1 = peg$f38();
+            s1 = peg$f37();
           }
           // @ts-ignore
           s0 = s1;
@@ -4263,7 +4233,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
               // @ts-ignore
               peg$savedPos = s0;
               // @ts-ignore
-              s1 = peg$f39();
+              s1 = peg$f38();
             }
             // @ts-ignore
             s0 = s1;
@@ -4291,7 +4261,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                 // @ts-ignore
                 peg$savedPos = s0;
                 // @ts-ignore
-                s1 = peg$f40();
+                s1 = peg$f39();
               }
               // @ts-ignore
               s0 = s1;
@@ -4319,7 +4289,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                   // @ts-ignore
                   peg$savedPos = s0;
                   // @ts-ignore
-                  s1 = peg$f41();
+                  s1 = peg$f40();
                 }
                 // @ts-ignore
                 s0 = s1;
@@ -4369,7 +4339,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
           // @ts-ignore
           peg$savedPos = s0;
           // @ts-ignore
-          s1 = peg$f42(s1);
+          s1 = peg$f41(s1);
         }
         // @ts-ignore
         s0 = s1;
@@ -4384,7 +4354,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
             // @ts-ignore
             peg$savedPos = s0;
             // @ts-ignore
-            s1 = peg$f43(s1);
+            s1 = peg$f42(s1);
           }
           // @ts-ignore
           s0 = s1;
@@ -4399,7 +4369,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
               // @ts-ignore
               peg$savedPos = s0;
               // @ts-ignore
-              s1 = peg$f44(s1);
+              s1 = peg$f43(s1);
             }
             // @ts-ignore
             s0 = s1;
@@ -4414,7 +4384,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                 // @ts-ignore
                 peg$savedPos = s0;
                 // @ts-ignore
-                s1 = peg$f45(s1);
+                s1 = peg$f44(s1);
               }
               // @ts-ignore
               s0 = s1;
@@ -4442,7 +4412,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                   // @ts-ignore
                   peg$savedPos = s0;
                   // @ts-ignore
-                  s1 = peg$f46();
+                  s1 = peg$f45();
                 }
                 // @ts-ignore
                 s0 = s1;
@@ -4470,7 +4440,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                     // @ts-ignore
                     peg$savedPos = s0;
                     // @ts-ignore
-                    s1 = peg$f47();
+                    s1 = peg$f46();
                   }
                   // @ts-ignore
                   s0 = s1;
@@ -4498,7 +4468,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                       // @ts-ignore
                       peg$savedPos = s0;
                       // @ts-ignore
-                      s1 = peg$f48();
+                      s1 = peg$f47();
                     }
                     // @ts-ignore
                     s0 = s1;
@@ -4513,7 +4483,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                         // @ts-ignore
                         peg$savedPos = s0;
                         // @ts-ignore
-                        s1 = peg$f49(s1);
+                        s1 = peg$f48(s1);
                       }
                       // @ts-ignore
                       s0 = s1;
@@ -4528,7 +4498,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
                           // @ts-ignore
                           peg$savedPos = s0;
                           // @ts-ignore
-                          s1 = peg$f50(s1);
+                          s1 = peg$f49(s1);
                         }
                         // @ts-ignore
                         s0 = s1;
@@ -4883,7 +4853,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
             // @ts-ignore
             peg$savedPos = s0;
             // @ts-ignore
-            s0 = peg$f51(s2, s3);
+            s0 = peg$f50(s2, s3);
             // @ts-ignore
           } else {
             // @ts-ignore
@@ -5045,7 +5015,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
               // @ts-ignore
               peg$savedPos = s0;
               // @ts-ignore
-              s0 = peg$f52(s3, s4);
+              s0 = peg$f51(s3, s4);
               // @ts-ignore
             } else {
               // @ts-ignore
@@ -5110,7 +5080,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
               // @ts-ignore
               peg$savedPos = s0;
               // @ts-ignore
-              s0 = peg$f53();
+              s0 = peg$f52();
               // @ts-ignore
             } else {
               // @ts-ignore
@@ -5273,7 +5243,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
               // @ts-ignore
               peg$savedPos = s0;
               // @ts-ignore
-              s0 = peg$f54(s3, s4);
+              s0 = peg$f53(s3, s4);
               // @ts-ignore
             } else {
               // @ts-ignore
@@ -5338,7 +5308,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
               // @ts-ignore
               peg$savedPos = s0;
               // @ts-ignore
-              s0 = peg$f55();
+              s0 = peg$f54();
               // @ts-ignore
             } else {
               // @ts-ignore
@@ -5404,7 +5374,7 @@ const peggyParser: { parse: any; SyntaxError: any; DefaultTracer?: any } = // @g
               // @ts-ignore
               peg$savedPos = s0;
               // @ts-ignore
-              s0 = peg$f56(s1, s5);
+              s0 = peg$f55(s1, s5);
               // @ts-ignore
             } else {
               // @ts-ignore
@@ -5898,6 +5868,7 @@ export type Bases = ExtendsList;
 export type WasName = IdentifierOrString;
 export type DefName = { value: Identifier; location: any };
 export type ComponentDef = EDLComponentDef;
+export type ColumnFlags = ColumnFlag[];
 export type ColumnLine = EDLComponentColumn;
 export type ColumnFlag = { optional: false } | {} | { isUnique: true };
 export type ColumnDefault = { value: DefaultTail };

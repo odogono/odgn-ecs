@@ -93,6 +93,8 @@ describe('EDL Component Definitions', () => {
       def p { x: int }
       def details {
         title: string default hello world # comment
+        width: string default 5" wide # comment
+        raw: string default "abc
         settings: json null is_unique default {"mode":"auto"}
       }
     `);
@@ -106,6 +108,8 @@ describe('EDL Component Definitions', () => {
       {
         columns: [
           { default: 'hello world', name: 'title', type: 'string' },
+          { default: '5" wide', name: 'width', type: 'string' },
+          { default: '"abc', name: 'raw', type: 'string' },
           {
             default: { mode: 'auto' },
             isUnique: true,
@@ -123,7 +127,8 @@ describe('EDL Component Definitions', () => {
     for (const [source, line, column] of [
       ['def p { x: int y: int }', 1, 16],
       ['def p {\n  x: int not nul defualt 3\n}', 2, 14],
-      ['def p { x: int default }', 1, 24]
+      ['def p { x: int default }', 1, 24],
+      ['def p { x: int # c }', 1, 21]
     ] as const) {
       let caught: unknown;
       try {

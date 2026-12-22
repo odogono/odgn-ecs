@@ -4,7 +4,7 @@ scope: edl
 breaking: true
 ---
 
-Refuse unrecognised tokens and repeated declarations in EDL `def` blocks in both TypeScript and Elixir. Unrecognised tokens on a `def` column line — including a second column on the same line, misspelt flags, or `default` with no value — now fail parsing with `syntax` at the first unrecognised token instead of being silently ignored. Repeating a `def` name across composed files now fails Composition with `duplicate_definition` (even when identical), pointing to the later block with the earlier block as a related location.
+Refuse unrecognised tokens and repeated declarations in EDL `def` blocks in both TypeScript and Elixir. Unrecognised tokens on a `def` column line — including a second column on the same line, misspelt flags, or `default` with no value — now fail parsing with `syntax` at the first unrecognised token instead of being silently ignored. Repeating a `def` name across composed files now fails Composition with `duplicate_definition` (even when identical), pointing to the later block with the earlier block as a related location. `json` columns also now accept flags (`null`, `not null`, `is_unique`) before `default` (including object and array defaults), and TypeScript's SQL default generator (`cdef-to-sql`) now serializes non-`Date` object defaults as JSON and escapes single quotes (`''`) in string and JSON defaults.
 
 Migration note:
 
@@ -18,6 +18,18 @@ Migration note:
   def p {
     x: int
     y: int
+  }
+  ```
+
+- **Inline `#` comments on the closing line:** `#` comments run to the end of the line, so a `}` after `#` on the same line is now part of the comment rather than the block terminator; put `}` on the next line:
+
+  ```edl
+  # Before (previously ended the comment at `}`)
+  def p { x: int # c }
+
+  # After
+  def p {
+    x: int # c
   }
   ```
 

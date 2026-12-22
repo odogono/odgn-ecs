@@ -319,14 +319,17 @@
       "name": "def blocks keep single-column syntax, comments, unquoted defaults and json flags valid",
       "steps": [
         {
-          "build": "def p { x: int }\ndef note {\n  # leading comment\n  title: string default hello world # trailing comment\n  tag: string default \"a # b\" # comment after quoted hash\n  meta: json null is_unique default { a: 1 }\n}\nentity a {\n  p { x: 1 }\n  note {}\n}\n",
+          "build": "def p { x: int }\ndef c { v: int # inline comment\n}\ndef note {\n  # leading comment\n  title: string default hello world # trailing comment\n  width: string default 5\" wide # trailing comment\n  raw: string default \"abc\n  tag: string default \"a # b\" # comment after quoted hash\n  meta: json null is_unique default { a: 1 }\n}\nentity a {\n  p { x: 1 }\n  c { v: 2 }\n  note {}\n}\n",
           "expect": {
-            "components": ["note", "p"],
+            "components": ["c", "note", "p"],
             "world": {
               "a": {
                 "p": { "x": 1 },
+                "c": { "v": 2 },
                 "note": {
                   "title": "hello world",
+                  "width": "5\" wide",
+                  "raw": "\"abc",
                   "tag": "a # b",
                   "meta": { "a": 1 }
                 }
@@ -409,6 +412,15 @@
             "file": "main.edl",
             "line": 1,
             "column": 34
+          }
+        },
+        {
+          "parse": "def p { x: int # c }",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 1,
+            "column": 21
           }
         },
         {

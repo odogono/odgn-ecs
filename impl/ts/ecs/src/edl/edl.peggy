@@ -84,15 +84,16 @@ ComponentDef
       } as EDLComponentDef;
     }
 
+ColumnFlags
+  = (HWS1 f:ColumnFlag { return f; })*
+
 ColumnLine
-  = name:Identifier _ ':' _ 'json' !IdentChar
-    flags:(HWS1 f:ColumnFlag { return f; })*
+  = name:Identifier _ ':' _ 'json' !IdentChar flags:ColumnFlags
     def:(HWS1 d:JsonColumnDefault { return d; })?
     ColumnLineEnd {
       return buildColumn(name, 'json', flags, def);
     }
-  / name:Identifier _ ':' _ !('json' !IdentChar) type:Identifier
-    flags:(HWS1 f:ColumnFlag { return f; })*
+  / name:Identifier _ ':' _ !('json' !IdentChar) type:Identifier flags:ColumnFlags
     def:(HWS1 d:ColumnDefault { return d; })?
     ColumnLineEnd {
       return buildColumn(name, type, flags, def);
@@ -125,7 +126,7 @@ DefaultTail
     }
 
 DefaultChars
-  = $( ( '"' ('\\' [^\r\n] / [^"\\\r\n])* '"' / [^"#\r\n}] )+ )
+  = $( ( '"' ('\\' [^\r\n] / [^"\\\r\n])* '"' / [^#\r\n}] )+ )
 
 ColumnLineEnd
   = HWS* Comment? (LineBreak / &'}')

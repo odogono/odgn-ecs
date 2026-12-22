@@ -218,9 +218,20 @@ defmodule OdgnEdl.ParseTest do
     assert [
              %ComponentDef{
                name: "note",
-               columns: [%Column{name: "title", type: "string", default: "hello world"}]
+               columns: [
+                 %Column{name: "title", type: "string", default: "hello world"},
+                 %Column{name: "width", type: "string", default: ~s(5" wide)},
+                 %Column{name: "raw", type: "string", default: ~s("abc)}
+               ]
              }
-           ] = parse!("def note {\n  title: string default hello world # comment\n}")
+           ] =
+             parse!(~s"""
+             def note {
+               title: string default hello world # comment
+               width: string default 5" wide # comment
+               raw: string default "abc
+             }
+             """)
 
     assert {:error, %Error{kind: :syntax, source: "<input>", line: 1, column: 16}} =
              OdgnEdl.parse("def p { x: int y: int }")
@@ -230,6 +241,9 @@ defmodule OdgnEdl.ParseTest do
 
     assert {:error, %Error{kind: :syntax, source: "<input>", line: 1, column: 24}} =
              OdgnEdl.parse("def p { x: int default }")
+
+    assert {:error, %Error{kind: :syntax, source: "<input>", line: 1, column: 21}} =
+             OdgnEdl.parse("def p { x: int # c }")
   end
 
   test "parses definitions of every kind mixed together" do
