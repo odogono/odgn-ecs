@@ -29,20 +29,24 @@ defmodule OdgnEdl do
 
   @doc false
   def parse_source(source, file) do
-    context = if file, do: %{source: source, file: file}, else: %{}
+    furthest = :atomics.new(1, [])
+
+    context =
+      if file,
+        do: %{source: source, file: file, furthest: furthest},
+        else: %{furthest: furthest}
 
     case Parser.edl(source, context: context) do
       {:ok, definitions, "", _, _, _} ->
         {:ok, definitions}
 
-      {:error, _reason, rest, _, {line, line_offset}, offset} ->
-        column =
-          length(String.to_charlist(binary_part(source, line_offset, offset - line_offset))) + 1
-
-        near = rest |> String.split("\n", parts: 2) |> hd() |> String.trim()
+      {:error, _reason, _rest, _, _line_info, offset} ->
+        best = max(offset, :atomics.get(furthest, 1))
+        {line, column, col_prefix, col_suffix} = line_and_column(source, best)
+        near = String.trim(col_suffix)
         location = %{source: file || "<input>", line: line, column: column}
 
-        if String.starts_with?(near, "!") do
+        if String.trim(col_prefix) == "" and String.starts_with?(col_suffix, "!") do
           Error.collect([
             Error.at(
               :command,
@@ -51,15 +55,29 @@ defmodule OdgnEdl do
             )
           ])
         else
+          detail = if near == "", do: "unexpected end of input", else: near
+
           Error.collect([
             Error.at(
               :syntax,
-              "EDL syntax error at line #{line}, column #{column}: #{near}",
+              "EDL syntax error at line #{line}, column #{column}: #{detail}",
               location
             )
           ])
         end
     end
+  end
+
+  defp line_and_column(source, offset) do
+    prefix = binary_part(source, 0, offset)
+    prefix_lines = String.split(prefix, ~r/\r?\n/)
+    line = length(prefix_lines)
+    col_prefix = List.last(prefix_lines)
+    column = length(String.to_charlist(col_prefix)) + 1
+
+    rest = binary_part(source, offset, byte_size(source) - offset)
+    col_suffix = rest |> String.split(~r/\r?\n/, parts: 2) |> hd()
+    {line, column, col_prefix, col_suffix}
   end
 
   @doc "Parses EDL source, raising `OdgnEdl.Error` if it is invalid."

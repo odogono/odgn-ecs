@@ -50,6 +50,7 @@ type ColumnSpec = {
 type Expect = {
   affected_scripts?: string[];
   changes?: Json;
+  column?: number;
   /** The World's components, less `edl_definition` */
   components?: string[];
   definitions?: unknown[];
@@ -57,9 +58,11 @@ type Expect = {
   diagnostics?: unknown[];
   edl_values?: Record<string, Record<string, Json>>;
   error?: string;
+  file?: string;
   identities?: unknown[];
   ids?: Record<string, number>;
   issues?: unknown[];
+  line?: number;
   lineage?: Record<string, string[]>;
 
   names?: Record<string, number>;
@@ -364,6 +367,7 @@ const runStep = (run: Run, step: Step) => {
   ];
   let definitions: unknown[] | undefined;
   let error: string | undefined;
+  let errorLoc: EDLLocation | undefined;
   const prunedEids: number[] = [];
   try {
     if (step.apply) {
@@ -521,7 +525,9 @@ const runStep = (run: Run, step: Step) => {
     }
   } catch (error_) {
     error = kindOf(error_);
-    diagnostics = (error_ as EDLExecutionError).diagnostics?.map(d => [
+    const errorDiagnostics = (error_ as EDLExecutionError).diagnostics;
+    errorLoc = errorDiagnostics?.[0];
+    diagnostics = errorDiagnostics?.map(d => [
       d.kind,
       ...loc(d),
       d.name ?? null,
@@ -531,6 +537,15 @@ const runStep = (run: Run, step: Step) => {
   }
   const want = step.expect ?? {};
   expect(error).toEqual(want.error as never);
+  if (want.file !== undefined) {
+    expect(errorLoc && loc(errorLoc)[0]).toEqual(want.file);
+  }
+  if (want.line !== undefined) {
+    expect(errorLoc?.line).toEqual(want.line);
+  }
+  if (want.column !== undefined) {
+    expect(errorLoc?.column).toEqual(want.column);
+  }
   if (want.diagnostics) {
     expect(diagnostics).toEqual(want.diagnostics);
   }

@@ -6,21 +6,24 @@ defmodule OdgnEdl.Parser do
 
   alias OdgnEdl.{Atom, Column, ComponentDef, Entity, Include, Override, Ref}
 
+  mark = &post_traverse(&1, :record_offset)
+
   # -- Whitespace and comments ------------------------------------------------
 
   comment = string("#") |> utf8_string([not: ?\n], min: 0)
 
   # `_`: any whitespace, including newlines and comments
-  ws = ignore(repeat(choice([ascii_string([?\s, ?\t, ?\r, ?\n], min: 1), comment])))
+  ws = ignore(repeat(choice([ascii_string([?\s, ?\t, ?\r, ?\n], min: 1), comment]))) |> then(mark)
 
   # `__`: at least one space on the same line
-  sp = ignore(times(choice([ascii_string([?\s, ?\t], min: 1), comment]), min: 1))
+  sp = ignore(times(choice([ascii_string([?\s, ?\t], min: 1), comment]), min: 1)) |> then(mark)
 
   # -- Names and strings ------------------------------------------------------
 
   identifier =
     ascii_string([?A..?Z, ?a..?z, ?_], 1)
     |> ascii_string([?A..?Z, ?a..?z, ?0..?9, ?_], min: 0)
+    |> then(mark)
     |> reduce({Enum, :join, []})
 
   escapes = [
@@ -36,8 +39,10 @@ defmodule OdgnEdl.Parser do
         Enum.map(escapes, fn {s, c} -> string(s) |> replace(c) end)
 
     ignore(string(<<quote>>))
-    |> repeat(choice(escape_choices ++ [utf8_char(not: quote, not: ?\\)]))
+    |> then(mark)
+    |> repeat(choice(escape_choices ++ [utf8_char(not: quote, not: ?\\)]) |> then(mark))
     |> ignore(string(<<quote>>))
+    |> then(mark)
     |> reduce({List, :to_string, []})
   end
 
@@ -50,51 +55,62 @@ defmodule OdgnEdl.Parser do
   # -- Values -----------------------------------------------------------------
 
   int_lit =
-    optional(string("-"))
+    optional(string("-") |> then(mark))
     |> ascii_string([?0..?9], min: 1)
+    |> then(mark)
     |> reduce({Enum, :join, []})
     |> map({String, :to_integer, []})
 
   float_lit =
-    optional(string("-"))
+    optional(string("-") |> then(mark))
     |> ascii_string([?0..?9], min: 1)
+    |> then(mark)
     |> string(".")
+    |> then(mark)
     |> ascii_string([?0..?9], min: 1)
+    |> then(mark)
     |> reduce({Enum, :join, []})
     |> map({String, :to_float, []})
 
   reference =
     ignore(string("$"))
+    |> then(mark)
     |> concat(identifier)
     |> repeat(
       ignore(string("."))
-      |> choice([identifier, ascii_string([?0..?9], min: 1) |> map({String, :to_integer, []})])
+      |> then(mark)
+      |> choice([identifier, int_lit])
     )
     |> reduce({__MODULE__, :to_ref, []})
     |> pre_traverse(:locate_ref)
 
   # Commas between elements are optional, and a trailing one is allowed
-  sep = ws |> optional(ignore(string(","))) |> concat(ws)
+  sep = ws |> optional(ignore(string(",")) |> then(mark)) |> concat(ws)
 
   array =
     ignore(string("["))
+    |> then(mark)
     |> concat(ws)
     |> repeat(parsec(:value) |> concat(sep))
     |> ignore(string("]"))
+    |> then(mark)
     |> wrap()
 
   pair =
     choice([string_lit, identifier])
     |> concat(ws)
     |> ignore(string(":"))
+    |> then(mark)
     |> concat(ws)
     |> parsec(:value)
 
   object =
     ignore(string("{"))
+    |> then(mark)
     |> concat(ws)
     |> repeat(wrap(pair) |> concat(sep))
     |> ignore(string("}"))
+    |> then(mark)
     |> reduce({__MODULE__, :to_map, []})
 
   defcombinatorp(
@@ -104,9 +120,9 @@ defmodule OdgnEdl.Parser do
       reference,
       array,
       string_lit,
-      string("true") |> replace(true),
-      string("false") |> replace(false),
-      string("null") |> replace(nil),
+      string("true") |> then(mark) |> replace(true),
+      string("false") |> then(mark) |> replace(false),
+      string("null") |> then(mark) |> replace(nil),
       float_lit,
       int_lit
     ])
@@ -114,27 +130,33 @@ defmodule OdgnEdl.Parser do
 
   # -- Atoms and entities -----------------------------------------------------
 
-  property = key |> concat(ws) |> ignore(string(":")) |> concat(ws) |> parsec(:value)
+  property =
+    key |> concat(ws) |> ignore(string(":")) |> then(mark) |> concat(ws) |> parsec(:value)
 
   component =
     key
     |> concat(ws)
     |> ignore(string("{"))
+    |> then(mark)
     |> concat(ws)
     |> repeat(wrap(property) |> concat(ws))
     |> ignore(string("}"))
+    |> then(mark)
     |> wrap()
 
   components =
     ignore(string("{"))
+    |> then(mark)
     |> concat(ws)
     |> repeat(component |> concat(ws))
     |> ignore(string("}"))
+    |> then(mark)
     |> tag(:blocks)
 
   extends =
     ws
     |> ignore(string(":"))
+    |> then(mark)
     |> concat(ws)
     |> concat(name)
     |> repeat(ws |> concat(name))
@@ -142,6 +164,7 @@ defmodule OdgnEdl.Parser do
 
   atom_def =
     ignore(string("atom"))
+    |> then(mark)
     |> concat(sp)
     |> unwrap_and_tag(name, :name)
     |> optional(extends)
@@ -149,10 +172,11 @@ defmodule OdgnEdl.Parser do
     |> concat(components)
     |> reduce({__MODULE__, :to_node, [Atom]})
 
-  was = sp |> ignore(string("was")) |> concat(sp) |> unwrap_and_tag(name, :was)
+  was = sp |> ignore(string("was")) |> then(mark) |> concat(sp) |> unwrap_and_tag(name, :was)
 
   entity_def =
     ignore(string("entity"))
+    |> then(mark)
     |> choice([
       sp |> unwrap_and_tag(name, :name) |> optional(was) |> optional(extends),
       empty()
@@ -164,6 +188,7 @@ defmodule OdgnEdl.Parser do
 
   override_def =
     ignore(string("override"))
+    |> then(mark)
     |> concat(sp)
     |> unwrap_and_tag(name, :name)
     |> concat(ws)
@@ -172,6 +197,7 @@ defmodule OdgnEdl.Parser do
 
   include_def =
     ignore(string("include"))
+    |> then(mark)
     |> concat(sp)
     |> unwrap_and_tag(string_lit, :path)
     |> reduce({__MODULE__, :to_node, [Include]})
@@ -183,10 +209,13 @@ defmodule OdgnEdl.Parser do
     identifier
     |> concat(ws)
     |> ignore(string(":"))
+    |> then(mark)
     |> concat(ws)
     |> string("json")
+    |> then(mark)
     |> concat(ws)
     |> ignore(string("default"))
+    |> then(mark)
     |> concat(ws)
     |> choice([object, array])
     |> reduce({__MODULE__, :to_json_column, []})
@@ -195,20 +224,25 @@ defmodule OdgnEdl.Parser do
     identifier
     |> concat(ws)
     |> ignore(string(":"))
+    |> then(mark)
     |> concat(ws)
     |> concat(identifier)
     |> utf8_string([not: ?\n, not: ?\r, not: ?}], min: 0)
+    |> then(mark)
     |> reduce({__MODULE__, :to_column, []})
 
   component_def =
     ignore(string("def"))
+    |> then(mark)
     |> concat(sp)
     |> concat(identifier)
     |> concat(ws)
     |> ignore(string("{"))
+    |> then(mark)
     |> concat(ws)
     |> repeat(choice([json_column, column]) |> concat(ws))
     |> ignore(string("}"))
+    |> then(mark)
     |> reduce({__MODULE__, :to_component_def, []})
 
   defparsec(
@@ -222,6 +256,15 @@ defmodule OdgnEdl.Parser do
   )
 
   # -- Builders ---------------------------------------------------------------
+
+  # Track the furthest byte offset reached across backtracking branches so
+  # syntax errors point to the first unacceptable character (matching Peggy).
+  defp record_offset(rest, acc, %{furthest: ref} = ctx, _line, offset) do
+    if offset > :atomics.get(ref, 1), do: :atomics.put(ref, 1, offset)
+    {rest, acc, ctx}
+  end
+
+  defp record_offset(rest, acc, ctx, _line, _offset), do: {rest, acc, ctx}
 
   @doc false
   def to_ref([name | path]), do: %Ref{name: name, path: path}

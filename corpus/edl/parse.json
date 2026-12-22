@@ -107,20 +107,210 @@
         {
           "parse": "entity a {\n  c { x: }\n}\n",
           "expect": {
-            "error": "syntax"
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 2,
+            "column": 10
           }
         }
       ]
     },
     {
-      "name": "a Build of malformed EDL fails, and leaves nothing",
+      "name": "blank lines before a syntax error report the error's line and column",
+      "steps": [
+        {
+          "parse": "\n\n\n???\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 4,
+            "column": 1
+          }
+        },
+        {
+          "parse": "\r\n\r\nentity a {\r\n  c { x: }\r\n}\r\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 4,
+            "column": 10
+          }
+        }
+      ]
+    },
+    {
+      "name": "a syntax error inside an included file reports the included file's path, line and column",
+      "steps": [
+        {
+          "files": {
+            "parts/bad.edl": "\nentity inc {\n  c { x: }\n}\n"
+          },
+          "parse": "entity ok {}\ninclude \"parts/bad.edl\"\n",
+          "expect": {
+            "error": "syntax",
+            "file": "parts/bad.edl",
+            "line": 3,
+            "column": 10
+          }
+        }
+      ]
+    },
+    {
+      "name": "non-ASCII text and emoji before a syntax error count columns in Unicode code points",
+      "steps": [
+        {
+          "parse": "entity a {\n  c { x: \"😀😀\" @ }\n}\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 2,
+            "column": 15
+          }
+        },
+        {
+          "parse": "entity a {\n  c { x: \"héllo 😀\" ! }\n}\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 2,
+            "column": 20
+          }
+        }
+      ]
+    },
+    {
+      "name": "a syntax error on a later line of a multi-line definition points to that line and column",
+      "steps": [
+        {
+          "parse": "entity a {\n  c {\n    x: 1\n    y:\n  }\n}\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 5,
+            "column": 3
+          }
+        },
+        {
+          "parse": "atom base {\n  c {\n    x: [1, 2 }\n  }\n}\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 3,
+            "column": 14
+          }
+        },
+        {
+          "parse": "def foo {\n  x: int\n  123: string\n}\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 3,
+            "column": 3
+          }
+        },
+        {
+          "parse": "override a {\n  c { x: { k: } }\n}\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 2,
+            "column": 15
+          }
+        }
+      ]
+    },
+    {
+      "name": "input that ends too early reports the end of the input",
+      "steps": [
+        {
+          "parse": "entity a {\n  c { x: 1 }\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 3,
+            "column": 1
+          }
+        },
+        {
+          "parse": "entity a {\n  c { x: \"unclosed\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 3,
+            "column": 1
+          }
+        },
+        {
+          "parse": "entity a { c { x:",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 1,
+            "column": 18
+          }
+        },
+        {
+          "parse": "entity a { c { x: $b.-",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 1,
+            "column": 23
+          }
+        }
+      ]
+    },
+    {
+      "name": "a syntax error after a multiline string whose line begins with ! is a syntax error, not a command",
+      "steps": [
+        {
+          "parse": "entity a { c { x: \"hi\n!wow\" @ } }\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 2,
+            "column": 7
+          }
+        }
+      ]
+    },
+    {
+      "name": "a Build of malformed EDL fails with its syntax error position and leaves nothing",
       "steps": [
         {
           "build": "entity ok {}\nentity a {\n  c { x: }\n}\n",
           "expect": {
             "error": "syntax",
+            "file": "main.edl",
+            "line": 3,
+            "column": 10,
             "world": {},
             "names": {}
+          }
+        }
+      ]
+    },
+    {
+      "name": "a Migration of malformed EDL fails with its syntax error position and leaves the World unchanged",
+      "steps": [
+        {
+          "build": "def m { x: int }\nentity ok { m { x: 1 } }\n",
+          "expect": {
+            "world": {
+              "ok": { "m": { "x": 1 } }
+            }
+          }
+        },
+        {
+          "migrate": "def m { x: int }\nentity ok { m { x: 2 } }\nentity bad {\n  m { x: }\n}\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 4,
+            "column": 10,
+            "world": {
+              "ok": { "m": { "x": 1 } }
+            }
           }
         }
       ]

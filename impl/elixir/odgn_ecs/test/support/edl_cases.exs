@@ -211,14 +211,17 @@ defmodule OdgnEdl.CorpusTest do
               {run, nil, nil}
 
             {:error, e} ->
-              diagnostics =
-                Enum.map(e.diagnostics, fn d ->
-                  [kind(d)] ++
-                    loc(d, run.dir) ++ [d.name, d.path, Enum.map(d.related, &loc(&1, run.dir))]
-                end)
+              if s["expect"]["diagnostics"] do
+                diagnostics =
+                  Enum.map(e.diagnostics, fn d ->
+                    [kind(d)] ++
+                      loc(d, run.dir) ++ [d.name, d.path, Enum.map(d.related, &loc(&1, run.dir))]
+                  end)
 
-              assert diagnostics == s["expect"]["diagnostics"]
-              {run, nil, kind(e)}
+                assert diagnostics == s["expect"]["diagnostics"]
+              end
+
+              {run, nil, e}
           end
 
         %{"parse" => source} ->
@@ -227,7 +230,7 @@ defmodule OdgnEdl.CorpusTest do
               {Map.put(run, :definitions, Enum.map(definitions, &definition/1)), nil, nil}
 
             {:error, e} ->
-              {run, nil, kind(e)}
+              {run, nil, e}
           end
 
         %{"build" => source} ->
@@ -237,7 +240,7 @@ defmodule OdgnEdl.CorpusTest do
                {:ok, world} <- OdgnEdl.build(run.world, original, edl_opts(run)) do
             {Map.merge(run, %{world: world, original: original, build: original}), nil, nil}
           else
-            {:error, e} -> {run, nil, kind(e)}
+            {:error, e} -> {run, nil, e}
           end
 
         %{"migrate" => source} ->
@@ -258,7 +261,7 @@ defmodule OdgnEdl.CorpusTest do
               run = if run.preview && !s["dry_run"], do: Map.put(run, :original, input), else: run
               {%{run | world: world}, plan, nil}
             else
-              {:error, e} -> {run, nil, kind(e)}
+              {:error, e} -> {run, nil, e}
             end
 
           pruned_eids = for {:eid, eid} <- :ets.tab2list(pruned), do: eid
@@ -267,7 +270,13 @@ defmodule OdgnEdl.CorpusTest do
       end
 
     want = s["expect"] || %{}
-    assert error == want["error"]
+    assert (error && kind(error)) == want["error"]
+
+    if want["file"] != nil,
+      do: assert(Path.relative_to(error.source, run.dir) == want["file"])
+
+    if want["line"] != nil, do: assert(error.line == want["line"])
+    if want["column"] != nil, do: assert(error.column == want["column"])
     if want["definitions"], do: assert(run[:definitions] == want["definitions"])
 
     if want["components"] do

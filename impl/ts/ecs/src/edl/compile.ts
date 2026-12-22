@@ -61,9 +61,13 @@ export const parseNodes = (edl: string, source = '<input>'): EDLNode[] => {
     const start = error.location?.start ?? { column: 1, line: 1 };
     const pos = locate(start);
     const text = lines[pos.line - 1] ?? '';
-    const message = text.trim().startsWith('!')
-      ? `EDL has no commands, at line ${pos.line}: ${text.trim()}\nwrite the value inline on the entity or atom instead`
-      : `EDL syntax error at line ${pos.line}, column ${pos.column}: ${error.message}\n${text}\n${' '.repeat(pos.column - 1)}^`;
+    const chars = Array.from(text);
+    const prefix = chars.slice(0, pos.column - 1).join('');
+    const rest = chars.slice(pos.column - 1).join('');
+    const message =
+      prefix.trim() === '' && rest.startsWith('!')
+        ? `EDL has no commands, at line ${pos.line}: ${text.trim()}\nwrite the value inline on the entity or atom instead`
+        : `EDL syntax error at line ${pos.line}, column ${pos.column}: ${error.message}\n${text}\n${' '.repeat(pos.column - 1)}^`;
     throw new EDLParseError(message, pos);
   }
 };
