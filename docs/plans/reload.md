@@ -1,6 +1,14 @@
 # Preflight and Reload
 
-[Issue #80](https://github.com/odogono/odgn-ecs/issues/80) delivers [ADR 0012](../adr/0012-reload-edl-and-scripts-together.md) in three stages. Submit each stage as a separate, independently reviewable PR. Keep the issue open until all three ship. Stages 1 and 2 can proceed before the NorthTalk work in stage 3. Each stage includes the shared specification, applicable corpus cases and both implementations under [ADR 0001](../adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md).
+[Issue #80](https://github.com/odogono/odgn-ecs/issues/80) delivered [ADR 0012](../adr/0012-reload-edl-and-scripts-together.md) in three stages. Each stage includes the shared specification, applicable corpus cases and both implementations under [ADR 0001](../adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md).
+
+| Stage | Implementation | Current rules |
+| --- | --- | --- |
+| 1. Preflight | Merged [#93](https://github.com/odogono/odgn-ecs/pull/93) | [EDL Reload](../../spec/edl.md#edl-reload) |
+| 2. EDL Reload | Merged [#96](https://github.com/odogono/odgn-ecs/pull/96) | [EDL Reload](../../spec/edl.md#edl-reload) |
+| 3. Script Reload | Merged [#109](https://github.com/odogono/odgn-ecs/pull/109), [#110](https://github.com/odogono/odgn-ecs/pull/110) | [EDL Reload](../../spec/edl.md#edl-reload) and [Engine](../../spec/engine.md) |
+
+> The design below records the work completed at `483ac2b`. For current behaviour, follow the rules linked above.
 
 Exercise memory and SQLite in both languages and Mnesia in Elixir. Use the shared EDL cases for reconciliation and the Step cases for Script continuity. Cover live proxies, runtime callbacks and backend failures in native tests. Run the World interchange checks at each stage.
 

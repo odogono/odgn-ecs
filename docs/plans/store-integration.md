@@ -1,8 +1,19 @@
 # Run EDL, the engine and NorthTalk through the Store
 
-[Issue #25](https://github.com/odogono/odgn-ecs/issues/25) extends the experimental Store contract so the next backend can run the full library. This plan records the agreed design and the checks across the delivery PRs. It describes the target behaviour. The [specification](../../spec/README.md) and shared cases change with each implementation PR.
+[Issue #25](https://github.com/odogono/odgn-ecs/issues/25) extended the experimental Store contract so the next backend could run the full library. This plan records the agreed design and the checks across the delivery PRs. It describes the target behaviour. The [specification](../../spec/README.md) and shared cases change with each implementation PR.
 
-Keep format 1 and the existing SQLite layout. Give EDL and the engine dedicated Store operations, grouped cleanly by concern (and with minimal primitive queries rather than one callback per filter) so future backends stay small and navigable. Their deletion, ordering and scheduling rules belong to the library. [Host collections](https://github.com/odogono/odgn-ecs/issues/29) will serve application data separately. Keep both NorthTalk adapters optional.
+| Stage | Implementation | Current rules |
+| --- | --- | --- |
+| 1. Definition rollback | Merged [#42](https://github.com/odogono/odgn-ecs/pull/42) | [Store](../../spec/store.md) |
+| 2. EDL history | Merged [#44](https://github.com/odogono/odgn-ecs/pull/44) | [EDL](../../spec/edl.md) |
+| 3. Engine state | Merged [#45](https://github.com/odogono/odgn-ecs/pull/45) | [Engine](../../spec/engine.md) |
+| 4. TypeScript World extensions | Merged [#46](https://github.com/odogono/odgn-ecs/pull/46) | [TypeScript API](../../impl/ts/ecs/docs/api.md) |
+| 5a. Adapter portability | Merged [#47](https://github.com/odogono/odgn-ecs/pull/47) | [Engine](../../spec/engine.md) |
+| 5b. Segment coordinator | Merged [#48](https://github.com/odogono/odgn-ecs/pull/48) | [Script execution](../../spec/engine.md#host-controlled-script-execution) |
+
+> The design below records the work completed at `1a1a363`. For current behaviour, follow the rules linked above.
+
+At `1a1a363`, the Store retained format 1 and the existing SQLite layout. [PR #50](https://github.com/odogono/odgn-ecs/pull/50) later introduced [format 2](../../spec/storage.md). Give EDL and the engine dedicated Store operations, grouped cleanly by concern (and with minimal primitive queries rather than one callback per filter) so future backends stay small and navigable. Their deletion, ordering and scheduling rules belong to the library. [Host collections](https://github.com/odogono/odgn-ecs/issues/29) later added separate storage for application data. Keep both NorthTalk adapters optional.
 
 ## 1. Restore Component Definitions on rollback
 
@@ -41,7 +52,7 @@ Follow [ADR 0006](../adr/0006-retry-storage-without-repeating-a-step.md) for sto
 - Match Event types in TypeScript over stored values, preserving exact and wildcard matching, ordering and pending deletion behaviour. Push `['event', 'at', '<=', world.time]` into `StoreQuery.where` for due queries, and push exact type filters (`==` / `in`) into `StoreQuery.where` whenever no wildcard is present; only filter types in TypeScript for wildcards. Use `asProxy: false` in `getEvents` and `getAllEvents`. Standalone `runEvents()` retains its existing semantics. Earlier deletions can remain pending if a later handler throws. An enclosing Frame or Step supplies rollback.
 - Import both JSON shapes through a Store savepoint and an internal operation for explicit entity IDs. Preserve gaps. Caller-supplied SQL and SQLite file helpers remain SQLite capabilities through [#27](https://github.com/odogono/odgn-ecs/issues/27).
 
-## 5a. Adapter portability and exclusive pumping (unblocked)
+## 5a. Adapter portability and exclusive pumping
 
 Drive the Pump exclusively and manually with Fuel Slices disabled in both adapters while retaining per-Run limits. Add the transactional test outbox (honouring nested rollback) to the portable test wrapper backend and run the adapter Step corpus against both the wrapper and SQLite.
 
@@ -49,7 +60,7 @@ For ID reuse, verify fresh adapters against the committed records. Until [#41](h
 
 Landing PR 5a unblocks [#26](https://github.com/odogono/odgn-ecs/issues/26) (memory Worlds) without waiting on upstream NorthTalk.
 
-## 5b. Shared Segment coordinator (depends on NorthTalk #2556)
+## 5b. Shared Segment coordinator (NorthTalk #2556)
 
 Once [NorthTalk #2556](https://github.com/odogono/odgn-talk/issues/2556) ships and the pins are updated, join `timer` and transactional output operations into the same Segment coordinator while keeping existing `timer` and `show` Script syntax. The NorthTalk 0.15.0 pin bump intentionally adopts NorthTalk ADR 0185 for `clock.now` (`ask clock for now`, replacing `ask clock to now`).
 

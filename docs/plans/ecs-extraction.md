@@ -2,7 +2,16 @@
 
 > This plan records the 0.1.0 extraction. [ADR 0003](../adr/0003-package-the-store-edl-and-engine-together.md) describes the subsequent package changes.
 
-**Status** — Planned, 14 December 2026. The 12 implementation issues are open. Start with [Hero World #338](https://github.com/odogono/hero-world/issues/338).
+Stages 5, 7 and 8 belong to Hero World. See the [implementation issues](#implementation-issues) for its side of the cutover.
+
+| Stage | Implementation | Current rules |
+| --- | --- | --- |
+| 1–2. Baseline and import | Merged [#10](https://github.com/odogono/odgn-ecs/pull/10), [#11](https://github.com/odogono/odgn-ecs/pull/11) | [Specification](../../spec/README.md) |
+| 3. Standalone layout and packages | Merged [#12](https://github.com/odogono/odgn-ecs/pull/12), [#13](https://github.com/odogono/odgn-ecs/pull/13) | [Packages](../../README.md#packages) |
+| 4. Interchange, Arcade and CI | Merged [#14](https://github.com/odogono/odgn-ecs/pull/14), [#15](https://github.com/odogono/odgn-ecs/pull/15), [#16](https://github.com/odogono/odgn-ecs/pull/16) | [Storage](../../spec/storage.md) |
+| 6. Release 0.1.0 | Merged [#17](https://github.com/odogono/odgn-ecs/pull/17), [#18](https://github.com/odogono/odgn-ecs/pull/18), [#19](https://github.com/odogono/odgn-ecs/pull/19) | [Release process](../release.md) |
+
+**Status** — Complete with the 0.1.0 release. The original plan began with [Hero World #338](https://github.com/odogono/hero-world/issues/338).
 
 **Goal** — Release ODGN ECS 0.1.0 as an independent MIT-licensed library. A developer can use the SQLite store without NorthTalk, build a World from EDL, or add scripting and the engine. Hero World becomes the first external consumer. Its server and browser must keep opening existing Worlds.
 
