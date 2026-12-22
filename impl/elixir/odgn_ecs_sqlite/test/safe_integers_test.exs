@@ -63,19 +63,26 @@ defmodule OdgnEcs.SQLite.SafeIntegersTest do
 
     # REAL values stored in int or eid columns are refused with :invalid_value
     for bad_eid <- [real_frac, real_legacy, real_huge, real_eid] do
-      assert_raise Error, fn -> OdgnEcs.get(reopened, bad_eid, "nums") end
-
-      err =
-        try do
-          OdgnEcs.get(reopened, bad_eid, "nums")
-          nil
-        rescue
-          e in Error -> e
-        end
-
-      assert %Error{kind: :invalid_value} = err
+      err = assert_raise Error, fn -> OdgnEcs.get(reopened, bad_eid, "nums") end
+      assert err.kind == :invalid_value
     end
 
+    # Snapshot converts the read error into {:error, %OdgnEcs.Error{kind: :invalid_value}}
+    assert {:error, %Error{kind: :invalid_value}} = OdgnEcs.snapshot(reopened)
+
+    # Migration converts the read error into {:error, %OdgnEdl.Error{kind: :ecs}} and rolls back
+    edl_path = Path.join(Path.dirname(path), "migrate.db")
+    {:ok, w} = OdgnEcs.open(edl_path)
+    {:ok, w} = OdgnEcs.define(w, @nums)
+    {:ok, w} = OdgnEdl.build(w, "entity ok { nums { i: 1 } }\nentity a { nums { i: 5 } }")
+    a_eid = OdgnEdl.entity_named(w, "a")
+    SQL.exec!(OdgnEcs.SQLite.conn!(w), "UPDATE c_nums SET i = 1e20 WHERE eid = #{a_eid}")
+
+    assert {:error, %OdgnEdl.Error{kind: :ecs}} =
+             OdgnEdl.migrate(w, "entity ok { nums { i: 2 } }\nentity a { nums { i: 6 } }")
+
+    assert OdgnEcs.get(w, OdgnEdl.entity_named(w, "ok"), "nums")["i"] == 1
+    :ok = OdgnEcs.close(w)
     :ok = OdgnEcs.close(reopened)
   end
 end

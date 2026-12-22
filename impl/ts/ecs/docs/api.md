@@ -16,7 +16,7 @@ const stats = defineComponent({
 - The schema builders are `s` in `component/builder.ts`: `int`, `float`, `number`, `string`, `boolean`, `enum`, `json`, `array`, `entityId`, `date`, `datetime`, `time`, `timestamp`, `now`, `uuid`, `email`, `pk`.
 - `s.entityId()` is a Reference (an `eid` column): it must name an entity that exists. `.onDelete('restrict' | 'nullify' | 'cascade')` says what deleting that entity does; `restrict`, the default, makes the delete fail.
 - Field types are what a read from the database returns: `datetime` is a `Date`; `date`, `time` and `timestamp` are strings. Write those types too: a write stays in the cache as given until the next query reloads it.
-- `s.json<T>()` types the value as `T`, `unknown` without it. `s.array('string')` types the items, but neither is checked at runtime.
+- `s.json<T>()` types the value as `T`, `unknown` without it, and `s.array('string')` types the items. Those TypeScript element types aren't checked at runtime, though the Store still checks that `array` is a list, rejects cycles and non-finite or out-of-range whole numbers (`±9,007,199,254,740,991`), and stores a plain copy of objects and arrays.
 - `s.enum(['idle', 'walking'])` types the field as `'idle' | 'walking'`.
 - `world.create` may leave out fields that have a `.default()`; reads still type them as present.
 - Each field is a column of the same name; `id` and `eid` are reserved field names.

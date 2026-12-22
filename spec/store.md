@@ -43,15 +43,15 @@ A property has a type and these options:
 
 Every backend accepts the same thirteen types:
 
-| Type                                                               | Written             | Read              |
-| ------------------------------------------------------------------ | ------------------- | ----------------- |
-| `int`                                                              | an integer          | an integer        |
-| `eid`                                                              | an entity's id      | an id             |
-| `float`                                                            | any number          | a number          |
-| `boolean`                                                          | `true` or `false`   | `true` or `false` |
-| `json`                                                             | any JSON value      | the value         |
-| `array`                                                            | a list              | the list          |
-| `string`, `email`, `enum`, `datetime`, `date`, `time`, `timestamp` | a string, unchecked | the string        |
+| Type                                                               | Written                                                  | Read              |
+| ------------------------------------------------------------------ | -------------------------------------------------------- | ----------------- |
+| `int`                                                              | an integer (or whole-number float) in ±(2<sup>53</sup> − 1) | an integer        |
+| `eid`                                                              | an entity's id (or whole-number float) in ±(2<sup>53</sup> − 1) | an id             |
+| `float`                                                            | any finite number                                        | a number          |
+| `boolean`                                                          | `true` or `false`                                        | `true` or `false` |
+| `json`                                                             | any JSON value whose whole numbers stay in ±(2<sup>53</sup> − 1) | the value         |
+| `array`                                                            | a list whose whole numbers stay in ±(2<sup>53</sup> − 1) | the list          |
+| `string`, `email`, `enum`, `datetime`, `date`, `time`, `timestamp` | a string, unchecked                                      | the string        |
 
 A value of the wrong type is `invalid_value`. A `json` property holding JSON `null` reads back as null, the same as one that is unset.
 
@@ -81,7 +81,7 @@ Anything else is `incompatible_change`, and the World stays as it was. That incl
 - **A write replaces the whole component.** A property the data leaves out takes its default, or null. Writing a component an entity already has, with the same data, is no change.
 - **Defaults** are applied when a write leaves a property out. An explicit null is kept, and is refused if the property is required. The time defaults `current_timestamp`, `current_date` and `current_time` are resolved when the component is written, as UTC ISO-8601 text.
 - **A required property** with no value and no default is `missing_value`. So is an explicit null.
-- **Integer range and whole-number floats:** whole numbers outside `±9,007,199,254,740,991` in `int`, `eid`, `json`, or `array` properties are refused as `invalid_value` before reaching any backend; whole-number floats such as `2.0` in `int` or `eid` properties are accepted and stored as integers; `float` properties accept any finite number. On SQLite reads of existing files, both languages refuse a stored `REAL` in an `int` or `eid` column with `invalid_value`, and TypeScript also refuses an integer outside `±9,007,199,254,740,991` in `int`, `eid`, `json`, or `array` columns (see [`storage.md`](storage.md#units-and-ranges)).
+- **Integer range and whole-number floats:** checked on write before reaching any backend per [Types](#types) (`invalid_value`); see [`storage.md`](storage.md#units-and-ranges) for reading legacy SQLite files.
 - **A property the definition doesn't have** is `unknown_property`.
 - **A component that isn't defined** is `unknown_component`.
 - **Writing to an entity that doesn't exist** is `unknown_entity`.

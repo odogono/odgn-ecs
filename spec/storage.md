@@ -239,9 +239,9 @@ A default lives in the definition (`default`), never in SQL. The library applies
 Existing files holding larger values keep format 2 and are not upgraded automatically:
 
 - Opening the World still succeeds.
-- Elixir keeps reading an exact 64-bit SQLite `INTEGER` beyond `±(2^53 − 1)`.
+- Elixir keeps reading an exact 64-bit SQLite `INTEGER` beyond `±(2^53 − 1)` (including during `OdgnEcs.snapshot/2`), but writing it into a new World — including via `OdgnEcs.restore/3` or `OdgnEcs.fork/3` — fails with `invalid_value` until the value is brought within `±(2^53 − 1)`.
 - TypeScript refuses to read a component whose `int`, `eid`, `json`, or `array` column holds an integer outside `±(2^53 − 1)`, throwing `StoreError('invalid_value')` instead of returning a rounded number.
-- Both languages refuse to read a SQLite `REAL` stored in an `int` or `eid` column, reporting `invalid_value`.
+- Both languages refuse to read a SQLite `REAL` stored in an `int` or `eid` column, reporting `invalid_value` (with `OdgnEdl.migrate/3` returning `{:error, %OdgnEdl.Error{kind: :ecs}}` and `OdgnEcs.snapshot/2` returning `{:error, %OdgnEcs.Error{kind: :invalid_value}}` in Elixir).
 
 **Floats** are IEEE doubles. **Text and JSON** have no limit but SQLite's.
 

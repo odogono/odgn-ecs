@@ -1,5 +1,4 @@
 import type {
-  BindingSpec,
   SqlValue,
   Database as Sqlite3Database,
   Sqlite3Static
@@ -18,69 +17,44 @@ const isLargeWholeDouble = (value: unknown): value is number =>
   Number.isInteger(value) &&
   !Number.isSafeInteger(value);
 
-const hasLargeWholeDouble = (args: StatementArgs | undefined): boolean => {
-  if (!args) {
-    return false;
-  }
-  if (Array.isArray(args)) {
-    return args.some(isLargeWholeDouble);
-  }
-  if (isObject(args)) {
-    return Object.values(args).some(isLargeWholeDouble);
-  }
-  return isLargeWholeDouble(args);
-};
-
 // `@sqlite.org/sqlite-wasm` binds any JS number where `Number.isInteger(v)` is
 // true via `sqlite3_bind_int64`, overflowing 64-bit integers for large doubles
 // such as `2^63` or `1e20`. Bind those explicitly as IEEE doubles instead.
+const bindOne = (
+  sqlite3: Sqlite3Static,
+  stmt: ReturnType<Sqlite3Database['prepare']>,
+  idx: number,
+  val: unknown
+) => {
+  if (isLargeWholeDouble(val)) {
+    sqlite3.capi.sqlite3_bind_double(stmt.pointer!, idx, val);
+  } else {
+    stmt.bind(idx, val as SqlValue);
+  }
+};
+
 const bindArgs = (
   sqlite3: Sqlite3Static,
   stmt: ReturnType<Sqlite3Database['prepare']>,
   args: StatementArgs
 ) => {
-  if (!hasLargeWholeDouble(args)) {
-    if (Array.isArray(args)) {
-      stmt.bind(args as BindingSpec);
-    } else if (isObject(args)) {
-      stmt.bind(convertKeysToNamedParams(args) as BindingSpec);
-    } else {
-      stmt.bind(args as BindingSpec);
-    }
-    return;
-  }
-  const ptr = stmt.pointer!;
   if (Array.isArray(args)) {
     for (let i = 0; i < args.length; i++) {
-      const val = args[i];
-      if (isLargeWholeDouble(val)) {
-        sqlite3.capi.sqlite3_bind_double(ptr, i + 1, val);
-      } else {
-        stmt.bind(i + 1, val as SqlValue);
-      }
+      bindOne(sqlite3, stmt, i + 1, args[i]);
     }
     return;
   }
   if (isObject(args)) {
-    const named = convertKeysToNamedParams(args);
-    for (const [key, val] of Object.entries(named)) {
+    const ptr = stmt.pointer!;
+    for (const [key, val] of Object.entries(convertKeysToNamedParams(args))) {
       const idx = sqlite3.capi.sqlite3_bind_parameter_index(ptr, key);
-      if (idx <= 0) {
-        continue;
-      }
-      if (isLargeWholeDouble(val)) {
-        sqlite3.capi.sqlite3_bind_double(ptr, idx, val);
-      } else {
-        stmt.bind(idx, val as SqlValue);
+      if (idx > 0) {
+        bindOne(sqlite3, stmt, idx, val);
       }
     }
     return;
   }
-  if (isLargeWholeDouble(args)) {
-    sqlite3.capi.sqlite3_bind_double(ptr, 1, args);
-  } else {
-    stmt.bind(1, args as SqlValue);
-  }
+  bindOne(sqlite3, stmt, 1, args);
 };
 
 const selectObjectsWithArgs = (
@@ -91,9 +65,6 @@ const selectObjectsWithArgs = (
 ): unknown[] => {
   if (!args) {
     return db.selectObjects(sql);
-  }
-  if (!hasLargeWholeDouble(args)) {
-    return db.selectObjects(sql, args as unknown as BindingSpec);
   }
   const stmt = db.prepare(sql);
   try {

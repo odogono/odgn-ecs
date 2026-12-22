@@ -176,23 +176,24 @@ export const queryValue = (col: Column, v: unknown) =>
 const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 
-const invalidRead = (
-  component: string | undefined,
-  column: string | undefined,
-  detail: string
-) =>
+/**
+ * Sentinel returned by SQL `CASE WHEN typeof(col) = 'real' ...` for `int` and
+ * `eid` columns: JavaScript represents `2.0` and `2` identically as `number`,
+ * so SQL must report SQLite's `REAL` storage class explicitly.
+ */
+export const REAL_IN_INT_SENTINEL = 'real';
+
+const invalidRead = (component: string, column: string, detail: string) =>
   new StoreError(
     'invalid_value',
-    component && column
-      ? `Component '${component}' '${column}' ${detail}`
-      : `Stored value ${detail}`
+    `Component '${component}' '${column}' ${detail}`
   );
 
 export const decodeValue = (
   type: ColumnType,
   v: unknown,
-  component?: string,
-  column?: string
+  component: string,
+  column: string
 ) => {
   if (v === null || v === undefined) {
     return null;
@@ -217,7 +218,7 @@ export const decodeValue = (
     throw invalidRead(
       component,
       column,
-      v === 'real'
+      v === REAL_IN_INT_SENTINEL
         ? 'holds a REAL value instead of an integer.'
         : `holds invalid integer value ${String(v)}.`
     );

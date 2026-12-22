@@ -23,6 +23,8 @@ defmodule OdgnEcs.Transfer do
       with :ok <- OdgnEcs.savepoint(world, "ecs_snapshot") do
         try do
           do_snapshot(world, opts)
+        rescue
+          e in Error -> {:error, e}
         after
           _ = OdgnEcs.release(world, "ecs_snapshot")
         end

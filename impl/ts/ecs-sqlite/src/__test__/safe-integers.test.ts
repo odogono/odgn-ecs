@@ -98,6 +98,34 @@ for (const [label, type] of [
         expectInvalidValue(() => get(s3, eid, 'nums'));
       }
       db3.exec('PRAGMA foreign_keys = ON');
+
+      // Preserves own `__proto__` keys and refuses out-of-range numbers from `toJSON`
+      const protoEid = createEntity(s3);
+      const withProto = JSON.parse('{"__proto__":{"x":1},"k":2}') as Record<
+        string,
+        unknown
+      >;
+      put(s3, protoEid, 'nums', { j: withProto });
+      const readBack = get(s3, protoEid, 'nums')!.j as Record<string, unknown>;
+      expect(Object.hasOwn(readBack, '__proto__')).toBe(true);
+      expect(readBack['__proto__']).toEqual({ x: 1 });
+      expect(readBack.k).toBe(2);
+
+      class BadToJson {
+        toJSON() {
+          return 1e20;
+        }
+      }
+      expectInvalidValue(() =>
+        put(s3, protoEid, 'nums', { j: { m: new BadToJson() } })
+      );
+      expectInvalidValue(() =>
+        put(s3, protoEid, 'nums', { j: { m: { toJSON: () => 1e20 } } })
+      );
+      expect((get(s3, protoEid, 'nums')!.j as Record<string, unknown>).k).toBe(
+        2
+      );
+
       closeStore(s3);
     });
   });

@@ -41,6 +41,7 @@ import {
 import type { Database } from '../db';
 import { FORMAT_2_SCHEMA, markFormat, refuseNewer } from '../format';
 import {
+  REAL_IN_INT_SENTINEL,
   cascadeSql,
   changeSql,
   createSql,
@@ -318,7 +319,7 @@ const plan = (
         const expr = `${a}.${ident(col.name)}`;
         const value =
           col.type === 'int' || col.type === 'eid'
-            ? `CASE WHEN typeof(${expr}) = 'real' THEN 'real' ELSE ${expr} END`
+            ? `CASE WHEN typeof(${expr}) = 'real' THEN '${REAL_IN_INT_SENTINEL}' ELSE ${expr} END`
             : expr;
         return `${value} AS v${i}_${j}`;
       })
