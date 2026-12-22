@@ -306,6 +306,58 @@
       "kind": "parse_error",
       "input": "{\"version\":1,\"components\":[{\"name\":\"meta\",\"columns\":[{\"name\":\"data\",\"type\":\"json\",\"default\":{\"big\":9007199254740992}}]}]}",
       "expect_error": "invalid_value"
+    },
+    {
+      "name": "parse accepts whole-number float version 1.0",
+      "kind": "parse",
+      "input": "{\"version\":1.0,\"components\":[]}",
+      "expect_version": 1,
+      "expect_components": [],
+      "expect_json": "{\n  \"version\": 1,\n  \"components\": []\n}\n"
+    },
+    {
+      "name": "parse accepts whole-number scientific version 1e0",
+      "kind": "parse",
+      "input": "{\"version\":1e0,\"components\":[]}",
+      "expect_version": 1,
+      "expect_components": [],
+      "expect_json": "{\n  \"version\": 1,\n  \"components\": []\n}\n"
+    },
+    {
+      "name": "parse refuses whole-number float version 2.0 with newer_format",
+      "kind": "parse_error",
+      "input": "{\"version\":2.0,\"components\":[]}",
+      "expect_error": "newer_format"
+    },
+    {
+      "name": "parse refuses duplicate keys in envelope object",
+      "kind": "parse_error",
+      "input": "{\"version\":1,\"version\":2,\"components\":[]}",
+      "expect_error": "invalid_format"
+    },
+    {
+      "name": "parse refuses duplicate keys inside json default",
+      "kind": "parse_error",
+      "input": "{\"version\":1,\"components\":[{\"name\":\"meta\",\"columns\":[{\"name\":\"data\",\"type\":\"json\",\"default\":{\"k\":1,\"k\":2}}]}]}",
+      "expect_error": "invalid_format"
+    },
+    {
+      "name": "parse refuses overflowing float literal 1e400 with invalid_format",
+      "kind": "parse_error",
+      "input": "{\"version\":1,\"components\":[{\"name\":\"stats\",\"columns\":[{\"name\":\"speed\",\"type\":\"float\",\"default\":1e400}]}]}",
+      "expect_error": "invalid_format"
+    },
+    {
+      "name": "parse refuses lone surrogate escape in string default with invalid_format",
+      "kind": "parse_error",
+      "input": "{\"version\":1,\"components\":[{\"name\":\"stats\",\"columns\":[{\"name\":\"label\",\"type\":\"string\",\"default\":\"\\ud800\"}]}]}",
+      "expect_error": "invalid_format"
+    },
+    {
+      "name": "parse refuses lone surrogate escape in json default key with invalid_format",
+      "kind": "parse_error",
+      "input": "{\"version\":1,\"components\":[{\"name\":\"meta\",\"columns\":[{\"name\":\"data\",\"type\":\"json\",\"default\":{\"\\ud800\":1}}]}]}",
+      "expect_error": "invalid_format"
     }
   ]
 }

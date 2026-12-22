@@ -10,11 +10,9 @@ defmodule OdgnEcs.Catalogue do
   alias OdgnEcs.{Column, Component, Error}
 
   @version 1
-  @max_safe_int 9_007_199_254_740_991
-  @min_safe_int -9_007_199_254_740_991
+  @max_safe_int elem(Component.safe_int_range(), 1)
   @column_types Map.new(Column.types(), &{Atom.to_string(&1), &1})
   @on_delete_actions Map.new(Column.on_delete(), &{Atom.to_string(&1), &1})
-  @text_types ~w(string email enum datetime date time timestamp)a
 
   @type parsed :: %{version: pos_integer(), components: [Component.t()]}
 
@@ -71,20 +69,43 @@ defmodule OdgnEcs.Catalogue do
     end
   end
 
-  # -- Validation & normalisation --------------------------------------------
+  # -- Helpers ---------------------------------------------------------------
 
-  defp normalise_components(components) do
-    Enum.reduce_while(components, {:ok, {[], MapSet.new()}}, fn comp, {:ok, {acc, seen}} ->
-      with {:ok, normalised} <- normalise_component(comp),
-           :ok <- check_unique_name(normalised.name, seen) do
-        {:cont, {:ok, {[normalised | acc], MapSet.put(seen, normalised.name)}}}
-      else
+  defp map_ok(list, fun) do
+    Enum.reduce_while(list, {:ok, []}, fn item, {:ok, acc} ->
+      case fun.(item) do
+        {:ok, value} -> {:cont, {:ok, [value | acc]}}
         error -> {:halt, error}
       end
     end)
     |> case do
-      {:ok, {acc, _seen}} -> {:ok, Enum.reverse(acc)}
+      {:ok, acc} -> {:ok, Enum.reverse(acc)}
       error -> error
+    end
+  end
+
+  defp unique_by_name(components) do
+    Enum.reduce_while(components, {:ok, MapSet.new()}, fn %Component{name: name}, {:ok, seen} ->
+      if MapSet.member?(seen, name) do
+        {:halt,
+         {:error,
+          Error.new(:invalid_component, "Catalogue defines component '#{name}' more than once.")}}
+      else
+        {:cont, {:ok, MapSet.put(seen, name)}}
+      end
+    end)
+    |> case do
+      {:ok, _seen} -> :ok
+      error -> error
+    end
+  end
+
+  # -- Validation & normalisation --------------------------------------------
+
+  defp normalise_components(components) do
+    with {:ok, normalised} <- map_ok(components, &normalise_component/1),
+         :ok <- unique_by_name(normalised) do
+      {:ok, normalised}
     end
   end
 
@@ -92,10 +113,10 @@ defmodule OdgnEcs.Catalogue do
     with :ok <- require_boolean(c.play_state, "Component '#{c.name}' play_state"),
          :ok <- require_boolean(c.buildable, "Component '#{c.name}' buildable"),
          :ok <- require_list(c.columns, "Component '#{c.name}' columns"),
-         {:ok, columns} <- check_column_structs(c.name, c.columns),
+         {:ok, columns} <- map_ok(c.columns, &check_column_struct(c.name, &1)),
          c = %Component{c | columns: columns},
          :ok <- Component.validate(c),
-         {:ok, checked_columns} <- check_column_defaults(c.name, c.columns) do
+         {:ok, checked_columns} <- map_ok(c.columns, &check_column_default(c.name, &1)) do
       {:ok, %Component{c | columns: checked_columns}}
     end
   end
@@ -105,49 +126,28 @@ defmodule OdgnEcs.Catalogue do
       {:error,
        Error.new(:invalid_component, "Each catalogue entry must be an OdgnEcs.Component.")}
 
-  defp check_column_structs(comp_name, columns) do
-    Enum.reduce_while(columns, {:ok, []}, fn
-      %Column{} = col, {:ok, acc} ->
-        with :ok <-
-               require_boolean(
-                 col.optional,
-                 "Component '#{comp_name}' column '#{col.name}' optional"
-               ),
-             :ok <-
-               require_boolean(col.unique, "Component '#{comp_name}' column '#{col.name}' unique"),
-             :ok <-
-               require_boolean(col.index, "Component '#{comp_name}' column '#{col.name}' index"),
-             :ok <-
-               require_boolean(
-                 col.case_insensitive,
-                 "Component '#{comp_name}' column '#{col.name}' case_insensitive"
-               ) do
-          {:cont, {:ok, [col | acc]}}
-        else
-          error -> {:halt, error}
-        end
-
-      _, _ ->
-        {:halt,
-         {:error,
-          Error.new(
-            :invalid_component,
-            "Component '#{comp_name}' columns must be OdgnEcs.Column structs."
-          )}}
-    end)
-    |> case do
-      {:ok, acc} -> {:ok, Enum.reverse(acc)}
-      error -> error
+  defp check_column_struct(comp_name, %Column{} = col) do
+    with :ok <-
+           require_boolean(col.optional, "Component '#{comp_name}' column '#{col.name}' optional"),
+         :ok <-
+           require_boolean(col.unique, "Component '#{comp_name}' column '#{col.name}' unique"),
+         :ok <-
+           require_boolean(col.index, "Component '#{comp_name}' column '#{col.name}' index"),
+         :ok <-
+           require_boolean(
+             col.case_insensitive,
+             "Component '#{comp_name}' column '#{col.name}' case_insensitive"
+           ) do
+      {:ok, col}
     end
   end
 
-  defp check_unique_name(name, seen) do
-    if MapSet.member?(seen, name) do
-      {:error,
-       Error.new(:invalid_component, "Catalogue defines component '#{name}' more than once.")}
-    else
-      :ok
-    end
+  defp check_column_struct(comp_name, _) do
+    {:error,
+     Error.new(
+       :invalid_component,
+       "Component '#{comp_name}' columns must be OdgnEcs.Column structs."
+     )}
   end
 
   defp require_boolean(value, _label) when is_boolean(value), do: :ok
@@ -160,15 +160,9 @@ defmodule OdgnEcs.Catalogue do
   defp require_list(_value, label),
     do: {:error, Error.new(:invalid_component, "#{label} must be a list.")}
 
-  defp check_column_defaults(comp_name, columns) do
-    Enum.reduce_while(columns, {:ok, []}, fn %Column{} = col, {:ok, acc} ->
-      case check_default(comp_name, col, col.default) do
-        {:ok, normalised} -> {:cont, {:ok, [%Column{col | default: normalised} | acc]}}
-        error -> {:halt, error}
-      end
-    end)
-    |> case do
-      {:ok, acc} -> {:ok, Enum.reverse(acc)}
+  defp check_column_default(comp_name, %Column{} = col) do
+    case check_default(comp_name, col, col.default) do
+      {:ok, normalised} -> {:ok, %Column{col | default: normalised}}
       error -> error
     end
   end
@@ -176,80 +170,49 @@ defmodule OdgnEcs.Catalogue do
   defp check_default(_comp_name, _col, nil), do: {:ok, nil}
 
   defp check_default(comp_name, %Column{type: type} = col, value) do
-    case {type, value} do
-      {t, v}
-      when t in [:int, :eid] and is_integer(v) and v >= @min_safe_int and v <= @max_safe_int ->
-        {:ok, v}
+    # Delegate type and safe-integer checking to Component.check_value/3 without
+    # resolving time defaults, then enforce strict UTF-8 and plain JSON containers.
+    with {:ok, checked} <- Component.check_value(comp_name, %{col | optional: true}, value) do
+      cond do
+        type in [:json, :array] ->
+          normalise_json_container(checked, comp_name, col, value)
 
-      {t, v}
-      when t in [:int, :eid] and is_float(v) and trunc(v) == v and abs(v) <= @max_safe_int ->
-        {:ok, trunc(v)}
+        is_binary(checked) ->
+          if String.valid?(checked),
+            do: {:ok, checked},
+            else: invalid_default(comp_name, col, value)
 
-      {:float, v} when is_number(v) ->
-        try do
-          f = v / 1
-          {:ok, if(f == 0.0, do: 0.0, else: f)}
-        rescue
-          ArithmeticError -> invalid_default(comp_name, col, value)
-        end
+        is_float(checked) and checked == 0.0 ->
+          {:ok, 0.0}
 
-      {:boolean, v} when is_boolean(v) ->
-        {:ok, v}
-
-      {:json, v} ->
-        normalise_json_value(v, comp_name, col, value)
-
-      {:array, v} when is_list(v) ->
-        normalise_json_value(v, comp_name, col, value)
-
-      {t, v} when t in @text_types and is_binary(v) ->
-        if String.valid?(v), do: {:ok, v}, else: invalid_default(comp_name, col, value)
-
-      _ ->
-        invalid_default(comp_name, col, value)
+        true ->
+          {:ok, checked}
+      end
     end
   end
 
-  defp normalise_json_value(nil, _comp, _col, _root), do: {:ok, nil}
-  defp normalise_json_value(v, _comp, _col, _root) when is_boolean(v), do: {:ok, v}
+  defp normalise_json_container(nil, _comp, _col, _root), do: {:ok, nil}
+  defp normalise_json_container(v, _comp, _col, _root) when is_boolean(v), do: {:ok, v}
+  defp normalise_json_container(v, _comp, _col, _root) when is_integer(v), do: {:ok, v}
 
-  defp normalise_json_value(v, comp, col, root) when is_integer(v) do
-    if v >= @min_safe_int and v <= @max_safe_int,
-      do: {:ok, v},
-      else: invalid_default(comp, col, root)
-  end
+  defp normalise_json_container(v, _comp, _col, _root) when is_float(v),
+    do: {:ok, if(v == 0.0, do: 0.0, else: v)}
 
-  defp normalise_json_value(v, comp, col, root) when is_float(v) do
-    if trunc(v) != v or abs(v) <= @max_safe_int,
-      do: {:ok, if(v == 0.0, do: 0.0, else: v)},
-      else: invalid_default(comp, col, root)
-  end
-
-  defp normalise_json_value(v, comp, col, root) when is_binary(v) do
+  defp normalise_json_container(v, comp, col, root) when is_binary(v) do
     if String.valid?(v), do: {:ok, v}, else: invalid_default(comp, col, root)
   end
 
-  defp normalise_json_value(v, comp, col, root) when is_list(v) do
-    Enum.reduce_while(v, {:ok, []}, fn item, {:ok, acc} ->
-      case normalise_json_value(item, comp, col, root) do
-        {:ok, norm} -> {:cont, {:ok, [norm | acc]}}
-        error -> {:halt, error}
-      end
-    end)
-    |> case do
-      {:ok, acc} -> {:ok, Enum.reverse(acc)}
-      error -> error
-    end
-  end
+  defp normalise_json_container(v, comp, col, root) when is_list(v),
+    do: map_ok(v, &normalise_json_container(&1, comp, col, root))
 
-  defp normalise_json_value(%_{}, comp, col, root),
+  defp normalise_json_container(%_{}, comp, col, root),
     do: invalid_default(comp, col, root)
 
-  defp normalise_json_value(v, comp, col, root) when is_map(v) do
+  defp normalise_json_container(v, comp, col, root) when is_map(v) do
     Enum.reduce_while(v, {:ok, %{}}, fn {k, val}, {:ok, acc} ->
       with {:ok, key} <- json_key(k, comp, col, root),
            false <- Map.has_key?(acc, key),
-           {:ok, norm} <- normalise_json_value(val, comp, col, root) do
+           {:ok, norm} <- normalise_json_container(val, comp, col, root) do
         {:cont, {:ok, Map.put(acc, key, norm)}}
       else
         true -> {:halt, invalid_default(comp, col, root)}
@@ -258,7 +221,7 @@ defmodule OdgnEcs.Catalogue do
     end)
   end
 
-  defp normalise_json_value(_v, comp, col, root),
+  defp normalise_json_container(_v, comp, col, root),
     do: invalid_default(comp, col, root)
 
   defp json_key(k, comp, col, root) when is_binary(k) do
@@ -283,67 +246,78 @@ defmodule OdgnEcs.Catalogue do
   # -- Parsing ---------------------------------------------------------------
 
   defp decode_json(json) do
-    case JSON.decode(json) do
-      {:ok, decoded} ->
-        {:ok, decoded}
+    decoders = %{
+      null: nil,
+      object_start: fn _acc -> %{} end,
+      object_push: fn key, val, acc ->
+        if Map.has_key?(acc, key), do: throw({:duplicate_key, key}), else: Map.put(acc, key, val)
+      end,
+      object_finish: fn acc, old_acc -> {acc, old_acc} end
+    }
 
-      {:error, reason} ->
+    try do
+      case :json.decode(json, :ok, decoders) do
+        {decoded, :ok, ""} ->
+          {:ok, decoded}
+
+        {_decoded, :ok, _trailing} ->
+          {:error,
+           Error.new(
+             :invalid_format,
+             "Component catalogue is not valid JSON: trailing characters."
+           )}
+      end
+    catch
+      :throw, {:duplicate_key, key} ->
+        {:error,
+         Error.new(
+           :invalid_format,
+           "Component catalogue is not valid JSON: duplicate object key '#{key}'."
+         )}
+
+      :error, reason ->
         {:error,
          Error.new(:invalid_format, "Component catalogue is not valid JSON: #{inspect(reason)}")}
     end
   end
 
-  defp check_envelope(%{"version" => version, "components" => components})
-       when is_integer(version) and version >= 1 and version <= @max_safe_int and
-              is_list(components) do
-    if version > @version do
-      {:error,
-       Error.new(
-         :newer_format,
-         "Component catalogue version #{version} is newer than supported version #{@version}."
-       )}
-    else
-      {:ok, version, components}
-    end
-  end
-
-  defp check_envelope(%{"version" => version})
-       when is_integer(version) and version > @version and version <= @max_safe_int do
-    {:error,
-     Error.new(
-       :newer_format,
-       "Component catalogue version #{version} is newer than supported version #{@version}."
-     )}
-  end
-
   defp check_envelope(root) when not is_map(root),
     do: {:error, Error.new(:invalid_format, "Component catalogue root must be a JSON object.")}
 
-  defp check_envelope(%{"version" => version})
-       when not is_integer(version) or version < 1 or version > @max_safe_int,
-       do:
-         {:error,
-          Error.new(
-            :invalid_format,
-            "Component catalogue requires a positive integer \"version\"."
-          )}
+  defp check_envelope(root) do
+    with {:ok, version} <- parse_version(Map.get(root, "version")) do
+      cond do
+        version > @version ->
+          {:error,
+           Error.new(
+             :newer_format,
+             "Component catalogue version #{version} is newer than supported version #{@version}."
+           )}
 
-  defp check_envelope(_),
+        is_list(Map.get(root, "components")) ->
+          {:ok, version, Map.get(root, "components")}
+
+        true ->
+          {:error,
+           Error.new(:invalid_format, "Component catalogue requires a \"components\" array.")}
+      end
+    end
+  end
+
+  defp parse_version(v) when is_integer(v) and v >= 1 and v <= @max_safe_int, do: {:ok, v}
+
+  defp parse_version(v) when is_float(v) and trunc(v) == v and v >= 1 and v <= @max_safe_int,
+    do: {:ok, trunc(v)}
+
+  defp parse_version(_),
     do:
-      {:error, Error.new(:invalid_format, "Component catalogue requires a \"components\" array.")}
+      {:error,
+       Error.new(:invalid_format, "Component catalogue requires a positive integer \"version\".")}
 
   defp parse_components(raw_components) do
-    Enum.reduce_while(raw_components, {:ok, {[], MapSet.new()}}, fn raw, {:ok, {acc, seen}} ->
-      with {:ok, comp} <- parse_component(raw),
-           :ok <- check_unique_name(comp.name, seen) do
-        {:cont, {:ok, {[comp | acc], MapSet.put(seen, comp.name)}}}
-      else
-        error -> {:halt, error}
-      end
-    end)
-    |> case do
-      {:ok, {acc, _seen}} -> {:ok, Enum.reverse(acc)}
-      error -> error
+    with {:ok, components} <- map_ok(raw_components, &parse_component/1),
+         :ok <- unique_by_name(components) do
+      {:ok, components}
     end
   end
 
@@ -366,7 +340,7 @@ defmodule OdgnEcs.Catalogue do
              false,
              "Catalogue component '#{name}' \"buildable\""
            ),
-         {:ok, columns} <- parse_columns(name, raw_cols),
+         {:ok, columns} <- map_ok(raw_cols, &parse_column(name, &1)),
          comp = %Component{
            name: name,
            columns: columns,
@@ -374,26 +348,13 @@ defmodule OdgnEcs.Catalogue do
            buildable: buildable
          },
          :ok <- Component.validate(comp),
-         {:ok, checked_columns} <- check_column_defaults(comp.name, comp.columns) do
+         {:ok, checked_columns} <- map_ok(comp.columns, &check_column_default(comp.name, &1)) do
       {:ok, %Component{comp | columns: checked_columns}}
     end
   end
 
   defp parse_component(_),
     do: {:error, Error.new(:invalid_component, "Each catalogue component must be a JSON object.")}
-
-  defp parse_columns(comp_name, raw_cols) do
-    Enum.reduce_while(raw_cols, {:ok, []}, fn raw_col, {:ok, acc} ->
-      case parse_column(comp_name, raw_col) do
-        {:ok, col} -> {:cont, {:ok, [col | acc]}}
-        error -> {:halt, error}
-      end
-    end)
-    |> case do
-      {:ok, acc} -> {:ok, Enum.reverse(acc)}
-      error -> error
-    end
-  end
 
   defp parse_column(comp_name, raw) when is_map(raw) do
     with {:ok, name} <-

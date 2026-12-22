@@ -45,7 +45,25 @@ export {
   type CatalogueInput,
   type ComponentCatalogue
 } from './catalogue';
-export * from './component';
+export {
+  COLUMN_TYPES,
+  ON_DELETE,
+  changes,
+  column,
+  component,
+  defaultValue,
+  fromJSON,
+  normalise,
+  stableJson,
+  toJSON,
+  validate,
+  type Change,
+  type Column,
+  type ColumnInput,
+  type ColumnType,
+  type Component,
+  type OnDelete
+} from './component';
 export { StoreError } from './error';
 export * from './format';
 export { memoryBackend } from './memory';

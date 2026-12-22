@@ -120,10 +120,10 @@ A [Component catalogue](../GLOSSARY.md#the-store) is a versioned JSON file listi
 
 ### Exporting and parsing
 
-- **Exporting** (`exportCatalogue(definitions)` in TypeScript, `OdgnEcs.Catalogue.export/1` / `export!/1` in Elixir) validates every Component Definition as [Component Definitions](#component-definitions) does (`invalid_component` or `reserved_column`), refuses duplicate component names (`invalid_component`), and validates every non-null `default` against its column type and safe-integer range (`invalid_value`, keeping time defaults literal on text/time columns).
+- **Exporting** (`exportCatalogue(definitions)` in TypeScript, `OdgnEcs.Catalogue.export/1` / `export!/1` in Elixir) validates every Component Definition as [Component Definitions](#component-definitions) does (`invalid_component` or `reserved_column`), refuses duplicate component names (`invalid_component`), and validates every non-null `default` against its column type and safe-integer range (`invalid_value`, keeping time defaults literal on text/time columns). Checking defaults up front is intentionally stricter than an initial `define` (which checks a default only when a write applies it or a redefinition adds or fills a column), so broken defaults fail at catalogue export rather than slipping into authoring tools.
 - **Parsing** (`parseCatalogue(json)` in TypeScript, `OdgnEcs.Catalogue.parse/1` / `parse!/1` in Elixir) reads a catalogue JSON string into `{version, components}` (preserving the file's component order).
-  - Malformed JSON, a non-object root, a missing or non-positive-integer `version`, or a missing or non-array `components` field fails with `invalid_format`.
-  - An integer `version` greater than `1` fails with `newer_format`.
+  - Malformed JSON, duplicate keys in any JSON object, non-finite/overflowing numbers (such as `1e400`), unpaired UTF-16 surrogates (such as `"\ud800"`), a non-object root, a missing or non-positive-whole-number `version` (or one outside the safe integer range), or a missing or non-array `components` field fails with `invalid_format`.
+  - A whole-number `version` (such as `1`, `1.0`, or `1e0`) is accepted as an integer; any whole-number `version` greater than `1` (such as `2` or `2.0`) fails with `newer_format`.
   - Omitted optional fields take their defaults (`play_state: false`, `buildable: false`, `optional: true`, `unique: false`, `default: null`, `index: false`, `case_insensitive: false`, `on_delete: "restrict"`).
   - Invalid component or column shapes, non-boolean flags, duplicate component names, unknown types, or invalid defaults fail with `invalid_component`, `reserved_column`, or `invalid_value` as in export. Whole-number float defaults on `int` or `eid` columns normalise to integers.
 

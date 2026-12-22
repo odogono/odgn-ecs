@@ -279,11 +279,11 @@ Cases for [the storage format](../spec/storage.md#the-format). Each case writes 
 
 ## Catalogue cases (`catalogue/*.json`)
 
-Cases for [Component catalogues](../spec/store.md#component-catalogue). Each file has a `cases` list with one `kind` per case:
+Cases for [Component catalogues](../spec/store.md#component-catalogue). Each file has a `cases` list with one `kind` per case. Component entries in `components` and `expect_components` use snake_case keys (`play_state`, `buildable`, `case_insensitive`, `on_delete`) and may omit options that take their defaults:
 
 - **`export`**: builds Component Definitions from `components`, exports them, checks exact byte equality against `expect_json`, and checks that parsing and re-exporting yields the exact same bytes.
 - **`export_error`**: builds Component Definitions from `components` and expects export to fail with `expect_error` (`invalid_component`, `reserved_column`, or `invalid_value`).
-- **`parse`**: parses the raw JSON string in `input`, checks `expect_version`, checks the parsed Component Definitions (and, when given, `expect_json` on re-export).
+- **`parse`**: parses the raw JSON string in `input`, checks `expect_version`, compares the parsed Component Definitions against `expect_components`, and (when given) checks `expect_json` on re-export.
 - **`parse_error`**: parses the raw JSON string in `input` and expects failure with `expect_error` (`invalid_format`, `newer_format`, `invalid_component`, `reserved_column`, or `invalid_value`).
 
 ## Transfer cases (`transfer/*.json`)

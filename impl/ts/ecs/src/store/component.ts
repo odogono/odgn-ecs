@@ -206,11 +206,12 @@ const describe = (v: unknown) => {
 };
 
 /**
- * A value checked against its column, as the Store hands it to a backend:
- * null for none, and otherwise the ECS value itself. Booleans stay booleans
- * and JSON stays a value; how a backend stores them is its own business.
+ * @internal A value checked against its column, as the Store hands it to a
+ * backend: null for none, and otherwise the ECS value itself. Booleans stay
+ * booleans and JSON stays a value; how a backend stores them is its own
+ * business.
  */
-const checkValue = (name: string, col: Column, v: unknown): unknown => {
+export const checkValue = (name: string, col: Column, v: unknown): unknown => {
   if (v === null || v === undefined) {
     if (!col.optional) {
       throw new StoreError(

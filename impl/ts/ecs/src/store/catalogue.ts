@@ -8,6 +8,7 @@
 import type { CDef } from '../types';
 import { cdefToComponent } from './cdef';
 import {
+  checkValue,
   validate,
   type Column,
   type ColumnType,
@@ -15,7 +16,8 @@ import {
   type OnDelete
 } from './component';
 import { StoreError } from './error';
-import { INVALID_SAFE_JSON, checkJsonValue, snapshotSafeJson } from './json';
+import { checkJsonValue } from './json';
+import { compareCodePoints } from './query-eval';
 
 export const CATALOGUE_VERSION = 1;
 
@@ -32,34 +34,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isCDef = (value: CatalogueInput): value is CDef =>
   'id' in value && typeof value.id === 'string' && !('name' in value);
 
-/** Compares two strings by Unicode code point (identical to UTF-8 byte order). */
-const compareCodePoints = (a: string, b: string): number => {
-  let i = 0;
-  let j = 0;
-  while (i < a.length && j < b.length) {
-    const ca = a.codePointAt(i)!;
-    const cb = b.codePointAt(j)!;
-    if (ca !== cb) {
-      return ca < cb ? -1 : 1;
-    }
-    i += ca > 0xff_ff ? 2 : 1;
-    j += cb > 0xff_ff ? 2 : 1;
-  }
-  return a.length - b.length;
-};
-
-const describe = (v: unknown): string => {
-  try {
-    return JSON.stringify(v) ?? String(v);
-  } catch {
-    return String(v);
-  }
-};
-
 /**
  * Validates and normalises a column's declared `default` for catalogue
- * export/parse without resolving time defaults (`current_timestamp`,
- * `current_date`, `current_time`) against the wall clock.
+ * export/parse using the Store's `checkValue` without resolving time defaults
+ * (`current_timestamp`, `current_date`, `current_time`) against the clock.
  */
 const checkCatalogueDefault = (
   componentName: string,
@@ -69,54 +47,22 @@ const checkCatalogueDefault = (
   if (value === null || value === undefined) {
     return null;
   }
-  const bad = () =>
-    new StoreError(
-      'invalid_value',
-      `Component '${componentName}' '${col.name}' default must be ${col.type}, not ${describe(value)}.`
-    );
-
-  switch (col.type) {
-    case 'int':
-    case 'eid':
-      if (typeof value === 'number' && Number.isSafeInteger(value)) {
-        return value === 0 ? 0 : value;
-      }
-      throw bad();
-    case 'float':
-      if (typeof value === 'number' && Number.isFinite(value)) {
-        return value === 0 ? 0 : value;
-      }
-      throw bad();
-    case 'boolean':
-      if (typeof value === 'boolean') {
-        return value;
-      }
-      throw bad();
-    case 'json': {
-      checkJsonValue(value);
-      const checked = snapshotSafeJson(value);
-      if (checked === INVALID_SAFE_JSON) {
-        throw bad();
-      }
-      return checked;
-    }
-    case 'array': {
-      if (!Array.isArray(value)) {
-        throw bad();
-      }
-      checkJsonValue(value);
-      const checked = snapshotSafeJson(value);
-      if (checked === INVALID_SAFE_JSON) {
-        throw bad();
-      }
-      return checked;
-    }
-    default:
-      if (typeof value === 'string' && value.isWellFormed()) {
-        return value;
-      }
-      throw bad();
+  if (col.type === 'json' || col.type === 'array') {
+    // Reject non-plain objects, lone surrogates, and cycles before Store checks
+    // safe-integer bounds and copies nested containers.
+    checkJsonValue(value);
   }
+  const checked = checkValue(componentName, { ...col, optional: true }, value);
+  if (typeof checked === 'string' && !checked.isWellFormed()) {
+    throw new StoreError(
+      'invalid_value',
+      `Component '${componentName}' '${col.name}' default must be valid UTF-8.`
+    );
+  }
+  if (typeof checked === 'number' && checked === 0) {
+    return 0;
+  }
+  return checked;
 };
 
 const requireBoolean = (
@@ -223,6 +169,236 @@ const normaliseComponent = (input: CatalogueInput): Component => {
   }
   return comp;
 };
+
+// -- Strict RFC 8259 JSON parser (rejects duplicate keys, overflow, surrogates)
+
+const JSON_NUMBER_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[Ee][+-]?\d+)?/;
+
+const failFormat: (detail: string) => never = detail => {
+  throw new StoreError(
+    'invalid_format',
+    `Component catalogue is not valid JSON: ${detail}`
+  );
+};
+
+const parseStrictJson = (text: string): unknown => {
+  if (!text.isWellFormed()) {
+    failFormat('input contains unpaired UTF-16 surrogates.');
+  }
+  let pos = 0;
+  const len = text.length;
+
+  const skipWs = () => {
+    while (pos < len) {
+      const ch = text.charCodeAt(pos);
+      if (ch === 0x20 || ch === 0x09 || ch === 0x0a || ch === 0x0d) {
+        pos++;
+      } else {
+        break;
+      }
+    }
+  };
+
+  const readHex4 = (): number => {
+    if (pos + 4 > len) {
+      failFormat('unterminated unicode escape.');
+    }
+    const hex = text.slice(pos, pos + 4);
+    if (!/^[\dA-Fa-f]{4}$/.test(hex)) {
+      failFormat(String.raw`invalid unicode escape '\u${hex}'.`);
+    }
+    pos += 4;
+    return Number.parseInt(hex, 16);
+  };
+
+  const parseString = (): string => {
+    pos++; // consume opening '"'
+    let out = '';
+    while (pos < len) {
+      const code = text.charCodeAt(pos);
+      if (code === 0x22) {
+        pos++;
+        return out;
+      }
+      if (code < 0x20) {
+        failFormat('unescaped control character in string.');
+      }
+      if (code === 0x5c) {
+        pos++;
+        if (pos >= len) {
+          failFormat('unterminated escape sequence.');
+        }
+        const esc = text[pos++];
+        switch (esc) {
+          case '"':
+            out += '"';
+            break;
+          case '\\':
+            out += '\\';
+            break;
+          case '/':
+            out += '/';
+            break;
+          case 'b':
+            out += '\b';
+            break;
+          case 'f':
+            out += '\f';
+            break;
+          case 'n':
+            out += '\n';
+            break;
+          case 'r':
+            out += '\r';
+            break;
+          case 't':
+            out += '\t';
+            break;
+          case 'u': {
+            const unit = readHex4();
+            if (unit >= 0xd8_00 && unit <= 0xdb_ff) {
+              if (text[pos] !== '\\' || text[pos + 1] !== 'u') {
+                failFormat('unpaired high surrogate escape.');
+              }
+              pos += 2;
+              const low = readHex4();
+              if (low < 0xdc_00 || low > 0xdf_ff) {
+                failFormat('invalid low surrogate escape.');
+              }
+              out += String.fromCharCode(unit, low);
+            } else if (unit >= 0xdc_00 && unit <= 0xdf_ff) {
+              failFormat('unpaired low surrogate escape.');
+            } else {
+              out += String.fromCharCode(unit);
+            }
+            break;
+          }
+          default:
+            failFormat(`invalid escape '\\${esc}'.`);
+        }
+      } else {
+        out += text[pos++];
+      }
+    }
+    failFormat('unterminated string.');
+  };
+
+  const parseValue = (): unknown => {
+    skipWs();
+    if (pos >= len) {
+      failFormat('unexpected end of input.');
+    }
+    const ch = text[pos];
+    if (ch === '"') {
+      return parseString();
+    }
+    if (ch === '{') {
+      return parseObject();
+    }
+    if (ch === '[') {
+      return parseArray();
+    }
+    if (ch === 't') {
+      if (text.startsWith('true', pos)) {
+        pos += 4;
+        return true;
+      }
+      failFormat('unexpected token.');
+    }
+    if (ch === 'f') {
+      if (text.startsWith('false', pos)) {
+        pos += 5;
+        return false;
+      }
+      failFormat('unexpected token.');
+    }
+    if (ch === 'n') {
+      if (text.startsWith('null', pos)) {
+        pos += 4;
+        return null;
+      }
+      failFormat('unexpected token.');
+    }
+    const match = JSON_NUMBER_RE.exec(text.slice(pos));
+    if (!match) {
+      failFormat(`unexpected character '${ch}'.`);
+    }
+    pos += match[0].length;
+    const num = Number(match[0]);
+    if (!Number.isFinite(num)) {
+      failFormat(`number '${match[0]}' overflows IEEE 754 double.`);
+    }
+    return num === 0 ? 0 : num;
+  };
+
+  const parseArray = (): unknown[] => {
+    pos++; // consume '['
+    skipWs();
+    const items: unknown[] = [];
+    if (text[pos] === ']') {
+      pos++;
+      return items;
+    }
+    for (;;) {
+      items.push(parseValue());
+      skipWs();
+      if (text[pos] === ']') {
+        pos++;
+        return items;
+      }
+      if (text[pos] !== ',') {
+        failFormat("expected ',' or ']' in array.");
+      }
+      pos++;
+    }
+  };
+
+  const parseObject = (): Record<string, unknown> => {
+    pos++; // consume '{'
+    skipWs();
+    const entries: [string, unknown][] = [];
+    const seen = new Set<string>();
+    if (text[pos] === '}') {
+      pos++;
+      return {};
+    }
+    for (;;) {
+      skipWs();
+      if (text[pos] !== '"') {
+        failFormat('expected string key in object.');
+      }
+      const key = parseString();
+      if (seen.has(key)) {
+        failFormat(`duplicate object key '${key}'.`);
+      }
+      seen.add(key);
+      skipWs();
+      if (text[pos] !== ':') {
+        failFormat("expected ':' after object key.");
+      }
+      pos++;
+      entries.push([key, parseValue()]);
+      skipWs();
+      if (text[pos] === '}') {
+        pos++;
+        return Object.fromEntries(entries);
+      }
+      if (text[pos] !== ',') {
+        failFormat("expected ',' or '}' in object.");
+      }
+      pos++;
+    }
+  };
+
+  const root = parseValue();
+  skipWs();
+  if (pos !== len) {
+    failFormat('unexpected trailing characters.');
+  }
+  return root;
+};
+
+// -- Canonical JSON formatting ------------------------------------------------
 
 /**
  * Formats an arbitrary validated JSON value with 2-space indentation and
@@ -361,15 +537,7 @@ export const parseCatalogue = (json: string): ComponentCatalogue => {
       'Component catalogue input must be a JSON string.'
     );
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(json);
-  } catch (error) {
-    throw new StoreError(
-      'invalid_format',
-      `Component catalogue is not valid JSON: ${error instanceof Error ? error.message : String(error)}`
-    );
-  }
+  const parsed = parseStrictJson(json);
   if (!isRecord(parsed)) {
     throw new StoreError(
       'invalid_format',
