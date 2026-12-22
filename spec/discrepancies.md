@@ -12,28 +12,12 @@ Found by running both implementations side by side for [#5](https://github.com/o
 
 ### EDL
 
-**E3. A property the component doesn't have.**
-
-- **Reproduction:** `entity a { described { name: "A" zz: 1 } }`.
-- **Elixir:** a Build fails with `store` (`has no property 'zz'`). A Migration raises when the Entity already has the Component (E12).
-- **TypeScript:** drops `zz` in Build and Migration. Its World layer removes unknown keys before the store sees them, for `world.create` and proxy assignment too.
-- **Intended:** refuse with `unknown_property`, as both stores do when called directly, including through TypeScript's World layer ([plan](../docs/plans/edl-validation.md#2-unknown-and-omitted-properties-e3-e5-s7-e12)).
-
 **E4. A float written to an `int` property.**
 
 - **Reproduction:** `entity a { stats { hp: 2.0 } }`.
 - **Elixir:** fails with `store`.
 - **TypeScript:** stores `2`. Its parser reads `2.0` as the number 2.
 - **Intended:** accept a whole-number float in an `int` or `eid` property and store an integer, in the Store of both languages, as Reload Preflight already does ([ADR 0014](../docs/adr/0014-keep-shared-integers-within-the-safe-range.md)).
-
-**E5. A property left out of a component defined in EDL.**
-
-- **Reproduction:** `def o {` / `  x: string` / `  y: int` / `}` with `entity a { o { y: 1 } }`.
-- **Elixir:** stores `x` as null. With `x: string not null`, it fails with `store`.
-- **TypeScript:** stores `x` as `""`, and a missing `int` as `0`, even for `not null`. Its World layer treats a column with no flag as required and fills it, while its store treats the same column as optional. EDL-defined columns carry no flag.
-- **Intended:** Elixir's behaviour. A column with no flag is optional, and a required one with no value is refused.
-- **Also:** TypeScript's World layer fills a missing required property this way for any component (S7). The saved `edl_value` differs as a result.
-- **Existing Worlds:** after the fix, the next Migration of a World TypeScript built rewrites a filled optional value to null where play left it alone. Where the property is `not null` with no default, that Migration fails until the EDL gives a value ([plan](../docs/plans/edl-validation.md#2-unknown-and-omitted-properties-e3-e5-s7-e12)).
 
 **E7. Integers beyond 64 bits in EDL.**
 
@@ -60,13 +44,6 @@ Found by running both implementations side by side for [#5](https://github.com/o
 - **Elixir:** when it has an EDL hash.
 - **TypeScript:** when it has a hash or any Definition name.
 - **Effect:** with Builds now all or nothing, the two differ only for a World given names some other way.
-
-**E12. A Migration writing a value the store refuses.**
-
-- **Reproduction:** build `entity a { described { name: "A" } }`, then migrate to `entity a { described { name: "A" zz: 1 } }`. A missing required value or `2.0` in an `int` property does the same.
-- **Elixir:** rolls back, then raises `MatchError` when the Entity already has the Component (`migrate.ex`). A Build of the same text returns an EDL error with kind `store`.
-- **TypeScript:** returns `store` for a value its World layer passes on.
-- **Intended:** return `store` and roll back ([plan](../docs/plans/edl-validation.md#2-unknown-and-omitted-properties-e3-e5-s7-e12)).
 
 ### Storage and values
 
@@ -107,11 +84,6 @@ Found by running both implementations side by side for [#5](https://github.com/o
 - **Elixir:** accepts only integers in an `int` column, and stores and reads any 64-bit integer exactly, beyond ±2<sup>53</sup> − 1. It reads a `REAL` in an `int` column as a float.
 - **Intended:** shared data stays within ±2<sup>53</sup> − 1. Both Stores refuse a write outside it, and TypeScript refuses a read outside it ([ADR 0014](../docs/adr/0014-keep-shared-integers-within-the-safe-range.md)).
 
-**S7. Filling a required property.**
-
-- **TypeScript's World API:** fills a required property that has no default and no value with `""`, `0`, `false`, `[]` or the current time. The store itself, and Elixir, refuse.
-- **Effect:** the same call can succeed in TypeScript and fail in Elixir.
-
 **S9. Connection settings.**
 
 - **Elixir:** opens with `journal_mode = WAL`, `synchronous = FULL` and an exclusive lock.
@@ -138,6 +110,7 @@ Both are tolerances of format 1 ([storage](storage.md#format-1s-tolerances)): th
 
 [EDL validation (#113)](https://github.com/odogono/odgn-ecs/issues/113):
 
+- **E3, E5, E12 and S7. Unknown and omitted properties.** Both languages' EDL Builds and Migrations and TypeScript's World API (`world.create`, `addComponent` and proxies) now follow the Store's value rules (`corpus/edl/properties.json`): unknown properties fail with `unknown_property`, omitted properties take their declared default or `null`, explicit `null` bypasses defaults, and omitted or `null` required (`not null`) properties fail with `missing_value`. TypeScript's World layer no longer fills omissions with `""`, `0`, `false`, `[]` or the current time, and Elixir Migrations return `{:error, %OdgnEdl.Error{kind: :ecs}}` and roll back instead of raising `MatchError` on Store refusals.
 - **S8. Fractional World time.** Both languages now refuse any World time that isn't an integer from `0` to `8,060,514,454,740` ms (and any timer instant outside `−9,007,199,254,740,991..9,007,199,254,740,000` µs) before writing, with `TypeError` in TypeScript and `ArgumentError` in Elixir, across Store writes, engine start time, `step` with `at`, and `advance` (`corpus/steps/world-time.json`). Both languages also refuse an existing SQLite file holding a fractional or out-of-range `ecs_engine_meta.world_time` when reading World time or starting the engine. TypeScript's Frame time in `ecs_meta` stays fractional.
 
 [EDL Composition (#78)](https://github.com/odogono/odgn-ecs/issues/78) aligns the following behaviour in [shared cases](../corpus/edl/composition.json).

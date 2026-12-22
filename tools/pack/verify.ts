@@ -429,7 +429,7 @@ import { defineComponent, s } from '@odgn/ecs/component';
 import { createWorld } from '@odgn/ecs/world';
 import * as all from '@odgn/ecs';
 const position = defineComponent({ id: 'position', schema: { x: s.int(), y: s.int() } });
-const idComp = defineComponent({ id: 'tag', schema: { uid: s.uuid() } });
+const idComp = defineComponent({ id: 'tag', schema: { uid: s.uuid().default() } });
 const world = await createWorld([position, idComp]);
 if (world.store.backend.name !== 'memory') throw new Error('expected memory backend');
 const e = world.create({ position: { x: 1, y: 2 }, tag: {} });

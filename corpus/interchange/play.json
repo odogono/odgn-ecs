@@ -7,6 +7,13 @@
    "tags": null
   },
   "quinn": 12,
+  "quinn_described": {
+   "name": "Quinn",
+   "note": null
+  },
+  "quinn_meta": {
+   "props": null
+  },
   "shadow": false,
   "timers": []
  },

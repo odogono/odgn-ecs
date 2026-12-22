@@ -252,8 +252,7 @@ defmodule OdgnEdl.Migrate do
   defp record_values(world, _entity, eid, desired) do
     values =
       for {name, data} <- desired, into: %{} do
-        {:ok, normalised} = Component.normalise(OdgnEcs.component(world, name), data)
-        {name, normalised}
+        {name, normalise!(world, name, data)}
       end
 
     Record.replace_edl_values(world, eid, values)
@@ -293,7 +292,7 @@ defmodule OdgnEdl.Migrate do
             {added ++ [component], changed, kept}
 
           {:ok, now} ->
-            {:ok, wanted} = Component.normalise(OdgnEcs.component(world, component), data)
+            wanted = normalise!(world, component, data)
 
             cond do
               wanted == now ->
@@ -431,6 +430,19 @@ defmodule OdgnEdl.Migrate do
 
       _ ->
         nil
+    end
+  end
+
+  defp normalise!(world, component, data) do
+    case OdgnEcs.component(world, component) do
+      nil ->
+        fail(:ecs, "Unknown component '#{component}'.")
+
+      comp ->
+        case Component.normalise(comp, data) do
+          {:ok, normalised} -> normalised
+          {:error, %OdgnEcs.Error{message: message}} -> fail(:ecs, message)
+        end
     end
   end
 

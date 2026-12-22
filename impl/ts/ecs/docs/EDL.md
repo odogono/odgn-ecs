@@ -66,7 +66,7 @@ if (preview.status === 'ready') {
 
 The gate still has x = 10. [Preflight](../../../../spec/edl.md#preflight) stops at a preview. It never spends Entity IDs or flushes writes. With the Talk adapter and verified `scriptSources`, pass `scripts: { "gate.talk": newSource }` alongside `edl` or on its own. Review `plan.scriptReview?.changes` before approval. A replacement affecting an Active Run or raising a compatibility warning returns `restart_required`.
 
-Check the first preview even with unchanged source. A TypeScript Build can [fill an omitted optional integer with zero](../../../../spec/discrepancies.md#edl). Preflight keeps that recorded zero as the baseline and proposes `null` for the omission when the column has no declared default.
+Check the first preview when migrating an older World built before omitted-property alignment. If that World recorded a filled zero or empty fallback for an omitted optional column, Preflight keeps the recorded value as the baseline and proposes `null` when the column has no declared default.
 
 ## Applying an approved plan
 
@@ -203,6 +203,7 @@ if (isEDLChanged(world, edl)) {
 - Circular inheritance and circular value references are reported.
 - Unknown entity references in `$` paths or `entity ... :` lists are reported.
 - An unknown Atom base is an error, even in an unused Atom.
+- Build and Migration follow the Store's value rules: unknown properties, invalid types, and required (`not null`) properties that are omitted with no default, or set to `null`, fail with `store` (`EDL_STORE`) and roll back. Omitted optional properties take their declared default or `null`, and explicit `null` bypasses defaults.
 
 ## Tips
 

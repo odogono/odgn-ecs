@@ -288,6 +288,17 @@ defmodule OdgnEdl.CorpusTest do
       assert state == resolve(want["world"], ids)
     end
 
+    if want["edl_values"] do
+      {ids, _state} = read(run)
+
+      actual =
+        Map.new(want["edl_values"], fn {label, _} ->
+          {label, OdgnEdl.Record.edl_value_maps(run.world, Map.fetch!(ids, label))}
+        end)
+
+      assert actual == resolve(want["edl_values"], ids)
+    end
+
     if want["names"], do: assert(OdgnEdl.definition_names(run.world) == want["names"])
     if want["pruned_eids"], do: assert(run[:pruned_eids] == want["pruned_eids"])
 

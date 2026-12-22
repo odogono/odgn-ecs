@@ -79,14 +79,15 @@ const isDate = (value: unknown): value is Date =>
   Object.prototype.toString.call(value) === '[object Date]';
 
 /**
- * A component's data as the store takes it: only its columns, with Dates as
- * ISO strings
+ * A component's data as the store takes it: every defined property (and any
+ * unknown key so the Store refuses it), with Dates as ISO strings
  */
-const toStored = (def: ComponentDef, data: Record<string, unknown>) => {
+const toStored = (data: Record<string, unknown>) => {
   const out: Record<string, unknown> = {};
-  for (const { name } of def.component.columns) {
-    const v = data[name];
-    out[name] = isDate(v) ? v.toISOString() : v;
+  for (const [name, v] of Object.entries(data)) {
+    if (v !== undefined) {
+      out[name] = isDate(v) ? v.toISOString() : v;
+    }
   }
   return out;
 };
@@ -453,6 +454,23 @@ export class World<TComponents extends Components> {
   create(initialComponents?: {
     [K in keyof TComponents]?: ComponentInput<TComponents[K]>;
   }): EntityWithComponents<TComponents, keyof TComponents> {
+    // Validate and prepare every initial component before creating an entity
+    const prepared: [string, TComponents[string]][] = [];
+    if (initialComponents) {
+      for (const [c, data] of Object.entries(initialComponents)) {
+        if (data !== undefined) {
+          prepared.push([
+            c,
+            applyComponentDefaults(
+              this,
+              c,
+              data as Record<string, unknown>
+            ) as TComponents[string]
+          ]);
+        }
+      }
+    }
+
     const eid = createInStore(this.store);
     this.noteChange(eid, true);
 
@@ -463,26 +481,18 @@ export class World<TComponents extends Components> {
 
     this.entityCache.set(eid, {});
 
-    if (initialComponents) {
-      for (const [c, data] of Object.entries(initialComponents)) {
-        const name = c as string;
-        if (data) {
-          // Apply default values from the component schema
-          const dataWithDefaults = applyComponentDefaults(this, name, data);
+    for (const [name, dataWithDefaults] of prepared) {
+      entity[name] = makeTrackedComponent(
+        entity,
+        name,
+        dataWithDefaults,
+        false
+      );
 
-          entity[name] = makeTrackedComponent(
-            entity,
-            name,
-            dataWithDefaults,
-            false
-          );
-
-          if (!this.dirtyEntities.has(eid)) {
-            this.dirtyEntities.set(eid, new Set());
-          }
-          this.dirtyEntities.get(eid)!.add(name);
-        }
+      if (!this.dirtyEntities.has(eid)) {
+        this.dirtyEntities.set(eid, new Set());
       }
+      this.dirtyEntities.get(eid)!.add(name);
     }
     // Wrap in a Proxy that intercepts component add/remove via assignment
     const proxied = proxyEntity(this, entity);
@@ -694,10 +704,7 @@ export class World<TComponents extends Components> {
               continue;
             }
             const rows = writes.get(name) ?? [];
-            rows.push([
-              eid,
-              toStored(defs.get(name)!, entry.data as Record<string, unknown>)
-            ]);
+            rows.push([eid, toStored(entry.data as Record<string, unknown>)]);
             writes.set(name, rows);
             written.push(entry);
           }

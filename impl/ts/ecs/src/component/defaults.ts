@@ -1,4 +1,4 @@
-import { createLog } from '../helpers/log';
+import { StoreError } from '../store';
 import type {
   CDef,
   CDefColumnInfo,
@@ -7,28 +7,118 @@ import type {
 } from '../types';
 import type { World } from '../world';
 
-const log = createLog('defaults');
-
-/** A column's default: a scalar, or an empty array or object */
+/** A column's default: a scalar, or an array or object */
 type DefaultValue = NonNullable<CDefColumnInfo['default']>;
 
+const cloneDefault = <T>(value: T): T =>
+  value !== null && typeof value === 'object' ? structuredClone(value) : value;
+
+const findColumn = <T extends Pick<CDefColumnInfo, 'name' | 'optional'>>(
+  componentName: string,
+  columns: readonly T[],
+  prop: string
+): T => {
+  const col = columns.find(c => c.name === prop);
+  if (!col) {
+    throw new StoreError(
+      'unknown_property',
+      `Component '${componentName}' has no property '${prop}'.`
+    );
+  }
+  return col;
+};
+
 /**
- * Apply default values from a Zod schema to component data
- * This function merges the provided data with default values from the schema
+ * Validates one property write against a Component Definition's columns:
+ * - Unknown properties throw `StoreError('unknown_property')`.
+ * - Required properties (`optional === false`) set to `null` or `undefined`
+ *   throw `StoreError('missing_value')`.
+ * - `undefined` on an optional property normalises to `null`.
+ */
+export const validateComponentProperty = (
+  componentName: string,
+  columns: readonly Pick<CDefColumnInfo, 'name' | 'optional'>[],
+  prop: string,
+  value: unknown
+): unknown => {
+  const col = findColumn(componentName, columns, prop);
+  const next = value === undefined ? null : value;
+  if (next === null && col.optional === false) {
+    throw new StoreError(
+      'missing_value',
+      `Component '${componentName}' needs a value for '${col.name}'.`
+    );
+  }
+  return next;
+};
+
+/**
+ * Applies declared default values from a Component Definition to `data`.
+ * Omitted or `undefined` properties take their declared default; explicit
+ * `null` bypasses the default. Properties without a declared default are not
+ * filled with type-zero values, and unknown keys are preserved.
  */
 export const applyDefaults = <T>(schema: CDef, data: Partial<T>): T => {
-  const defaults = getDefaults(schema);
-
-  // Merge defaults with provided data, with provided data taking precedence
-  const merged = { ...defaults, ...data };
-
-  // Validate the merged data against the schema
+  const merged: Record<string, unknown> = { ...getDefaults(schema) };
+  for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+    if (value !== undefined) {
+      merged[key] = value;
+    }
+  }
   return merged as T;
 };
 
 /**
- * Apply default values to component data using the world's component definitions
- * This function looks up the component schema and applies defaults
+ * Validates and prepares component data against a Component Definition,
+ * following the Store's rules:
+ * - Non-map data throws `StoreError('invalid_value')`.
+ * - Unknown properties throw `StoreError('unknown_property')`.
+ * - Omitted or `undefined` properties take their declared default, or `null`.
+ * - Explicit `null` bypasses any declared default.
+ * - Required properties (`optional === false`) that are omitted with no
+ *   default, or explicitly set to `null`, throw `StoreError('missing_value')`.
+ */
+export const prepareComponent = <D extends Record<string, unknown>>(
+  def: CDef,
+  data: D
+): D => {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+    throw new StoreError(
+      'invalid_value',
+      `Component '${def.id}' data must be a map.`
+    );
+  }
+
+  const record = data as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    findColumn(def.id, def.columns, key);
+  }
+
+  const out: Record<string, unknown> = {};
+  for (const col of def.columns) {
+    let value: unknown;
+    if (Object.hasOwn(record, col.name) && record[col.name] !== undefined) {
+      value = record[col.name];
+    } else if (col.default !== undefined && col.default !== null) {
+      value = resolveDefault(col);
+    } else {
+      value = null;
+    }
+    out[col.name] = validateComponentProperty(
+      def.id,
+      def.columns,
+      col.name,
+      value
+    );
+  }
+
+  return out as D;
+};
+
+/**
+ * Applies declared defaults and validates component data against the World's
+ * Component Definition using the Store's rules. Throws `StoreError` with
+ * `unknown_component`, `invalid_value`, `unknown_property`, or `missing_value`.
  */
 export const applyComponentDefaults = <
   T extends Components,
@@ -39,60 +129,48 @@ export const applyComponentDefaults = <
   data: D
 ): D => {
   const def = world.defs.get(componentName);
-  if (!def || !def.schema) {
-    // If no schema found, return data as-is
-    return data;
+  if (!def) {
+    throw new StoreError(
+      'unknown_component',
+      `Unknown component '${componentName}'.`
+    );
   }
-
-  try {
-    return applyDefaults(def.schema, data as Partial<D>);
-  } catch (error) {
-    // If validation fails, log error and return data as-is
-    log.warn(`Failed to apply defaults for component ${componentName}:`, error);
-    return data;
-  }
+  return prepareComponent(def.schema, data);
 };
 
 /**
- * Get the default values for a component definition
- * @param def - The component definition
- * @returns The default values for the component
+ * Returns only the declared default values for a Component Definition.
+ * Columns without an explicit `default` are omitted.
  */
 export const getDefaults = (def: CDef) =>
   def.columns.reduce(
     (acc, column) => {
-      if (column.default !== undefined) {
-        // Convert sentinel strings to Date where applicable
-        acc[column.name] = getDefaultForObject(column);
-      } else if (!column.optional) {
-        // Non-optional without explicit default gets a runtime default
-        acc[column.name] = getDefault(column.type, true);
+      if (column.default !== undefined && column.default !== null) {
+        acc[column.name] = resolveDefault(column);
       }
-      // Optional without default is omitted
       return acc;
     },
     {} as Record<string, DefaultValue>
   );
 
-export const getDefaultForObject = (column: CDefColumnInfo): DefaultValue => {
-  if (column.default !== undefined) {
-    if (
-      typeof column.default === 'string' &&
-      (column.default === 'current_timestamp' ||
-        column.default === 'current_date' ||
-        column.default === 'current_time')
-    ) {
-      return getDefault(column.type, true);
+const resolveDefault = (column: CDefColumnInfo): DefaultValue => {
+  const declared = column.default!;
+  if (typeof declared === 'string') {
+    if (declared === 'current_timestamp') {
+      return column.type === 'datetime' ? new Date() : new Date().toISOString();
     }
-    return column.default;
+    if (declared === 'current_date') {
+      return new Date().toISOString().slice(0, 10);
+    }
+    if (declared === 'current_time') {
+      return new Date().toISOString().slice(11, 23);
+    }
   }
-  return getDefault(column.type, true);
+  return cloneDefault(declared);
 };
 
-export const getDefault = (
-  type: CDefColumnType,
-  forObject: boolean = false
-) => {
+/** Default sentinel/value used when `.default()` is called with no argument */
+export const getDefault = (type: CDefColumnType) => {
   switch (type) {
     case 'array':
       return [];
@@ -108,13 +186,12 @@ export const getDefault = (
     case 'boolean':
       return false;
     case 'datetime':
-      return forObject ? new Date() : 'current_timestamp';
-    case 'date':
-      return forObject ? new Date() : 'current_date';
-    case 'time':
-      return forObject ? new Date() : 'current_time';
     case 'timestamp':
-      return forObject ? new Date() : 'current_timestamp';
+      return 'current_timestamp';
+    case 'date':
+      return 'current_date';
+    case 'time':
+      return 'current_time';
     case 'uuid':
       return crypto.randomUUID();
     default:

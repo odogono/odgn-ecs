@@ -82,7 +82,7 @@ A Build ([Hero World ADR 0007](https://github.com/odogono/hero-world/blob/11d231
 - Uses the composed values from Atoms, the Entity's own Components and explicit Overrides.
 - Records Lineage, Script owners, Definition names and the values the EDL set, which a later Migration compares play against ([Hero World ADR 0008](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0008-a-migration-keeps-any-component-changed-since-the-edl-set-it.md)).
 
-It runs in one savepoint, so any error leaves the World as it was. `OdgnEdl.entity_named/2`, `entity_lineage/2`, `atom_lineage/2`, `script_owners/1` and `definition_names/1` read what it recorded.
+It runs in one savepoint, so any error — including Store value refusals such as unknown properties, invalid types, or omitted/`nil` required properties (`{:error, %OdgnEdl.Error{kind: :ecs}}`) — leaves the World as it was. `OdgnEdl.entity_named/2`, `entity_lineage/2`, `atom_lineage/2`, `script_owners/1` and `definition_names/1` read what it recorded.
 
 Lineage is the atoms a definition directly extends, in order. Linearizing them into a Message Path is left to the Script host.
 
@@ -99,7 +99,7 @@ Lineage is the atoms a definition directly extends, in order. Linearizing them i
 - **Renames:** `entity b was a` renames `a`, keeping its id and state.
 - **What it never touches:** entities with no Definition name, such as those made in play.
 - **`def` blocks** change their components as `OdgnEcs.define/2` allows.
-- **One savepoint:** an error, a `:dry_run`, or a `:finish` callback returning an error rolls the whole Migration back.
+- **One savepoint:** an error (including a Store refusal on an existing or new Component, returned as `{:error, %OdgnEdl.Error{kind: :ecs}}`), a `:dry_run`, or a `:finish` callback returning an error rolls the whole Migration back.
 
 ## How the parser differs from the TypeScript parser
 

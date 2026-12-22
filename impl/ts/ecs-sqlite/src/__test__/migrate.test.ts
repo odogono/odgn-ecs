@@ -67,7 +67,7 @@ entity yard : room {
 }
 entity gate : portal {
   described { name: "Gate" }
-  door { is_open: false }
+  door { isOpen: false }
   location { in: $hall }
 }
 entity sign {
@@ -99,7 +99,7 @@ entity yard : room {
 }
 entity gate : portal heavy {
   described { name: "Gate" }
-  door { is_open: false }
+  door { isOpen: false }
   location { in: $yard }
 }
 entity sign {

@@ -1,0 +1,348 @@
+{
+  "components": [
+    {
+      "name": "described",
+      "columns": [
+        { "name": "name", "type": "string", "optional": false },
+        { "name": "note", "type": "string" }
+      ]
+    },
+    {
+      "name": "stats",
+      "columns": [
+        { "name": "hp", "type": "int", "optional": false, "default": 10 },
+        { "name": "label", "type": "string", "default": "plain" },
+        { "name": "tags", "type": "array" }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "name": "unknown property fails with store and rolls back in Build",
+      "steps": [
+        {
+          "build": "entity a { described { name: \"A\" zz: 1 } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        }
+      ]
+    },
+    {
+      "name": "unknown property, wrong type, or unknown component on an existing Component fails with store and rolls back in Migration",
+      "steps": [
+        {
+          "build": "entity a { described { name: \"A\" } }",
+          "expect": {
+            "world": { "a": { "described": { "name": "A", "note": null } } },
+            "edl_values": {
+              "a": { "described": { "name": "A", "note": null } }
+            }
+          }
+        },
+        {
+          "migrate": "entity a { described { name: \"B\" zz: 1 } }",
+          "expect": {
+            "error": "store",
+            "world": { "a": { "described": { "name": "A", "note": null } } },
+            "edl_values": {
+              "a": { "described": { "name": "A", "note": null } }
+            }
+          }
+        },
+        {
+          "migrate": "entity a { described { name: 123 } }",
+          "expect": {
+            "error": "store",
+            "world": { "a": { "described": { "name": "A", "note": null } } },
+            "edl_values": {
+              "a": { "described": { "name": "A", "note": null } }
+            }
+          }
+        },
+        {
+          "migrate": "entity a { described { name: \"A\" } unknown_comp { x: 1 } }",
+          "expect": {
+            "error": "store",
+            "world": { "a": { "described": { "name": "A", "note": null } } },
+            "edl_values": {
+              "a": { "described": { "name": "A", "note": null } }
+            }
+          }
+        },
+        {
+          "migrate": "entity a { described { name: \"B\" } }",
+          "expect": {
+            "plan": {
+              "updated": [
+                {
+                  "name": "a",
+                  "added": [],
+                  "changed": ["described"],
+                  "removed": []
+                }
+              ]
+            },
+            "world": { "a": { "described": { "name": "B", "note": null } } },
+            "edl_values": {
+              "a": { "described": { "name": "B", "note": null } }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "omitted unflagged EDL property stores null in both Component and edl_value across Build and Migration",
+      "steps": [
+        {
+          "build": "def o {\n  x: string\n  y: int\n  flag: boolean\n  items: array\n}\nentity a { o { y: 1 } }",
+          "expect": {
+            "world": {
+              "a": { "o": { "x": null, "y": 1, "flag": null, "items": null } }
+            },
+            "edl_values": {
+              "a": { "o": { "x": null, "y": 1, "flag": null, "items": null } }
+            }
+          }
+        },
+        {
+          "migrate": "def o {\n  x: string\n  y: int\n  flag: boolean\n  items: array\n}\nentity a { o { y: 2 } }",
+          "expect": {
+            "plan": {
+              "updated": [
+                { "name": "a", "added": [], "changed": ["o"], "removed": [] }
+              ]
+            },
+            "world": {
+              "a": { "o": { "x": null, "y": 2, "flag": null, "items": null } }
+            },
+            "edl_values": {
+              "a": { "o": { "x": null, "y": 2, "flag": null, "items": null } }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "omitted not null property fails with store and rolls back in Build and Migration",
+      "steps": [
+        {
+          "build": "def req {\n  x: string not null\n  y: int\n}\nentity a { req { y: 1 } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "def req {\n  x: string not null\n  y: int\n}\nentity a { req { x: \"ok\" y: 1 } }",
+          "expect": {
+            "world": { "a": { "req": { "x": "ok", "y": 1 } } },
+            "edl_values": { "a": { "req": { "x": "ok", "y": 1 } } }
+          }
+        },
+        {
+          "migrate": "def req {\n  x: string not null\n  y: int\n}\nentity a { req { y: 2 } }",
+          "expect": {
+            "error": "store",
+            "world": { "a": { "req": { "x": "ok", "y": 1 } } },
+            "edl_values": { "a": { "req": { "x": "ok", "y": 1 } } }
+          }
+        }
+      ]
+    },
+    {
+      "name": "omitted property with declared default takes the default in Component and edl_value across Build and Migration",
+      "steps": [
+        {
+          "build": "def cfg {\n  title: string default \"untitled\"\n  rank: int default 5\n  note: string\n}\nentity a { cfg {} }",
+          "expect": {
+            "world": {
+              "a": { "cfg": { "title": "untitled", "rank": 5, "note": null } }
+            },
+            "edl_values": {
+              "a": { "cfg": { "title": "untitled", "rank": 5, "note": null } }
+            }
+          }
+        },
+        {
+          "migrate": "def cfg {\n  title: string default \"untitled\"\n  rank: int default 5\n  note: string\n}\nentity a { cfg { rank: 9 } }",
+          "expect": {
+            "plan": {
+              "updated": [
+                { "name": "a", "added": [], "changed": ["cfg"], "removed": [] }
+              ]
+            },
+            "world": {
+              "a": { "cfg": { "title": "untitled", "rank": 9, "note": null } }
+            },
+            "edl_values": {
+              "a": { "cfg": { "title": "untitled", "rank": 9, "note": null } }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "explicit null bypasses declared default in Component and edl_value across Build and Migration",
+      "steps": [
+        {
+          "build": "entity a { stats { label: null } }",
+          "expect": {
+            "world": {
+              "a": { "stats": { "hp": 10, "label": null, "tags": null } }
+            },
+            "edl_values": {
+              "a": { "stats": { "hp": 10, "label": null, "tags": null } }
+            }
+          }
+        },
+        {
+          "migrate": "entity a { stats { hp: 20 label: null } }",
+          "expect": {
+            "plan": {
+              "updated": [
+                {
+                  "name": "a",
+                  "added": [],
+                  "changed": ["stats"],
+                  "removed": []
+                }
+              ]
+            },
+            "world": {
+              "a": { "stats": { "hp": 20, "label": null, "tags": null } }
+            },
+            "edl_values": {
+              "a": { "stats": { "hp": 20, "label": null, "tags": null } }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "explicit null on a not null property fails with store in Build and Migration, even with a default",
+      "steps": [
+        {
+          "build": "entity a { stats { hp: null } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity a { described { name: null } }",
+          "expect": { "error": "store", "world": {}, "names": {} }
+        },
+        {
+          "build": "entity a { described { name: \"A\" } stats {} }",
+          "expect": {
+            "world": {
+              "a": {
+                "described": { "name": "A", "note": null },
+                "stats": { "hp": 10, "label": "plain", "tags": null }
+              }
+            },
+            "edl_values": {
+              "a": {
+                "described": { "name": "A", "note": null },
+                "stats": { "hp": 10, "label": "plain", "tags": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity a { described { name: \"A\" } stats { hp: null } }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "a": {
+                "described": { "name": "A", "note": null },
+                "stats": { "hp": 10, "label": "plain", "tags": null }
+              }
+            },
+            "edl_values": {
+              "a": {
+                "described": { "name": "A", "note": null },
+                "stats": { "hp": 10, "label": "plain", "tags": null }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "entity a { described { name: null } stats {} }",
+          "expect": {
+            "error": "store",
+            "world": {
+              "a": {
+                "described": { "name": "A", "note": null },
+                "stats": { "hp": 10, "label": "plain", "tags": null }
+              }
+            },
+            "edl_values": {
+              "a": {
+                "described": { "name": "A", "note": null },
+                "stats": { "hp": 10, "label": "plain", "tags": null }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "pre-fix World with filled optional property rewrites to null when untouched and keeps play edits",
+      "steps": [
+        {
+          "build": "def o {\n  x: string\n  y: int\n}\nentity untouched { o { y: 1 } }\nentity edited { o { y: 1 } }"
+        },
+        {
+          "play": [
+            ["put", "untouched", "o", { "x": "", "y": 1 }],
+            ["put", "edited", "o", { "x": "from play", "y": 1 }]
+          ]
+        },
+        {
+          "recorded": {
+            "untouched": { "o": { "x": "", "y": 1 } },
+            "edited": { "o": { "x": "", "y": 1 } }
+          }
+        },
+        {
+          "migrate": "def o {\n  x: string\n  y: int\n}\nentity untouched { o { y: 1 } }\nentity edited { o { y: 1 } }",
+          "expect": {
+            "plan": {
+              "updated": [
+                {
+                  "name": "untouched",
+                  "added": [],
+                  "changed": ["o"],
+                  "removed": []
+                }
+              ],
+              "kept": [{ "name": "edited", "components": ["o"] }]
+            },
+            "world": {
+              "untouched": { "o": { "x": null, "y": 1 } },
+              "edited": { "o": { "x": "from play", "y": 1 } }
+            },
+            "edl_values": {
+              "untouched": { "o": { "x": null, "y": 1 } },
+              "edited": { "o": { "x": null, "y": 1 } }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "pre-fix World with filled not null property fails Migration and rolls back when EDL omits it",
+      "steps": [
+        {
+          "build": "def req {\n  x: string not null\n  y: int\n}\nentity a { req { x: \"\" y: 1 } }",
+          "expect": {
+            "world": { "a": { "req": { "x": "", "y": 1 } } },
+            "edl_values": { "a": { "req": { "x": "", "y": 1 } } }
+          }
+        },
+        {
+          "migrate": "def req {\n  x: string not null\n  y: int\n}\nentity a { req { y: 2 } }",
+          "expect": {
+            "error": "store",
+            "world": { "a": { "req": { "x": "", "y": 1 } } },
+            "edl_values": { "a": { "req": { "x": "", "y": 1 } } }
+          }
+        }
+      ]
+    }
+  ]
+}
