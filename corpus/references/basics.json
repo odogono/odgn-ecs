@@ -130,6 +130,77 @@
         ["get", "note", "mark", { "on": { "$ref": "room" } }]
       ],
       "expect": []
+    },
+    {
+      "name": "a restrict self-reference does not block deleting its own entity",
+      "ops": [
+        ["put", "note", "pin", { "to": { "$ref": "note" } }],
+        ["delete", "note"],
+        ["exists", "note", false]
+      ],
+      "expect": [["note", "mark", "removed", null]]
+    },
+    {
+      "name": "a cascade self-reference deletes its own entity without error",
+      "ops": [
+        ["put", "note", "held", { "by": { "$ref": "note" } }],
+        ["delete", "note"],
+        ["exists", "note", false]
+      ],
+      "expect": [["note", "mark", "removed", null]]
+    },
+    {
+      "name": "a restrict Reference on a cascaded holder does not block deleting the target",
+      "ops": [
+        ["put", "box", "pin", { "to": { "$ref": "room" } }],
+        ["delete", "room"],
+        ["exists", "room", false],
+        ["exists", "box", false],
+        ["exists", "lid", false],
+        ["exists", "note", true]
+      ],
+      "expect": [
+        ["room", "place", "removed", null],
+        ["box", "held", "removed", null],
+        ["lid", "part", "removed", null],
+        ["note", "mark", "changed", { "on": null }]
+      ]
+    },
+    {
+      "name": "a two-entity cascade cycle deletes both entities",
+      "ops": [
+        ["create", "p"],
+        ["create", "q"],
+        ["put", "p", "held", { "by": { "$ref": "q" } }],
+        ["put", "q", "held", { "by": { "$ref": "p" } }],
+        ["discard_changes"],
+        ["delete", "p"],
+        ["exists", "p", false],
+        ["exists", "q", false]
+      ],
+      "expect": [
+        ["p", "held", "removed", null],
+        ["q", "held", "removed", null]
+      ]
+    },
+    {
+      "name": "a nullify Reference on a cascaded holder is reported as removed",
+      "ops": [
+        ["put", "box", "mark", { "on": { "$ref": "room" } }],
+        ["discard_changes"],
+        ["delete", "room"],
+        ["exists", "room", false],
+        ["exists", "box", false],
+        ["exists", "lid", false],
+        ["exists", "note", true]
+      ],
+      "expect": [
+        ["room", "place", "removed", null],
+        ["box", "held", "removed", null],
+        ["box", "mark", "removed", null],
+        ["lid", "part", "removed", null],
+        ["note", "mark", "changed", { "on": null }]
+      ]
     }
   ]
 }

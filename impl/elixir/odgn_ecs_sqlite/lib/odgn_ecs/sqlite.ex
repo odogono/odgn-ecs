@@ -4,8 +4,9 @@ defmodule OdgnEcs.SQLite do
   `spec/storage.md` says, so a file written here opens in `@odgn/ecs`.
 
   Each component is a table of its own, one typed column per property.
-  References are foreign keys, a `:cascade` also has a trigger, and the
-  change set is a temporary table that temporary triggers fill.
+  References are foreign keys; `delete/2` removes `:cascade` holders itself
+  while keeping the trigger for raw SQL deletes, and the change set is a
+  temporary table that temporary triggers fill.
 
   `conn!/1` gives a World's connection, for libraries that keep tables of
   their own in the same database through `OdgnEcs.SQL`.
@@ -586,14 +587,93 @@ defmodule OdgnEcs.SQLite do
   def exists?(%__MODULE__{conn: conn}, eid),
     do: SQL.one!(conn, "SELECT 1 FROM entities WHERE eid = ?1", [eid]) != nil
 
+  # Entity IDs per `IN (…)` statement in `delete/2`
+  @delete_batch 500
+
   @impl true
-  def delete(%__MODULE__{conn: conn}, eid) do
-    SQL.run!(conn, "DELETE FROM entities WHERE eid = ?1", [eid])
+  def delete(%__MODULE__{conn: conn} = state, eid) do
+    ref_defs = read_ref_definitions(conn)
+
+    ref_tables =
+      for c <- ref_defs,
+          Enum.any?(c.columns, &(&1.type == :eid and &1.on_delete in [:restrict, :cascade])),
+          do: SQL.ident(table(c))
+
+    if ref_tables == [] do
+      SQL.run!(conn, "DELETE FROM entities WHERE eid = ?1", [eid])
+      :ok
+    else
+      if not exists?(state, eid) do
+        :ok
+      else
+        in_savepoint(state, "odgn_ecs_delete", fn ->
+          cascade_cols =
+            for c <- ref_defs,
+                col <- c.columns,
+                col.type == :eid and col.on_delete == :cascade,
+                do: {SQL.ident(table(c)), SQL.ident(col.name)}
+
+          doomed =
+            cascade_closure(conn, cascade_cols, MapSet.new([eid]), [eid])
+            |> MapSet.to_list()
+            |> Enum.sort()
+
+          each_eid_chunk(doomed, fn chunk, placeholders ->
+            for tbl <- ref_tables do
+              SQL.run!(conn, "DELETE FROM #{tbl} WHERE eid IN (#{placeholders})", chunk)
+            end
+          end)
+
+          each_eid_chunk(doomed, fn chunk, placeholders ->
+            SQL.run!(conn, "DELETE FROM entities WHERE eid IN (#{placeholders})", chunk)
+          end)
+
+          :ok
+        end)
+      end
+    end
   rescue
     e in Error ->
       if e.message =~ "FOREIGN KEY constraint failed",
         do: {:error, Error.new(:referenced, "Entity #{eid} can't be deleted.")},
         else: reraise(e, __STACKTRACE__)
+  end
+
+  defp read_ref_definitions(conn) do
+    for [name, json] <-
+          SQL.all!(
+            conn,
+            "SELECT name, columns FROM ecs_components WHERE columns LIKE '%eid%' ORDER BY name"
+          ),
+        do: read_definition(name, json)
+  end
+
+  defp each_eid_chunk(eids, fun) do
+    for chunk <- Enum.chunk_every(eids, @delete_batch) do
+      fun.(chunk, Enum.map_join(1..length(chunk), ", ", &"?#{&1}"))
+    end
+
+    :ok
+  end
+
+  defp cascade_closure(_conn, [], acc, _frontier), do: acc
+  defp cascade_closure(_conn, _cols, acc, []), do: acc
+
+  defp cascade_closure(conn, cols, acc, frontier) do
+    {next_acc, next_frontier} =
+      for chunk <- Enum.chunk_every(frontier, @delete_batch),
+          placeholders = Enum.map_join(1..length(chunk), ", ", &"?#{&1}"),
+          {tbl, col} <- cols,
+          [holder] <-
+            SQL.all!(conn, "SELECT eid FROM #{tbl} WHERE #{col} IN (#{placeholders})", chunk),
+          reduce: {acc, []} do
+        {seen, newly} ->
+          if MapSet.member?(seen, holder),
+            do: {seen, newly},
+            else: {MapSet.put(seen, holder), [holder | newly]}
+      end
+
+    cascade_closure(conn, cols, next_acc, next_frontier)
   end
 
   @impl true
@@ -1691,8 +1771,8 @@ defmodule OdgnEcs.SQLite do
 
   defp references(_col), do: ""
 
-  # A cascade deletes the holding entity by trigger, so the key itself only
-  # needs to stay out of the way
+  # Store `delete/2` removes cascaded holders itself and raw SQL deletes use
+  # the cascade trigger, so the key itself only needs to stay out of the way
   defp sql_action(:restrict), do: "RESTRICT"
   defp sql_action(:nullify), do: "SET NULL"
   defp sql_action(:cascade), do: "CASCADE"
@@ -1708,8 +1788,10 @@ defmodule OdgnEcs.SQLite do
 
   # Triggers that delete an entity holding a `:cascade` Reference to one
   # being deleted, and drop those of any other column in `c`, so it can run
-  # on every definition. Columns removed by a redefinition are no longer in
-  # `c`, so `drop_cascade_sql/1` drops `previous`'s cascade triggers first.
+  # on every definition. Store `delete/2` removes cascaded holders itself;
+  # the trigger stays for raw SQL deletes. Columns removed by a redefinition
+  # are no longer in `c`, so `drop_cascade_sql/1` drops `previous`'s cascade
+  # triggers first.
   defp cascade_sql(%Component{} = c) do
     table = table(c)
 
