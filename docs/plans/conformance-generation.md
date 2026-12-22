@@ -4,7 +4,7 @@
 
 | Stage | Implementation | Current rules |
 | --- | --- | --- |
-| 1. Trace-returning corpus interpreters and `query` op | In progress | [Store queries](../../spec/store.md#queries) and [Corpus](../../corpus/README.md#store-op-cases-inspection-changes-references-definitions-values-host) |
+| 1. Trace-returning corpus interpreters and `query` op | In review [#133](https://github.com/odogono/odgn-ecs/pull/133) | [Store queries](../../spec/store.md#queries) and [Corpus](../../corpus/README.md#store-op-cases-inspection-changes-references-definitions-values-host) |
 | 2. Seeded generator, JSON-lines workers, shrinking and CI | Planned | [Checks](../agents/checks.md) |
 
 ## 1. Trace-returning corpus interpreters and `query` op

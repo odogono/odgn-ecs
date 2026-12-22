@@ -2,17 +2,9 @@
 // impl/elixir/odgn_ecs/test/conformance_test.exs does, once per backend.
 import { describe, expect, onTestFinished, test } from 'bun:test';
 
-import {
-  closeStore,
-  query,
-  select,
-  type HostKeyType,
-  type OnDelete
-} from '../../store';
+import { closeStore, type HostKeyType, type OnDelete } from '../../store';
 import type { CorpusBackend } from './backends';
 import {
-  buildStore,
-  queryOptions,
   resolveRefs,
   runStoreCase,
   runSystemCase,
@@ -20,7 +12,7 @@ import {
   type StoreOpCase,
   type StoreTrace,
   type SystemCaseSpec,
-  type TraceStep
+  type TraceEntry
 } from './conformance-runner';
 import { suite } from './corpus';
 
@@ -45,9 +37,9 @@ type SystemSpec = SystemCaseSpec & {
   cases: { name: string; ops: unknown[][] }[];
 };
 
-const assertOpStep = (
+const assertOpEntry = (
   op: unknown[],
-  step: TraceStep,
+  step: TraceEntry,
   trace: StoreTrace,
   systems?: Map<string, { every: number }>
 ) => {
@@ -348,19 +340,14 @@ export const storeCases = (backend: CorpusBackend) => {
           test(c.name, async () => {
             const store = await backend.open();
             onTestFinished(() => closeStore(store));
-            const { ids } = buildStore(store, spec);
-            const opts = queryOptions(resolveRefs(c.query, ids) as never, ids);
-            if (c.select) {
-              const actual = select(store, c.select, opts);
-              const expected = (c.expect as [string, unknown][]).map(
-                ([label, data]) => [ids.get(label), resolveRefs(data, ids)]
-              );
-              expect(actual).toEqual(expected as never);
-            } else {
-              expect(query(store, opts)).toEqual(
-                (c.expect as string[]).map(label => ids.get(label)!)
-              );
-            }
+            const op = [
+              'query',
+              c.select ? { ...c.query, select: c.select } : c.query,
+              c.expect
+            ];
+            const trace = runStoreCase(store, spec, { ops: [op] });
+            expect(trace.entries.length).toBe(1);
+            assertOpEntry(op, trace.entries[0]!, trace);
           });
         }
       });
@@ -374,9 +361,9 @@ export const storeCases = (backend: CorpusBackend) => {
               const store = await backend.open();
               onTestFinished(() => closeStore(store));
               const trace = runStoreCase(store, spec, c);
-              expect(trace.steps.length).toBe(c.ops.length);
+              expect(trace.entries.length).toBe(c.ops.length);
               for (let i = 0; i < c.ops.length; i++) {
-                assertOpStep(c.ops[i]!, trace.steps[i]!, trace);
+                assertOpEntry(c.ops[i]!, trace.entries[i]!, trace);
               }
               if (c.expect) {
                 const ids = new Map(Object.entries(trace.ids));
@@ -404,9 +391,9 @@ export const storeCases = (backend: CorpusBackend) => {
             const systems = new Map(
               spec.systems.map(s => [s.name, { every: s.every }])
             );
-            expect(trace.steps.length).toBe(c.ops.length);
+            expect(trace.entries.length).toBe(c.ops.length);
             for (let i = 0; i < c.ops.length; i++) {
-              assertOpStep(c.ops[i]!, trace.steps[i]!, trace, systems);
+              assertOpEntry(c.ops[i]!, trace.entries[i]!, trace, systems);
             }
           });
         }

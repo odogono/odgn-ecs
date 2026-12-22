@@ -32,27 +32,19 @@ defmodule OdgnEcs.ConformanceTest do
   end
 
   defp run_case(world, spec, c) do
-    %{world: world, ids: ids} = ConformanceRunner.build(world, spec)
-    query = c["query"] |> ConformanceRunner.resolve(ids) |> ConformanceRunner.options(ids)
-
-    actual =
-      case c["select"] do
-        nil ->
-          OdgnEcs.query(world, query)
-
-        names ->
-          for {eid, data} <- OdgnEcs.select(world, names, query), do: [eid, data]
-      end
-
-    assert actual == expected_query(c, ids)
+    query = if c["select"], do: Map.put(c["query"], "select", c["select"]), else: c["query"]
+    op = ["query", query, c["expect"]]
+    trace = ConformanceRunner.run_store_case(world, spec, %{"ops" => [op]})
+    assert length(trace["entries"]) == 1
+    assert_entry(op, hd(trace["entries"]), trace, %{})
   end
 
   defp run_ops(world, spec, c) do
     trace = ConformanceRunner.run_store_case(world, spec, c)
-    assert length(trace["steps"]) == length(c["ops"])
+    assert length(trace["entries"]) == length(c["ops"])
 
-    for {op, step} <- Enum.zip(c["ops"], trace["steps"]) do
-      assert_step(op, step, trace, %{})
+    for {op, entry} <- Enum.zip(c["ops"], trace["entries"]) do
+      assert_entry(op, entry, trace, %{})
     end
 
     if expect = c["expect"] do
@@ -69,40 +61,40 @@ defmodule OdgnEcs.ConformanceTest do
   defp run_systems(world, spec, c) do
     trace = ConformanceRunner.run_system_case(world, spec, c)
     systems = Map.new(spec["systems"], &{&1["name"], &1["every"]})
-    assert length(trace["steps"]) == length(c["ops"])
+    assert length(trace["entries"]) == length(c["ops"])
 
-    for {op, step} <- Enum.zip(c["ops"], trace["steps"]) do
-      assert_step(op, step, trace, systems)
+    for {op, entry} <- Enum.zip(c["ops"], trace["entries"]) do
+      assert_entry(op, entry, trace, systems)
     end
   end
 
-  defp assert_step(["fails", expected_kind, _inner], step, _trace, _systems) do
+  defp assert_entry(["fails", expected_kind, _inner], step, _trace, _systems) do
     assert step == %{"status" => "error", "error" => expected_kind}
   end
 
-  defp assert_step(["eid", _label, expected], step, _trace, _systems) do
+  defp assert_entry(["eid", _label, expected], step, _trace, _systems) do
     assert step == %{"status" => "ok", "value" => expected}
   end
 
-  defp assert_step(["get", _label, _name, expected], step, trace, _systems) do
+  defp assert_entry(["get", _label, _name, expected], step, trace, _systems) do
     assert step == %{
              "status" => "ok",
              "value" => ConformanceRunner.resolve(expected, trace["ids"])
            }
   end
 
-  defp assert_step(["exists", _label, expected], step, _trace, _systems) do
+  defp assert_entry(["exists", _label, expected], step, _trace, _systems) do
     assert step == %{"status" => "ok", "value" => expected}
   end
 
-  defp assert_step(["entities", labels], step, trace, _systems) do
+  defp assert_entry(["entities", labels], step, trace, _systems) do
     assert step == %{
              "status" => "ok",
              "value" => Enum.map(labels, &Map.fetch!(trace["ids"], &1))
            }
   end
 
-  defp assert_step(["query", q, expected], step, trace, _systems) do
+  defp assert_entry(["query", q, expected], step, trace, _systems) do
     ids = trace["ids"]
 
     want =
@@ -116,7 +108,7 @@ defmodule OdgnEcs.ConformanceTest do
     assert step == %{"status" => "ok", "value" => want}
   end
 
-  defp assert_step(["changes", expect], step, trace, _systems) do
+  defp assert_entry(["changes", expect], step, trace, _systems) do
     ids = trace["ids"]
 
     expected =
@@ -126,7 +118,7 @@ defmodule OdgnEcs.ConformanceTest do
     assert step == %{"status" => "ok", "value" => expected}
   end
 
-  defp assert_step(["inspect_lifetime", label, _name], step, trace, _systems) do
+  defp assert_entry(["inspect_lifetime", label, _name], step, trace, _systems) do
     assert step == %{
              "status" => "ok",
              "value" => %{
@@ -138,25 +130,25 @@ defmodule OdgnEcs.ConformanceTest do
            }
   end
 
-  defp assert_step(["inspect_entity", _label, expected], step, trace, _systems) do
+  defp assert_entry(["inspect_entity", _label, expected], step, trace, _systems) do
     assert step == %{
              "status" => "ok",
              "value" => ConformanceRunner.resolve(expected, trace["ids"])
            }
   end
 
-  defp assert_step(["inspect_definitions", _query, expected], step, _trace, _systems) do
+  defp assert_entry(["inspect_definitions", _query, expected], step, _trace, _systems) do
     assert step == %{"status" => "ok", "value" => expected}
   end
 
-  defp assert_step(["inspect_entities", _query, expected], step, trace, _systems) do
+  defp assert_entry(["inspect_entities", _query, expected], step, trace, _systems) do
     assert step == %{
              "status" => "ok",
              "value" => Enum.map(expected, &Map.fetch!(trace["ids"], &1))
            }
   end
 
-  defp assert_step(["inspect_references", _label, _dir, _page, expected], step, trace, _systems) do
+  defp assert_entry(["inspect_references", _label, _dir, _page, expected], step, trace, _systems) do
     ids = trace["ids"]
 
     want =
@@ -176,7 +168,7 @@ defmodule OdgnEcs.ConformanceTest do
     assert step == %{"status" => "ok", "value" => want}
   end
 
-  defp assert_step(["inspect_changes", _page, expected], step, trace, _systems) do
+  defp assert_entry(["inspect_changes", _page, expected], step, trace, _systems) do
     ids = trace["ids"]
     lifetimes = trace["lifetimes"]
 
@@ -194,7 +186,7 @@ defmodule OdgnEcs.ConformanceTest do
     assert step == %{"status" => "ok", "value" => want}
   end
 
-  defp assert_step(["execution_log", _name, _cursor, expected], step, _trace, _systems) do
+  defp assert_entry(["execution_log", _name, _cursor, expected], step, _trace, _systems) do
     assert %{"status" => "ok", "value" => %{"status" => "active", "rows" => rows}} = step
 
     normalized =
@@ -236,7 +228,7 @@ defmodule OdgnEcs.ConformanceTest do
     assert normalized == expected
   end
 
-  defp assert_step(["recording", _name, _opts, expected], step, trace, _systems) do
+  defp assert_entry(["recording", _name, _opts, expected], step, trace, _systems) do
     ids = trace["ids"]
     lifetimes = trace["lifetimes"]
 
@@ -263,19 +255,19 @@ defmodule OdgnEcs.ConformanceTest do
     assert step == %{"status" => "ok", "value" => want}
   end
 
-  defp assert_step(["inspect_busy", _label], step, _trace, _systems) do
+  defp assert_entry(["inspect_busy", _label], step, _trace, _systems) do
     assert step == %{"status" => "ok", "value" => List.duplicate("busy", 11)}
   end
 
-  defp assert_step(["host_collections", expected], step, _trace, _systems) do
+  defp assert_entry(["host_collections", expected], step, _trace, _systems) do
     assert step == %{"status" => "ok", "value" => expected}
   end
 
-  defp assert_step(["host_get", _collection, _key, "missing"], step, _trace, _systems) do
+  defp assert_entry(["host_get", _collection, _key, "missing"], step, _trace, _systems) do
     assert step == %{"status" => "ok", "value" => "missing"}
   end
 
-  defp assert_step(
+  defp assert_entry(
          ["host_get", _collection, _key, %{"value" => expected}],
          step,
          trace,
@@ -287,18 +279,18 @@ defmodule OdgnEcs.ConformanceTest do
            }
   end
 
-  defp assert_step(["host_scan", _collection, _opts, expected], step, trace, _systems) do
+  defp assert_entry(["host_scan", _collection, _opts, expected], step, trace, _systems) do
     assert step == %{
              "status" => "ok",
              "value" => ConformanceRunner.resolve(expected, trace["ids"])
            }
   end
 
-  defp assert_step(["host_count", _collection, expected], step, _trace, _systems) do
+  defp assert_entry(["host_count", _collection, expected], step, _trace, _systems) do
     assert step == %{"status" => "ok", "value" => expected}
   end
 
-  defp assert_step(["inspect_schedules", _names, source, _page, expected], step, _trace, systems) do
+  defp assert_entry(["inspect_schedules", _names, source, _page, expected], step, _trace, systems) do
     want =
       Enum.map(expected, fn [name, recorded_at, next_due] ->
         %{
@@ -313,15 +305,15 @@ defmodule OdgnEcs.ConformanceTest do
     assert step == %{"status" => "ok", "value" => want}
   end
 
-  defp assert_step(["due", _names, _now, expected], step, _trace, _systems) do
+  defp assert_entry(["due", _names, _now, expected], step, _trace, _systems) do
     assert step == %{"status" => "ok", "value" => expected}
   end
 
-  defp assert_step(["next_due", _names, expected], step, _trace, _systems) do
+  defp assert_entry(["next_due", _names, expected], step, _trace, _systems) do
     assert step == %{"status" => "ok", "value" => expected}
   end
 
-  defp assert_step(["run", _name, _now, expected], step, trace, _systems) do
+  defp assert_entry(["run", _name, _now, expected], step, trace, _systems) do
     assert %{"status" => "ok", "value" => ran} = step
     labels = Map.new(trace["ids"], fn {label, eid} -> {eid, label} end)
 
@@ -334,16 +326,7 @@ defmodule OdgnEcs.ConformanceTest do
     assert actual == ConformanceRunner.resolve(expected, trace["ids"])
   end
 
-  defp assert_step(_op, step, _trace, _systems) do
+  defp assert_entry(_op, step, _trace, _systems) do
     assert step["status"] == "ok"
   end
-
-  defp expected_query(%{"select" => _, "expect" => rows}, ids),
-    do:
-      for(
-        [label, data] <- rows,
-        do: [Map.fetch!(ids, label), ConformanceRunner.resolve(data, ids)]
-      )
-
-  defp expected_query(%{"expect" => labels}, ids), do: Enum.map(labels, &Map.fetch!(ids, &1))
 end

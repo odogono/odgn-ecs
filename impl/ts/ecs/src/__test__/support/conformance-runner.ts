@@ -93,7 +93,7 @@ export type SystemCaseSpec = StoreCaseSpec & {
   systems: SystemDefSpec[];
 };
 
-export type TraceStep =
+export type TraceEntry =
   { error: string; status: 'error' } | { status: 'ok'; value: unknown };
 
 export type CanonicalColumn = {
@@ -123,9 +123,9 @@ export type CommittedState = {
 
 export type StoreTrace = {
   committed: CommittedState;
+  entries: TraceEntry[];
   ids: Record<string, number>;
   lifetimes: Record<string, string>;
-  steps: TraceStep[];
 };
 
 export type RunnerContext = {
@@ -172,6 +172,28 @@ const resolveEid = (labelOrId: unknown, ids: Map<string, number>): number => {
     return id;
   }
   return labelOrId as number;
+};
+
+const requireSystem = (
+  systems: Map<string, System<undefined, unknown>> | undefined,
+  name: string
+): System<undefined, unknown> => {
+  const found = systems?.get(name);
+  if (!found) {
+    throw new Error(`Unknown system ${name}`);
+  }
+  return found;
+};
+
+const requireRecording = (
+  recordings: Map<string, Recording<RecordingEntry>>,
+  name: string
+): Recording<RecordingEntry> => {
+  const found = recordings.get(name);
+  if (!found) {
+    throw new Error(`Unknown recording ${name}`);
+  }
+  return found;
 };
 
 // Spec columns use the stored JSON's snake_case option names
@@ -239,18 +261,25 @@ export const buildStore = (
   };
 };
 
-const classifyError = (error: unknown): TraceStep => {
-  if (error instanceof StoreError) {
-    return { error: error.code, status: 'error' };
+// Wrap only the Store / Inspect call itself so interpreter mistakes outside
+// the library call (such as missing test labels or systems) are never hidden
+// as `argument_error`.
+const callStore = (fn: () => unknown): TraceEntry => {
+  try {
+    return { status: 'ok', value: fn() };
+  } catch (error) {
+    if (error instanceof StoreError) {
+      return { error: error.code, status: 'error' };
+    }
+    if (error instanceof TypeError) {
+      return { error: 'argument_error', status: 'error' };
+    }
+    throw error;
   }
-  if (error instanceof TypeError) {
-    return { error: 'argument_error', status: 'error' };
-  }
-  throw error;
 };
 
-const execOp = (context: RunnerContext, op: unknown[]): TraceStep => {
-  const { ids, lifetimes, store, systems } = context;
+const execOp = (context: RunnerContext, op: unknown[]): TraceEntry => {
+  const { ids, lifetimes, recordings, store, systems } = context;
   const [kind, a, b, c] = op as [string, string, string, unknown];
   const eid = () => resolveEid(a, ids);
 
@@ -258,404 +287,478 @@ const execOp = (context: RunnerContext, op: unknown[]): TraceStep => {
     return execOp(context, b as unknown as unknown[]);
   }
 
-  try {
-    switch (kind) {
-      case 'import': {
-        const id = op[2] as number;
+  switch (kind) {
+    case 'import': {
+      const id = op[2] as number;
+      const entry = callStore(() => {
         ensureEntity(store, id);
+        return id;
+      });
+      if (entry.status === 'ok') {
         ids.set(a, id);
-        return { status: 'ok', value: id };
       }
-      case 'advance_entity_id_floor':
-        advanceEntityIdFloor(store, op[1] as number);
-        return { status: 'ok', value: null };
-      case 'eid':
-        return { status: 'ok', value: eid() };
-      case 'create': {
-        const id = createEntity(store);
-        ids.set(a, id);
-        return { status: 'ok', value: id };
+      return entry;
+    }
+    case 'advance_entity_id_floor': {
+      const floor = op[1] as number;
+      return callStore(() => {
+        advanceEntityIdFloor(store, floor);
+        return null;
+      });
+    }
+    case 'eid':
+      return { status: 'ok', value: eid() };
+    case 'create': {
+      const entry = callStore(() => createEntity(store));
+      if (entry.status === 'ok') {
+        ids.set(a, entry.value as number);
       }
-      case 'define':
-        define(store, componentFromSpec(a as unknown as ComponentSpec));
-        return { status: 'ok', value: null };
-      case 'put':
-        put(store, eid(), b, resolveRefs(c, ids) as Record<string, unknown>);
-        return { status: 'ok', value: null };
-      case 'put_many':
-        putMany(
-          store,
-          a,
-          (b as unknown as [number | string, unknown][]).map(
-            ([label, data]) =>
-              [
-                resolveEid(label, ids),
-                resolveRefs(data, ids) as Record<string, unknown>
-              ] as const
-          )
-        );
-        return { status: 'ok', value: null };
-      case 'remove':
-        remove(store, eid(), b);
-        return { status: 'ok', value: null };
-      case 'delete':
-        deleteEntity(store, eid());
-        return { status: 'ok', value: null };
-      case 'get':
-        return { status: 'ok', value: get(store, eid(), b) ?? null };
-      case 'exists':
-        return { status: 'ok', value: exists(store, eid()) };
-      case 'entities':
-        return { status: 'ok', value: entities(store) };
-      case 'query': {
-        const q = resolveRefs(a, ids) as Record<string, unknown>;
-        const opts = queryOptions(q, ids);
-        if (q.select !== undefined) {
-          return {
-            status: 'ok',
-            value: select(store, q.select as string[], opts)
-          };
-        }
-        return { status: 'ok', value: query(store, opts) };
-      }
-      case 'discard_changes':
+      return entry;
+    }
+    case 'define': {
+      const spec = a as unknown as ComponentSpec;
+      return callStore(() => {
+        define(store, componentFromSpec(spec));
+        return null;
+      });
+    }
+    case 'put': {
+      const target = eid();
+      const data = resolveRefs(c, ids) as Record<string, unknown>;
+      return callStore(() => {
+        put(store, target, b, data);
+        return null;
+      });
+    }
+    case 'put_many': {
+      const rows = (b as unknown as [number | string, unknown][]).map(
+        ([label, data]) =>
+          [
+            resolveEid(label, ids),
+            resolveRefs(data, ids) as Record<string, unknown>
+          ] as const
+      );
+      return callStore(() => {
+        putMany(store, a, rows);
+        return null;
+      });
+    }
+    case 'remove': {
+      const target = eid();
+      return callStore(() => {
+        remove(store, target, b);
+        return null;
+      });
+    }
+    case 'delete': {
+      const target = eid();
+      return callStore(() => {
+        deleteEntity(store, target);
+        return null;
+      });
+    }
+    case 'get': {
+      const target = eid();
+      return callStore(() => get(store, target, b) ?? null);
+    }
+    case 'exists': {
+      const target = eid();
+      return callStore(() => exists(store, target));
+    }
+    case 'entities':
+      return callStore(() => entities(store));
+    case 'query': {
+      const q = resolveRefs(a, ids) as Record<string, unknown>;
+      const opts = queryOptions(q, ids);
+      const selected = q.select as string[] | undefined;
+      return callStore(() =>
+        selected !== undefined
+          ? select(store, selected, opts)
+          : query(store, opts)
+      );
+    }
+    case 'discard_changes':
+      return callStore(() => {
         discardChanges(store);
-        return { status: 'ok', value: null };
-      case 'changes':
-        return { status: 'ok', value: takeChanges(store) };
-      case 'begin':
+        return null;
+      });
+    case 'changes':
+      return callStore(() => takeChanges(store));
+    case 'begin':
+      return callStore(() => {
         begin(store);
-        return { status: 'ok', value: null };
-      case 'commit':
+        return null;
+      });
+    case 'commit':
+      return callStore(() => {
         commit(store);
-        return { status: 'ok', value: null };
-      case 'rollback':
+        return null;
+      });
+    case 'rollback':
+      return callStore(() => {
         rollback(store);
-        return { status: 'ok', value: null };
-      case 'savepoint':
+        return null;
+      });
+    case 'savepoint':
+      return callStore(() => {
         savepoint(store, a);
-        return { status: 'ok', value: null };
-      case 'release':
+        return null;
+      });
+    case 'release':
+      return callStore(() => {
         release(store, a);
-        return { status: 'ok', value: null };
-      case 'rollback_to':
+        return null;
+      });
+    case 'rollback_to':
+      return callStore(() => {
         rollbackTo(store, a);
-        return { status: 'ok', value: null };
-      case 'host_define':
+        return null;
+      });
+    case 'host_define':
+      return callStore(() => {
         defineCollection(store, a, b as HostKeyType);
-        return { status: 'ok', value: null };
-      case 'host_collections':
-        return {
-          status: 'ok',
-          value: Object.fromEntries(hostCollections(store))
-        };
-      case 'host_put':
-        hostPut(store, a, b as unknown as HostKey, resolveRefs(c, ids));
-        return { status: 'ok', value: null };
-      case 'host_delete':
+        return null;
+      });
+    case 'host_collections':
+      return callStore(() => Object.fromEntries(hostCollections(store)));
+    case 'host_put': {
+      const value = resolveRefs(c, ids);
+      return callStore(() => {
+        hostPut(store, a, b as unknown as HostKey, value);
+        return null;
+      });
+    }
+    case 'host_delete':
+      return callStore(() => {
         hostDelete(store, a, b as unknown as HostKey);
-        return { status: 'ok', value: null };
-      case 'host_get': {
+        return null;
+      });
+    case 'host_get':
+      return callStore(() => {
         const value = hostGet(store, a, b as unknown as HostKey);
-        return {
-          status: 'ok',
-          value: value === undefined ? 'missing' : { value }
-        };
+        return value === undefined ? 'missing' : { value };
+      });
+    case 'host_scan':
+      return callStore(() =>
+        hostScan(store, a, b as unknown as HostScanOptions)
+      );
+    case 'host_count':
+      return callStore(() => hostCount(store, a));
+    case 'inspect_lifetime': {
+      const target = eid();
+      const entry = callStore(() => inspectEntity(store, target));
+      if (entry.status !== 'ok') {
+        return entry;
       }
-      case 'host_scan':
-        return {
-          status: 'ok',
-          value: hostScan(store, a, b as unknown as HostScanOptions)
-        };
-      case 'host_count':
-        return { status: 'ok', value: hostCount(store, a) };
-      case 'inspect_lifetime': {
-        const target = eid();
-        const result = inspectEntity(store, target);
-        if (result.status !== 'ok') {
-          return { error: result.status, status: 'error' };
-        }
-        if (!result.value) {
-          return { status: 'ok', value: null };
-        }
-        const { id, lifetime } = result.value;
-        const listed = inspectEntities(store, { eids: [target] });
-        const sameAsQuery =
-          listed.status === 'ok' &&
-          listed.value.length === 1 &&
-          listed.value[0]!.id === id &&
-          listed.value[0]!.lifetime === lifetime;
-        let matchesName = true;
-        let uniqueForName = true;
-        if (lifetimes.has(b)) {
-          matchesName = lifetime === lifetimes.get(b);
-        } else {
-          uniqueForName = ![...lifetimes.values()].includes(lifetime);
-          lifetimes.set(b, lifetime);
-        }
-        return {
-          status: 'ok',
-          value: {
-            id,
-            matches_name: matchesName,
-            same_as_query: sameAsQuery,
-            unique_for_name: uniqueForName
-          }
-        };
+      const result = entry.value as ReturnType<typeof inspectEntity>;
+      if (result.status !== 'ok') {
+        return { error: result.status, status: 'error' };
       }
-      case 'inspect_entity': {
-        const result = inspectEntity(store, eid());
-        if (result.status !== 'ok') {
-          return { error: result.status, status: 'error' };
-        }
-        return { status: 'ok', value: result.value?.components ?? null };
+      if (!result.value) {
+        return { status: 'ok', value: null };
       }
-      case 'inspect_definitions': {
-        const q = resolveRefs(a, ids) as Record<string, unknown>;
-        const result = inspectDefinitions(store, queryOptions(q, ids));
-        if (result.status !== 'ok') {
-          return { error: result.status, status: 'error' };
-        }
-        return { status: 'ok', value: result.value.map(d => d.name) };
+      const { id, lifetime } = result.value;
+      const listed = inspectEntities(store, { eids: [target] });
+      const sameAsQuery =
+        listed.status === 'ok' &&
+        listed.value.length === 1 &&
+        listed.value[0]!.id === id &&
+        listed.value[0]!.lifetime === lifetime;
+      const uniqueForName = [...lifetimes.entries()].every(
+        ([seen, previous]) => seen === b || previous !== lifetime
+      );
+      let matchesName = true;
+      if (lifetimes.has(b)) {
+        matchesName = lifetime === lifetimes.get(b);
+      } else {
+        lifetimes.set(b, lifetime);
       }
-      case 'inspect_entities': {
-        const q = resolveRefs(a, ids) as Record<string, unknown>;
-        const result = inspectEntities(store, queryOptions(q, ids));
-        if (result.status !== 'ok') {
-          return { error: result.status, status: 'error' };
+      return {
+        status: 'ok',
+        value: {
+          id,
+          matches_name: matchesName,
+          same_as_query: sameAsQuery,
+          unique_for_name: uniqueForName
         }
-        return { status: 'ok', value: result.value.map(e => e.id) };
+      };
+    }
+    case 'inspect_entity': {
+      const target = eid();
+      const entry = callStore(() => inspectEntity(store, target));
+      if (entry.status !== 'ok') {
+        return entry;
       }
-      case 'inspect_references': {
-        const result = inspectReferences(
-          store,
-          eid(),
-          b as ReferenceDirection,
-          c as Page
+      const result = entry.value as ReturnType<typeof inspectEntity>;
+      if (result.status !== 'ok') {
+        return { error: result.status, status: 'error' };
+      }
+      return { status: 'ok', value: result.value?.components ?? null };
+    }
+    case 'inspect_definitions': {
+      const q = resolveRefs(a, ids) as Record<string, unknown>;
+      const opts = queryOptions(q, ids);
+      const entry = callStore(() => inspectDefinitions(store, opts));
+      if (entry.status !== 'ok') {
+        return entry;
+      }
+      const result = entry.value as ReturnType<typeof inspectDefinitions>;
+      if (result.status !== 'ok') {
+        return { error: result.status, status: 'error' };
+      }
+      return { status: 'ok', value: result.value.map(d => d.name) };
+    }
+    case 'inspect_entities': {
+      const q = resolveRefs(a, ids) as Record<string, unknown>;
+      const opts = queryOptions(q, ids);
+      const entry = callStore(() => inspectEntities(store, opts));
+      if (entry.status !== 'ok') {
+        return entry;
+      }
+      const result = entry.value as ReturnType<typeof inspectEntities>;
+      if (result.status !== 'ok') {
+        return { error: result.status, status: 'error' };
+      }
+      return { status: 'ok', value: result.value.map(e => e.id) };
+    }
+    case 'inspect_references': {
+      const target = eid();
+      const entry = callStore(() =>
+        inspectReferences(store, target, b as ReferenceDirection, c as Page)
+      );
+      if (entry.status !== 'ok') {
+        return entry;
+      }
+      const result = entry.value as ReturnType<typeof inspectReferences>;
+      if (result.status !== 'ok') {
+        return { error: result.status, status: 'error' };
+      }
+      const matchesEndpoint = (endpoint: {
+        id: number;
+        lifetime: string | null;
+      }) => {
+        if (endpoint.lifetime === null) {
+          return false;
+        }
+        const entity = inspectEntity(store, endpoint.id);
+        return (
+          entity.status === 'ok' &&
+          entity.value !== null &&
+          entity.value.id === endpoint.id &&
+          entity.value.lifetime === endpoint.lifetime
         );
-        if (result.status !== 'ok') {
-          return { error: result.status, status: 'error' };
-        }
-        const matchesEndpoint = (endpoint: {
-          id: number;
-          lifetime: string | null;
-        }) => {
-          if (endpoint.lifetime === null) {
-            return false;
-          }
-          const entity = inspectEntity(store, endpoint.id);
-          return (
-            entity.status === 'ok' &&
-            entity.value !== null &&
-            entity.value.id === endpoint.id &&
-            entity.value.lifetime === endpoint.lifetime
-          );
-        };
-        return {
-          status: 'ok',
-          value: result.value.map(row => ({
-            component: row.component,
-            holder_id: row.holder.id,
-            holder_ok: matchesEndpoint(row.holder),
-            on_delete: row.onDelete,
-            pending_ok: !row.componentPending && !row.targetPendingDeletion,
-            property: row.property,
-            target_id: row.target.id,
-            target_ok: matchesEndpoint(row.target)
-          }))
-        };
+      };
+      return {
+        status: 'ok',
+        value: result.value.map(row => ({
+          component: row.component,
+          holder_id: row.holder.id,
+          holder_ok: matchesEndpoint(row.holder),
+          on_delete: row.onDelete,
+          pending_ok: !row.componentPending && !row.targetPendingDeletion,
+          property: row.property,
+          target_id: row.target.id,
+          target_ok: matchesEndpoint(row.target)
+        }))
+      };
+    }
+    case 'inspect_changes': {
+      const page = op[1] as Page;
+      const entry = callStore(() => inspectChanges(store, page));
+      if (entry.status !== 'ok') {
+        return entry;
       }
-      case 'inspect_changes': {
-        const result = inspectChanges(store, op[1] as Page);
-        if (result.status !== 'ok') {
-          return { error: result.status, status: 'error' };
-        }
-        return {
-          status: 'ok',
-          value: result.value.map(entry => [
-            entry.id,
-            entry.component,
-            entry.kind,
-            entry.data,
-            entry.lifetime
-          ])
-        };
+      const result = entry.value as ReturnType<typeof inspectChanges>;
+      if (result.status !== 'ok') {
+        return { error: result.status, status: 'error' };
       }
-      case 'start_recording': {
-        const opts = op[2] as {
-          max_bytes?: number;
-          max_matched_ids?: number;
-          max_records?: number;
-          previous?: boolean;
-          systems?: boolean;
-        };
-        const result = startRecording(store, {
+      return {
+        status: 'ok',
+        value: result.value.map(item => [
+          item.id,
+          item.component,
+          item.kind,
+          item.data,
+          item.lifetime
+        ])
+      };
+    }
+    case 'start_recording': {
+      const opts = op[2] as {
+        max_bytes?: number;
+        max_matched_ids?: number;
+        max_records?: number;
+        previous?: boolean;
+        systems?: boolean;
+      };
+      const entry = callStore(() =>
+        startRecording(store, {
           maxBytes: opts.max_bytes,
           maxMatchedIds: opts.max_matched_ids,
           maxRecords: opts.max_records,
           previous: opts.previous,
           systems: opts.systems
-        });
-        if (result.status !== 'ok') {
-          return { error: result.status, status: 'error' };
-        }
-        context.recordings.set(a, result.value);
-        return { status: 'ok', value: null };
+        })
+      );
+      if (entry.status !== 'ok') {
+        return entry;
       }
-      case 'detach':
-        context.recordings.get(a)!.detach();
-        return { status: 'ok', value: null };
-      case 'execution_log': {
-        const page = context.recordings
-          .get(a)!
-          .read({ after: op[2] as number });
-        const rows = page.records.map(record => {
-          const { sequence, type } = record;
-          switch (record.type) {
-            case 'system': {
-              const matches = record.matches?.map(match => {
-                const label = [...ids].find(([, id]) => match.id === id)?.[0];
-                return {
-                  label: label ?? null,
-                  lifetime_ok:
-                    label !== undefined &&
-                    match.lifetime === lifetimes.get(label)
-                };
-              });
-              return {
-                at: record.at,
-                context: record.context,
-                matched: record.matched,
-                matches: matches ?? null,
-                name: record.name ?? null,
-                omitted: record.omitted,
-                sequence,
-                time_source: record.timeSource,
-                transactional: record.transactional,
-                type
-              };
-            }
-            case 'outcome':
-              return {
-                duration_ok:
-                  Number.isFinite(record.durationMs) && record.durationMs >= 0,
-                execution: record.execution,
-                outcome: record.outcome,
-                sequence,
-                type
-              };
-            case 'transaction':
-              return {
-                commit: record.commit,
-                execution: record.execution,
-                outcome: record.outcome,
-                sequence,
-                type
-              };
-            case 'change':
-              return {
-                commit: record.commit,
-                component: record.component,
-                sequence,
-                type
-              };
-          }
-        });
-        return { status: 'ok', value: { rows, status: page.status } };
+      const result = entry.value as ReturnType<typeof startRecording>;
+      if (result.status !== 'ok') {
+        return { error: result.status, status: 'error' };
       }
-      case 'recording': {
-        const page = context.recordings
-          .get(a)!
-          .read(op[2] as { after?: number; limit?: number });
-        return { status: 'ok', value: page };
-      }
-      case 'inspect_busy': {
-        const target = eid();
-        return {
-          status: 'ok',
-          value: [
-            startRecording(store, { maxRecords: 0 }).status,
-            inspectChanges(store, { offset: -1 }).status,
-            inspectClocks(store).status,
-            inspectSchedules(store, [], 'caller', { limit: -1 }).status,
-            inspectReferences(store, target, 'incoming').status,
-            inspectReferences(store, target, 'outgoing', { limit: -1 }).status,
-            inspectEntity(store, target).status,
-            inspectEntities(store).status,
-            inspectDefinitions(store).status,
-            inspectDefinitions(store, { limit: -1 }).status,
-            inspectEntities(store, { offset: -1 }).status
-          ]
-        };
-      }
-      case 'inspect_schedules': {
-        const named = (names: string[]) =>
-          names.map(name => systems!.get(name)!);
-        const timeSource = b as 'caller' | 'engine';
-        const result = inspectSchedules(
-          store,
-          named(a as unknown as string[]),
-          timeSource,
-          c as Page
-        );
-        if (result.status !== 'ok') {
-          return { error: result.status, status: 'error' };
-        }
-        return {
-          status: 'ok',
-          value: result.value.map(entry => ({
-            every: entry.every,
-            name: entry.name,
-            next_due: entry.nextDue,
-            recorded_at: entry.recordedAt,
-            time_source: entry.timeSource
-          }))
-        };
-      }
-      case 'arm': {
-        const named = (names: string[]) =>
-          names.map(name => systems!.get(name)!);
-        armSystems(
-          store,
-          named(a as unknown as string[]),
-          b as unknown as number
-        );
-        return { status: 'ok', value: null };
-      }
-      case 'due': {
-        const named = (names: string[]) =>
-          names.map(name => systems!.get(name)!);
-        return {
-          status: 'ok',
-          value: dueSystems(
-            store,
-            named(a as unknown as string[]),
-            b as unknown as number
-          ).map(s => s.name)
-        };
-      }
-      case 'next_due': {
-        const named = (names: string[]) =>
-          names.map(name => systems!.get(name)!);
-        return {
-          status: 'ok',
-          value: nextDue(store, named(a as unknown as string[])) ?? null
-        };
-      }
-      case 'run': {
-        const ran = runSystem(
-          store,
-          systems!.get(a)!,
-          b as unknown as number,
-          undefined
-        ) as (number | [number, unknown])[];
-        return { status: 'ok', value: ran };
-      }
-      default:
-        throw new Error(`Unknown op ${kind}`);
+      recordings.set(a, result.value);
+      return { status: 'ok', value: null };
     }
-  } catch (error) {
-    return classifyError(error);
+    case 'detach': {
+      const rec = requireRecording(recordings, a);
+      return callStore(() => {
+        rec.detach();
+        return null;
+      });
+    }
+    case 'execution_log': {
+      const rec = requireRecording(recordings, a);
+      const after = op[2] as number;
+      const entry = callStore(() => rec.read({ after }));
+      if (entry.status !== 'ok') {
+        return entry;
+      }
+      const page = entry.value as ReturnType<Recording<RecordingEntry>['read']>;
+      const rows = page.records.map(record => {
+        const { sequence, type } = record;
+        switch (record.type) {
+          case 'system': {
+            const matches = record.matches?.map(match => {
+              const label = [...ids].find(([, id]) => match.id === id)?.[0];
+              return {
+                label: label ?? null,
+                lifetime_ok:
+                  label !== undefined && match.lifetime === lifetimes.get(label)
+              };
+            });
+            return {
+              at: record.at,
+              context: record.context,
+              matched: record.matched,
+              matches: matches ?? null,
+              name: record.name ?? null,
+              omitted: record.omitted,
+              sequence,
+              time_source: record.timeSource,
+              transactional: record.transactional,
+              type
+            };
+          }
+          case 'outcome':
+            return {
+              duration_ok:
+                Number.isFinite(record.durationMs) && record.durationMs >= 0,
+              execution: record.execution,
+              outcome: record.outcome,
+              sequence,
+              type
+            };
+          case 'transaction':
+            return {
+              commit: record.commit,
+              execution: record.execution,
+              outcome: record.outcome,
+              sequence,
+              type
+            };
+          case 'change':
+            return {
+              commit: record.commit,
+              component: record.component,
+              sequence,
+              type
+            };
+        }
+      });
+      return { status: 'ok', value: { rows, status: page.status } };
+    }
+    case 'recording': {
+      const rec = requireRecording(recordings, a);
+      const opts = op[2] as { after?: number; limit?: number };
+      return callStore(() => rec.read(opts));
+    }
+    case 'inspect_busy': {
+      const target = eid();
+      return callStore(() => [
+        startRecording(store, { maxRecords: 0 }).status,
+        inspectChanges(store, { offset: -1 }).status,
+        inspectClocks(store).status,
+        inspectSchedules(store, [], 'caller', { limit: -1 }).status,
+        inspectReferences(store, target, 'incoming').status,
+        inspectReferences(store, target, 'outgoing', { limit: -1 }).status,
+        inspectEntity(store, target).status,
+        inspectEntities(store).status,
+        inspectDefinitions(store).status,
+        inspectDefinitions(store, { limit: -1 }).status,
+        inspectEntities(store, { offset: -1 }).status
+      ]);
+    }
+    case 'inspect_schedules': {
+      const list = (a as unknown as string[]).map(name =>
+        requireSystem(systems, name)
+      );
+      const timeSource = b as 'caller' | 'engine';
+      const entry = callStore(() =>
+        inspectSchedules(store, list, timeSource, c as Page)
+      );
+      if (entry.status !== 'ok') {
+        return entry;
+      }
+      const result = entry.value as ReturnType<typeof inspectSchedules>;
+      if (result.status !== 'ok') {
+        return { error: result.status, status: 'error' };
+      }
+      return {
+        status: 'ok',
+        value: result.value.map(item => ({
+          every: item.every,
+          name: item.name,
+          next_due: item.nextDue,
+          recorded_at: item.recordedAt,
+          time_source: item.timeSource
+        }))
+      };
+    }
+    case 'arm': {
+      const list = (a as unknown as string[]).map(name =>
+        requireSystem(systems, name)
+      );
+      return callStore(() => {
+        armSystems(store, list, b as unknown as number);
+        return null;
+      });
+    }
+    case 'due': {
+      const list = (a as unknown as string[]).map(name =>
+        requireSystem(systems, name)
+      );
+      return callStore(() =>
+        dueSystems(store, list, b as unknown as number).map(s => s.name)
+      );
+    }
+    case 'next_due': {
+      const list = (a as unknown as string[]).map(name =>
+        requireSystem(systems, name)
+      );
+      return callStore(() => nextDue(store, list) ?? null);
+    }
+    case 'run': {
+      const sys = requireSystem(systems, a);
+      return callStore(
+        () =>
+          runSystem(store, sys, b as unknown as number, undefined) as (
+            [number, unknown] | number
+          )[]
+      );
+    }
+    default:
+      throw new Error(`Unknown op ${kind}`);
   }
 };
 
@@ -708,13 +811,13 @@ export const runStoreCase = (
 ): StoreTrace => {
   const context = buildStore(store, spec);
   takeChanges(store);
-  const steps = testCase.ops.map(op => execOp(context, op));
+  const entries = testCase.ops.map(op => execOp(context, op));
   const committed = snapshotCommitted(store);
   return {
     committed,
+    entries,
     ids: Object.fromEntries(context.ids),
-    lifetimes: Object.fromEntries(context.lifetimes),
-    steps
+    lifetimes: Object.fromEntries(context.lifetimes)
   };
 };
 
@@ -737,12 +840,12 @@ export const runSystemCase = (
       }
     ])
   );
-  const steps = testCase.ops.map(op => execOp(context, op));
+  const entries = testCase.ops.map(op => execOp(context, op));
   const committed = snapshotCommitted(store);
   return {
     committed,
+    entries,
     ids: Object.fromEntries(context.ids),
-    lifetimes: Object.fromEntries(context.lifetimes),
-    steps
+    lifetimes: Object.fromEntries(context.lifetimes)
   };
 };

@@ -9,14 +9,14 @@ defmodule OdgnEcs.ConformanceRunner do
   def run_store_case(world, spec, test_case) do
     ctx = build(world, spec)
     OdgnEcs.take_changes(ctx.world)
-    {steps, ctx} = run_ops(test_case["ops"] || [], ctx)
+    {entries, ctx} = run_ops(test_case["ops"] || [], ctx)
     committed = snapshot_committed(ctx.world)
 
     %{
       "committed" => committed,
+      "entries" => entries,
       "ids" => ctx.ids,
-      "lifetimes" => ctx.lifetimes,
-      "steps" => steps
+      "lifetimes" => ctx.lifetimes
     }
   end
 
@@ -36,14 +36,14 @@ defmodule OdgnEcs.ConformanceRunner do
       end)
 
     ctx = %{ctx | systems: systems}
-    {steps, ctx} = run_ops(test_case["ops"] || [], ctx)
+    {entries, ctx} = run_ops(test_case["ops"] || [], ctx)
     committed = snapshot_committed(ctx.world)
 
     %{
       "committed" => committed,
+      "entries" => entries,
       "ids" => ctx.ids,
-      "lifetimes" => ctx.lifetimes,
-      "steps" => steps
+      "lifetimes" => ctx.lifetimes
     }
   end
 
@@ -296,14 +296,15 @@ defmodule OdgnEcs.ConformanceRunner do
             _ -> false
           end
 
-        {matches_name, unique_for_name, lifetimes} =
-          case Map.fetch(ctx.lifetimes, name) do
-            {:ok, previous} ->
-              {previous == token, true, ctx.lifetimes}
+        unique_for_name =
+          Enum.all?(ctx.lifetimes, fn {seen, previous} ->
+            seen == name or previous != token
+          end)
 
-            :error ->
-              unique = token not in Map.values(ctx.lifetimes)
-              {true, unique, Map.put(ctx.lifetimes, name, token)}
+        {matches_name, lifetimes} =
+          case Map.fetch(ctx.lifetimes, name) do
+            {:ok, previous} -> {previous == token, ctx.lifetimes}
+            :error -> {true, Map.put(ctx.lifetimes, name, token)}
           end
 
         {ok(%{

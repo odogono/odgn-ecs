@@ -32,7 +32,7 @@ defmodule OdgnEcs.ConformanceRunnerTest do
           }
         )
 
-      assert trace["steps"] == [
+      assert trace["entries"] == [
                %{"status" => "ok", "value" => nil},
                %{"status" => "error", "error" => "unknown_entity"},
                %{"status" => "error", "error" => "argument_error"},
@@ -65,6 +65,33 @@ defmodule OdgnEcs.ConformanceRunnerTest do
                "host_items" => %{},
                "in_transaction" => true
              }
+    after
+      OdgnEcs.close(world)
+    end
+  end
+
+  test "inspect_lifetime flags duplicate lifetimes across distinct names even on repeated reads" do
+    {:ok, world} = OdgnEcs.open()
+
+    try do
+      trace =
+        ConformanceRunner.run_store_case(
+          world,
+          %{"entities" => [%{"id" => "a"}]},
+          %{
+            "ops" => [
+              ["inspect_lifetime", "a", "first"],
+              ["inspect_lifetime", "a", "second"],
+              ["inspect_lifetime", "a", "second"]
+            ]
+          }
+        )
+
+      assert [
+               %{"status" => "ok", "value" => %{"unique_for_name" => true}},
+               %{"status" => "ok", "value" => %{"unique_for_name" => false}},
+               %{"status" => "ok", "value" => %{"unique_for_name" => false}}
+             ] = trace["entries"]
     after
       OdgnEcs.close(world)
     end

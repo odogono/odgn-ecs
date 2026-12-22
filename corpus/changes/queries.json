@@ -266,6 +266,63 @@
         ]
       ],
       "expect": []
+    },
+    {
+      "name": "query observes uncommitted remove and a deletion released from a savepoint",
+      "ops": [
+        ["begin"],
+        ["remove", "b", "tag"],
+        [
+          "query",
+          {
+            "with": ["tag"]
+          },
+          []
+        ],
+        ["savepoint", "del"],
+        ["delete", "a"],
+        ["release", "del"],
+        [
+          "query",
+          {
+            "with": ["stats"],
+            "select": ["stats", "link"]
+          },
+          [
+            [
+              "b",
+              {
+                "stats": {
+                  "hp": 5
+                },
+                "link": {
+                  "target": null
+                }
+              }
+            ]
+          ]
+        ],
+        ["commit"],
+        [
+          "query",
+          {
+            "with": ["stats"]
+          },
+          ["b"]
+        ]
+      ],
+      "expect": [
+        ["a", "stats", "removed", null],
+        [
+          "b",
+          "link",
+          "changed",
+          {
+            "target": null
+          }
+        ],
+        ["b", "tag", "removed", null]
+      ]
     }
   ]
 }

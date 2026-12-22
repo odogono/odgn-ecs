@@ -24,7 +24,7 @@ test('runStoreCase returns per-op trace entries and committed state, rolling bac
       }
     );
 
-    expect(trace.steps).toEqual([
+    expect(trace.entries).toEqual([
       { status: 'ok', value: null },
       { error: 'unknown_entity', status: 'error' },
       { error: 'argument_error', status: 'error' },
@@ -57,6 +57,20 @@ test('runStoreCase returns per-op trace entries and committed state, rolling bac
       host_items: {},
       in_transaction: true
     });
+  } finally {
+    closeStore(store);
+  }
+});
+
+test('runStoreCase rethrows interpreter mistakes instead of classifying them as argument_error', () => {
+  const store = openStore(memoryBackend());
+  try {
+    expect(() =>
+      runStoreCase(store, {}, { ops: [['run', 'missing_system', 0]] })
+    ).toThrow('Unknown system missing_system');
+    expect(() =>
+      runStoreCase(store, {}, { ops: [['detach', 'missing_recording']] })
+    ).toThrow('Unknown recording missing_recording');
   } finally {
     closeStore(store);
   }
