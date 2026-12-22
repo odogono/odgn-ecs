@@ -24,6 +24,23 @@ const stats = defineComponent({
 - `world.create`, `addComponent` / `addComponents`, `createComponent`, `applyComponentDefaults`, entity proxy assignment (`e.comp = {…}`), and component proxy mutations (`e.comp.prop = …`, `delete e.comp.prop`, `Object.defineProperty`) follow the Store's value rules: unknown properties throw `StoreError('unknown_property')`, omitted properties take their declared `.default()` or `null`, explicit `null` bypasses defaults, and required properties that are omitted with no default, or set to `null`, throw `StoreError('missing_value')`. `applyComponentDefaults` also throws `StoreError('unknown_component' | 'invalid_value')` for an unknown component or non-map input, and `createComponent` accepts `''` and `0` for required fields. `world.create` and `addComponents` check every component before allocating an entity or mutating state.
 - `current_date`, `current_time`, and `current_timestamp` defaults resolve to ISO strings for `date`, `time`, and `timestamp` columns, and to a `Date` for `datetime`.
 - `addComponent` / `removeComponent` (`component/add.ts`, `remove.ts`) are the function forms of assigning to an entity.
+- **Component catalogues (`src/store/catalogue.ts`, re-exported from `@odgn/ecs` and `@odgn/ecs/store`):** `exportCatalogue(definitions)` takes an iterable of `CDef` (from `defineComponent`) or `Component` (from `component`) definitions and returns canonical, pretty-printed JSON (`CATALOGUE_VERSION = 1`), byte-identical to `OdgnEcs.Catalogue.export!/1` in Elixir ([rules](../../../../spec/store.md#component-catalogue)). `parseCatalogue(json)` validates and decodes a catalogue file back into `{ version, components }`. Commit the exported file (for example `components.json`) and keep it fresh in your own test suite, since EDL authoring tools never run Host code:
+
+```ts
+import { readFileSync } from 'node:fs';
+
+import { expect, test } from 'bun:test';
+
+import { exportCatalogue } from '@odgn/ecs';
+
+import { HOST_COMPONENTS } from './components';
+
+test('committed component catalogue matches Host definitions', () => {
+  expect(readFileSync('components.json', 'utf8')).toBe(
+    exportCatalogue(HOST_COMPONENTS)
+  );
+});
+```
 
 ## World: `src/world/index.ts`
 

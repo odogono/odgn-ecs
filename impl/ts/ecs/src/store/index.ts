@@ -38,7 +38,32 @@ import { memoryBackend } from './memory';
 import { StoreTransactions } from './transactions';
 
 export type { ChangeSetEntry } from './changes';
-export * from './component';
+export {
+  CATALOGUE_VERSION,
+  exportCatalogue,
+  parseCatalogue,
+  type CatalogueInput,
+  type ComponentCatalogue
+} from './catalogue';
+export {
+  COLUMN_TYPES,
+  ON_DELETE,
+  changes,
+  column,
+  component,
+  defaultValue,
+  fromJSON,
+  normalise,
+  stableJson,
+  toJSON,
+  validate,
+  type Change,
+  type Column,
+  type ColumnInput,
+  type ColumnType,
+  type Component,
+  type OnDelete
+} from './component';
 export { StoreError } from './error';
 export * from './format';
 export { memoryBackend } from './memory';

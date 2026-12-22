@@ -117,5 +117,13 @@ Use the entry's `:sequence` to find later records with that `:execution`. The `:
 - **Systems run when the caller says:** an `OdgnEcs.System` is a name, an interval, a query and a run function ([Hero World ADR 0018](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0018-odgn-ecs-is-a-store-with-systems-and-the-step-lives-above-it.md)). The store keeps no clock: the caller passes the time to `System.arm/3` when the World starts, asks which are `due/3`, and runs each with `run/4` inside its own transaction. When each last ran is kept in the World, so Systems pause while it is down.
 - **The conformance suite** in [`corpus/`](../../../corpus) is shared with the TypeScript ECS ([Hero World ADR 0019](https://github.com/odogono/hero-world/blob/11d23159c8c2eb1efe4df7e713d2192ec3879844/docs/adr/0019-the-typescript-ecs-is-kept-at-parity-for-the-browser.md)); `test/conformance_test.exs` runs it.
 - **Definitions are stored in the World:** a reopened World knows its components.
+- **Component catalogues:** `OdgnEcs.Catalogue.export/1` (`export!/1`) writes a list of `%OdgnEcs.Component{}` definitions as canonical JSON (`OdgnEcs.Catalogue.version/0` is `1`), byte-identical to TypeScript's `exportCatalogue/1` ([rules](../../../spec/store.md#component-catalogue)). `OdgnEcs.Catalogue.parse/1` (`parse!/1`) reads and validates a catalogue file back into `%{version: 1, components: [%OdgnEcs.Component{}, ...]}`. Commit the file (for example `components.json`) and check it against a fresh export in your test suite so it stays in sync with Host code:
+
+```elixir
+test "committed component catalogue matches Host definitions" do
+  assert File.read!("components.json") == OdgnEcs.Catalogue.export!(MyHost.components())
+end
+```
+
 - **A changed definition is applied in place when the data can follow it:** defining a component again may add a column that is optional or has a default (existing rows get the default), remove a column, make a column optional, change a default, or flip `play_state` or `buildable` (a component a player may compose a new entity from). Changing `unique` or `case_insensitive` remakes the table, if its data allows. Changing a column's type, adding a unique column, or making one required with no default is an `:incompatible_change` error.
 - **`open/2` with `exclusive: true`** keeps SQLite's lock from the first write until the connection closes, so no other process can write the World meanwhile.

@@ -1,0 +1,363 @@
+{
+  "cases": [
+    {
+      "name": "empty catalogue exports canonical version 1 JSON",
+      "kind": "export",
+      "components": [],
+      "expect_json": "{\n  \"version\": 1,\n  \"components\": []\n}\n"
+    },
+    {
+      "name": "components sort by name in UTF-8 order while preserving column order and all options",
+      "kind": "export",
+      "components": [
+        {
+          "name": "stats",
+          "play_state": true,
+          "buildable": false,
+          "columns": [
+            {
+              "name": "hp",
+              "type": "int",
+              "optional": false,
+              "default": 10,
+              "index": true
+            },
+            {
+              "name": "speed",
+              "type": "float",
+              "optional": false,
+              "default": 2.0
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "unique": true,
+              "case_insensitive": true,
+              "default": "hero"
+            }
+          ]
+        },
+        {
+          "name": "empty_tag",
+          "play_state": false,
+          "buildable": true,
+          "columns": []
+        },
+        {
+          "name": "holder",
+          "columns": [
+            {
+              "name": "owner",
+              "type": "eid",
+              "optional": false,
+              "on_delete": "cascade"
+            },
+            {
+              "name": "room",
+              "type": "eid",
+              "on_delete": "nullify"
+            },
+            {
+              "name": "guard",
+              "type": "eid",
+              "on_delete": "restrict"
+            }
+          ]
+        }
+      ],
+      "expect_json": "{\n  \"version\": 1,\n  \"components\": [\n    {\n      \"name\": \"empty_tag\",\n      \"play_state\": false,\n      \"buildable\": true,\n      \"columns\": []\n    },\n    {\n      \"name\": \"holder\",\n      \"play_state\": false,\n      \"buildable\": false,\n      \"columns\": [\n        {\n          \"name\": \"owner\",\n          \"type\": \"eid\",\n          \"optional\": false,\n          \"unique\": false,\n          \"default\": null,\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"cascade\"\n        },\n        {\n          \"name\": \"room\",\n          \"type\": \"eid\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": null,\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"nullify\"\n        },\n        {\n          \"name\": \"guard\",\n          \"type\": \"eid\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": null,\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        }\n      ]\n    },\n    {\n      \"name\": \"stats\",\n      \"play_state\": true,\n      \"buildable\": false,\n      \"columns\": [\n        {\n          \"name\": \"hp\",\n          \"type\": \"int\",\n          \"optional\": false,\n          \"unique\": false,\n          \"default\": 10,\n          \"index\": true,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        },\n        {\n          \"name\": \"speed\",\n          \"type\": \"float\",\n          \"optional\": false,\n          \"unique\": false,\n          \"default\": 2,\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        },\n        {\n          \"name\": \"name\",\n          \"type\": \"string\",\n          \"optional\": true,\n          \"unique\": true,\n          \"default\": \"hero\",\n          \"index\": false,\n          \"case_insensitive\": true,\n          \"on_delete\": \"restrict\"\n        }\n      ]\n    }\n  ]\n}\n"
+    },
+    {
+      "name": "all column types, time defaults, canonical float formatting, control escapes and UTF-8 nested key order",
+      "kind": "export",
+      "components": [
+        {
+          "name": "all_types",
+          "columns": [
+            { "name": "c_email", "type": "email", "default": "a@b.test" },
+            { "name": "c_enum", "type": "enum", "default": "open" },
+            {
+              "name": "c_dt",
+              "type": "datetime",
+              "default": "current_timestamp"
+            },
+            { "name": "c_date", "type": "date", "default": "current_date" },
+            { "name": "c_time", "type": "time", "default": "current_time" },
+            {
+              "name": "c_ts",
+              "type": "timestamp",
+              "default": "current_timestamp"
+            },
+            { "name": "c_bool", "type": "boolean", "default": false },
+            { "name": "c_neg_zero", "type": "float", "default": -0.0 },
+            { "name": "c_tiny", "type": "float", "default": 1e-7 },
+            { "name": "c_small", "type": "float", "default": 1e-6 },
+            { "name": "c_huge", "type": "float", "default": 1e21 },
+            {
+              "name": "c_ctrl",
+              "type": "string",
+              "default": "\u0000\u001f\b\f\n\r\t\"\\/"
+            },
+            { "name": "c_empty_arr", "type": "array", "default": [] },
+            { "name": "c_empty_obj", "type": "json", "default": {} },
+            {
+              "name": "c_nested",
+              "type": "json",
+              "default": {
+                "🚀": 2,
+                "\uff00": 1,
+                "b": [true, 2.0, { "z": 1, "a": 0.5 }],
+                "a": null
+              }
+            }
+          ]
+        }
+      ],
+      "expect_json": "{\n  \"version\": 1,\n  \"components\": [\n    {\n      \"name\": \"all_types\",\n      \"play_state\": false,\n      \"buildable\": false,\n      \"columns\": [\n        {\n          \"name\": \"c_email\",\n          \"type\": \"email\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": \"a@b.test\",\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        },\n        {\n          \"name\": \"c_enum\",\n          \"type\": \"enum\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": \"open\",\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        },\n        {\n          \"name\": \"c_dt\",\n          \"type\": \"datetime\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": \"current_timestamp\",\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        },\n        {\n          \"name\": \"c_date\",\n          \"type\": \"date\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": \"current_date\",\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        },\n        {\n          \"name\": \"c_time\",\n          \"type\": \"time\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": \"current_time\",\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        },\n        {\n          \"name\": \"c_ts\",\n          \"type\": \"timestamp\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": \"current_timestamp\",\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        },\n        {\n          \"name\": \"c_bool\",\n          \"type\": \"boolean\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": false,\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        },\n        {\n          \"name\": \"c_neg_zero\",\n          \"type\": \"float\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": 0,\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        },\n        {\n          \"name\": \"c_tiny\",\n          \"type\": \"float\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": 1e-7,\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        },\n        {\n          \"name\": \"c_small\",\n          \"type\": \"float\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": 0.000001,\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        },\n        {\n          \"name\": \"c_huge\",\n          \"type\": \"float\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": 1e+21,\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        },\n        {\n          \"name\": \"c_ctrl\",\n          \"type\": \"string\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": \"\\u0000\\u001f\\b\\f\\n\\r\\t\\\"\\\\/\",\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        },\n        {\n          \"name\": \"c_empty_arr\",\n          \"type\": \"array\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": [],\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        },\n        {\n          \"name\": \"c_empty_obj\",\n          \"type\": \"json\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": {},\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        },\n        {\n          \"name\": \"c_nested\",\n          \"type\": \"json\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": {\n            \"a\": null,\n            \"b\": [\n              true,\n              2,\n              {\n                \"a\": 0.5,\n                \"z\": 1\n              }\n            ],\n            \"\uff00\": 1,\n            \"🚀\": 2\n          },\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        }\n      ]\n    }\n  ]\n}\n"
+    },
+    {
+      "name": "export refuses duplicate component names",
+      "kind": "export_error",
+      "components": [
+        { "name": "stats", "columns": [{ "name": "hp", "type": "int" }] },
+        { "name": "stats", "columns": [{ "name": "mp", "type": "int" }] }
+      ],
+      "expect_error": "invalid_component"
+    },
+    {
+      "name": "export refuses invalid component name",
+      "kind": "export_error",
+      "components": [{ "name": "bad-name", "columns": [] }],
+      "expect_error": "invalid_component"
+    },
+    {
+      "name": "export refuses reserved column name",
+      "kind": "export_error",
+      "components": [
+        { "name": "stats", "columns": [{ "name": "eid", "type": "int" }] }
+      ],
+      "expect_error": "reserved_column"
+    },
+    {
+      "name": "export refuses duplicate column name within a component",
+      "kind": "export_error",
+      "components": [
+        {
+          "name": "stats",
+          "columns": [
+            { "name": "hp", "type": "int" },
+            { "name": "hp", "type": "int" }
+          ]
+        }
+      ],
+      "expect_error": "invalid_component"
+    },
+    {
+      "name": "export refuses default of wrong type",
+      "kind": "export_error",
+      "components": [
+        {
+          "name": "stats",
+          "columns": [{ "name": "hp", "type": "int", "default": "ten" }]
+        }
+      ],
+      "expect_error": "invalid_value"
+    },
+    {
+      "name": "export refuses out-of-range integer default",
+      "kind": "export_error",
+      "components": [
+        {
+          "name": "stats",
+          "columns": [
+            { "name": "hp", "type": "int", "default": 9007199254740992 }
+          ]
+        }
+      ],
+      "expect_error": "invalid_value"
+    },
+    {
+      "name": "parse fills omitted optional fields and normalises whole-number int defaults",
+      "kind": "parse",
+      "input": "{\"version\":1,\"components\":[{\"name\":\"stats\",\"columns\":[{\"name\":\"hp\",\"type\":\"int\",\"default\":2.0}]}]}",
+      "expect_version": 1,
+      "expect_components": [
+        {
+          "name": "stats",
+          "play_state": false,
+          "buildable": false,
+          "columns": [
+            {
+              "name": "hp",
+              "type": "int",
+              "optional": true,
+              "unique": false,
+              "default": 2,
+              "index": false,
+              "case_insensitive": false,
+              "on_delete": "restrict"
+            }
+          ]
+        }
+      ],
+      "expect_json": "{\n  \"version\": 1,\n  \"components\": [\n    {\n      \"name\": \"stats\",\n      \"play_state\": false,\n      \"buildable\": false,\n      \"columns\": [\n        {\n          \"name\": \"hp\",\n          \"type\": \"int\",\n          \"optional\": true,\n          \"unique\": false,\n          \"default\": 2,\n          \"index\": false,\n          \"case_insensitive\": false,\n          \"on_delete\": \"restrict\"\n        }\n      ]\n    }\n  ]\n}\n"
+    },
+    {
+      "name": "parse preserves file component order while re-export sorts by name",
+      "kind": "parse",
+      "input": "{\"version\":1,\"components\":[{\"name\":\"z_comp\",\"columns\":[]},{\"name\":\"a_comp\",\"columns\":[]}]}",
+      "expect_version": 1,
+      "expect_components": [
+        {
+          "name": "z_comp",
+          "play_state": false,
+          "buildable": false,
+          "columns": []
+        },
+        {
+          "name": "a_comp",
+          "play_state": false,
+          "buildable": false,
+          "columns": []
+        }
+      ],
+      "expect_json": "{\n  \"version\": 1,\n  \"components\": [\n    {\n      \"name\": \"a_comp\",\n      \"play_state\": false,\n      \"buildable\": false,\n      \"columns\": []\n    },\n    {\n      \"name\": \"z_comp\",\n      \"play_state\": false,\n      \"buildable\": false,\n      \"columns\": []\n    }\n  ]\n}\n"
+    },
+    {
+      "name": "parse refuses malformed JSON",
+      "kind": "parse_error",
+      "input": "{not json",
+      "expect_error": "invalid_format"
+    },
+    {
+      "name": "parse refuses non-object root",
+      "kind": "parse_error",
+      "input": "[]",
+      "expect_error": "invalid_format"
+    },
+    {
+      "name": "parse refuses missing version",
+      "kind": "parse_error",
+      "input": "{\"components\":[]}",
+      "expect_error": "invalid_format"
+    },
+    {
+      "name": "parse refuses non-positive or fractional version",
+      "kind": "parse_error",
+      "input": "{\"version\":0,\"components\":[]}",
+      "expect_error": "invalid_format"
+    },
+    {
+      "name": "parse refuses fractional version",
+      "kind": "parse_error",
+      "input": "{\"version\":1.5,\"components\":[]}",
+      "expect_error": "invalid_format"
+    },
+    {
+      "name": "parse refuses newer version with newer_format",
+      "kind": "parse_error",
+      "input": "{\"version\":2,\"components\":[]}",
+      "expect_error": "newer_format"
+    },
+    {
+      "name": "parse refuses missing components array",
+      "kind": "parse_error",
+      "input": "{\"version\":1}",
+      "expect_error": "invalid_format"
+    },
+    {
+      "name": "parse refuses non-boolean play_state",
+      "kind": "parse_error",
+      "input": "{\"version\":1,\"components\":[{\"name\":\"stats\",\"play_state\":\"yes\",\"columns\":[]}]}",
+      "expect_error": "invalid_component"
+    },
+    {
+      "name": "parse refuses unknown column type",
+      "kind": "parse_error",
+      "input": "{\"version\":1,\"components\":[{\"name\":\"stats\",\"columns\":[{\"name\":\"hp\",\"type\":\"bigint\"}]}]}",
+      "expect_error": "invalid_component"
+    },
+    {
+      "name": "parse refuses unknown on_delete",
+      "kind": "parse_error",
+      "input": "{\"version\":1,\"components\":[{\"name\":\"link\",\"columns\":[{\"name\":\"to\",\"type\":\"eid\",\"on_delete\":\"delete\"}]}]}",
+      "expect_error": "invalid_component"
+    },
+    {
+      "name": "parse refuses reserved column name before unknown type",
+      "kind": "parse_error",
+      "input": "{\"version\":1,\"components\":[{\"name\":\"stats\",\"columns\":[{\"name\":\"id\",\"type\":\"nope\"}]}]}",
+      "expect_error": "reserved_column"
+    },
+    {
+      "name": "parse refuses duplicate component names",
+      "kind": "parse_error",
+      "input": "{\"version\":1,\"components\":[{\"name\":\"stats\",\"columns\":[]},{\"name\":\"stats\",\"columns\":[]}]}",
+      "expect_error": "invalid_component"
+    },
+    {
+      "name": "parse refuses invalid default value",
+      "kind": "parse_error",
+      "input": "{\"version\":1,\"components\":[{\"name\":\"stats\",\"columns\":[{\"name\":\"hp\",\"type\":\"int\",\"default\":\"bad\"}]}]}",
+      "expect_error": "invalid_value"
+    },
+    {
+      "name": "parse refuses unsafe integer inside json default",
+      "kind": "parse_error",
+      "input": "{\"version\":1,\"components\":[{\"name\":\"meta\",\"columns\":[{\"name\":\"data\",\"type\":\"json\",\"default\":{\"big\":9007199254740992}}]}]}",
+      "expect_error": "invalid_value"
+    },
+    {
+      "name": "parse accepts whole-number float version 1.0",
+      "kind": "parse",
+      "input": "{\"version\":1.0,\"components\":[]}",
+      "expect_version": 1,
+      "expect_components": [],
+      "expect_json": "{\n  \"version\": 1,\n  \"components\": []\n}\n"
+    },
+    {
+      "name": "parse accepts whole-number scientific version 1e0",
+      "kind": "parse",
+      "input": "{\"version\":1e0,\"components\":[]}",
+      "expect_version": 1,
+      "expect_components": [],
+      "expect_json": "{\n  \"version\": 1,\n  \"components\": []\n}\n"
+    },
+    {
+      "name": "parse refuses whole-number float version 2.0 with newer_format",
+      "kind": "parse_error",
+      "input": "{\"version\":2.0,\"components\":[]}",
+      "expect_error": "newer_format"
+    },
+    {
+      "name": "parse refuses duplicate keys in envelope object",
+      "kind": "parse_error",
+      "input": "{\"version\":1,\"version\":2,\"components\":[]}",
+      "expect_error": "invalid_format"
+    },
+    {
+      "name": "parse refuses duplicate keys inside json default",
+      "kind": "parse_error",
+      "input": "{\"version\":1,\"components\":[{\"name\":\"meta\",\"columns\":[{\"name\":\"data\",\"type\":\"json\",\"default\":{\"k\":1,\"k\":2}}]}]}",
+      "expect_error": "invalid_format"
+    },
+    {
+      "name": "parse refuses overflowing float literal 1e400 with invalid_format",
+      "kind": "parse_error",
+      "input": "{\"version\":1,\"components\":[{\"name\":\"stats\",\"columns\":[{\"name\":\"speed\",\"type\":\"float\",\"default\":1e400}]}]}",
+      "expect_error": "invalid_format"
+    },
+    {
+      "name": "parse refuses lone surrogate escape in string default with invalid_format",
+      "kind": "parse_error",
+      "input": "{\"version\":1,\"components\":[{\"name\":\"stats\",\"columns\":[{\"name\":\"label\",\"type\":\"string\",\"default\":\"\\ud800\"}]}]}",
+      "expect_error": "invalid_format"
+    },
+    {
+      "name": "parse refuses lone surrogate escape in json default key with invalid_format",
+      "kind": "parse_error",
+      "input": "{\"version\":1,\"components\":[{\"name\":\"meta\",\"columns\":[{\"name\":\"data\",\"type\":\"json\",\"default\":{\"\\ud800\":1}}]}]}",
+      "expect_error": "invalid_format"
+    }
+  ]
+}

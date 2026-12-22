@@ -83,6 +83,9 @@ defmodule OdgnEcs.Component do
   @max_safe_int 9_007_199_254_740_991
   @min_safe_int -9_007_199_254_740_991
 
+  @doc false
+  def safe_int_range, do: {@min_safe_int, @max_safe_int}
+
   @doc "Checks a definition before it is stored."
   def validate(%__MODULE__{name: name, columns: columns}) do
     names = Enum.map(columns, & &1.name)
@@ -265,13 +268,14 @@ defmodule OdgnEcs.Component do
   defp now("current_date"), do: Date.utc_today() |> Date.to_iso8601()
   defp now("current_time"), do: Time.utc_now() |> Time.to_iso8601()
 
-  defp check_value(name, %Column{optional: false} = col, nil),
+  @doc false
+  def check_value(name, %Column{optional: false} = col, nil),
     do:
       {:error, Error.new(:missing_value, "Component '#{name}' needs a value for '#{col.name}'.")}
 
-  defp check_value(_name, _col, nil), do: {:ok, nil}
+  def check_value(_name, _col, nil), do: {:ok, nil}
 
-  defp check_value(name, %Column{type: type} = col, v) do
+  def check_value(name, %Column{type: type} = col, v) do
     case {type, v} do
       {t, v}
       when t in [:int, :eid] and is_integer(v) and v >= @min_safe_int and v <= @max_safe_int ->
