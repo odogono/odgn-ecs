@@ -2,11 +2,11 @@
 
 [Issue #114](https://github.com/odogono/odgn-ecs/issues/114) generates Store-op cases, runs each on every storage backend in both languages, and shrinks any disagreement to a case the corpus runners can run. It ships as three PRs, in the order below. Keep the issue open until all three ship.
 
-| Stage                                     | Implementation                                                 | Current rules                                                                             |
-| ----------------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| 1. Transaction misuse and savepoint names | Merged [#136](https://github.com/odogono/odgn-ecs/pull/136)    | [Transactions](../../spec/store.md#transactions) and [Errors](../../spec/store.md#errors) |
-| 2. Shared interpreters and the `query` op | Merged [#133](https://github.com/odogono/odgn-ecs/pull/133)    | [Store-op cases](../../corpus/README.md)                                                  |
-| 3. Generator, workers and CI              | In review [#141](https://github.com/odogono/odgn-ecs/pull/141) | [Checks](../agents/checks.md)                                                             |
+| Stage                                     | Implementation                                              | Current rules                                                                             |
+| ----------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| 1. Transaction misuse and savepoint names | Merged [#136](https://github.com/odogono/odgn-ecs/pull/136) | [Transactions](../../spec/store.md#transactions) and [Errors](../../spec/store.md#errors) |
+| 2. Shared interpreters and the `query` op | Merged [#133](https://github.com/odogono/odgn-ecs/pull/133) | [Store-op cases](../../corpus/README.md)                                                  |
+| 3. Generator, workers and CI              | Merged [#141](https://github.com/odogono/odgn-ecs/pull/141) | [Checks](../agents/checks.md)                                                             |
 
 A bug the generator finds gets its own fix PR, with a permanent shared case, under [ADR 0001](../adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md). Run the generator from stage 3's branch to find them, and merge the fixes before stage 3, so its CI step passes from the start. Bugs found before stage 3 landed were fixed in [#138](https://github.com/odogono/odgn-ecs/pull/138), [#139](https://github.com/odogono/odgn-ecs/pull/139) and [#140](https://github.com/odogono/odgn-ecs/pull/140).
 

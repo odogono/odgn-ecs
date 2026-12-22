@@ -261,6 +261,10 @@ export const buildStore = (
   };
 };
 
+// Must match the Errors table in spec/store.md#errors and `@shared_error_codes`
+// in impl/elixir/odgn_ecs/test/support/conformance_runner.exs (Elixir also
+// lists `busy` and `argument_error` there because its `err/1` helper handles
+// all error tuples, whereas TypeScript maps `TypeError` and `busy` separately).
 const SHARED_ERROR_CODES = new Set([
   'authority_required',
   'constraint',

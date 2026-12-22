@@ -6,7 +6,8 @@ import type { StoreTrace } from '../../impl/ts/ecs/src/__test__/support/conforma
 import {
   compareOutcomes,
   formatMismatchReport,
-  type Mismatch
+  type Mismatch,
+  type ReferenceTrace
 } from './compare';
 import {
   GENERATED_OPS,
@@ -29,6 +30,7 @@ export type ConformanceOptions = {
   maxDurationMs?: number;
   maxOps?: number;
   numRuns: number;
+  replayFlags?: string[];
   seed: number;
 };
 
@@ -39,6 +41,7 @@ export type ConformanceSummary = {
   mismatch?: {
     baselineTrace?: StoreTrace;
     mismatch: Mismatch;
+    reference?: ReferenceTrace;
     report: string;
     shrunkAbstract: AbstractCase;
     shrunkCase: ConformanceCase;
@@ -60,6 +63,7 @@ export const runConformance = async (
     maxDurationMs,
     maxOps = 30,
     numRuns,
+    replayFlags = [],
     seed
   } = options;
 
@@ -77,10 +81,26 @@ export const runConformance = async (
     | {
         baselineTrace?: StoreTrace;
         mismatch: Mismatch;
+        reference?: ReferenceTrace;
         shrunkAbstract: AbstractCase;
         shrunkCase: ConformanceCase;
       }
     | undefined;
+
+  const pickReference = (
+    outcomes: Map<string, WorkerOutcome>
+  ): ReferenceTrace | undefined => {
+    const base = outcomes.get(baselineBackend);
+    if (base?.ok) {
+      return { backend: baselineBackend, trace: base.trace };
+    }
+    for (const [name, outcome] of outcomes) {
+      if (outcome.ok) {
+        return { backend: name, trace: outcome.trace };
+      }
+    }
+    return undefined;
+  };
 
   const evaluate = async (abstractCase: AbstractCase) => {
     const testCase = renderCase(abstractCase);
@@ -93,7 +113,8 @@ export const runConformance = async (
     const mismatch = compareOutcomes(testCase, baselineBackend, outcomes);
     const baseOutcome = outcomes.get(baselineBackend);
     const baselineTrace = baseOutcome?.ok ? baseOutcome.trace : undefined;
-    return { baselineTrace, mismatch, testCase };
+    const reference = pickReference(outcomes);
+    return { baselineTrace, mismatch, reference, testCase };
   };
 
   const result = await fc.check(
@@ -103,7 +124,7 @@ export const runConformance = async (
         opCounts[op.kind] = (opCounts[op.kind] ?? 0) + 1;
       }
 
-      const { baselineTrace, mismatch, testCase } =
+      const { baselineTrace, mismatch, reference, testCase } =
         await evaluate(abstractCase);
       if (baselineTrace) {
         for (const entry of baselineTrace.entries) {
@@ -117,6 +138,7 @@ export const runConformance = async (
         lastMismatch = {
           baselineTrace,
           mismatch,
+          reference,
           shrunkAbstract: abstractCase,
           shrunkCase: testCase
         };
@@ -143,16 +165,29 @@ export const runConformance = async (
     const shrunkAbstract = result.counterexample[0];
     // Re-evaluate the final shrunk counterexample so the report shows the
     // exact mismatch and trace for the minimal sequence.
-    const { baselineTrace, mismatch, testCase } =
+    const { baselineTrace, mismatch, reference, testCase } =
       await evaluate(shrunkAbstract);
     const finalMismatch = mismatch ?? lastMismatch!.mismatch;
     const finalCase = mismatch ? testCase : lastMismatch!.shrunkCase;
     const finalTrace = mismatch ? baselineTrace : lastMismatch?.baselineTrace;
+    const finalReference = mismatch ? reference : lastMismatch?.reference;
+    const replayRuns =
+      maxDurationMs !== undefined ? Math.max(1, result.numRuns) : numRuns;
+    const replayHint = [
+      'bun',
+      'tools/conformance/run.ts',
+      '--seed',
+      String(seed),
+      '--runs',
+      String(replayRuns),
+      ...replayFlags
+    ].join(' ');
     const report = formatMismatchReport(
       seed,
       finalMismatch,
       finalCase,
-      finalTrace
+      finalReference,
+      replayHint
     );
     return {
       casesRun,
@@ -161,6 +196,7 @@ export const runConformance = async (
       mismatch: {
         baselineTrace: finalTrace,
         mismatch: finalMismatch,
+        reference: finalReference,
         report,
         shrunkAbstract,
         shrunkCase: finalCase

@@ -46,11 +46,14 @@ type PendingRequest = {
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const STARTUP_TIMEOUT_MS = 60_000;
+const GRACEFUL_EXIT_MS = 1_000;
+const FORCE_KILL_MS = 1_000;
 
 /**
  * Manages one long-lived worker process speaking JSON lines on stdin/stdout.
- * Restarts the worker automatically after a crash or timeout so shrinking can
- * continue cleanly on fresh processes.
+ * Serialises requests per worker so one backend crash cannot poison sibling
+ * requests on the same worker, and restarts automatically after a crash or
+ * timeout so shrinking can continue cleanly on fresh processes.
  */
 export class JsonLinesWorker {
   private backends: string[] = [];
@@ -58,6 +61,7 @@ export class JsonLinesWorker {
   private nextId = 1;
   private pending = new Map<number, PendingRequest>();
   private proc: ChildProcessWithoutNullStreams | undefined;
+  private queue: Promise<void> = Promise.resolve();
   private rl: Interface | undefined;
   private starting: Promise<void> | undefined;
   private stderrBuf: string[] = [];
@@ -72,7 +76,16 @@ export class JsonLinesWorker {
     return [...this.backends];
   }
 
-  async run(
+  run(backend: string, testCase: ConformanceCase): Promise<WorkerOutcome> {
+    const next = this.queue.then(() => this.runSerialized(backend, testCase));
+    this.queue = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
+  }
+
+  private async runSerialized(
     backend: string,
     testCase: ConformanceCase
   ): Promise<WorkerOutcome> {
@@ -83,10 +96,12 @@ export class JsonLinesWorker {
     const id = this.nextId++;
     const req: WorkerRequest = { backend, case: testCase, id };
     const timeoutMs = this.spec.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    let timedOut = false;
 
     try {
       const reply = await new Promise<WorkerReply>((resolve, reject) => {
         const timer = setTimeout(() => {
+          timedOut = true;
           this.pending.delete(id);
           reject(
             new Error(
@@ -105,14 +120,14 @@ export class JsonLinesWorker {
       });
 
       if ('crash' in reply) {
-        await this.restart();
+        await this.restart(true);
         return { crash: reply.crash, ok: false };
       }
       return { ok: true, trace: reply.trace };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const stderr = this.stderrBuf.join('').trim();
-      await this.restart();
+      await this.restart(!timedOut);
       return {
         crash: stderr ? `${message}\nstderr:\n${stderr}` : message,
         ok: false
@@ -122,7 +137,7 @@ export class JsonLinesWorker {
 
   async close(): Promise<void> {
     this.closed = true;
-    await this.stopProcess();
+    await this.stopProcess(true);
   }
 
   private async ensureRunning(): Promise<void> {
@@ -137,14 +152,14 @@ export class JsonLinesWorker {
     await this.starting;
   }
 
-  private async restart(): Promise<void> {
-    await this.stopProcess();
+  private async restart(graceful: boolean): Promise<void> {
+    await this.stopProcess(graceful);
     if (!this.closed) {
       await this.ensureRunning();
     }
   }
 
-  private async stopProcess(): Promise<void> {
+  private async stopProcess(graceful = true): Promise<void> {
     const proc = this.proc;
     this.proc = undefined;
     this.rl?.close();
@@ -167,23 +182,46 @@ export class JsonLinesWorker {
         resolve();
         return;
       }
-      const killTimer = setTimeout(() => {
-        try {
-          proc.kill('SIGKILL');
-        } catch {
-          // ignore
+      let termTimer: ReturnType<typeof setTimeout> | undefined;
+      let killTimer: ReturnType<typeof setTimeout> | undefined;
+
+      const finish = () => {
+        if (termTimer) {
+          clearTimeout(termTimer);
+        }
+        if (killTimer) {
+          clearTimeout(killTimer);
         }
         resolve();
-      }, 2_000);
-      proc.once('exit', () => {
-        clearTimeout(killTimer);
-        resolve();
-      });
-      try {
-        proc.kill('SIGTERM');
-      } catch {
-        clearTimeout(killTimer);
-        resolve();
+      };
+
+      const sendTerm = () => {
+        if (proc.exitCode !== null || proc.killed) {
+          finish();
+          return;
+        }
+        killTimer = setTimeout(() => {
+          try {
+            proc.kill('SIGKILL');
+          } catch {
+            // ignore
+          }
+          finish();
+        }, FORCE_KILL_MS);
+        try {
+          proc.kill('SIGTERM');
+        } catch {
+          finish();
+        }
+      };
+
+      proc.once('exit', finish);
+      if (graceful) {
+        // Give the worker (e.g. Elixir's Mnesia cleanup on EOF) a moment to
+        // exit cleanly after stdin closes before escalating to SIGTERM.
+        termTimer = setTimeout(sendTerm, GRACEFUL_EXIT_MS);
+      } else {
+        sendTerm();
       }
     });
   }

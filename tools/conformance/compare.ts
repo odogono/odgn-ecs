@@ -193,44 +193,64 @@ export const compareOutcomes = (
   return null;
 };
 
+export type ReferenceTrace = {
+  backend: string;
+  trace: StoreTrace;
+};
+
 /**
  * Renders a shrunk failing case into the exact Store-op corpus JSON shape
- * runnable by `corpus/` runners, with expectations taken from `ts-memory` and
- * explicitly marked UNCONFIRMED.
+ * runnable by `corpus/` runners, with expectations taken from `reference`
+ * (normally `ts-memory`, falling back to the first non-crashing backend if
+ * `ts-memory` crashed) and explicitly marked UNCONFIRMED.
+ *
+ * Per `spec/store.md#errors`, backend-specific errors (normalised to `other`)
+ * are never asserted in `corpus/`, so an `other` entry is emitted as a bare op
+ * rather than `["fails", "other", op]`.
  */
 export const toRunnableCorpusCase = (
   testCase: ConformanceCase,
-  baselineTrace?: StoreTrace
-): Record<string, unknown> => {
-  if (!baselineTrace) {
+  reference?: ReferenceTrace
+): { corpus: Record<string, unknown>; hasOtherError: boolean } => {
+  if (!reference) {
     return {
-      cases: [
-        {
-          name: 'UNCONFIRMED shrunk mismatch (baseline crashed)',
-          ops: testCase.ops
-        }
-      ],
-      components: testCase.components ?? [],
-      entities: testCase.entities ?? []
+      corpus: {
+        cases: [
+          {
+            name: 'UNCONFIRMED shrunk mismatch (all backends crashed)',
+            ops: testCase.ops
+          }
+        ],
+        components: testCase.components ?? [],
+        entities: testCase.entities ?? []
+      },
+      hasOtherError: false
     };
   }
 
+  const { backend, trace } = reference;
   const idToLabel = new Map<number, string>();
-  for (const [label, eid] of Object.entries(baselineTrace.ids)) {
+  for (const [label, eid] of Object.entries(trace.ids)) {
     idToLabel.set(eid, label);
   }
   const labelOf = (eid: number) => idToLabel.get(eid) ?? eid;
 
+  let hasOtherError = false;
   const annotatedOps: unknown[][] = [];
   for (let i = 0; i < testCase.ops.length; i++) {
     const op = testCase.ops[i]!;
-    const entry = baselineTrace.entries[i];
+    const entry = trace.entries[i];
     if (!entry) {
       annotatedOps.push(op);
       continue;
     }
     if (entry.status === 'error') {
-      annotatedOps.push(['fails', entry.error, op]);
+      if (entry.error === 'other') {
+        hasOtherError = true;
+        annotatedOps.push(op);
+      } else {
+        annotatedOps.push(['fails', entry.error, op]);
+      }
       continue;
     }
     const kind = op[0] as string;
@@ -258,20 +278,30 @@ export const toRunnableCorpusCase = (
     }
   }
 
-  const expectChanges = baselineTrace.committed.changes.map(
-    ([id, comp, k, data]) => [labelOf(id), comp, k, data]
-  );
+  const expectChanges = trace.committed.changes.map(([id, comp, k, data]) => [
+    labelOf(id),
+    comp,
+    k,
+    data
+  ]);
+
+  const otherNote = hasOtherError
+    ? '; omits fails assertion for backend-specific "other" error'
+    : '';
 
   return {
-    cases: [
-      {
-        expect: expectChanges,
-        name: 'UNCONFIRMED shrunk mismatch (expectations from ts-memory; verify against spec/store.md before adding to corpus/)',
-        ops: annotatedOps
-      }
-    ],
-    components: testCase.components ?? [],
-    entities: testCase.entities ?? []
+    corpus: {
+      cases: [
+        {
+          expect: expectChanges,
+          name: `UNCONFIRMED shrunk mismatch (expectations from ${backend}${otherNote}; verify against spec/store.md before adding to corpus/)`,
+          ops: annotatedOps
+        }
+      ],
+      components: testCase.components ?? [],
+      entities: testCase.entities ?? []
+    },
+    hasOtherError
   };
 };
 
@@ -279,11 +309,13 @@ export const formatMismatchReport = (
   seed: number,
   mismatch: Mismatch,
   shrunkCase: ConformanceCase,
-  baselineTrace?: StoreTrace
+  reference?: ReferenceTrace,
+  replayHint?: string
 ): string => {
+  const replay = replayHint ?? `bun tools/conformance/run.ts --seed ${seed}`;
   const lines: string[] = [
     '=== Conformance mismatch ===',
-    `Seed: ${seed} (replay with: bun tools/conformance/run.ts --seed ${seed})`,
+    `Seed: ${seed} (replay with: ${replay})`,
     `Backends: ${mismatch.baselineBackend} vs ${mismatch.otherBackend}`,
     `  Agrees with ${mismatch.baselineBackend}: ${mismatch.agreeWithBaseline.join(', ')}`,
     `  Agrees with ${mismatch.otherBackend}: ${mismatch.agreeWithOther.join(', ')}`
@@ -313,12 +345,20 @@ export const formatMismatchReport = (
     );
   }
 
-  const corpusJson = toRunnableCorpusCase(shrunkCase, baselineTrace);
+  const { corpus, hasOtherError } = toRunnableCorpusCase(shrunkCase, reference);
+  const source = reference
+    ? `expectations taken from ${reference.backend}`
+    : 'all backends crashed';
   lines.push(
     '',
-    'Shrunk corpus case (UNCONFIRMED — expectations taken from ts-memory; verify against spec/store.md):',
-    JSON.stringify(corpusJson, null, 2)
+    `Shrunk corpus case (UNCONFIRMED — ${source}; verify against spec/store.md):`
   );
+  if (hasOtherError) {
+    lines.push(
+      'Note: at least one op failed with a backend-specific error ("other") and is emitted as a bare op because corpus/ never asserts backend-specific codes.'
+    );
+  }
+  lines.push(JSON.stringify(corpus, null, 2));
 
   return lines.join('\n');
 };

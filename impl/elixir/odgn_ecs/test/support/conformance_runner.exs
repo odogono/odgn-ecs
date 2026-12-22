@@ -89,6 +89,9 @@ defmodule OdgnEcs.ConformanceRunner do
       {err("argument_error"), ctx}
   end
 
+  # Must match the Errors table in spec/store.md#errors and `SHARED_ERROR_CODES`
+  # in impl/ts/ecs/src/__test__/support/conformance-runner.ts. Includes `busy`
+  # and `argument_error` because `err/1` normalises every error tuple here.
   @shared_error_codes MapSet.new(~w(
     authority_required
     constraint

@@ -119,6 +119,7 @@ try {
     executors,
     maxDurationMs,
     numRuns,
+    replayFlags: tsOnly ? ['--ts-only'] : [],
     seed
   });
 
