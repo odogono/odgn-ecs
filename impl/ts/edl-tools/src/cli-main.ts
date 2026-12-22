@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
+import { EDLError } from '@odgn/ecs/edl';
 import { StoreError, parseCatalogue, type Component } from '@odgn/ecs/store';
 
 import {
@@ -8,6 +9,11 @@ import {
   formatDiagnosticsJson,
   formatDiagnosticsText
 } from './check';
+import {
+  compareEntries,
+  formatComparisonJson,
+  formatComparisonText
+} from './compare';
 import { CONFIG_FILENAME, ConfigError, findConfig, loadConfig } from './config';
 import type { CheckResult, LoadedConfig } from './types';
 
@@ -20,7 +26,8 @@ export type CliIo = {
 const HELP = `Usage: edl <command> [options] [files...]
 
 Commands:
-  check [options] [files...]   Validate EDL files without opening a World
+  check [options] [files...]          Validate EDL files without opening a World
+  compare [options] <left> <right>    Compare effective values of two EDL entry points
 
 Options for check:
   -c, --config <path>          Use a specific edl.json configuration file
@@ -30,10 +37,19 @@ Options for check:
       --json                   Print machine-readable JSON output
   -h, --help                   Show this help message
 
+Options for compare:
+      --check                  Exit 1 when differences are found
+      --no-config              Ignore edl.json on both sides
+      --root <name>=<dir>      Named include root for both sides (repeatable)
+      --left-root <name>=<dir> Named include root for the left entry point
+      --right-root <name>=<dir> Named include root for the right entry point
+      --json                   Print machine-readable JSON output
+  -h, --help                   Show this help message
+
 Exit codes:
-  0  No errors found (warnings may be present)
-  1  Validation errors found
-  2  Bad usage, unreadable entry file or invalid configuration/catalogue
+  0  Success (check found no errors, or plain compare finished)
+  1  check found errors, or compare --check found differences
+  2  Bad usage, unreadable entry file, invalid configuration/catalogue or invalid compare input
 `;
 
 const isDirectory = (path: string): boolean => {
@@ -287,6 +303,190 @@ const buildCheckJobs = (args: ParsedCheckArgs, cwd: string): CheckJob[] => {
   return jobs;
 };
 
+type ParsedCompareArgs = {
+  check: boolean;
+  files: string[];
+  help: boolean;
+  json: boolean;
+  leftRoots: Record<string, string>;
+  noConfig: boolean;
+  rightRoots: Record<string, string>;
+  roots: Record<string, string>;
+};
+
+const parseCompareArgs = (
+  argv: readonly string[],
+  cwd: string
+): ParsedCompareArgs => {
+  const result: ParsedCompareArgs = {
+    check: false,
+    files: [],
+    help: false,
+    json: false,
+    leftRoots: {},
+    noConfig: false,
+    rightRoots: {},
+    roots: {}
+  };
+
+  let positionalOnly = false;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (positionalOnly || !arg.startsWith('-') || arg === '-') {
+      result.files.push(arg);
+      continue;
+    }
+    if (arg === '--') {
+      positionalOnly = true;
+      continue;
+    }
+    if (arg === '-h' || arg === '--help') {
+      result.help = true;
+      continue;
+    }
+    if (arg === '--check') {
+      result.check = true;
+      continue;
+    }
+    if (arg === '--json') {
+      result.json = true;
+      continue;
+    }
+    if (arg === '--no-config') {
+      result.noConfig = true;
+      continue;
+    }
+    const takeValue = (flag: string): string => {
+      const value = argv[++i];
+      if (value === undefined) {
+        throw new ConfigError(`Option ${flag} requires a value.`);
+      }
+      return value;
+    };
+    if (arg === '--root') {
+      const [name, dir] = parseRootSpec(takeValue(arg), cwd);
+      result.roots[name] = dir;
+      continue;
+    }
+    if (arg.startsWith('--root=')) {
+      const [name, dir] = parseRootSpec(arg.slice('--root='.length), cwd);
+      result.roots[name] = dir;
+      continue;
+    }
+    if (arg === '--left-root') {
+      const [name, dir] = parseRootSpec(takeValue(arg), cwd);
+      result.leftRoots[name] = dir;
+      continue;
+    }
+    if (arg.startsWith('--left-root=')) {
+      const [name, dir] = parseRootSpec(arg.slice('--left-root='.length), cwd);
+      result.leftRoots[name] = dir;
+      continue;
+    }
+    if (arg === '--right-root') {
+      const [name, dir] = parseRootSpec(takeValue(arg), cwd);
+      result.rightRoots[name] = dir;
+      continue;
+    }
+    if (arg.startsWith('--right-root=')) {
+      const [name, dir] = parseRootSpec(arg.slice('--right-root='.length), cwd);
+      result.rightRoots[name] = dir;
+      continue;
+    }
+    throw new ConfigError(`Unknown option '${arg}'.`);
+  }
+
+  return result;
+};
+
+const resolveCompareSide = (
+  rawPath: string,
+  cwd: string,
+  noConfig: boolean,
+  sharedRoots: Readonly<Record<string, string>>,
+  sideRoots: Readonly<Record<string, string>>
+): { path: string; roots: Record<string, string> } => {
+  const abs = resolve(cwd, rawPath);
+  if (isDirectory(abs)) {
+    if (noConfig) {
+      throw new ConfigError(
+        `'${rawPath}' is a directory; pass an EDL file when using --no-config.`
+      );
+    }
+    const cfg = loadConfig(join(abs, CONFIG_FILENAME));
+    if (cfg.entries.length !== 1) {
+      throw new ConfigError(
+        `${cfg.path}: expected exactly one entry in "entries" when passing a directory to compare (found ${cfg.entries.length}).`
+      );
+    }
+    const entry = cfg.entries[0]!;
+    assertEntryReadable(entry);
+    return {
+      path: entry,
+      roots: { ...cfg.roots, ...sharedRoots, ...sideRoots }
+    };
+  }
+  assertEntryReadable(abs);
+  const cfg = noConfig
+    ? undefined
+    : (() => {
+        const found = findConfig(dirname(abs));
+        return found ? loadConfig(found) : undefined;
+      })();
+  return {
+    path: abs,
+    roots: { ...(cfg?.roots ?? {}), ...sharedRoots, ...sideRoots }
+  };
+};
+
+const runCompareCommand = (
+  argv: readonly string[],
+  cwd: string,
+  stdout: (text: string) => void,
+  stderr: (text: string) => void
+): number => {
+  try {
+    const args = parseCompareArgs(argv, cwd);
+    if (args.help) {
+      stdout(HELP);
+      return 0;
+    }
+    if (args.files.length !== 2) {
+      throw new ConfigError(
+        `compare expects exactly two entry point paths (got ${args.files.length}).`
+      );
+    }
+    const left = resolveCompareSide(
+      args.files[0]!,
+      cwd,
+      args.noConfig,
+      args.roots,
+      args.leftRoots
+    );
+    const right = resolveCompareSide(
+      args.files[1]!,
+      cwd,
+      args.noConfig,
+      args.roots,
+      args.rightRoots
+    );
+    const result = compareEntries(left, right);
+    const output = args.json
+      ? formatComparisonJson(result)
+      : formatComparisonText(result, cwd);
+    stdout(output);
+    return args.check && result.hasDifferences ? 1 : 0;
+  } catch (error) {
+    if (error instanceof EDLError) {
+      stderr(`edl: invalid input to compare: ${error.message}\n`);
+      return 2;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    stderr(`edl: ${message}\n`);
+    return 2;
+  }
+};
+
 /** Runs the `edl` CLI and returns its POSIX exit status (0, 1 or 2). */
 export const runCli = (argv: readonly string[], io: CliIo = {}): number => {
   const cwd = io.cwd ?? process.cwd();
@@ -299,6 +499,9 @@ export const runCli = (argv: readonly string[], io: CliIo = {}): number => {
   }
 
   const [command, ...rest] = argv;
+  if (command === 'compare') {
+    return runCompareCommand(rest, cwd, stdout, stderr);
+  }
   if (command !== 'check') {
     stderr(`edl: unknown command '${command}'. Run 'edl --help' for usage.\n`);
     return 2;

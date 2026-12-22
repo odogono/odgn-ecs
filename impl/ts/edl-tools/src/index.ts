@@ -6,6 +6,31 @@ export {
   type CheckEntryOptions,
   type CheckFilesOptions
 } from './check';
+export {
+  COMPARE_OUTPUT_VERSION,
+  PREFLIGHT_NOTE,
+  compareCompositions,
+  compareEntries,
+  formatComparisonJson,
+  formatComparisonText,
+  type AnonymousSnapshot,
+  type AtomChange,
+  type CompareResult,
+  type CompareSideInput,
+  type CompareValueState,
+  type DefinitionChange,
+  type DefinitionColumnChange,
+  type DefinitionColumnSpec,
+  type DefinitionSnapshot,
+  type EntityChange,
+  type EntityRename,
+  type EntitySnapshot,
+  type LineageChange,
+  type OriginRef,
+  type PropertyChangeGroup,
+  type PropertyDiff,
+  type UnchangedOverride
+} from './compare';
 export { runCli, type CliIo } from './cli-main';
 export {
   CONFIG_FILENAME,

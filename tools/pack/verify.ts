@@ -928,6 +928,38 @@ check(
   edlNodeMissing.exitCode === 2,
   `Node.js runs packed edl check and reports exit 2 on unreadable entry`
 );
+const edlNodeCompareSame = sh(
+  ['node', edlBin, 'compare', '--check', edlExample, edlExample],
+  edlToolsOnly
+);
+check(
+  edlNodeCompareSame.ok,
+  `Node.js runs packed edl compare --check with zero differences`
+);
+await Bun.write(join(edlToolsOnly, 'left.edl'), 'entity a { p { x: 1 } }\n');
+await Bun.write(join(edlToolsOnly, 'right.edl'), 'entity a { p { x: 2 } }\n');
+const edlNodeCompareDiff = Bun.spawnSync(
+  [
+    'node',
+    edlBin,
+    'compare',
+    '--check',
+    '--no-config',
+    '--json',
+    join(edlToolsOnly, 'left.edl'),
+    join(edlToolsOnly, 'right.edl')
+  ],
+  { cwd: edlToolsOnly, stderr: 'pipe', stdout: 'pipe' }
+);
+check(
+  edlNodeCompareDiff.exitCode === 1 &&
+    (
+      JSON.parse(edlNodeCompareDiff.stdout.toString()) as {
+        hasDifferences?: boolean;
+      }
+    ).hasDifferences === true,
+  `Node.js runs packed edl compare --check --json and reports exit 1 on differences`
+);
 
 for (const dir of [unpacked, full, alone, talkOnly, sqliteOnly, edlToolsOnly]) {
   rmSync(dir, { force: true, recursive: true });
