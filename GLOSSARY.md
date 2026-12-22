@@ -102,7 +102,7 @@ The named schema for one kind of component. Its name is its identity.
 _Avoid_: cdef, CDef, def (outside EDL syntax), component type
 
 **Component catalogue**:
-The **Component Definitions** a **Host** supplies to its **Worlds**, written out so that authoring tools can check **EDL** without running the Host.
+The complete set of **Component Definitions** a **Host** supplies before **EDL** adds or revises definitions. Authors can use it to check EDL without running the Host.
 _Avoid_: manifest, schema file, World file
 
 **Component**:
@@ -150,6 +150,10 @@ _Avoid_: Step, tick, update
 The Entity Definition Language, the text format a World is described in.
 _Avoid_: schema file, level file
 
+**EDL project**:
+A set of **EDL** entry points that share include roots and an optional **Component catalogue**. Each entry point describes a **World** independently.
+_Avoid_: workspace, World
+
 **Atom**:
 A named template of components that entities and other atoms extend. It is never itself an entity, and only atoms can be extended.
 _Avoid_: prototype, class, archetype, recipe
@@ -175,7 +179,7 @@ The source history of a **Component** or property in a **Composition**, includin
 _Avoid_: Lineage, Change set
 
 **Comparison**:
-The differences between two **Compositions** in their **Entities**, **Atoms**, **Component Definitions** and **Lineage**, and the declarations that caused them. It says nothing about changes made during play, which need a **Preflight**.
+The differences between two **Compositions** in their **Entities**, **Atoms**, **Component Definitions**, **Lineage** and **Provenance**, distinguishing changes in value from changes in origin. Changes made during play need a **Preflight**.
 _Avoid_: diff, Change set, Preflight
 
 **Play state**:
