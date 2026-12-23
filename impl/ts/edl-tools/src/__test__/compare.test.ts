@@ -522,8 +522,8 @@ describe('comparison identity and attribution', () => {
     );
     const result = captureCli(['compare', 'old.edl', 'new.edl'], dir);
     expect(result.code).toBe(2);
-    expect(result.stderr).toContain('new.edl:1:');
-    expect(result.stderr).toContain('new.edl:2:');
+    expect(result.stderr).toContain("'a' at new.edl:1:");
+    expect(result.stderr).toContain("'b' at new.edl:2:");
   });
 
   test('nested References retain type information in snapshots and changed properties', () => {
@@ -780,4 +780,43 @@ test('catalogues compare normalised flags and column order but ignore Component 
   );
   expect(check([title, col]).code).toBe(1);
   expect(check([{ ...col, unknown: true }, title]).code).toBe(2);
+});
+
+test('entry filenames are labels, but moving an included assignment changes Provenance', () => {
+  const root = makeTemp();
+  const text = 'entity gate { pos { x: 2 } }\nentity empty {}';
+  for (const file of ['one.edl', 'two.edl', 'base.edl']) {
+    writeFileSync(join(root, file), text);
+  }
+  const args = [
+    'compare',
+    '--check',
+    '--include-provenance',
+    '--no-config',
+    'one.edl',
+    'two.edl'
+  ];
+  expect(captureCli(args, root).code).toBe(0);
+  writeFileSync(join(root, 'two.edl'), 'include "one.edl"');
+  expect(captureCli(args, root).code).toBe(0);
+  writeFileSync(join(root, 'two.edl'), 'include "base.edl"');
+  expect(captureCli(args, root).code).toBe(1);
+});
+
+test('traces unchanged values through lists, maps and whole Component References', () => {
+  const door =
+    'entity door { link { one: $gate.pos.x many: [$gate.pos.x, { nested: $gate.pos.x }] all: $gate.pos } }';
+  const result = compareEntries(
+    { text: 'entity gate { pos { x: 2 } }\n' + door },
+    { text: 'entity gate {}\noverride gate { pos { x: 2 } }\n' + door }
+  );
+  expect(result.hasDifferences).toBe(false);
+  const changes = result.provenance.filter(d => d.name === 'door');
+  expect(changes.map(d => d.property)).toEqual(['all', 'many', 'one']);
+  const many = changes.find(d => d.property === 'many')!;
+  expect(many.to.slice(1)).toMatchObject([
+    { kind: 'override', path: ['0'], via: ['$gate.pos.x'] },
+    { kind: 'override', path: ['1', 'nested'], via: ['$gate.pos.x'] }
+  ]);
+  expect(formatComparisonText(result)).toContain('link.many');
 });

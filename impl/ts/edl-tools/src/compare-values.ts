@@ -8,7 +8,14 @@ import {
 import { compareCodePoints, walk } from '@odgn/ecs/internal/edl';
 import { toJSON, type Component } from '@odgn/ecs/store';
 
-import type { CompareValueState } from './compare';
+export type CompareValueState =
+  | { present: false }
+  | {
+      present: true;
+      reference?: true;
+      referencePaths?: string[][];
+      value: unknown;
+    };
 
 export type Renames = ReadonlyMap<string, string>;
 

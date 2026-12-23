@@ -662,6 +662,7 @@ const runCompareCommand = (
       { ...left, catalogue: catalogue(left.cataloguePath) },
       { ...right, catalogue: catalogue(right.cataloguePath) },
       {
+        cwd,
         includeCatalogue: args.includeCatalogue,
         includeProvenance: args.includeProvenance
       }
