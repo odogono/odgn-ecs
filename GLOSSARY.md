@@ -179,7 +179,7 @@ The source history of a **Component** or property in a **Composition**, includin
 _Avoid_: Lineage, Change set
 
 **Comparison**:
-The differences between two **Compositions** in their **Entities**, **Atoms**, **Component Definitions**, **Lineage** and **Provenance**, distinguishing changes in value from changes in origin. Changes made during play need a **Preflight**.
+The differences between two **Compositions** in their **Entities**, **Atoms**, **Component Definitions**, **Lineage** and **Provenance**, distinguishing changes in value from changes in origin. Differences between **Component catalogues** are reported separately, and changes made during play need a **Preflight**.
 _Avoid_: diff, Change set, Preflight
 
 **Play state**:

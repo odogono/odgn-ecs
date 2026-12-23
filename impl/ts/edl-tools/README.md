@@ -99,24 +99,37 @@ Each entry in `diagnostics` uses the standard EDL diagnostic shape (`source`, `l
 edl compare [options] <left> <right>
 ```
 
-Compares two EDL entry points (each resolving its own nearest `edl.json` for include `roots`, or pass a directory with a single-entry `edl.json`) and reports a **Comparison** of effective values after Atom inheritance, Overrides and References. Host `catalogue` files are not compared because Comparison covers EDL Compositions only and does not apply Store defaults.
+Compare the effective values of two Compositions after inheritance, Overrides and References. Each file uses its nearest `edl.json`. A directory selects the single entry in its own `edl.json`.
 
-- **Named Entities** match by Definition name. When an Entity declares `was <old>`, it matches `<old>` on the left if `<old>` is gone from the right.
-- **Atoms** and **Component Definitions (`def`)** match by name and appear in their own sections.
-- **Anonymous Entities** are compared as a multiset, ignoring declaration order and line positions.
-- **Defaults** are not applied, so an omitted property differs from one set explicitly (including explicit `null` or a value equal to a column's default).
-- **Lineage** changes are listed separately; moving a value into an Atom without changing any effective Entity value reports no Entity value changes.
-- **Grouping & attribution:** effective Entity changes are grouped by the winning declaration on each side (following path References to the declaration that supplied the target's value), showing earlier contributions and any Entities that inherited from the same Atom but stayed unchanged because of an Override or later declaration.
-- Moving a declaration to another line or file without changing effective values is not a difference.
+```sh
+edl compare generated.edl world.edl
+edl compare --left-project old/edl.json --right-project new/edl.json shared/base.edl shared/base.edl
+edl compare --check --include-catalogue --include-provenance --json old/ new/
+```
 
-Options:
+### What changes
 
-- `--check`: exit `1` when differences are found (`0` when identical). Plain `edl compare` exits `0` even when differences are found.
-- `--json`: print one versioned JSON object (`version: 1`) listing every changed, added, removed and renamed Entity in full, alongside groups, Atoms, Component Definitions, Lineage and anonymous Entities.
-- `--no-config`: ignore `edl.json` on both sides.
-- `--root <name>=<dir>`, `--left-root <name>=<dir>`, `--right-root <name>=<dir>`: override named include roots.
+- Named Entities match by Definition name. If `north_gate was gate` replaces `gate`, References to that Entity retain their identity even in lists and maps. Quoted strings compare as text. Ambiguous rename claims exit 2 and identify the competing declarations.
+- Atoms (including unused ones) and EDL Component Definitions match by name. Anonymous Entities compare by value and multiplicity, ignoring order. An empty Component still counts as present.
+- Omitted properties differ from explicit values, including `null`. Store defaults remain unapplied. Script paths resolve against the supplying file and compare relative to each project directory, falling back to the entry directory.
+- Each changed property appears once per Entity. A list or map can have several changed elements. Follow each element's References to see the supplying declaration, earlier contributions and any Overrides that kept other Entities unchanged.
+- Lineage has its own section. The Provenance section shows changes in origin even when values agree, such as moving an assignment into an Override or another project-relative file. The two entry files have the same role even if their filenames differ. Included files retain their project-relative paths. Line and column movement alone is ignored.
+- When both projects supply Component catalogues, a separate section compares their normalised Component Definitions. A changed Host default can affect a Build even when the EDL agrees. Conflicts with play still require [Preflight](../../../spec/edl.md#preflight) against the live World.
 
-Comparison checks EDL sources only; detecting conflicts with play requires [Preflight](../../../spec/edl.md#preflight) against the live World.
+### Options and CI
+
+Plain `compare` exits 0 on valid inputs. With `--check`, differences in Entities, Atoms, EDL Component Definitions or Lineage exit 1. Two independent options extend that policy.
+
+- `--include-provenance` counts changes of origin alone.
+- `--include-catalogue` counts changes to Component catalogues and requires one on each side. A missing side exits 2. Without this flag the command still compares the EDL if either Component catalogue is absent.
+
+Use `--left-project <path>` or `--right-project <path>` to select an explicit `edl.json` for a file outside its project. Paths are relative to the working directory. The other side still discovers its own configuration. Use `--no-config` with two file paths to disable discovery on both sides. `--root <name>=<dir>` overrides an include root on both sides. `--left-root` and `--right-root` take precedence on their respective sides.
+
+### JSON output
+
+`--json` prints one version 1 object. `hasDifferences` reflects what would fail `--check` with the selected options. `provenance` and, when both Component catalogues are available, `catalogue` list changes regardless of whether they count.
+
+Each property change has `before` and `after` states. `present: false` means omission. A direct Reference has `reference: true`. For nested values, `referencePaths` lists the paths to References relative to the value, or to `components` on a snapshot. For example, `[$gate, "$gate"]` has `value: ["$gate", "$gate"]` and `referencePaths: [["0"]]`. Changed collection elements appear in `elements` with their own paths and origins. When a supplier changes without changing the value, `provenance` identifies the affected element with `path` and the Reference chain with `via`. Use `entities.changed` to count properties and `entities.groups` to see their contributing declarations.
 
 ## `edl fmt`
 
@@ -215,3 +228,30 @@ language-servers = ["edl-lsp"]
 ## Programmatic API
 
 `@odgn/edl-tools` also exports `formatEDL`, `parseTolerant`, `createLspServer` and `startLspServer` alongside `checkEntry`, `checkFiles`, `compareCompositions` and `compareEntries`. `parseTolerant` preserves the whole source text, all comments, and exact ranges (0-based offsets, 1-based lines, and 1-based Unicode code point columns), recovering a tree even for incomplete or broken EDL.
+
+### Comparing entry points and Compositions
+
+`compareEntries(left, right, options)` takes two `CompareSideInput` objects. Give each side a `path` or inline `text`. Supply `path` alongside `text` to anchor relative includes. Each side accepts its own `roots`, `readFile`, `projectDir` and `catalogue`. The library caller supplies project settings directly. The CLI discovers `edl.json` and loads the Component catalogues.
+
+```ts
+import { parseCatalogue } from '@odgn/ecs/store';
+import { compareEntries } from '@odgn/edl-tools';
+
+const result = compareEntries(
+  {
+    path: '/old/world.edl',
+    projectDir: '/old',
+    catalogue: parseCatalogue(oldJson).components
+  },
+  {
+    path: '/new/main.edl',
+    projectDir: '/new',
+    catalogue: parseCatalogue(newJson).components
+  },
+  { includeCatalogue: true, includeProvenance: true }
+);
+```
+
+For existing Compositions, `compareCompositions(left, right, options)` takes `leftDir` and `rightDir` for the project directories, `leftCatalogue` and `rightCatalogue` for the parsed Component Definition arrays, and optional `left` and `right` display labels. Project directories default to the entry files' directories.
+
+Both functions return a `CompareResult`. The options `includeCatalogue` and `includeProvenance` control which changes count toward `hasDifferences`. Enabling `includeCatalogue` requires both Component catalogues. Set `cwd` to format ambiguous rename locations relative to the caller's working directory.

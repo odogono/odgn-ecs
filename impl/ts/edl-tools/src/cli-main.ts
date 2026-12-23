@@ -53,6 +53,10 @@ Options for check:
   -h, --help                   Show this help message
 
 Options for compare:
+      --left-project <path>    Use this edl.json for the left input
+      --right-project <path>   Use this edl.json for the right input
+      --include-catalogue      Require both catalogues and count catalogue changes
+      --include-provenance     Count changes of origin even when values agree
       --check                  Exit 1 when differences are found
       --no-config              Ignore edl.json on both sides
       --root <name>=<dir>      Named include root for both sides (repeatable)
@@ -468,9 +472,13 @@ type ParsedCompareArgs = {
   check: boolean;
   files: string[];
   help: boolean;
+  includeCatalogue: boolean;
+  includeProvenance: boolean;
   json: boolean;
+  leftProject?: string;
   leftRoots: Record<string, string>;
   noConfig: boolean;
+  rightProject?: string;
   rightRoots: Record<string, string>;
   roots: Record<string, string>;
 };
@@ -483,6 +491,8 @@ const parseCompareArgs = (
     check: false,
     files: [],
     help: false,
+    includeCatalogue: false,
+    includeProvenance: false,
     json: false,
     leftRoots: {},
     noConfig: false,
@@ -524,6 +534,26 @@ const parseCompareArgs = (
       }
       return value;
     };
+    if (arg === '--include-catalogue') {
+      result.includeCatalogue = true;
+      continue;
+    }
+    if (arg === '--include-provenance') {
+      result.includeProvenance = true;
+      continue;
+    }
+    const project = /^--(left|right)-project(?:=(.*))?$/.exec(arg);
+    if (project) {
+      const file = project[2] ?? takeValue(arg);
+      if (!file || file.startsWith('--')) {
+        throw new ConfigError(`Expected an edl.json path for ${arg}.`);
+      }
+      result[project[1] === 'left' ? 'leftProject' : 'rightProject'] = resolve(
+        cwd,
+        file
+      );
+      continue;
+    }
     if (arg === '--root') {
       const [name, dir] = parseRootSpec(takeValue(arg), cwd);
       result.roots[name] = dir;
@@ -557,46 +587,52 @@ const parseCompareArgs = (
     throw new ConfigError(`Unknown option '${arg}'.`);
   }
 
+  if (result.noConfig && (result.leftProject || result.rightProject)) {
+    throw new ConfigError(
+      'Cannot combine --no-config with --left-project or --right-project.'
+    );
+  }
   return result;
 };
 
 const resolveCompareSide = (
   rawPath: string,
   cwd: string,
-  noConfig: boolean,
-  sharedRoots: Readonly<Record<string, string>>,
-  sideRoots: Readonly<Record<string, string>>
-): { path: string; roots: Record<string, string> } => {
-  const abs = resolve(cwd, rawPath);
-  if (isDirectory(abs)) {
-    if (noConfig) {
-      throw new ConfigError(
-        `'${rawPath}' is a directory; pass an EDL file when using --no-config.`
-      );
-    }
-    const cfg = loadConfig(join(abs, CONFIG_FILENAME));
-    if (cfg.entries.length !== 1) {
-      throw new ConfigError(
-        `${cfg.path}: expected exactly one entry in "entries" when passing a directory to compare (found ${cfg.entries.length}).`
-      );
-    }
-    const entry = cfg.entries[0]!;
-    assertEntryReadable(entry);
-    return {
-      path: entry,
-      roots: { ...cfg.roots, ...sharedRoots, ...sideRoots }
-    };
+  args: ParsedCompareArgs,
+  side: 'left' | 'right'
+) => {
+  const path = resolve(cwd, rawPath);
+  const directory = isDirectory(path);
+  const explicit = side === 'left' ? args.leftProject : args.rightProject;
+  if (directory && (args.noConfig || explicit)) {
+    throw new ConfigError(
+      `Pass an EDL file for the ${side} input when using ${explicit ? '--' + side + '-project' : '--no-config'}.`
+    );
   }
-  assertEntryReadable(abs);
-  const cfg = noConfig
-    ? undefined
-    : (() => {
-        const found = findConfig(dirname(abs));
-        return found ? loadConfig(found) : undefined;
-      })();
+  const configPath =
+    explicit ??
+    (directory
+      ? join(path, CONFIG_FILENAME)
+      : args.noConfig
+        ? undefined
+        : findConfig(dirname(path)));
+  const cfg = configPath ? loadConfig(configPath) : undefined;
+  if (directory && cfg?.entries.length !== 1) {
+    throw new ConfigError(
+      `${configPath}: expected exactly one entry in "entries" when passing a directory to compare (found ${cfg?.entries.length}).`
+    );
+  }
+  const entry = directory ? cfg!.entries[0]! : path;
+  assertEntryReadable(entry);
   return {
-    path: abs,
-    roots: { ...(cfg?.roots ?? {}), ...sharedRoots, ...sideRoots }
+    cataloguePath: cfg?.catalogue,
+    path: entry,
+    projectDir: cfg?.dir ?? dirname(entry),
+    roots: {
+      ...cfg?.roots,
+      ...args.roots,
+      ...(side === 'left' ? args.leftRoots : args.rightRoots)
+    }
   };
 };
 
@@ -617,21 +653,20 @@ const runCompareCommand = (
         `compare expects exactly two entry point paths (got ${args.files.length}).`
       );
     }
-    const left = resolveCompareSide(
-      args.files[0]!,
-      cwd,
-      args.noConfig,
-      args.roots,
-      args.leftRoots
+    const left = resolveCompareSide(args.files[0]!, cwd, args, 'left');
+    const right = resolveCompareSide(args.files[1]!, cwd, args, 'right');
+    const cache = new Map<string, Component[]>();
+    const catalogue = (path?: string) =>
+      path ? loadCatalogueFile(path, cache) : undefined;
+    const result = compareEntries(
+      { ...left, catalogue: catalogue(left.cataloguePath) },
+      { ...right, catalogue: catalogue(right.cataloguePath) },
+      {
+        cwd,
+        includeCatalogue: args.includeCatalogue,
+        includeProvenance: args.includeProvenance
+      }
     );
-    const right = resolveCompareSide(
-      args.files[1]!,
-      cwd,
-      args.noConfig,
-      args.roots,
-      args.rightRoots
-    );
-    const result = compareEntries(left, right);
     const output = args.json
       ? formatComparisonJson(result)
       : formatComparisonText(result, cwd);

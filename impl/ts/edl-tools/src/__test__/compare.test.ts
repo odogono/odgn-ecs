@@ -43,7 +43,7 @@ const captureCli = (argv: string[], cwd: string) => {
 };
 
 describe('edl compare engine', () => {
-  test('moving declarations to different lines or files is not a difference', () => {
+  test('moving declarations between lines leaves values and origins unchanged', () => {
     const left = `
 atom gate {
   position { x: 0 y: 1 }
@@ -468,4 +468,355 @@ describe('edl compare CLI', () => {
       captureCli(['compare', '--bogus', 'ok.edl', 'ok.edl'], root).code
     ).toBe(2);
   });
+});
+
+const renameExample = (name: string, was: string) => ({
+  text: `
+entity ${name} ${was} {}
+atom spare { bag { data: [ $${name}, { target: $${name} } ] } }
+entity keeper : spare { link { to: $${name} } }
+entity { link { to: $${name} } }
+`
+});
+
+const collectionExample = (x: number, y: number) => ({
+  text: `
+entity a { pos { x: ${x} } }
+entity b { pos { y: ${y} } }
+entity source { bag { data: { p: $b.pos.y } } }
+entity marker { bag { data: [$a.pos.x, { other: $source.bag.data.p }] } }
+`
+});
+
+const scriptExample = (dir: string, source: string, src: string) => ({
+  path: dir + '/' + source,
+  projectDir: dir,
+  text: `entity a { script { src: "${src}" } }`
+});
+
+const includedScriptExample = (dir: string) => ({
+  path: dir + '/world.edl',
+  readFile: () => 'entity a { script { src: "run.talk" } }',
+  text: 'include "sub/source.edl"'
+});
+
+describe('comparison identity and attribution', () => {
+  test('a rename preserves symbolic targets in named, anonymous and unused Atom data', () => {
+    const result = compareEntries(
+      renameExample('gate', ''),
+      renameExample('north', 'was gate')
+    );
+    expect(result.entities.renamed).toHaveLength(1);
+    expect(result.entities.changed).toEqual([]);
+    expect(result.atoms.changed).toEqual([]);
+    expect(result.anonymous).toEqual({ added: [], removed: [] });
+    expect(result.provenance).toEqual([]);
+  });
+
+  test('ambiguous claims fail with both source locations and exit 2', () => {
+    const dir = makeTemp();
+    writeFileSync(join(dir, 'old.edl'), 'entity gate {}');
+    writeFileSync(
+      join(dir, 'new.edl'),
+      'entity a was gate {}\nentity b was gate {}'
+    );
+    const result = captureCli(['compare', 'old.edl', 'new.edl'], dir);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("'a' at new.edl:1:");
+    expect(result.stderr).toContain("'b' at new.edl:2:");
+  });
+
+  test('nested References retain type information in snapshots and changed properties', () => {
+    const result = compareEntries(
+      { text: 'entity a {}\nentity b { bag { data: [$a, "$a"] } }' },
+      {
+        text: 'entity a {}\nentity b { bag { data: ["$a", "$a"] } }\nentity c { bag { data: { target: $a } } }'
+      }
+    );
+    const json = JSON.parse(formatComparisonJson(result)) as CompareResult;
+    expect(json.entities.added[0]?.referencePaths).toEqual([
+      ['bag', 'data', 'target']
+    ]);
+    expect(json.entities.changed[0]?.changes[0]?.before).toMatchObject({
+      referencePaths: [['0']]
+    });
+    expect(json.entities.groups[0]?.before).toEqual({
+      present: true,
+      reference: true,
+      value: '$a'
+    });
+    expect(json.entities.groups[0]?.after).toEqual({
+      present: true,
+      value: '$a'
+    });
+  });
+
+  test('one property retains multiple leaf suppliers, including a path through a map', () => {
+    const result = compareEntries(
+      collectionExample(1, 2),
+      collectionExample(3, 4)
+    );
+    const marker = result.entities.changed.find(e => e.name === 'marker')!;
+    expect(marker.changes).toHaveLength(1);
+    expect(marker.changes[0]?.elements).toMatchObject([
+      { path: ['0'], rightOrigin: { name: 'a', via: ['$a.pos.x'] } },
+      {
+        path: ['1', 'other'],
+        rightOrigin: { name: 'b', via: ['$source.bag.data.p', '$b.pos.y'] }
+      }
+    ]);
+    const text = formatComparisonText(result);
+    expect(text).toContain('bag.data[0]  1 → 3');
+    expect(text).toContain('bag.data[1]["other"]  2 → 4');
+  });
+
+  test('compares Script locations relative to the project, including the entry file', () => {
+    const a = scriptExample('/left', 'sub/world.edl', 'run.talk');
+    expect(
+      compareEntries(a, scriptExample('/right', 'world.edl', 'sub/run.talk'))
+        .hasDifferences
+    ).toBe(false);
+    expect(
+      compareEntries(a, scriptExample('/right', 'world.edl', 'run.talk'))
+        .hasDifferences
+    ).toBe(true);
+
+    expect(
+      compareEntries(includedScriptExample('/a'), includedScriptExample('/b'), {
+        includeProvenance: true
+      }).hasDifferences
+    ).toBe(false);
+  });
+
+  test('reports changed assignment origin, ignores line movement and keeps default check clean', () => {
+    const root = makeTemp();
+    for (const side of ['before', 'after']) {
+      mkdirSync(join(root, side));
+      writeFileSync(
+        join(root, side, 'world.edl'),
+        'entity gate {}\ninclude "change.edl"'
+      );
+      writeFileSync(
+        join(root, side, 'change.edl'),
+        'override gate { pos { x: 1 } }'
+      );
+    }
+    const args = ['compare', '--check', 'before/world.edl', 'after/world.edl'];
+    writeFileSync(
+      join(root, 'after/change.edl'),
+      '\n\noverride gate { pos { x: 1 } }'
+    );
+    expect(captureCli([...args, '--include-provenance'], root).code).toBe(0);
+    writeFileSync(
+      join(root, 'after/world.edl'),
+      'entity gate { pos { x: 1 } }'
+    );
+    const normal = captureCli(args, root);
+    expect(normal.code).toBe(0);
+    expect(normal.stdout).toContain('Provenance');
+    expect(normal.stdout).toContain('Override gate');
+    const strict = captureCli(
+      [...args, '--include-provenance', '--json'],
+      root
+    );
+    expect(strict.code).toBe(1);
+    expect(JSON.parse(strict.stdout).provenance).toMatchObject([
+      { component: 'pos', name: 'gate', property: 'x' }
+    ]);
+    writeFileSync(
+      join(root, 'after/world.edl'),
+      'entity gate {}\noverride gate { pos { x: 1 } }'
+    );
+    expect(captureCli([...args, '--include-provenance'], root).code).toBe(1);
+  });
+
+  test('each side selects its own roots and catalogue without materialising defaults', () => {
+    const root = makeTemp();
+    for (const side of ['a', 'b']) {
+      mkdirSync(join(root, side));
+      writeFileSync(
+        join(root, side, 'edl.json'),
+        JSON.stringify({
+          catalogue: 'components.json',
+          entries: ['world.edl'],
+          roots: { shared: '.' }
+        })
+      );
+      writeFileSync(join(root, side, 'world.edl'), 'include "shared:gate.edl"');
+      writeFileSync(join(root, side, 'gate.edl'), 'entity gate { health {} }');
+      writeFileSync(
+        join(root, side, 'components.json'),
+        JSON.stringify({
+          components: [
+            {
+              columns: [
+                { default: side === 'a' ? 10 : 20, name: 'max', type: 'int' }
+              ],
+              name: 'health'
+            }
+          ],
+          version: 1
+        })
+      );
+    }
+    writeFileSync(join(root, 'external.edl'), 'include "shared:gate.edl"');
+    const args = [
+      'compare',
+      '--check',
+      '--left-project',
+      'a/edl.json',
+      'external.edl',
+      'b'
+    ];
+    const normal = captureCli(args, root);
+    expect(normal.code).toBe(0);
+    expect(normal.stdout).toContain('health.columns.max.default  10 → 20');
+    const strict = captureCli([...args, '--include-catalogue', '--json'], root);
+    expect(strict.code).toBe(1);
+    expect(JSON.parse(strict.stdout).entities.changed).toEqual([]);
+    expect(
+      captureCli(
+        [
+          'compare',
+          '--check',
+          '--include-catalogue',
+          'a',
+          '--right-project=b/edl.json',
+          'external.edl'
+        ],
+        root
+      ).code
+    ).toBe(1);
+    expect(captureCli([...args, '--no-config'], root).code).toBe(2);
+    writeFileSync(
+      join(root, 'b/edl.json'),
+      JSON.stringify({ entries: ['world.edl'], roots: { shared: '.' } })
+    );
+    expect(captureCli(args, root).code).toBe(0);
+    const missing = captureCli([...args, '--include-catalogue'], root);
+    expect(missing.code).toBe(2);
+    expect(missing.stderr).toContain('right');
+  });
+});
+
+test('reports changed earlier assignments even when an Override wins on both sides', () => {
+  const result = compareEntries(
+    { text: 'entity gate { pos { x: 2 } }\noverride gate { pos { x: 7 } }' },
+    { text: 'entity gate { pos { x: 3 } }\noverride gate { pos { x: 7 } }' }
+  );
+  expect(result.hasDifferences).toBe(false);
+  expect(result.provenance).toHaveLength(1);
+  expect(result.provenance[0]?.from[0]?.assignment).toEqual({
+    present: true,
+    value: 2
+  });
+  expect(formatComparisonText(result)).toContain(' = 3');
+});
+
+test('tracks the earlier value of a supplier when a whole Component is referenced', () => {
+  const result = compareEntries(
+    {
+      text: 'entity gate { pos { x: 5 } }\nentity display { bag { value: $gate.pos } }'
+    },
+    {
+      text: 'entity gate { pos { x: 5 } }\nentity display { bag { value: $gate.pos } }\noverride gate { pos { x: 6 } }'
+    }
+  );
+  const display = result.entities.changed.find(c => c.name === 'display')!;
+  expect(display.changes[0]?.elements).toMatchObject([
+    {
+      path: ['x'],
+      rightEarlier: [{ kind: 'entity', name: 'gate' }],
+      rightOrigin: { kind: 'override', name: 'gate' }
+    }
+  ]);
+});
+
+test('an Atom-only edit counts for CI, with quoted text kept distinct from a Reference', () => {
+  const result = compareEntries(
+    { text: 'atom unused { bag { items: [$unknown] } }' },
+    { text: 'atom unused { bag { items: ["$unknown"] } }' }
+  );
+  expect(result.hasDifferences).toBe(true);
+  expect(formatComparisonText(result)).toContain('[$unknown] → ["$unknown"]');
+});
+
+test('catalogues compare normalised flags and column order but ignore Component order', () => {
+  const root = makeTemp();
+  const col = { name: 'id_ref', type: 'eid' };
+  const title = { name: 'title', type: 'string' };
+  const other = { columns: [], name: 'empty' };
+  for (const dir of ['a', 'b']) {
+    mkdirSync(join(root, dir));
+    writeFileSync(
+      join(root, dir, 'edl.json'),
+      JSON.stringify({ catalogue: 'cat.json', entries: ['world.edl'] })
+    );
+    writeFileSync(join(root, dir, 'world.edl'), 'entity gate {}');
+  }
+  const check = (columns: object[]) => {
+    writeFileSync(
+      join(root, 'a/cat.json'),
+      JSON.stringify({
+        components: [{ columns: [col, title], name: 'gate' }, other],
+        version: 1
+      })
+    );
+    writeFileSync(
+      join(root, 'b/cat.json'),
+      JSON.stringify({
+        components: [other, { columns, name: 'gate' }],
+        version: 1
+      })
+    );
+    return captureCli(
+      ['compare', '--include-catalogue', '--check', 'a', 'b'],
+      root
+    );
+  };
+  expect(check([{ ...col, on_delete: 'restrict' }, title]).code).toBe(0);
+  expect(check([col, { ...title, case_insensitive: true }]).stdout).toContain(
+    'case_insensitive'
+  );
+  expect(check([title, col]).code).toBe(1);
+  expect(check([{ ...col, unknown: true }, title]).code).toBe(2);
+});
+
+test('entry filenames are labels, but moving an included assignment changes Provenance', () => {
+  const root = makeTemp();
+  const text = 'entity gate { pos { x: 2 } }\nentity empty {}';
+  for (const file of ['one.edl', 'two.edl', 'base.edl']) {
+    writeFileSync(join(root, file), text);
+  }
+  const args = [
+    'compare',
+    '--check',
+    '--include-provenance',
+    '--no-config',
+    'one.edl',
+    'two.edl'
+  ];
+  expect(captureCli(args, root).code).toBe(0);
+  writeFileSync(join(root, 'two.edl'), 'include "one.edl"');
+  expect(captureCli(args, root).code).toBe(0);
+  writeFileSync(join(root, 'two.edl'), 'include "base.edl"');
+  expect(captureCli(args, root).code).toBe(1);
+});
+
+test('traces unchanged values through lists, maps and whole Component References', () => {
+  const door =
+    'entity door { link { one: $gate.pos.x many: [$gate.pos.x, { nested: $gate.pos.x }] all: $gate.pos } }';
+  const result = compareEntries(
+    { text: 'entity gate { pos { x: 2 } }\n' + door },
+    { text: 'entity gate {}\noverride gate { pos { x: 2 } }\n' + door }
+  );
+  expect(result.hasDifferences).toBe(false);
+  const changes = result.provenance.filter(d => d.name === 'door');
+  expect(changes.map(d => d.property)).toEqual(['all', 'many', 'one']);
+  const many = changes.find(d => d.property === 'many')!;
+  expect(many.to.slice(1)).toMatchObject([
+    { kind: 'override', path: ['0'], via: ['$gate.pos.x'] },
+    { kind: 'override', path: ['1', 'nested'], via: ['$gate.pos.x'] }
+  ]);
+  expect(formatComparisonText(result)).toContain('link.many');
 });
