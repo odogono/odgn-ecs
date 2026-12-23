@@ -1,6 +1,6 @@
 # `@odgn/edl-tools`
 
-Command-line tools for checking and formatting EDL files before a World starts, written once in TypeScript for both TypeScript and Elixir projects ([ADR 0015](../../../docs/adr/0015-write-edl-authoring-tools-once-in-typescript.md)).
+Command-line tools and language server for checking, comparing, formatting and navigating EDL files before a World starts, written once in TypeScript for both TypeScript and Elixir projects ([ADR 0015](../../../docs/adr/0015-write-edl-authoring-tools-once-in-typescript.md)).
 
 Runs on Node.js or Bun with no TypeScript project required.
 
@@ -133,6 +133,73 @@ Formats EDL files in place using a single canonical layout (no layout options). 
 
 Formatting changes the EDL text and therefore changes the EDL hash recorded in a World. A World built from the unformatted text will report `isEDLChanged` and need a Migration, which changes nothing because Composition is unchanged.
 
+## Editor integration (`edl lsp`)
+
+```sh
+edl lsp [--stdio]
+```
+
+Runs the EDL Language Server over stdio for any LSP-capable editor.
+
+### Capabilities
+
+- **Entry points & unsaved buffers:** composes every `edl.json` entry point that includes the open file, reading unsaved editor buffers in place of files on disk. Identical diagnostics across entry points are merged; diagnostics that only occur in some entries name the affected entries. A file reached by no configured entry point is checked as its own entry with a hint diagnostic.
+- **Go to definition:** a property jumps to the contribution it directly replaces, so repeated jumps walk down an Entity's Override/declaration/base chain and each Atom's own base chain (Hover lists the complete Provenance including sibling bases when an Entity mixes several Atoms). The lowest contribution jumps to the `def` column or the Component catalogue (`components.json`). Bases, Override targets, `$` References (segment-aware for `$entity`, `$entity.comp`, `$entity.comp.prop`) and `include` paths jump to what they name.
+- **Hover:** shows a property's schema and whole Provenance; if its effective value differs across entry points, lists each entry. Also shows schema, Lineage and target info for Components, `def` blocks, Atoms, Entities and References.
+- **Also included:** completion, find-references, formatting (`edl fmt`) and document outline (`documentSymbol`). Completion, outline and navigation use `parseTolerant` and keep working while a file does not parse.
+- **Left out:** rename and quick fixes (renaming a Definition name can require a `was` clause for existing Worlds).
+
+### VS Code and Cursor
+
+Install the self-contained `.vsix` extension (syntax highlighting + bundled server, needing neither Node on `PATH` nor a checkout) from [GitHub Releases](https://github.com/odogono/odgn-ecs/releases):
+
+```sh
+code --install-extension edl-vscode-<version>.vsix
+# or in Cursor:
+cursor --install-extension edl-vscode-<version>.vsix
+```
+
+See [`impl/ts/edl-vscode/README.md`](../edl-vscode/README.md) for building the `.vsix` locally.
+
+### Other editors
+
+Install `@odgn/edl-tools` globally (`npm install -g @odgn/edl-tools`) or in your project (`npx edl lsp --stdio`), then point your editor's LSP client at `edl lsp --stdio`:
+
+**Neovim** (`vim.lsp.config`, Neovim 0.11+):
+
+```lua
+vim.filetype.add({ extension = { edl = 'edl' } })
+vim.lsp.config('edl', {
+  cmd = { 'edl', 'lsp', '--stdio' },
+  filetypes = { 'edl' },
+  root_markers = { 'edl.json', '.git' },
+})
+vim.lsp.enable('edl')
+```
+
+**Helix** (`~/.config/helix/languages.toml`):
+
+```toml
+[language-server.edl-lsp]
+command = "edl"
+args = ["lsp", "--stdio"]
+
+[[language]]
+name = "edl"
+scope = "source.edl"
+file-types = ["edl"]
+comment-token = "#"
+roots = ["edl.json", ".git"]
+language-servers = ["edl-lsp"]
+```
+
+**Emacs** (`eglot`):
+
+```elisp
+(with-eval-after-load 'eglot
+  (add-to-list 'eglot-server-programs '((edl-mode) . ("edl" "lsp" "--stdio"))))
+```
+
 ## Programmatic API
 
-`@odgn/edl-tools` also exports `formatEDL` and `parseTolerant` alongside `checkEntry`, `checkFiles`, `compareCompositions` and `compareEntries`. `parseTolerant` preserves the whole source text, all comments, and exact ranges (0-based offsets, 1-based lines, and 1-based Unicode code point columns), recovering a tree even for incomplete or broken EDL.
+`@odgn/edl-tools` also exports `formatEDL`, `parseTolerant`, `createLspServer` and `startLspServer` alongside `checkEntry`, `checkFiles`, `compareCompositions` and `compareEntries`. `parseTolerant` preserves the whole source text, all comments, and exact ranges (0-based offsets, 1-based lines, and 1-based Unicode code point columns), recovering a tree even for incomplete or broken EDL.

@@ -40,6 +40,12 @@ export {
   parseConfig
 } from './config';
 export { FORMAT_MAX_LINE_WIDTH, formatEDL, type FormatResult } from './format';
+export {
+  createLspServer,
+  startLspServer,
+  type LspServer,
+  type LspServerOptions
+} from './lsp/server';
 export { findDuplicateMapKeys } from './map-keys';
 export {
   parseTolerant,

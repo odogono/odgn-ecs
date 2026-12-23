@@ -1,6 +1,6 @@
 {
   "name": "@odgn/edl-tools",
-  "description": "Command-line tools for checking, comparing and formatting EDL",
+  "description": "Command-line tools and language server for checking, comparing, formatting and navigating EDL",
   "version": "0.5.0",
   "license": "MIT",
   "type": "module",
