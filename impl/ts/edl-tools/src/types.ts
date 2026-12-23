@@ -5,7 +5,7 @@ export const CHECK_OUTPUT_VERSION = 1;
 export type CheckSeverity = 'error' | 'warning';
 
 export type CheckDiagnostic = EDLDiagnostic & {
-  /** Entry point file when checking multiple entries */
+  /** Affected entry point. Omitted when the diagnostic applies to every checked entry. */
   entry?: string;
   severity: CheckSeverity;
 };

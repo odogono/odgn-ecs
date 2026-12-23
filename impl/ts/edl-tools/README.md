@@ -29,10 +29,10 @@ npx @odgn/edl-tools fmt --check world.edl
 
 Command-line flags override the corresponding fields:
 
-- Positional file arguments override `entries` (passing a directory uses its `edl.json`).
+- A directory selects all entries in its `edl.json`. A file selects the entries that reach it through includes, including the file itself if it is an entry.
 - `--catalogue <path>` overrides `catalogue` (resolved relative to the current directory).
 - `--root <name>=<dir>` overrides or adds a named include root (repeatable; resolved relative to the current directory).
-- `-c, --config <path>` uses an explicit config file; `--no-config` ignores `edl.json`.
+- `-c`, `--config` and `--project` take the path to an `edl.json` file relative to the working directory. Use `--no-config` to check files independently of any project.
 
 Without a config, the named file is checked as its own entry point.
 
@@ -44,13 +44,25 @@ edl check [options] [files...]
 
 Checks one or more EDL entry points without opening a World or running Host code.
 
+With no arguments, check every entry in the nearest project. To check a shared Override in the context of its consumers, pass its path. If it sits outside the project directory, select the project explicitly.
+
+```sh
+edl check --project game/edl.json shared/overrides.edl
+edl check --require-catalogue --warnings-as-errors --json
+```
+
+An entry selected by several arguments runs once. If traversal confirms that no configured entry reaches a file, the checker prints a hint to stderr and checks the file as its own entry using the project roots and catalogue. If no consumer is known because traversal was incomplete, the checker names the blocking entries and reports their errors. A syntax or include error exits 1. An unreadable entry exits 2. Use `--no-config` to check the file independently. A syntax error stops traversal through that file. Other includes in a successfully parsed parent still get checked.
+
+For CI, `--require-catalogue` exits 2 if a selected project lacks a catalogue. An invalid catalogue, including an unknown field, always exits 2. `--warnings-as-errors` exits 1 on warnings and sets JSON `ok` to `false` while retaining each diagnostic's original severity. The two flags work independently.
+
 ### Errors vs. warnings
 
 - **Errors** mean a Build of the entry point into an empty World with those definitions would fail, and exit with status `1`.
   - Parse errors (`syntax`) and include errors (`include`): when any reachable file fails to parse or cannot be included, `edl check` reports the core parser's first error in each reachable file and gives no semantic diagnostics for that entry point until they are fixed.
   - Composition errors: `duplicate_definition`, `duplicate_name`, `empty_name`, `missing_target`, `override_conflict`, `duplicate_component`, `duplicate_property`, `unknown_atom`, `invalid_extend`, `circular`, `unknown_reference`, `missing_component`, `missing_property`, `invalid_rename`.
   - Schema and Store errors: reuses the Store's diagnostic kinds (`reserved_column`, `incompatible_change`, `unknown_component`, `unknown_property`, `missing_value`, `invalid_value`), and shares Preflight's more specific names (`invalid_definition` instead of `invalid_component` for invalid `def` blocks, `unique_conflict` instead of `constraint` for unique-value clashes, and `unknown_reference` instead of `constraint` for out-of-range raw `eid` integers) so authors can tell those causes apart directly.
-- **Warnings** mark likely mistakes that a Build accepts, and leave the exit status at `0`:
+- **Warnings** mark likely mistakes or possible runtime failures. They leave the exit status at `0` by default.
+  - `clock_dependent_unique` means a unique time default could collide with another omitted default or an explicit value. The Store reads the clock at each write, so two dates can differ even within one Build.
   - `compatible_schema_change`: a `def` block compatibly redefines a Component from the catalogue (the `def` takes effect for subsequent checks).
   - `raw_eid_reference`: a raw integer in an `eid` property whose value falls in the Build's allocated ID range; use a `$name` Reference instead.
   - `duplicate_map_key`: a map literal (`{ ... }`) repeats a key.
@@ -73,13 +85,13 @@ Default output prints `file:line:column` lines with severity, diagnostic kind, m
 }
 ```
 
-Each entry in `diagnostics` uses the standard EDL diagnostic shape (`source`, `line`, `column`, `kind`, `message`, `related`, and optional `name`, `path`, `entry`) plus `severity` (`"error"` or `"warning"`).
+Each entry in `diagnostics` uses the standard EDL diagnostic shape (`source`, `line`, `column`, `kind`, `message`, `related`, and optional `name`, `path`, `entry`) plus `severity` (`"error"` or `"warning"`). A missing `entry` means the diagnostic applies to every checked entry. When only some entries are affected, JSON names each one in a separate record. Text output groups them on one line, for example `(via a.edl, b.edl)`.
 
-| Exit status | Meaning                                                                                                                      |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `0`         | Success (no errors; warnings may be present; plain `compare` finished)                                                       |
-| `1`         | `check` found errors, `compare --check` found differences, `fmt --check` found unformatted files, or `fmt` hit syntax errors |
-| `2`         | Bad usage, unreadable file, invalid `edl.json` / catalogue, or invalid `compare` input                                       |
+| Exit status | Meaning                                                                                                                                                    |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`         | Success, including warnings under the default policy or a completed plain `compare`                                                                        |
+| `1`         | `check` found errors or warnings treated as errors, `compare --check` found differences, `fmt --check` found unformatted files, or `fmt` hit syntax errors |
+| `2`         | Bad usage, unreadable file, invalid `edl.json` / catalogue, or invalid `compare` input                                                                     |
 
 ## `edl compare`
 

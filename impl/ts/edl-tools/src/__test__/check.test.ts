@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setSystemTime, test } from 'bun:test';
 
 import { defineComponent, s } from '@odgn/ecs/component';
 import {
@@ -527,7 +527,7 @@ entity b {
     ]);
   });
 
-  test('still follows top-level includes when the entry file itself has a syntax error', () => {
+  test('stops descending at a file with a syntax error', () => {
     const files: Record<string, string> = {
       '/proj/broken.edl': 'entity bad { x }\n',
       '/proj/world.edl': 'include "broken.edl"\nentity main { y }\n'
@@ -546,8 +546,62 @@ entity b {
 
     expect(result.ok).toBe(false);
     expect(result.diagnostics.map(d => [d.source, d.kind])).toEqual([
-      ['/proj/broken.edl', 'syntax'],
       ['/proj/world.edl', 'syntax']
     ]);
+  });
+});
+
+const clockSource = (a: string, b: string, token = 'current_date') =>
+  `def stamp { day: string is_unique default ${token} }
+entity a { stamp { ${a} } }
+entity b { stamp { ${b} } }`;
+const checkClock = (a: string, b: string, token?: string) =>
+  checkEntry({ text: clockSource(a, b, token) });
+
+describe('clock-dependent uniqueness', () => {
+  test('the same warning covers both possible Build outcomes', async () => {
+    const text = clockSource('', 'day: "2026-12-22"');
+    for (const day of ['2026-12-22', '2026-12-23']) {
+      const world = await createWorld([]);
+      try {
+        setSystemTime(new Date(day + 'T12:00:00Z'));
+        expect(checkEntry({ text }).diagnostics.map(d => d.kind)).toEqual([
+          'clock_dependent_unique'
+        ]);
+        const build = () => world.executeEDL(text);
+        if (day === '2026-12-22') {
+          expect(build).toThrow();
+        } else {
+          expect(build).not.toThrow();
+        }
+      } finally {
+        setSystemTime();
+        await world.close();
+      }
+    }
+  });
+  test('warns for possible collisions in either order, including two omitted defaults', () => {
+    for (const [a, b, token] of [
+      ['', '', 'current_date'],
+      ['day: "2026-12-22"', '', 'current_date'],
+      ['', 'day: "2026-12-22"', 'current_date'],
+      ['', 'day: "00:12:03.000"', 'current_time'],
+      ['', 'day: "2026-12-22T00:12:03.000Z"', 'current_timestamp']
+    ] as const) {
+      const result = checkClock(a, b, token);
+      expect(result.ok).toBe(true);
+      expect(result.diagnostics).toMatchObject([
+        { kind: 'clock_dependent_unique', line: 3, severity: 'warning' }
+      ]);
+      expect(result.diagnostics[0]?.related.some(r => r.line === 2)).toBe(true);
+    }
+  });
+  test('ignores impossible dates and nulls but rejects equal explicit values', () => {
+    for (const value of ['null', '"not a date"', '"2026-02-29"']) {
+      expect(checkClock('', 'day: ' + value).diagnostics).toEqual([]);
+    }
+    expect(
+      checkClock('day: "2026-12-22"', 'day: "2026-12-22"').diagnostics
+    ).toMatchObject([{ kind: 'unique_conflict', severity: 'error' }]);
   });
 });
