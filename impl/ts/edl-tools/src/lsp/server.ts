@@ -8,7 +8,14 @@ import {
   provideHover,
   provideReferences
 } from './features';
-import { uriToFilePath } from './positions';
+import {
+  LSP_UTF8,
+  computeLineStarts,
+  convertPosition,
+  filePathToUri,
+  uriToFilePath,
+  type PositionEncoding
+} from './positions';
 import {
   JSON_RPC_ERRORS,
   type JsonRpcId,
@@ -19,10 +26,14 @@ import {
   type LspDidCloseParams,
   type LspDidOpenParams,
   type LspDidSaveParams,
+  type LspDocumentSymbol,
   type LspFormattingParams,
   type LspInitializeParams,
+  type LspLocation,
+  type LspRange,
   type LspReferenceParams,
-  type LspTextDocumentPositionParams
+  type LspTextDocumentPositionParams,
+  type LspWorkspaceFolder
 } from './protocol';
 import { createLspTransport, type LspTransport } from './transport';
 import { EdlWorkspace } from './workspace';
@@ -51,12 +62,14 @@ const SERVER_CAPABILITIES = {
   documentFormattingProvider: true,
   documentSymbolProvider: true,
   hoverProvider: true,
-  positionEncoding: 'utf-16',
   referencesProvider: true,
   textDocumentSync: {
     change: 2, // Incremental
     openClose: true,
     save: { includeText: true }
+  },
+  workspace: {
+    workspaceFolders: { changeNotifications: true, supported: true }
   }
 };
 
@@ -88,48 +101,143 @@ export const createLspServer = (options: LspServerOptions = {}): LspServer => {
     transportRef.current?.send({ jsonrpc: '2.0', method, params });
   };
 
-  const publishDiagnosticsForUri = (uri: string, filePath: string) => {
-    const diagnostics = workspace.computeDiagnostics(filePath);
-    sendNotification('textDocument/publishDiagnostics', {
-      diagnostics,
-      uri
-    });
+  let encoding: PositionEncoding = 'utf-16';
+  let projectBuffers = false;
+  let lastCatalogues = '';
+  const roots = new Set<string>();
+  const auxiliary = new Set<string>();
+  let published = new Set<string>();
+
+  // Cache line starts for the duration of one request or diagnostic refresh.
+  const documents = new Map<string, { starts: number[]; text: string }>();
+  const wireRange = (path: string, range: LspRange): LspRange => {
+    if (encoding === 'utf-16') {
+      return range;
+    }
+    let doc = documents.get(path);
+    if (!doc) {
+      const text = workspace.tryReadFile(path);
+      if (text === undefined) {
+        return range;
+      }
+      doc = { starts: computeLineStarts(text), text };
+      documents.set(path, doc);
+    }
+    return {
+      end: convertPosition(doc.text, range.end, 'utf-16', encoding, doc.starts),
+      start: convertPosition(
+        doc.text,
+        range.start,
+        'utf-16',
+        encoding,
+        doc.starts
+      )
+    };
   };
+  const wireLocation = (loc: LspLocation): LspLocation => {
+    const path = uriToFilePath(loc.uri);
+    return path ? { range: wireRange(path, loc.range), uri: loc.uri } : loc;
+  };
+  const requestPosition = (
+    path: string,
+    params: LspTextDocumentPositionParams
+  ) =>
+    encoding === 'utf-16'
+      ? params.position
+      : convertPosition(
+          workspace.tryReadFile(path) ?? '',
+          params.position,
+          encoding,
+          'utf-16'
+        );
 
   const publishAllOpenDiagnostics = () => {
-    for (const open of workspace.getOpenDocuments()) {
-      publishDiagnosticsForUri(open.uri, open.path);
+    documents.clear();
+    const { catalogues, diagnostics } = workspace.projectInputs();
+    if (projectBuffers) {
+      const uris = [...catalogues].sort().map(filePathToUri);
+      const key = JSON.stringify(uris);
+      if (key !== lastCatalogues) {
+        lastCatalogues = key;
+        sendNotification('edl/catalogues', { uris });
+      }
     }
+    const open = new Map(
+      workspace.getOpenDocuments().map(doc => [doc.path, doc.uri])
+    );
+    for (const [path, uri] of open) {
+      if (!auxiliary.has(uri) && !diagnostics.has(path)) {
+        diagnostics.set(path, workspace.computeDiagnostics(path));
+      }
+    }
+    const next = new Set<string>();
+    for (const [path, items] of diagnostics) {
+      const uri = open.get(path) ?? filePathToUri(path);
+      if (!items.length && !open.has(path) && !published.has(uri)) {
+        continue;
+      }
+      for (const item of items) {
+        item.range = wireRange(path, item.range);
+        for (const related of item.relatedInformation ?? []) {
+          related.location = wireLocation(related.location);
+        }
+      }
+      sendNotification('textDocument/publishDiagnostics', {
+        diagnostics: items,
+        uri
+      });
+      published.delete(uri);
+      if (items.length || open.has(path)) {
+        next.add(uri);
+      }
+    }
+    for (const uri of published) {
+      sendNotification('textDocument/publishDiagnostics', {
+        diagnostics: [],
+        uri
+      });
+    }
+    published = next;
   };
 
   const handleRequest = (req: JsonRpcRequest) => {
+    documents.clear();
     const { id, method, params } = req;
 
     try {
       switch (method) {
         case 'initialize': {
           const init = (params ?? {}) as LspInitializeParams;
-          const roots: string[] = [];
+          encoding =
+            init.capabilities?.general?.positionEncodings?.find(
+              (value): value is PositionEncoding =>
+                value === 'utf-16' || value === LSP_UTF8 || value === 'utf-32'
+            ) ?? 'utf-16';
+          projectBuffers =
+            init.initializationOptions?.edlProjectBuffers === true;
           if (init.workspaceFolders) {
             for (const folder of init.workspaceFolders) {
               const p = uriToFilePath(folder.uri);
               if (p) {
-                roots.push(p);
+                roots.add(p);
               }
             }
           }
-          if (roots.length === 0 && init.rootUri) {
+          if (roots.size === 0 && init.rootUri) {
             const p = uriToFilePath(init.rootUri);
             if (p) {
-              roots.push(p);
+              roots.add(p);
             }
           }
-          if (roots.length === 0 && init.rootPath) {
-            roots.push(init.rootPath);
+          if (roots.size === 0 && init.rootPath) {
+            roots.add(init.rootPath);
           }
-          workspace.setWorkspaceRoots(roots);
+          workspace.setWorkspaceRoots([...roots]);
           sendResult(id, {
-            capabilities: SERVER_CAPABILITIES,
+            capabilities: {
+              ...SERVER_CAPABILITIES,
+              positionEncoding: encoding
+            },
             serverInfo: {
               name: 'edl-lsp'
             }
@@ -150,7 +258,14 @@ export const createLspServer = (options: LspServerOptions = {}): LspServer => {
             sendResult(id, []);
             return;
           }
-          sendResult(id, provideDefinition(workspace, filePath, p.position));
+          sendResult(
+            id,
+            provideDefinition(
+              workspace,
+              filePath,
+              requestPosition(filePath, p)
+            ).map(wireLocation)
+          );
           return;
         }
 
@@ -161,7 +276,15 @@ export const createLspServer = (options: LspServerOptions = {}): LspServer => {
             sendResult(id, null);
             return;
           }
-          sendResult(id, provideHover(workspace, filePath, p.position));
+          const hover = provideHover(
+            workspace,
+            filePath,
+            requestPosition(filePath, p)
+          );
+          if (hover?.range) {
+            hover.range = wireRange(filePath, hover.range);
+          }
+          sendResult(id, hover);
           return;
         }
 
@@ -172,7 +295,17 @@ export const createLspServer = (options: LspServerOptions = {}): LspServer => {
             sendResult(id, []);
             return;
           }
-          sendResult(id, provideCompletion(workspace, filePath, p.position));
+          const items = provideCompletion(
+            workspace,
+            filePath,
+            requestPosition(filePath, p)
+          );
+          for (const item of items) {
+            if (item.textEdit) {
+              item.textEdit.range = wireRange(filePath, item.textEdit.range);
+            }
+          }
+          sendResult(id, items);
           return;
         }
 
@@ -188,9 +321,9 @@ export const createLspServer = (options: LspServerOptions = {}): LspServer => {
             provideReferences(
               workspace,
               filePath,
-              p.position,
+              requestPosition(filePath, p),
               Boolean(p.context?.includeDeclaration)
-            )
+            ).map(wireLocation)
           );
           return;
         }
@@ -203,7 +336,14 @@ export const createLspServer = (options: LspServerOptions = {}): LspServer => {
             return;
           }
           const doc = workspace.getTolerantDocument(filePath);
-          sendResult(id, doc ? provideDocumentSymbols(doc) : []);
+          const symbols = doc ? provideDocumentSymbols(doc) : [];
+          const convertSymbol = (symbol: LspDocumentSymbol) => {
+            symbol.range = wireRange(filePath, symbol.range);
+            symbol.selectionRange = wireRange(filePath, symbol.selectionRange);
+            symbol.children?.forEach(convertSymbol);
+          };
+          symbols.forEach(convertSymbol);
+          sendResult(id, symbols);
           return;
         }
 
@@ -217,7 +357,12 @@ export const createLspServer = (options: LspServerOptions = {}): LspServer => {
           const text = workspace.tryReadFile(filePath);
           sendResult(
             id,
-            text !== undefined ? provideFormatting(text, filePath) : []
+            text !== undefined
+              ? provideFormatting(text, filePath).map(edit => ({
+                  ...edit,
+                  range: wireRange(filePath, edit.range)
+                }))
+              : []
           );
           return;
         }
@@ -250,6 +395,28 @@ export const createLspServer = (options: LspServerOptions = {}): LspServer => {
     const { method, params } = notif;
     switch (method) {
       case 'initialized':
+        publishAllOpenDiagnostics();
+        return;
+      case 'workspace/didChangeWorkspaceFolders': {
+        const { event } = params as {
+          event: { added: LspWorkspaceFolder[]; removed: LspWorkspaceFolder[] };
+        };
+        for (const folder of event.removed) {
+          const path = uriToFilePath(folder.uri);
+          if (path) {
+            roots.delete(path);
+          }
+        }
+        for (const folder of event.added) {
+          const path = uriToFilePath(folder.uri);
+          if (path) {
+            roots.add(path);
+          }
+        }
+        workspace.setWorkspaceRoots([...roots]);
+        publishAllOpenDiagnostics();
+        return;
+      }
       case '$/cancelRequest':
       case '$/setTrace':
         return;
@@ -261,6 +428,9 @@ export const createLspServer = (options: LspServerOptions = {}): LspServer => {
 
       case 'textDocument/didOpen': {
         const p = params as LspDidOpenParams;
+        if (p.textDocument.languageId !== 'edl') {
+          auxiliary.add(p.textDocument.uri);
+        }
         workspace.didOpen(
           p.textDocument.uri,
           p.textDocument.text,
@@ -275,7 +445,8 @@ export const createLspServer = (options: LspServerOptions = {}): LspServer => {
         workspace.didChange(
           p.textDocument.uri,
           p.textDocument.version,
-          p.contentChanges
+          p.contentChanges,
+          encoding
         );
         publishAllOpenDiagnostics();
         return;
@@ -291,11 +462,7 @@ export const createLspServer = (options: LspServerOptions = {}): LspServer => {
       case 'textDocument/didClose': {
         const p = params as LspDidCloseParams;
         workspace.didClose(p.textDocument.uri);
-        // Clear diagnostics on closed document, then refresh remaining open docs.
-        sendNotification('textDocument/publishDiagnostics', {
-          diagnostics: [],
-          uri: p.textDocument.uri
-        });
+        auxiliary.delete(p.textDocument.uri);
         publishAllOpenDiagnostics();
         return;
       }

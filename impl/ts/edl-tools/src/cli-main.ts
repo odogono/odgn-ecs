@@ -2,7 +2,7 @@ import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { EDLError } from '@odgn/ecs/edl';
-import { StoreError, parseCatalogue, type Component } from '@odgn/ecs/store';
+import type { Component } from '@odgn/ecs/store';
 
 import {
   checkEntry,
@@ -21,7 +21,8 @@ import {
   ConfigError,
   findConfig,
   isDirectory,
-  loadConfig
+  loadConfig,
+  parseProjectCatalogue
 } from './config';
 import { formatEDL } from './format';
 import { displayPath } from './paths';
@@ -274,42 +275,6 @@ const resolveDefaultConfig = (
   return cfg;
 };
 
-// The Store has already validated the shape. Check the original keys because
-// normalisation drops misspelled options. Object-valued defaults are user data.
-const checkCatalogueFields = (text: string, file: string) => {
-  const input = JSON.parse(text) as { components: { columns: object[] }[] };
-  const checkKeys = (value: object, allowed: string[], path: string) => {
-    for (const key of Object.keys(value)) {
-      if (!allowed.includes(key)) {
-        throw new ConfigError(
-          `Invalid catalogue ${file}: unknown field ${path}${key}.`
-        );
-      }
-    }
-  };
-  checkKeys(input, ['version', 'components'], '');
-  for (const [i, component] of input.components.entries()) {
-    const path = `components[${i}].`;
-    checkKeys(component, ['name', 'buildable', 'play_state', 'columns'], path);
-    for (const [j, column] of component.columns.entries()) {
-      checkKeys(
-        column,
-        [
-          'name',
-          'type',
-          'optional',
-          'unique',
-          'default',
-          'index',
-          'case_insensitive',
-          'on_delete'
-        ],
-        `${path}columns[${j}].`
-      );
-    }
-  }
-};
-
 const loadCatalogueFile = (
   cataloguePath: string,
   cache: Map<string, Component[]>
@@ -327,12 +292,11 @@ const loadCatalogueFile = (
     throw new ConfigError(`Cannot read catalogue ${abs}: ${reason}`);
   }
   try {
-    const parsed = parseCatalogue(text);
-    checkCatalogueFields(text, abs);
-    cache.set(abs, parsed.components);
-    return parsed.components;
+    const components = parseProjectCatalogue(text);
+    cache.set(abs, components);
+    return components;
   } catch (error) {
-    if (error instanceof StoreError) {
+    if (error instanceof Error) {
       throw new ConfigError(`Invalid catalogue ${abs}: ${error.message}`);
     }
     throw error;

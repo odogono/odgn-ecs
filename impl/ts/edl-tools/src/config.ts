@@ -1,6 +1,8 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
+import { parseCatalogue } from '@odgn/ecs/store';
+
 import type { LoadedConfig } from './types';
 
 export const CONFIG_FILENAME = 'edl.json';
@@ -147,4 +149,45 @@ export const loadConfig = (configPath: string): LoadedConfig => {
     throw new ConfigError(`Cannot read config ${absPath}: ${reason}`);
   }
   return parseConfig(text, absPath);
+};
+
+const checkCatalogueKeys = (value: object, allowed: string[], path: string) => {
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key)) {
+      throw new ConfigError(`unknown field ${path}${key}.`);
+    }
+  }
+};
+
+// The Store has already validated the shape. Check the original keys because
+// normalisation drops misspelled options. Object-valued defaults are user data.
+export const parseProjectCatalogue = (text: string) => {
+  const parsed = parseCatalogue(text);
+  const input = JSON.parse(text) as { components: { columns: object[] }[] };
+  checkCatalogueKeys(input, ['version', 'components'], '');
+  for (const [i, component] of input.components.entries()) {
+    const path = `components[${i}].`;
+    checkCatalogueKeys(
+      component,
+      ['name', 'buildable', 'play_state', 'columns'],
+      path
+    );
+    for (const [j, column] of component.columns.entries()) {
+      checkCatalogueKeys(
+        column,
+        [
+          'name',
+          'type',
+          'optional',
+          'unique',
+          'default',
+          'index',
+          'case_insensitive',
+          'on_delete'
+        ],
+        `${path}columns[${j}].`
+      );
+    }
+  }
+  return parsed.components;
 };

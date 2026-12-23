@@ -8,9 +8,11 @@ The extension bundles its own language server (`dist/server.js`), so it runs ins
 
 - Syntax highlighting and bracket/comment editing for `.edl` files
 - Live diagnostics across every `edl.json` entry point that reaches the open file, using unsaved editor buffers
+- Unsaved edits to `edl.json` and the catalogues named by those projects, with configuration errors reported on the affected file
+- Completion across projects, with shared suggestions first and entry-specific suggestions labelled
 - Go to definition walking down Provenance history (`override` -> `entity` -> `atom` -> `def` column or `components.json` catalogue), plus bases, Override targets, `$` References and `include` paths
 - Hover showing full Provenance (listing every entry point when effective values differ)
-- Completion, find-references, formatting (`edl fmt`) and document outline, with tolerant-parser fallback while files do not yet parse
+- Find-references, formatting (`edl fmt`) and document outline, with tolerant-parser fallback while files do not yet parse
 
 ## Installing the `.vsix`
 
@@ -33,6 +35,16 @@ cursor --install-extension edl-vscode-<version>.vsix
 ```
 
 You can also install from the UI via **Extensions -> ... -> Install from VSIX...**.
+
+## Check the installation
+
+Open the repository’s `examples/edl` folder in Cursor or VS Code. In `world.edl`, put the cursor on `x` in the `north_gate` Override (`x: 6`). Run **Go to Definition** three times. Each jump should select the next contribution.
+
+1. The Entity in `generated.edl` sets `x: 5`.
+2. The `gate` Atom in `shared/atoms.edl` sets `x: 0`.
+3. The `position` Component in `components.json` declares the `x` column.
+
+With an EDL document open, temporarily break the JSON in `edl.json` or `components.json`. The Problems panel should report the error on that file before you save. Undo the edit to resume checks.
 
 ## Other editors
 

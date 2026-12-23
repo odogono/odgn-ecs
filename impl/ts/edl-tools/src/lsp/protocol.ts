@@ -41,7 +41,7 @@ export const JSON_RPC_ERRORS = {
 } as const;
 
 export type LspPosition = {
-  /** 0-based UTF-16 code unit offset on `line` */
+  /** 0-based character offset in the negotiated encoding (UTF-16 internally) */
   character: number;
   /** 0-based line number */
   line: number;
@@ -142,6 +142,8 @@ export type LspWorkspaceFolder = {
 };
 
 export type LspInitializeParams = {
+  capabilities?: { general?: { positionEncodings?: string[] } };
+  initializationOptions?: { edlProjectBuffers?: boolean };
   rootPath?: string | null;
   rootUri?: string | null;
   workspaceFolders?: LspWorkspaceFolder[] | null;

@@ -162,11 +162,13 @@ The core parser checks the original and the proposed output without resolving re
 edl lsp [--stdio]
 ```
 
-Runs the EDL Language Server over stdio for any LSP-capable editor.
+Runs the EDL Language Server over stdio for any LSP-capable editor. It follows additions and removals of workspace folders and selects the first supported position encoding the client offers (UTF-8, UTF-16 or UTF-32). The default is UTF-16.
 
 ### Capabilities
 
 - **Entry points & unsaved buffers:** composes every `edl.json` entry point that includes the open file, reading unsaved editor buffers in place of files on disk. Identical diagnostics across entry points are merged; diagnostics that only occur in some entries name the affected entries. A file reached by no configured entry point is checked as its own entry with a hint diagnostic.
+- **Project files** – The VS Code and Cursor extension sends unsaved edits to `edl.json` and configured catalogues, including files already open when EDL activates. Other clients can send the usual LSP open, change and close notifications for these files. Errors appear on the affected project file. Checks that depend on an invalid configuration resume when you fix it.
+- **Recovery and completion** – A syntax error suspends semantic diagnostics for the affected entry. Other entries continue checking. Suggestions common to all entries come first, followed by suggestions labelled with the entries where they apply.
 - **Go to definition:** a property jumps to the contribution it directly replaces, so repeated jumps walk down an Entity's Override/declaration/base chain and each Atom's own base chain (Hover lists the complete Provenance including sibling bases when an Entity mixes several Atoms). The lowest contribution jumps to the `def` column or the Component catalogue (`components.json`). Bases, Override targets, `$` References (segment-aware for `$entity`, `$entity.comp`, `$entity.comp.prop`) and `include` paths jump to what they name.
 - **Hover:** shows a property's schema and whole Provenance; if its effective value differs across entry points, lists each entry. Also shows schema, Lineage and target info for Components, `def` blocks, Atoms, Entities and References.
 - **Also included:** completion, find-references, formatting (`edl fmt`) and document outline (`documentSymbol`). Completion, outline and navigation use `parseTolerant` and keep working while a file does not parse.
