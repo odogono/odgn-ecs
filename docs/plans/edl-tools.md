@@ -1,17 +1,19 @@
 # EDL authoring tools
 
-[Issue #116](https://github.com/odogono/odgn-ecs/issues/116) gives authors a command line and an editor integration that check, compare, format and navigate EDL before a World starts. It ships as six PRs. Keep the issue open until all six ship.
+[Issue #116](https://github.com/odogono/odgn-ecs/issues/116) gives authors a command line and an editor integration that check, compare, format and navigate EDL before a World starts. Keep the issue open until all six stages ship.
 
-| Stage                                  | Depends on | Implementation                                                 | Current rules                                                                                                               |
-| -------------------------------------- | ---------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| 1. Strict `def` blocks                 | None       | Merged [#144](https://github.com/odogono/odgn-ecs/pull/144)    | [Composition](../../spec/edl.md#composition) and [Validation and diagnostics](../../spec/edl.md#validation-and-diagnostics) |
-| 2. Component catalogue                 | None       | Merged [#146](https://github.com/odogono/odgn-ecs/pull/146)    | [Component catalogue](../../spec/store.md#component-catalogue)                                                              |
-| 3. `edl check`                         | 2          | Merged [#147](https://github.com/odogono/odgn-ecs/pull/147)    | [`impl/ts/edl-tools/README.md`](../../impl/ts/edl-tools/README.md)                                                          |
-| 4. `edl compare`                       | 3          | Merged [#148](https://github.com/odogono/odgn-ecs/pull/148)    | [`impl/ts/edl-tools/README.md`](../../impl/ts/edl-tools/README.md)                                                          |
-| 5. `edl fmt`                           | 1, 3       | In review [#149](https://github.com/odogono/odgn-ecs/pull/149) | [`impl/ts/edl-tools/README.md`](../../impl/ts/edl-tools/README.md)                                                          |
-| 6. `edl lsp` and the VS Code extension | 4, 5       | Planned                                                        | [`impl/ts/edl-tools/README.md`](../../impl/ts/edl-tools/README.md)                                                          |
+| Stage                                  | Depends on | Implementation                                              | Current rules                                                                                                               |
+| -------------------------------------- | ---------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| 1. Strict `def` blocks                 | None       | Merged [#144](https://github.com/odogono/odgn-ecs/pull/144) | [Composition](../../spec/edl.md#composition) and [Validation and diagnostics](../../spec/edl.md#validation-and-diagnostics) |
+| 2. Component catalogue                 | None       | Merged [#146](https://github.com/odogono/odgn-ecs/pull/146) | [Component catalogue](../../spec/store.md#component-catalogue)                                                              |
+| 3. `edl check`                         | 2          | Merged [#147](https://github.com/odogono/odgn-ecs/pull/147) | [`impl/ts/edl-tools/README.md`](../../impl/ts/edl-tools/README.md)                                                          |
+| 4. `edl compare`                       | 3          | Merged [#148](https://github.com/odogono/odgn-ecs/pull/148) | [`impl/ts/edl-tools/README.md`](../../impl/ts/edl-tools/README.md)                                                          |
+| 5. `edl fmt`                           | 1, 3       | Merged [#149](https://github.com/odogono/odgn-ecs/pull/149) | [`impl/ts/edl-tools/README.md`](../../impl/ts/edl-tools/README.md)                                                          |
+| 6. `edl lsp` and the VS Code extension | 4, 5       | Planned                                                     | [`impl/ts/edl-tools/README.md`](../../impl/ts/edl-tools/README.md)                                                          |
 
-Stages 1 and 2 change shared behaviour, so each lands its spec rule, corpus cases and both implementations together under [ADR 0001](../adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md). The README named for stages 3 to 6 arrives with stage 3, so link it then. Those stages are written once, in TypeScript, under [ADR 0015](../adr/0015-write-edl-authoring-tools-once-in-typescript.md).
+The table links to current behaviour. The sections below describe the target design, including follow-up work for merged stages. See the [CLI guide](../../impl/ts/edl-tools/README.md) for available options.
+
+Stages 1 and 2 share their spec, corpus cases and implementations under [ADR 0001](../adr/0001-shared-behaviour-changes-every-implementation-in-one-pr.md). Stages 3 to 6, including the opt-in CI flags, are implemented once in TypeScript under [ADR 0015](../adr/0015-write-edl-authoring-tools-once-in-typescript.md).
 
 The first five stages are useful without the sixth. If the editor work runs late, [0.6](https://github.com/odogono/odgn-ecs/issues/112) can ship without it.
 
@@ -26,16 +28,14 @@ Neither needs NorthTalk or a running World. Script checks belong to [#115](https
 
 Report `syntax` at the first token the column grammar doesn't recognise, including a second column on the same line. `def p { x: int }` stays valid. An unquoted `default` runs to the end of the line, so allowing several columns on one line would be ambiguous.
 
-Report `duplicate_definition` when two `def` blocks in the composed files share a name. Today the later one can drop the earlier one's columns. This is a new diagnostic kind, so add it to `spec/edl.md`, the corpus and both implementations.
+Report `duplicate_definition` when two `def` blocks in the composed files share a name. Point to the later block and give the earlier one as a related location.
 
 ## 2. Component catalogue
 
 Hosts usually declare Components in code, where EDL tools can't see them. A [Component catalogue](../../GLOSSARY.md) is a JSON file that lists them.
 
-- Start with `{"version": 1, "components": [...]}` and the [corpus definition shape](../../corpus/definitions/basics.json). Version the catalogue independently of packages and World storage under [ADR 0016](../adr/0016-version-the-component-catalogue-independently.md).
-- Export directly from a collection of Component Definitions in either language. Hosts with an open World can obtain them through inspection. Emit all normalised options, including `play_state`, `buildable` and column defaults. Write a missing column default as `null` and keep time defaults symbolic.
-- Sort Component Definitions by name. Preserve column order and array order. Specify field order, nested JSON key ordering, number spelling and escaping in the Store spec. Use UTF-8, two-space indentation, LF line endings and one final newline. Check both exporters against shared byte fixtures so Hosts can compare text.
-- Reject unsupported versions, unknown fields, duplicate names and invalid definitions. Report the catalogue location and reason as a configuration failure (exit 2 in the CLI). Never continue as if the catalogue had been omitted.
+- [ADR 0016](../adr/0016-version-the-component-catalogue-independently.md) explains the independent version. The [Store spec](../../spec/store.md#component-catalogue) defines the format, validation and byte-identical exports from a collection of Component Definitions in either language.
+- In the tools, reject unsupported versions, unknown fields, duplicate names and invalid definitions. Report the catalogue location and reason as a configuration failure (exit 2 in the CLI). Never continue as if the catalogue had been omitted.
 - Show Hosts how to commit the file and check it against a fresh export in their own tests. The tools never run Host code, so they can't detect a stale catalogue.
 
 [#115](https://github.com/odogono/odgn-ecs/issues/115) can read the same file.
@@ -44,7 +44,7 @@ Hosts usually declare Components in code, where EDL tools can't see them. A [Com
 
 ### Configuration
 
-An [EDL project](../../GLOSSARY.md) groups entry points that share configuration. Use `--project <path>` to select the project explicitly, including when a shared file sits outside its directory. Otherwise find `edl.json` by walking up from the named file or, with no file, the working directory. Its paths are relative to itself, and command-line flags override each field:
+An [EDL project](../../GLOSSARY.md) groups entry points that share configuration. For `check`, add `--project <path>` as an alias for the existing `--config <path>`. The path names the `edl.json` file, relative to the working directory. This lets a project select a shared file outside its directory. Otherwise find `edl.json` by walking up from the named file or, with no file, the working directory. Its paths are relative to itself, and command-line flags override each field:
 
 ```json
 {
@@ -56,7 +56,7 @@ An [EDL project](../../GLOSSARY.md) groups entry points that share configuration
 
 With no file, `edl check` checks every configured entry point. If it has neither a project nor a file, show how to supply one and exit 2.
 
-In a configured project, `edl check shared.edl` checks every configured entry point that reaches the file, just as the editor does. An Override in an included file may depend on a target declared by the entry point. Merge identical diagnostics and identify the affected entries when they differ. Without a config, treat the named file as the entry point.
+In a configured project, `edl check shared.edl` checks every configured entry point that reaches the file, just as the editor does. An Override in an included file may depend on a target declared by the entry point. Merge identical diagnostics and identify the affected entries when they differ. If no configured entry reaches the named file, check it as its own entry with the project roots and catalogue. Give the same hint as the editor. Without a config, treat the named file as the entry point.
 
 ### Errors and warnings
 
@@ -64,7 +64,8 @@ An **error** means that a Build of the entry point into an empty World would fai
 
 - Extract the parts of Preflight's schema checks that need no World from `reload/validate.ts` and use them in both places. Reuse the Store's kinds, such as `unknown_property`, `invalid_value` and `missing_value`. Use Provenance to point to the declaration that supplied the value.
 - Treat the catalogue as already defined, then apply `def` blocks over it as a Build does. An incompatible change is an error. A compatible change uses the `def` and gives a warning.
-- Two Entities with the same non-null value in a unique property give an error. If a possible collision depends on the clock, warn instead. For example, a unique property defaulting to `current_date` could collide with an explicit date. Never use the date of the check to decide whether a future Build will fail.
+- Apply [Store uniqueness rules](../../spec/store.md#writing-and-reading-components) to non-null values. With `case_insensitive`, ASCII case differences alone make `"Gate"` and `"gate"` clash. Report a definite clash as an error.
+- Warn when a possible clash depends on the clock. This includes two Entities that both omit a unique property defaulting to `current_date`, as well as one omission and an explicit date. The Store resolves each default at write time, so even two writes in one Build can straddle midnight UTC. Never decide a future Build's outcome from the date of the check.
 - A raw number in an `eid` property gives a warning that suggests a `$name` Reference, because the number depends on allocation order. If the Build would also refuse it, report the error instead.
 - A schema or value mistake in an unused Atom gives a warning, as does a map that repeats a key. An inheritance mistake such as a missing base is still an error, because [Composition validates every declaration](../../spec/edl.md#validation-and-diagnostics).
 - A supplied catalogue is exhaustive. Using a Component on an Entity that neither the catalogue nor a `def` declares is an error. Without a catalogue, skip schema checks for undeclared Components and report that validation is incomplete.
@@ -86,7 +87,9 @@ Start `examples/edl` in this stage, with a generated file, authored Overrides, a
 
 ## 4. `edl compare`
 
-Take two entry point paths, each with its own `edl.json`, and report a [Comparison](../../GLOSSARY.md) of effective values after inheritance, Overrides and References.
+Take two entry point paths. Discover the nearest `edl.json` independently for each side. For files outside a project directory, allow `--left-project <path>` and `--right-project <path>` to select the respective configuration files relative to the working directory. An override on one side leaves discovery on the other unchanged.
+
+Report a [Comparison](../../GLOSSARY.md) of effective values after inheritance, Overrides and References.
 
 - **Named Entities** match by Definition name. Follow `was` when the old name exists on the left and is gone from the right. Reject ambiguous matches with exit 2 and point to the competing claims.
 - **References** to a matched Entity preserve identity across a rename, even inside lists and maps. Report the rename once. Changing `$gate` to `$north_gate` to follow it leaves the target unchanged. Quoted strings still compare as text.
@@ -126,7 +129,7 @@ There is one layout with no style options.
 - Keep comments, declaration and property order, and the original spelling of strings and numbers. Leave the inside of strings alone, including line breaks.
 - Preserve the file’s line endings outside strings. Use LF for new files. Keep tokens together where the grammar requires them on the same line.
 
-Before writing, parse the original and formatted text with the core parser and compare their syntax trees ignoring locations. Leave the affected file untouched and exit nonzero on syntax errors or a failed equivalence check. This works even on a standalone Override whose target is declared elsewhere.
+Before writing, parse the original and formatted text with the core parser and compare their syntax trees ignoring locations. Leave the affected file untouched and exit 1 on syntax errors or a failed equivalence check. This works even on a standalone Override whose target is declared elsewhere.
 
 Test that formatting twice gives the same text as formatting once, and that the Composition is unchanged apart from its hash and locations. Include comments in every position the grammar allows, quoted text and multiline strings.
 
@@ -136,7 +139,7 @@ Lead the formatter documentation with the Migration consequence. When formatting
 
 The language server runs over stdio and works with any editor that supports the protocol.
 
-- **Entry points:** discover EDL projects within the editor workspace. For each project, compose every entry that includes the open file, using unsaved buffers in place of files on disk. Merge identical diagnostics and name the entry when only some are affected. Treat a file that no entry reaches as its own entry, with a hint.
+- **Entry points:** discover EDL projects in the editor's open folders. For each project, compose every entry that includes the open file, using unsaved buffers in place of files on disk. Merge identical diagnostics and name the entry when only some are affected. Treat a file that no entry reaches as its own entry, with a hint.
 - **Unsaved configuration:** use open buffers for `edl.json` and catalogues too. Report configuration errors at their source and suspend checks that need the invalid configuration. Never silently reuse stale definitions.
 - **Broken files:** keep syntax diagnostics, completion, outline and navigation available through tolerant recovery. Withhold downstream semantic diagnostics for entries blocked by syntax errors. Resume them on successful parsing and report any Composition errors. Continue checking unaffected entries.
 - **Completion:** rank suggestions valid in every context first. Label other suggestions with the projects or entries where they apply. Keep diagnostics for contexts where the suggestion is invalid.

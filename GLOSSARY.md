@@ -102,7 +102,7 @@ The named schema for one kind of component. Its name is its identity.
 _Avoid_: cdef, CDef, def (outside EDL syntax), component type
 
 **Component catalogue**:
-The complete set of **Component Definitions** a **Host** supplies before **EDL** adds or revises definitions. Authors can use it to check EDL without running the Host.
+A file listing all the **Component Definitions** a **Host** supplies before **EDL** adds or revises definitions. Authors can use it to check EDL without running the Host.
 _Avoid_: manifest, schema file, World file
 
 **Component**:
