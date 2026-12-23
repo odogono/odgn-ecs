@@ -231,4 +231,97 @@ describe('edl CLI', () => {
     expect(parsed.ok).toBe(true);
     expect(parsed.diagnostics).toEqual([]);
   });
+
+  test('edl fmt formats files in place and --check exits 1 without writing', () => {
+    const root = makeTemp();
+    const messyPath = join(root, 'messy.edl');
+    const messy = 'entity   a  {\n  pos{x:1   y:[1 2, 3,]}\n}\n';
+    writeFileSync(messyPath, messy);
+
+    const checkBefore = captureCli(['fmt', '--check', 'messy.edl'], root);
+    expect(checkBefore.code).toBe(1);
+    expect(checkBefore.stdout).toBe('messy.edl\n');
+    expect(checkBefore.stderr).toBe('');
+    expect(readFileSync(messyPath, 'utf8')).toBe(messy);
+
+    const fmtRun = captureCli(['fmt', 'messy.edl'], root);
+    expect(fmtRun.code).toBe(0);
+    expect(fmtRun.stdout).toBe('');
+    expect(fmtRun.stderr).toBe('');
+    expect(readFileSync(messyPath, 'utf8')).toBe(
+      'entity a {\n  pos { x: 1 y: [1, 2, 3] }\n}\n'
+    );
+
+    const checkAfter = captureCli(['fmt', '--check', 'messy.edl'], root);
+    expect(checkAfter.code).toBe(0);
+    expect(checkAfter.stdout).toBe('');
+    expect(checkAfter.stderr).toBe('');
+  });
+
+  test('edl fmt leaves files with syntax errors untouched while formatting valid siblings and exits 1', () => {
+    const root = makeTemp();
+    const brokenPath = join(root, 'broken.edl');
+    const broken = 'entity a {\n  c { x: }\n}\n';
+    const validPath = join(root, 'valid.edl');
+    writeFileSync(brokenPath, broken);
+    writeFileSync(validPath, 'entity   ok  {  tag  { }  }\n');
+
+    const res = captureCli(['fmt', 'broken.edl', 'valid.edl'], root);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain('broken.edl:2:10 error [syntax]');
+    expect(readFileSync(brokenPath, 'utf8')).toBe(broken);
+    expect(readFileSync(validPath, 'utf8')).toBe('entity ok { tag {} }\n');
+
+    const checkRes = captureCli(['fmt', '--check', 'broken.edl'], root);
+    expect(checkRes.code).toBe(1);
+    expect(checkRes.stderr).toContain('broken.edl:2:10 error [syntax]');
+    expect(readFileSync(brokenPath, 'utf8')).toBe(broken);
+  });
+
+  test('edl fmt uses edl.json entries when no files are given, accepts directories, and exits 2 on bad usage or missing files', () => {
+    const root = makeTemp();
+    mkdirSync(join(root, 'nested'), { recursive: true });
+    writeFileSync(join(root, 'world.edl'), 'entity   a  {}\n');
+    writeFileSync(
+      join(root, 'edl.json'),
+      JSON.stringify({ entries: ['world.edl'] })
+    );
+
+    const checkCfg = captureCli(['fmt', '--check'], join(root, 'nested'));
+    expect(checkCfg.code).toBe(1);
+    expect(readFileSync(join(root, 'world.edl'), 'utf8')).toBe(
+      'entity   a  {}\n'
+    );
+
+    const fmtCfg = captureCli(['fmt'], join(root, 'nested'));
+    expect(fmtCfg.code).toBe(0);
+    expect(readFileSync(join(root, 'world.edl'), 'utf8')).toBe('entity a {}\n');
+
+    const repoRoot = resolve(import.meta.dir, '../../../../..');
+    const exampleCheck = captureCli(
+      ['fmt', '--check', join(repoRoot, 'examples', 'edl')],
+      repoRoot
+    );
+    expect(exampleCheck.code).toBe(0);
+    expect(exampleCheck.stdout).toBe('');
+    expect(exampleCheck.stderr).toBe('');
+
+    expect(captureCli(['fmt', '--unknown-flag'], root).code).toBe(2);
+    expect(captureCli(['fmt', 'missing.edl'], root).code).toBe(2);
+    expect(captureCli(['fmt', '--no-config'], root).code).toBe(2);
+    expect(captureCli(['fmt', '--help'], root).code).toBe(0);
+
+    // An empty directory with no .edl files must exit 2 (even if --config is given)
+    const emptyDir = join(root, 'empty-dir');
+    mkdirSync(emptyDir, { recursive: true });
+    const emptyCheck = captureCli(['fmt', '--check', emptyDir], root);
+    expect(emptyCheck.code).toBe(2);
+    expect(emptyCheck.stderr).toContain('No EDL files found');
+    const emptyWithConfig = captureCli(
+      ['fmt', '--check', '-c', join(root, 'edl.json'), emptyDir],
+      root
+    );
+    expect(emptyWithConfig.code).toBe(2);
+    expect(emptyWithConfig.stderr).toContain('No EDL files found');
+  });
 });

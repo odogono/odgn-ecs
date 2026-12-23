@@ -1,7 +1,8 @@
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { EDLError } from '@odgn/ecs/edl';
+import { compareCodePoints } from '@odgn/ecs/internal/edl';
 import { StoreError, parseCatalogue, type Component } from '@odgn/ecs/store';
 
 import {
@@ -15,6 +16,8 @@ import {
   formatComparisonText
 } from './compare';
 import { CONFIG_FILENAME, ConfigError, findConfig, loadConfig } from './config';
+import { formatEDL } from './format';
+import { displayPath } from './paths';
 import type { CheckResult, LoadedConfig } from './types';
 
 export type CliIo = {
@@ -28,6 +31,7 @@ const HELP = `Usage: edl <command> [options] [files...]
 Commands:
   check [options] [files...]          Validate EDL files without opening a World
   compare [options] <left> <right>    Compare effective values of two EDL entry points
+  fmt [options] [files...]            Format EDL files in the canonical layout
 
 Options for check:
   -c, --config <path>          Use a specific edl.json configuration file
@@ -46,10 +50,16 @@ Options for compare:
       --json                   Print machine-readable JSON output
   -h, --help                   Show this help message
 
+Options for fmt:
+      --check                  Check whether files are formatted without writing
+  -c, --config <path>          Use a specific edl.json configuration file
+      --no-config              Ignore any edl.json configuration file
+  -h, --help                   Show this help message
+
 Exit codes:
-  0  Success (check found no errors, or plain compare finished)
-  1  check found errors, or compare --check found differences
-  2  Bad usage, unreadable entry file, invalid configuration/catalogue or invalid compare input
+  0  Success (check found no errors, fmt succeeded, or plain compare finished)
+  1  check found errors, compare --check found differences, fmt --check found unformatted files, or fmt hit syntax errors
+  2  Bad usage, unreadable file, invalid configuration/catalogue or invalid compare input
 `;
 
 const isDirectory = (path: string): boolean => {
@@ -60,14 +70,78 @@ const isDirectory = (path: string): boolean => {
   }
 };
 
-type ParsedCheckArgs = {
-  catalogue?: string;
+type SharedCliOptions = {
   configPath?: string;
   files: string[];
   help: boolean;
-  json: boolean;
   noConfig: boolean;
+};
+
+type ParsedCheckArgs = SharedCliOptions & {
+  catalogue?: string;
+  json: boolean;
   roots: Record<string, string>;
+};
+
+type ParsedFmtArgs = SharedCliOptions & {
+  check: boolean;
+};
+
+const parseSharedArgs = (
+  argv: readonly string[],
+  cwd: string,
+  handleExtra: (arg: string, takeValue: (flag: string) => string) => boolean
+): SharedCliOptions => {
+  const result: SharedCliOptions = {
+    files: [],
+    help: false,
+    noConfig: false
+  };
+
+  let positionalOnly = false;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (positionalOnly || !arg.startsWith('-') || arg === '-') {
+      result.files.push(arg);
+      continue;
+    }
+    if (arg === '--') {
+      positionalOnly = true;
+      continue;
+    }
+    if (arg === '-h' || arg === '--help') {
+      result.help = true;
+      continue;
+    }
+    if (arg === '--no-config') {
+      result.noConfig = true;
+      continue;
+    }
+    const takeValue = (flag: string): string => {
+      const value = argv[++i];
+      if (value === undefined) {
+        throw new ConfigError(`Option ${flag} requires a value.`);
+      }
+      return value;
+    };
+    if (arg === '-c' || arg === '--config') {
+      result.configPath = resolve(cwd, takeValue(arg));
+      continue;
+    }
+    if (arg.startsWith('--config=')) {
+      result.configPath = resolve(cwd, arg.slice('--config='.length));
+      continue;
+    }
+    if (handleExtra(arg, takeValue)) {
+      continue;
+    }
+    throw new ConfigError(`Unknown option '${arg}'.`);
+  }
+
+  if (result.configPath && result.noConfig) {
+    throw new ConfigError('Cannot combine --config with --no-config.');
+  }
+  return result;
 };
 
 const parseRootSpec = (
@@ -94,77 +168,76 @@ const parseCheckArgs = (
   argv: readonly string[],
   cwd: string
 ): ParsedCheckArgs => {
-  const result: ParsedCheckArgs = {
-    files: [],
-    help: false,
-    json: false,
-    noConfig: false,
-    roots: {}
-  };
+  let catalogue: string | undefined;
+  let json = false;
+  const roots: Record<string, string> = {};
 
-  let positionalOnly = false;
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!;
-    if (positionalOnly || !arg.startsWith('-') || arg === '-') {
-      result.files.push(arg);
-      continue;
-    }
-    if (arg === '--') {
-      positionalOnly = true;
-      continue;
-    }
-    if (arg === '-h' || arg === '--help') {
-      result.help = true;
-      continue;
-    }
+  const shared = parseSharedArgs(argv, cwd, (arg, takeValue) => {
     if (arg === '--json') {
-      result.json = true;
-      continue;
-    }
-    if (arg === '--no-config') {
-      result.noConfig = true;
-      continue;
-    }
-    const takeValue = (flag: string): string => {
-      const value = argv[++i];
-      if (value === undefined) {
-        throw new ConfigError(`Option ${flag} requires a value.`);
-      }
-      return value;
-    };
-    if (arg === '-c' || arg === '--config') {
-      result.configPath = resolve(cwd, takeValue(arg));
-      continue;
-    }
-    if (arg.startsWith('--config=')) {
-      result.configPath = resolve(cwd, arg.slice('--config='.length));
-      continue;
+      json = true;
+      return true;
     }
     if (arg === '--catalogue') {
-      result.catalogue = resolve(cwd, takeValue(arg));
-      continue;
+      catalogue = resolve(cwd, takeValue(arg));
+      return true;
     }
     if (arg.startsWith('--catalogue=')) {
-      result.catalogue = resolve(cwd, arg.slice('--catalogue='.length));
-      continue;
+      catalogue = resolve(cwd, arg.slice('--catalogue='.length));
+      return true;
     }
     if (arg === '--root') {
       const [name, dir] = parseRootSpec(takeValue(arg), cwd);
-      result.roots[name] = dir;
-      continue;
+      roots[name] = dir;
+      return true;
     }
     if (arg.startsWith('--root=')) {
       const [name, dir] = parseRootSpec(arg.slice('--root='.length), cwd);
-      result.roots[name] = dir;
-      continue;
+      roots[name] = dir;
+      return true;
     }
-    throw new ConfigError(`Unknown option '${arg}'.`);
-  }
+    return false;
+  });
 
-  if (result.configPath && result.noConfig) {
-    throw new ConfigError('Cannot combine --config with --no-config.');
+  return { ...shared, catalogue, json, roots };
+};
+
+const parseFmtArgs = (argv: readonly string[], cwd: string): ParsedFmtArgs => {
+  let check = false;
+  const shared = parseSharedArgs(argv, cwd, arg => {
+    if (arg === '--check') {
+      check = true;
+      return true;
+    }
+    return false;
+  });
+  return { ...shared, check };
+};
+
+const resolveDefaultConfig = (
+  args: Pick<SharedCliOptions, 'noConfig'>,
+  cwd: string,
+  explicitConfig?: LoadedConfig
+): LoadedConfig => {
+  const cfg =
+    explicitConfig ??
+    (() => {
+      if (args.noConfig) {
+        return undefined;
+      }
+      const found = findConfig(cwd);
+      return found ? loadConfig(found) : undefined;
+    })();
+  if (!cfg) {
+    throw new ConfigError(
+      `No EDL file given and no ${CONFIG_FILENAME} found above ${cwd}.`
+    );
   }
-  return result;
+  if (cfg.entries.length === 0) {
+    throw new ConfigError(
+      `${cfg.path}: "entries" is empty and no EDL files were passed on the command line.`
+    );
+  }
+  return cfg;
 };
 
 const loadCatalogueFile = (
@@ -223,25 +296,7 @@ const buildCheckJobs = (args: ParsedCheckArgs, cwd: string): CheckJob[] => {
     : undefined;
 
   if (args.files.length === 0) {
-    const cfg =
-      explicitConfig ??
-      (() => {
-        if (args.noConfig) {
-          return undefined;
-        }
-        const found = findConfig(cwd);
-        return found ? loadConfig(found) : undefined;
-      })();
-    if (!cfg) {
-      throw new ConfigError(
-        `No EDL file given and no ${CONFIG_FILENAME} found above ${cwd}.`
-      );
-    }
-    if (cfg.entries.length === 0) {
-      throw new ConfigError(
-        `${cfg.path}: "entries" is empty and no EDL files were passed on the command line.`
-      );
-    }
+    const cfg = resolveDefaultConfig(args, cwd, explicitConfig);
     return [
       {
         cataloguePath: args.catalogue ?? cfg.catalogue,
@@ -487,6 +542,120 @@ const runCompareCommand = (
   }
 };
 
+const SKIP_DIRS = new Set(['.git', 'node_modules']);
+
+const collectEdlFilesInDir = (dir: string): string[] => {
+  const results: string[] = [];
+  const walkDir = (current: string) => {
+    let entries;
+    try {
+      entries = readdirSync(current, { withFileTypes: true });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new ConfigError(`Cannot read directory ${current}: ${reason}`);
+    }
+    const sorted = [...entries].sort((a, b) =>
+      compareCodePoints(a.name, b.name)
+    );
+    for (const entry of sorted) {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (!SKIP_DIRS.has(entry.name)) {
+          walkDir(full);
+        }
+      } else if (entry.isFile() && entry.name.endsWith('.edl')) {
+        results.push(full);
+      }
+    }
+  };
+  walkDir(dir);
+  return results;
+};
+
+const resolveFmtTargets = (args: ParsedFmtArgs, cwd: string): string[] => {
+  const explicitConfig: LoadedConfig | undefined = args.configPath
+    ? loadConfig(args.configPath)
+    : undefined;
+
+  const targets: string[] = [];
+  const seen = new Set<string>();
+  const addTarget = (file: string) => {
+    const abs = resolve(file);
+    if (!seen.has(abs)) {
+      seen.add(abs);
+      targets.push(abs);
+    }
+  };
+
+  if (args.files.length === 0) {
+    const cfg = resolveDefaultConfig(args, cwd, explicitConfig);
+    for (const entry of cfg.entries) {
+      assertEntryReadable(entry);
+      addTarget(entry);
+    }
+    return targets;
+  }
+
+  for (const rawFile of args.files) {
+    const abs = resolve(cwd, rawFile);
+    if (isDirectory(abs)) {
+      const found = collectEdlFilesInDir(abs);
+      if (found.length === 0) {
+        throw new ConfigError(`No EDL files found in '${rawFile}'.`);
+      }
+      for (const file of found) {
+        assertEntryReadable(file);
+        addTarget(file);
+      }
+      continue;
+    }
+
+    assertEntryReadable(abs);
+    addTarget(abs);
+  }
+
+  return targets;
+};
+
+const runFmtCommand = (
+  rest: readonly string[],
+  cwd: string,
+  stdout: (text: string) => void,
+  stderr: (text: string) => void
+): number => {
+  const args = parseFmtArgs(rest, cwd);
+  if (args.help) {
+    stdout(HELP);
+    return 0;
+  }
+
+  const targets = resolveFmtTargets(args, cwd);
+  let hasFailure = false;
+
+  for (const file of targets) {
+    const original = readFileSync(file, 'utf8');
+    const result = formatEDL(original, file);
+    const label = displayPath(file, cwd);
+    if (!result.ok) {
+      stderr(
+        `${label}:${result.error.line}:${result.error.column} error [syntax]: ${result.error.message}\n`
+      );
+      hasFailure = true;
+      continue;
+    }
+    if (result.changed) {
+      if (args.check) {
+        stdout(`${label}\n`);
+        hasFailure = true;
+      } else {
+        writeFileSync(file, result.formatted, 'utf8');
+      }
+    }
+  }
+
+  return hasFailure ? 1 : 0;
+};
+
 /** Runs the `edl` CLI and returns its POSIX exit status (0, 1 or 2). */
 export const runCli = (argv: readonly string[], io: CliIo = {}): number => {
   const cwd = io.cwd ?? process.cwd();
@@ -501,6 +670,15 @@ export const runCli = (argv: readonly string[], io: CliIo = {}): number => {
   const [command, ...rest] = argv;
   if (command === 'compare') {
     return runCompareCommand(rest, cwd, stdout, stderr);
+  }
+  if (command === 'fmt') {
+    try {
+      return runFmtCommand(rest, cwd, stdout, stderr);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      stderr(`edl: ${message}\n`);
+      return 2;
+    }
   }
   if (command !== 'check') {
     stderr(`edl: unknown command '${command}'. Run 'edl --help' for usage.\n`);

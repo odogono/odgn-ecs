@@ -1,6 +1,6 @@
 # `@odgn/edl-tools`
 
-Command-line tools for checking EDL files before a World starts, written once in TypeScript for both TypeScript and Elixir projects ([ADR 0015](../../../docs/adr/0015-write-edl-authoring-tools-once-in-typescript.md)).
+Command-line tools for checking and formatting EDL files before a World starts, written once in TypeScript for both TypeScript and Elixir projects ([ADR 0015](../../../docs/adr/0015-write-edl-authoring-tools-once-in-typescript.md)).
 
 Runs on Node.js or Bun with no TypeScript project required.
 
@@ -10,6 +10,7 @@ Runs on Node.js or Bun with no TypeScript project required.
 npm install --save-dev @odgn/edl-tools
 # or run without installing locally
 npx @odgn/edl-tools check world.edl
+npx @odgn/edl-tools fmt --check world.edl
 ```
 
 ## Configuration (`edl.json`)
@@ -74,11 +75,11 @@ Default output prints `file:line:column` lines with severity, diagnostic kind, m
 
 Each entry in `diagnostics` uses the standard EDL diagnostic shape (`source`, `line`, `column`, `kind`, `message`, `related`, and optional `name`, `path`, `entry`) plus `severity` (`"error"` or `"warning"`).
 
-| Exit status | Meaning                                                                                      |
-| ----------- | -------------------------------------------------------------------------------------------- |
-| `0`         | Success (no errors; warnings may be present; plain `compare` finished)                       |
-| `1`         | `check` found errors, or `compare --check` found differences                                 |
-| `2`         | Bad usage, unreadable entry file, invalid `edl.json` / catalogue, or invalid `compare` input |
+| Exit status | Meaning                                                                                                                      |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `0`         | Success (no errors; warnings may be present; plain `compare` finished)                                                       |
+| `1`         | `check` found errors, `compare --check` found differences, `fmt --check` found unformatted files, or `fmt` hit syntax errors |
+| `2`         | Bad usage, unreadable file, invalid `edl.json` / catalogue, or invalid `compare` input                                       |
 
 ## `edl compare`
 
@@ -104,3 +105,34 @@ Options:
 - `--root <name>=<dir>`, `--left-root <name>=<dir>`, `--right-root <name>=<dir>`: override named include roots.
 
 Comparison checks EDL sources only; detecting conflicts with play requires [Preflight](../../../spec/edl.md#preflight) against the live World.
+
+## `edl fmt`
+
+```sh
+edl fmt [options] [files...]
+```
+
+Formats EDL files in place using a single canonical layout (no layout options). Passing a directory formats every `.edl` file inside it recursively; passing no files formats the `entries` from the nearest `edl.json`.
+
+### Options
+
+- `--check`: check whether files are already formatted without writing; prints unformatted paths and exits `1` if any file would change.
+- `-c, --config <path>`: use a specific `edl.json` configuration file when no files are given.
+- `--no-config`: ignore `edl.json`.
+
+### Layout rules
+
+- Indent by two spaces, with one property per line in expanded blocks.
+- Keep a block on one line if the author wrote it on one line and the line (including any trailing separator or comment) fits in 100 columns.
+- Put commas between list items and none between map pairs.
+- Reduce runs of blank lines to one.
+- Keep comments, declaration and property order, and the original spelling of strings and numbers. Leave the inside of strings alone, including line breaks.
+- Leave files with syntax errors untouched and exit `1` with the core parser's `syntax` diagnostic.
+
+### EDL hash and Migrations
+
+Formatting changes the EDL text and therefore changes the EDL hash recorded in a World. A World built from the unformatted text will report `isEDLChanged` and need a Migration, which changes nothing because Composition is unchanged.
+
+## Programmatic API
+
+`@odgn/edl-tools` also exports `formatEDL` and `parseTolerant` alongside `checkEntry`, `checkFiles`, `compareCompositions` and `compareEntries`. `parseTolerant` preserves the whole source text, all comments, and exact ranges (0-based offsets, 1-based lines, and 1-based Unicode code point columns), recovering a tree even for incomplete or broken EDL.
