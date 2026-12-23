@@ -28,7 +28,11 @@ afterEach(() => {
   }
 });
 
-const captureCli = (argv: string[], cwd: string, input?: string) => {
+const captureCli = (
+  argv: string[],
+  cwd: string,
+  input?: string | Uint8Array
+) => {
   let stdout = '';
   let stderr = '';
   const code = runCli(argv, {
@@ -311,24 +315,43 @@ describe('edl CLI', () => {
     const root = makeTemp();
     const input = 'include  "missing.edl"\r\noverride   a{}\r\n';
     const formatted = 'include "missing.edl"\r\noverride a {}\r\n';
-    for (const args of [[], ['-']]) {
-      for (const text of [input, formatted]) {
-        expect(captureCli(['fmt', ...args], root, text)).toEqual({
-          code: 0,
-          stderr: '',
-          stdout: formatted
-        });
-        expect(captureCli(['fmt', '--check', ...args], root, text)).toEqual({
-          code: text === input ? 1 : 0,
-          stderr: '',
-          stdout: ''
-        });
-      }
-      const bad = captureCli(['fmt', ...args], root, 'entity a {');
-      expect(bad.code).toBe(1);
-      expect(bad.stdout).toBe('');
-      expect(bad.stderr).toContain('<stdin>:1:');
+    expect(captureCli(['fmt'], root, input).code).toBe(2);
+    expect(captureCli(['fmt', '--check'], root, '').code).toBe(2);
+    expect(captureCli(['fmt', '--check', '-'], root, '').code).toBe(0);
+    for (const text of [input, formatted]) {
+      expect(captureCli(['fmt', '-'], root, text)).toEqual({
+        code: 0,
+        stderr: '',
+        stdout: formatted
+      });
+      expect(captureCli(['fmt', '--check', '-'], root, text)).toEqual({
+        code: text === input ? 1 : 0,
+        stderr: '',
+        stdout: ''
+      });
     }
+    const bad = captureCli(['fmt', '-'], root, 'entity a {');
+    expect(bad.code).toBe(1);
+    expect(bad.stdout).toBe('');
+    expect(bad.stderr).toContain('<stdin>:1:');
+  });
+
+  test('edl fmt refuses invalid UTF-8 before replacing bytes inside literals', () => {
+    const root = makeTemp();
+    const bytes = Buffer.concat([
+      Buffer.from('entity   a { c { x: "'),
+      Buffer.from([255]),
+      Buffer.from('" } }')
+    ]);
+    const path = join(root, 'bad.edl');
+    writeFileSync(path, bytes);
+    for (const arg of ['bad.edl', '-']) {
+      const result = captureCli(['fmt', arg], root, bytes);
+      expect(result.code).toBe(2);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toContain('invalid UTF-8');
+    }
+    expect(readFileSync(path)).toEqual(bytes);
   });
 
   test('fmt and lsp report usage errors and support help', () => {

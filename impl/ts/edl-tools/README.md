@@ -141,11 +141,11 @@ edl fmt --check world.edl shared/atoms.edl
 edl fmt - < world.edl > formatted.edl
 ```
 
-Only explicitly named files are formatted in place. List individual files instead of passing a directory or relying on `edl.json`. The formatter never follows includes. For pipelines, use `-` alone or pipe input with no paths. Formatted text goes to stdout and diagnostics go to stderr.
+Only explicitly named files are formatted in place. List individual files instead of passing a directory or relying on `edl.json`. The formatter never follows includes. For pipelines, pass `-` as the only input. Omitting the input exits `2`, even with redirected stdin. Formatted text goes to stdout and diagnostics go to stderr.
 
 `--check` leaves files untouched and exits `1` if formatting would change the input. It prints the paths of unformatted files. With stdin it leaves stdout empty.
 
-The core parser checks the original and the proposed output without resolving references. Their syntax trees must agree apart from source locations. This works for standalone Overrides, too. On a syntax error or failed verification, the formatter reports `syntax` or `format_mismatch`, leaves that file untouched, continues with the remaining files and exits `1`. Usage and I/O errors exit `2`.
+The core parser checks the original and the proposed output without resolving references. Their syntax trees must agree apart from source locations. This works for standalone Overrides, too. On a syntax error or failed verification, the formatter reports `syntax` or `format_mismatch`, leaves that file untouched, continues with the remaining files and exits `1`. Usage errors, invalid UTF-8 and I/O errors exit `2`.
 
 ### Layout rules
 

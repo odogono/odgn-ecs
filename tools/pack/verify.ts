@@ -18,6 +18,7 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
+import { edlExamples } from '../ci/edl-examples';
 import { PACKAGES, specifier, tarballPrefix } from './pack';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -960,28 +961,24 @@ check(
     ).hasDifferences === true,
   `Node.js runs packed edl compare --check --json and reports exit 1 on differences`
 );
-const edlNodeFmtPipe = Bun.spawnSync(['node', edlBin, 'fmt'], {
+const edlNodeFmtPipe = Bun.spawn(['node', edlBin, 'fmt', '-'], {
   cwd: edlToolsOnly,
-  stdin: Buffer.from('entity   a{}\r\n'),
+  stdin: 'pipe',
   stdout: 'pipe',
   stderr: 'pipe'
 });
+// Start the reader before the producer writes, exercising slow pipelines.
+await Bun.sleep(300);
+edlNodeFmtPipe.stdin.write('entity   a{}\r\n');
+await edlNodeFmtPipe.stdin.end();
 check(
-  edlNodeFmtPipe.exitCode === 0 &&
-    edlNodeFmtPipe.stdout.toString() === 'entity a {}\r\n' &&
-    edlNodeFmtPipe.stderr.length === 0,
-  'Node.js formats piped EDL with the packed CLI'
+  (await edlNodeFmtPipe.exited) === 0 &&
+    (await edlNodeFmtPipe.stdout.text()) === 'entity a {}\r\n' &&
+    (await edlNodeFmtPipe.stderr.text()) === '',
+  'Node.js formats delayed piped EDL with the packed CLI'
 );
 const edlNodeFmtExample = sh(
-  [
-    'node',
-    edlBin,
-    'fmt',
-    '--check',
-    join(edlExample, 'world.edl'),
-    join(edlExample, 'generated.edl'),
-    join(edlExample, 'shared', 'atoms.edl')
-  ],
+  ['node', edlBin, 'fmt', '--check', ...edlExamples],
   edlToolsOnly
 );
 check(

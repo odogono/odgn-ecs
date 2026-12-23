@@ -30,7 +30,7 @@ import type { CheckEntryResult, LoadedConfig } from './types';
 export type CliIo = {
   cwd?: string;
   stderr?: (text: string) => void;
-  stdin?: () => string;
+  stdin?: () => string | Uint8Array;
   stdout?: (text: string) => void;
 };
 
@@ -68,7 +68,7 @@ Options for compare:
 Options for fmt:
       --check                  Check whether files are formatted without writing
   <file>...                    Format only the named files in place
-  -                            Read stdin and write stdout (also accepts piped input without paths)
+  -                            Read stdin and write stdout
   -h, --help                   Show this help message
 
 Options for lsp:
@@ -82,15 +82,15 @@ Exit codes:
 `;
 
 type SharedCliOptions = {
-  configPath?: string;
   files: string[];
   help: boolean;
-  noConfig: boolean;
 };
 
 type ParsedCheckArgs = SharedCliOptions & {
   catalogue?: string;
+  configPath?: string;
   json: boolean;
+  noConfig: boolean;
   requireCatalogue: boolean;
   roots: Record<string, string>;
   warningsAsErrors: boolean;
@@ -102,14 +102,11 @@ type ParsedFmtArgs = SharedCliOptions & {
 
 const parseSharedArgs = (
   argv: readonly string[],
-  cwd: string,
-  handleExtra: (arg: string, takeValue: (flag: string) => string) => boolean,
-  allowConfig = false
+  handleExtra: (arg: string, takeValue: (flag: string) => string) => boolean
 ): SharedCliOptions => {
   const result: SharedCliOptions = {
     files: [],
-    help: false,
-    noConfig: false
+    help: false
   };
 
   let positionalOnly = false;
@@ -127,10 +124,6 @@ const parseSharedArgs = (
       result.help = true;
       continue;
     }
-    if (allowConfig && arg === '--no-config') {
-      result.noConfig = true;
-      continue;
-    }
     const takeValue = (flag: string): string => {
       const value = argv[++i];
       if (value === undefined) {
@@ -138,29 +131,12 @@ const parseSharedArgs = (
       }
       return value;
     };
-    if (
-      allowConfig &&
-      (arg === '-c' || arg === '--config' || arg === '--project')
-    ) {
-      result.configPath = resolve(cwd, takeValue(arg));
-      continue;
-    }
-    if (
-      allowConfig &&
-      (arg.startsWith('--config=') || arg.startsWith('--project='))
-    ) {
-      result.configPath = resolve(cwd, arg.slice(arg.indexOf('=') + 1));
-      continue;
-    }
     if (handleExtra(arg, takeValue)) {
       continue;
     }
     throw new ConfigError(`Unknown option '${arg}'.`);
   }
 
-  if (result.configPath && result.noConfig) {
-    throw new ConfigError('Cannot combine --config with --no-config.');
-  }
   return result;
 };
 
@@ -188,64 +164,78 @@ const parseCheckArgs = (
   argv: readonly string[],
   cwd: string
 ): ParsedCheckArgs => {
+  let configPath: string | undefined;
+  let noConfig = false;
   let requireCatalogue = false;
   let warningsAsErrors = false;
   let catalogue: string | undefined;
   let json = false;
   const roots: Record<string, string> = {};
 
-  const shared = parseSharedArgs(
-    argv,
-    cwd,
-    (arg, takeValue) => {
-      if (arg === '--require-catalogue') {
-        requireCatalogue = true;
-        return true;
-      }
-      if (arg === '--warnings-as-errors') {
-        warningsAsErrors = true;
-        return true;
-      }
-      if (arg === '--json') {
-        json = true;
-        return true;
-      }
-      if (arg === '--catalogue') {
-        catalogue = resolve(cwd, takeValue(arg));
-        return true;
-      }
-      if (arg.startsWith('--catalogue=')) {
-        catalogue = resolve(cwd, arg.slice('--catalogue='.length));
-        return true;
-      }
-      if (arg === '--root') {
-        const [name, dir] = parseRootSpec(takeValue(arg), cwd);
-        roots[name] = dir;
-        return true;
-      }
-      if (arg.startsWith('--root=')) {
-        const [name, dir] = parseRootSpec(arg.slice('--root='.length), cwd);
-        roots[name] = dir;
-        return true;
-      }
-      return false;
-    },
-    true
-  );
+  const shared = parseSharedArgs(argv, (arg, takeValue) => {
+    if (arg === '--no-config') {
+      noConfig = true;
+      return true;
+    }
+    if (arg === '-c' || arg === '--config' || arg === '--project') {
+      configPath = resolve(cwd, takeValue(arg));
+      return true;
+    }
+    if (arg.startsWith('--config=') || arg.startsWith('--project=')) {
+      configPath = resolve(cwd, arg.slice(arg.indexOf('=') + 1));
+      return true;
+    }
+    if (arg === '--require-catalogue') {
+      requireCatalogue = true;
+      return true;
+    }
+    if (arg === '--warnings-as-errors') {
+      warningsAsErrors = true;
+      return true;
+    }
+    if (arg === '--json') {
+      json = true;
+      return true;
+    }
+    if (arg === '--catalogue') {
+      catalogue = resolve(cwd, takeValue(arg));
+      return true;
+    }
+    if (arg.startsWith('--catalogue=')) {
+      catalogue = resolve(cwd, arg.slice('--catalogue='.length));
+      return true;
+    }
+    if (arg === '--root') {
+      const [name, dir] = parseRootSpec(takeValue(arg), cwd);
+      roots[name] = dir;
+      return true;
+    }
+    if (arg.startsWith('--root=')) {
+      const [name, dir] = parseRootSpec(arg.slice('--root='.length), cwd);
+      roots[name] = dir;
+      return true;
+    }
+    return false;
+  });
+  if (configPath && noConfig) {
+    throw new ConfigError('Cannot combine --config with --no-config.');
+  }
 
   return {
     ...shared,
     catalogue,
+    configPath,
     json,
+    noConfig,
     requireCatalogue,
     roots,
     warningsAsErrors
   };
 };
 
-const parseFmtArgs = (argv: readonly string[], cwd: string): ParsedFmtArgs => {
+const parseFmtArgs = (argv: readonly string[]): ParsedFmtArgs => {
   let check = false;
-  const shared = parseSharedArgs(argv, cwd, arg => {
+  const shared = parseSharedArgs(argv, arg => {
     if (arg === '--check') {
       check = true;
       return true;
@@ -256,7 +246,7 @@ const parseFmtArgs = (argv: readonly string[], cwd: string): ParsedFmtArgs => {
 };
 
 const resolveDefaultConfig = (
-  args: Pick<SharedCliOptions, 'noConfig'>,
+  args: Pick<ParsedCheckArgs, 'noConfig'>,
   cwd: string,
   explicitConfig?: LoadedConfig
 ): LoadedConfig => {
@@ -686,16 +676,23 @@ const runFmtCommand = (
   cwd: string,
   stdout: (text: string) => void,
   stderr: (text: string) => void,
-  stdin?: () => string
+  stdin?: () => string | Uint8Array
 ): number => {
-  const args = parseFmtArgs(rest, cwd);
+  const args = parseFmtArgs(rest);
   if (args.help) {
     stdout(HELP);
     return 0;
   }
 
-  const formatInput = (original: string, file?: string): boolean => {
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  const formatInput = (input: string | Uint8Array, file?: string): boolean => {
     const label = file ? displayPath(file, cwd) : '<stdin>';
+    let original: string;
+    try {
+      original = typeof input === 'string' ? input : decoder.decode(input);
+    } catch {
+      throw new ConfigError(`${label}: invalid UTF-8.`);
+    }
     const result = formatEDL(original, file ?? label);
     if (!result.ok) {
       stderr(
@@ -717,12 +714,15 @@ const runFmtCommand = (
     return true;
   };
 
-  if (args.files.length === 0 || args.files.includes('-')) {
+  if (args.files.length === 0) {
+    throw new ConfigError('Pass individual EDL files or - for stdin.');
+  }
+  if (args.files.includes('-')) {
     if (args.files.length > 1) {
       throw new ConfigError('Pass stdin (-) alone, without file paths.');
     }
     if (!stdin) {
-      throw new ConfigError('Pass individual EDL files or pipe EDL to stdin.');
+      throw new ConfigError('Pipe EDL to stdin when using -.');
     }
     return formatInput(stdin()) ? 0 : 1;
   }
@@ -733,7 +733,7 @@ const runFmtCommand = (
   }
   let hasFailure = false;
   for (const file of targets) {
-    if (!formatInput(readFileSync(file, 'utf8'), file)) {
+    if (!formatInput(readFileSync(file), file)) {
       hasFailure = true;
     }
   }

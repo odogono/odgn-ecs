@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
-import { exit } from 'node:process';
 import { isatty } from 'node:tty';
 
 import { parseLspArgs, runCli } from './cli-main';
@@ -11,16 +10,16 @@ if (argv[0] === 'lsp') {
   try {
     const args = parseLspArgs(argv.slice(1));
     if (args.help) {
-      exit(runCli(argv));
+      process.exit(runCli(argv));
     }
     startLspServer();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     process.stderr.write(`edl: ${message}\n`);
-    exit(2);
+    process.exit(2);
   }
 } else {
   process.exitCode = runCli(argv, {
-    stdin: isatty(0) ? undefined : () => readFileSync(0, 'utf8')
+    stdin: isatty(0) ? undefined : () => readFileSync(0)
   });
 }
