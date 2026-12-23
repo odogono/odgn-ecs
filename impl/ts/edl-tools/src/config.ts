@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { parseCatalogue } from '@odgn/ecs/store';
@@ -39,12 +39,15 @@ export const isDirectory = (path: string): boolean => {
  * Walks up from `startPath` (a file or directory) looking for `edl.json`.
  * Returns the resolved path of the nearest config file, or `undefined`.
  */
-export const findConfig = (startPath: string): string | undefined => {
+export const findConfig = (
+  startPath: string,
+  matches = isFile
+): string | undefined => {
   const abs = resolve(startPath);
   let dir = isDirectory(abs) ? abs : dirname(abs);
   for (;;) {
     const candidate = join(dir, CONFIG_FILENAME);
-    if (existsSync(candidate) && isFile(candidate)) {
+    if (matches(candidate)) {
       return candidate;
     }
     const parent = dirname(dir);

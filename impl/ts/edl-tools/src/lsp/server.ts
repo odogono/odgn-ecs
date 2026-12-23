@@ -170,6 +170,21 @@ export const createLspServer = (options: LspServerOptions = {}): LspServer => {
         diagnostics.set(path, workspace.computeDiagnostics(path));
       }
     }
+    // Clients may normalise distinct URI spellings to one document. Clear the
+    // previous spelling before publishing its replacement.
+    for (const uri of published) {
+      const path = uriToFilePath(uri);
+      if (
+        !path ||
+        !diagnostics.has(path) ||
+        (open.get(path) ?? filePathToUri(path)) !== uri
+      ) {
+        sendNotification('textDocument/publishDiagnostics', {
+          diagnostics: [],
+          uri
+        });
+      }
+    }
     const next = new Set<string>();
     for (const [path, items] of diagnostics) {
       const uri = open.get(path) ?? filePathToUri(path);
@@ -186,16 +201,9 @@ export const createLspServer = (options: LspServerOptions = {}): LspServer => {
         diagnostics: items,
         uri
       });
-      published.delete(uri);
       if (items.length || open.has(path)) {
         next.add(uri);
       }
-    }
-    for (const uri of published) {
-      sendNotification('textDocument/publishDiagnostics', {
-        diagnostics: [],
-        uri
-      });
     }
     published = next;
   };

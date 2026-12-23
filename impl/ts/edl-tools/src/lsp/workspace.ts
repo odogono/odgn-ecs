@@ -1,4 +1,10 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import {
+  accessSync,
+  constants,
+  existsSync,
+  readFileSync,
+  readdirSync
+} from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
 import { composeEDL, type EDLComposition } from '@odgn/ecs/edl';
@@ -14,6 +20,7 @@ import {
 import { checkEntry, resolveIncludeTarget } from '../check';
 import {
   CONFIG_FILENAME,
+  findConfig,
   isDirectory,
   isFile,
   parseConfig,
@@ -431,22 +438,25 @@ const disambiguateEntryLabels = (
     for (const entry of group) {
       entry.entryLabel = displayPath(entry.entryPath, baseDir);
     }
-    // If two different configs list the exact same entry file, append config path.
-    const stillColliding = new Map<string, EntryContext[]>();
-    for (const entry of group) {
-      const list = stillColliding.get(entry.entryLabel) ?? [];
-      list.push(entry);
-      stillColliding.set(entry.entryLabel, list);
+  }
+  // Expanding one label may make it collide with a different group's label.
+  const labels = new Set<string>();
+  const collisions = new Set<string>();
+  for (const { entryLabel } of entries) {
+    if (labels.has(entryLabel)) {
+      collisions.add(entryLabel);
     }
-    for (const dupes of stillColliding.values()) {
-      if (dupes.length < 2) {
-        continue;
-      }
-      for (const entry of dupes) {
-        if (entry.configPath) {
-          entry.entryLabel = `${entry.entryLabel} (${displayPath(entry.configPath, baseDir)})`;
-        }
-      }
+    labels.add(entryLabel);
+  }
+  if (!collisions.size) {
+    return;
+  }
+  const base = commonAncestorDir(
+    entries.map(e => join(e.configDir, CONFIG_FILENAME))
+  );
+  for (const entry of entries) {
+    if (entry.configPath && collisions.has(entry.entryLabel)) {
+      entry.entryLabel = `${entry.entryLabel} (${displayPath(entry.configPath, base)})`;
     }
   }
 };
@@ -641,7 +651,19 @@ export class EdlWorkspace {
       };
     }
     try {
-      return { config: parseConfig(text, abs) };
+      const config = parseConfig(text, abs);
+      const missing = config.entries.filter(path => !this.entryReadable(path));
+      // Valid siblings still provide context even when another entry is unavailable.
+      if (missing.length) {
+        return {
+          config,
+          error: {
+            message: `Cannot read EDL entries: ${missing.map(path => displayPath(path, config.dir)).join(', ')}`,
+            path: abs
+          }
+        };
+      }
+      return { config };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return { error: { message, path: abs } };
@@ -663,17 +685,24 @@ export class EdlWorkspace {
   }
 
   private nearestConfigPath(filePath: string): string | undefined {
-    let dir = dirname(filePath);
-    for (;;) {
-      const path = join(dir, CONFIG_FILENAME);
-      if (this.openDocs.has(path) || isFile(path)) {
-        return path;
-      }
-      const parent = dirname(dir);
-      if (parent === dir) {
-        return undefined;
-      }
-      dir = parent;
+    return findConfig(
+      dirname(filePath),
+      path => this.openDocs.has(path) || isFile(path)
+    );
+  }
+
+  private entryReadable(path: string): boolean {
+    if (this.openDocs.has(path)) {
+      return true;
+    }
+    if (!isFile(path)) {
+      return false;
+    }
+    try {
+      accessSync(path, constants.R_OK);
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -747,7 +776,8 @@ export class EdlWorkspace {
         if (cfgPath === nearestAbs) {
           nearestConfig = loaded.config;
         }
-      } else if (loaded.error) {
+      }
+      if (loaded.error) {
         configErrors.push(loaded.error);
         if (cfgPath === nearestAbs) {
           nearestConfigError = loaded.error;
@@ -924,7 +954,7 @@ export class EdlWorkspace {
         if (seenEntryKeys.has(key)) {
           continue;
         }
-        if (!this.openDocs.has(entryAbs) && !isFile(entryAbs)) {
+        if (!this.entryReadable(entryAbs)) {
           continue;
         }
         const reachableDocs = this.collectReachableDocs(entryAbs, cfg.roots);
@@ -999,7 +1029,9 @@ export class EdlWorkspace {
     const diagnostics: LspDiagnostic[] = [];
     const headerRange = firstLineRange(text);
 
-    if (ctx.standalone && !ctx.nearestConfigError) {
+    // A project outside this file's ancestors may reach it through an include.
+    const unknownReachability = ctx.standalone && ctx.configErrors.length > 0;
+    if (ctx.standalone && !unknownReachability) {
       const hintMessage = ctx.nearestConfig
         ? `Not reached by any entry point in ${displayPath(ctx.nearestConfig.path, dirname(abs))}; checking this file as its own entry.`
         : 'Not reached by any configured edl.json entry point; checking this file as its own entry.';
@@ -1020,8 +1052,7 @@ export class EdlWorkspace {
     const merged = new Map<string, MergedBucket>();
 
     for (const entry of ctx.entries) {
-      const blocked =
-        entry.catalogueError || (ctx.standalone && ctx.nearestConfigError);
+      const blocked = entry.catalogueError || unknownReachability;
       for (const diag of entry.checkResult.diagnostics) {
         if (blocked && diag.kind !== 'syntax') {
           continue;

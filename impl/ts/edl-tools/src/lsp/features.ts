@@ -1535,10 +1535,13 @@ const collectEntrySymbols = (entry: EntryContext) => {
       }
     }
   }
+  const atomBlocks = new Map<string, BlockDeclaration>();
+  const entityBlocks: BlockDeclaration[] = [];
   for (const doc of entry.reachableDocs.values()) {
     for (const decl of doc.declarations) {
       if (decl.kind === 'atom' && decl.name) {
         atoms.add(decl.name.value);
+        atomBlocks.set(decl.name.value, decl);
       } else if (
         (decl.kind === 'entity' || decl.kind === 'override') &&
         decl.name
@@ -1546,11 +1549,34 @@ const collectEntrySymbols = (entry: EntryContext) => {
         if (decl.kind === 'entity') {
           entities.add(decl.name.value);
         }
-        for (const comp of decl.components) {
-          recordEntityComp(decl.name.value, comp.name.value);
-          for (const prop of comp.properties) {
-            recordEntityComp(decl.name.value, comp.name.value, prop.name.value);
+        entityBlocks.push(decl);
+      }
+    }
+  }
+  // A partially typed Reference can prevent Composition. Follow the tolerant
+  // base lists after indexing all files, including forward and cyclic bases.
+  for (const block of entityBlocks) {
+    const name = block.name!.value;
+    const pending = [block];
+    const seen = new Set<BlockDeclaration>();
+    while (pending.length) {
+      const decl = pending.pop()!;
+      if (seen.has(decl)) {
+        continue;
+      }
+      seen.add(decl);
+      if (!entry.composition) {
+        for (const base of decl.bases?.bases ?? []) {
+          const atom = atomBlocks.get(base.value);
+          if (atom) {
+            pending.push(atom);
           }
+        }
+      }
+      for (const comp of decl.components) {
+        recordEntityComp(name, comp.name.value);
+        for (const prop of comp.properties) {
+          recordEntityComp(name, comp.name.value, prop.name.value);
         }
       }
     }
@@ -1602,23 +1628,26 @@ export const provideCompletion = (
   // Keep each schema intact until its suggestions have been calculated.
   const suggestions = new Map<
     string,
-    { item: LspCompletionItem; labels: Set<string> }
+    { item: LspCompletionItem; labels: Map<string, string> }
   >();
   for (const entry of entries) {
     for (const item of completeEntry(doc, abs, position, entry)) {
       const key = item.label;
-      const match = suggestions.get(key) ?? { item, labels: new Set<string>() };
+      const match = suggestions.get(key) ?? {
+        item,
+        labels: new Map<string, string>()
+      };
       if (match.item.detail !== item.detail) {
         delete match.item.detail;
       }
-      match.labels.add(entry.entryLabel);
+      match.labels.set(entry.entryKey, entry.entryLabel);
       suggestions.set(key, match);
     }
   }
   const items = [...suggestions.values()].map(({ item, labels }) => {
     const common = labels.size === entries.length;
     if (!common) {
-      item.detail = [item.detail, `(${[...labels].join(', ')})`]
+      item.detail = [item.detail, `(${[...labels.values()].join(', ')})`]
         .filter(Boolean)
         .join(' ');
     }

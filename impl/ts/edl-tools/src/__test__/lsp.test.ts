@@ -164,6 +164,10 @@ class LspTestClient {
     });
   }
 
+  diagnosticsSince(cursor: number) {
+    return this.diagLog.slice(cursor);
+  }
+
   diagCursor(): number {
     return this.diagLog.length;
   }
@@ -1645,4 +1649,171 @@ describe('edl lsp over stdio', () => {
       expect(await client.shutdownAndExit()).toBe(0);
     });
   }
+  test('completes inherited Components and properties while typing a Reference', async () => {
+    const dir = makeTemp();
+    const client = new LspTestClient();
+    await client.initialize(dir);
+    const uri = filePathToUri(join(dir, 'world.edl'));
+    const prefix = [
+      'def position { x: int }',
+      'def link { target: eid }',
+      'atom base { position { x: 1 } }',
+      'atom derived : base {}',
+      'entity gate : derived {}',
+      'entity user { link { target: '
+    ];
+    client.notify('textDocument/didOpen', {
+      textDocument: { languageId: 'edl', text: '', uri, version: 1 }
+    });
+    let version = 1;
+    for (const [ref, label] of [
+      ['$gate.', 'position'],
+      ['$gate.po', 'position'],
+      ['$gate.position.', 'x']
+    ] as const) {
+      const text = prefix.join('\n') + ref;
+      client.notify('textDocument/didChange', {
+        contentChanges: [{ text }],
+        textDocument: { uri, version: ++version }
+      });
+      const items = await client.request<LspCompletionItem[]>(
+        'textDocument/completion',
+        {
+          position: { character: prefix[5]!.length + ref.length, line: 5 },
+          textDocument: { uri }
+        }
+      );
+      expect(items.map(item => item.label)).toEqual([label]);
+    }
+    expect(await client.shutdownAndExit()).toBe(0);
+  });
+
+  test('retains config errors across client URI spellings and clears missing entries on buffer open', async () => {
+    const dir = join(makeTemp(), '@game');
+    mkdirSync(dir);
+    const path = join(dir, 'edl.json');
+    const uri = filePathToUri(path).replace('@', '%40');
+    writeFileSync(path, '{');
+    const client = new LspTestClient();
+    await client.initialize(dir);
+    await client.waitForDiagnostics(filePathToUri(path), () => true, 0);
+    for (const method of ['didOpen', 'didClose']) {
+      const cursor = client.diagCursor();
+      client.notify('textDocument/' + method, {
+        textDocument: { languageId: 'json', text: '{', uri, version: 1 }
+      });
+      await client.request('textDocument/documentSymbol', {
+        textDocument: { uri }
+      });
+      expect(client.diagnosticsSince(cursor).at(-1)?.diagnostics[0]?.code).toBe(
+        'invalid_config'
+      );
+    }
+    let cursor = client.diagCursor();
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'json',
+        text: JSON.stringify({ entries: ['missing.edl'] }),
+        uri,
+        version: 2
+      }
+    });
+    const missing = await client.waitForDiagnostics(uri, () => true, cursor);
+    expect(missing.diagnostics[0]?.message).toContain('missing.edl');
+    cursor = client.diagCursor();
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'edl',
+        text: 'entity a {}',
+        uri: filePathToUri(join(dir, 'missing.edl')),
+        version: 1
+      }
+    });
+    expect(
+      (await client.waitForDiagnostics(uri, () => true, cursor)).diagnostics
+    ).toEqual([]);
+    expect(await client.shutdownAndExit()).toBe(0);
+  });
+
+  test('suspends standalone errors on an external Override while its project is invalid', async () => {
+    const dir = makeTemp();
+    mkdirSync(join(dir, 'game'));
+    const cfg = join(dir, 'game/edl.json');
+    writeFileSync(cfg, JSON.stringify({ entries: ['world.edl'] }));
+    writeFileSync(
+      join(dir, 'game/world.edl'),
+      'entity a {}\ninclude "../shared.edl"'
+    );
+    const uri = filePathToUri(join(dir, 'shared.edl'));
+    const client = new LspTestClient();
+    await client.initialize(dir);
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'edl',
+        text: 'override a {}',
+        uri,
+        version: 1
+      }
+    });
+    expect(
+      (await client.waitForDiagnostics(uri, () => true, 0)).diagnostics
+    ).toEqual([]);
+    let cursor = client.diagCursor();
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'json',
+        text: '{',
+        uri: filePathToUri(cfg),
+        version: 1
+      }
+    });
+    expect(
+      (await client.waitForDiagnostics(uri, () => true, cursor)).diagnostics
+    ).toEqual([]);
+    cursor = client.diagCursor();
+    client.notify('textDocument/didChange', {
+      contentChanges: [{ text: 'override a {' }],
+      textDocument: { uri, version: 2 }
+    });
+    expect(
+      (
+        await client.waitForDiagnostics(uri, () => true, cursor)
+      ).diagnostics.map(d => d.code)
+    ).toEqual(['syntax']);
+    expect(await client.shutdownAndExit()).toBe(0);
+  });
+
+  test('counts entry keys when nested projects share the same entry file', async () => {
+    const dir = makeTemp();
+    mkdirSync(join(dir, 'game'));
+    writeFileSync(
+      join(dir, 'edl.json'),
+      JSON.stringify({ entries: ['world.edl', 'game/world.edl'] })
+    );
+    writeFileSync(
+      join(dir, 'game/edl.json'),
+      JSON.stringify({ entries: ['world.edl'] })
+    );
+    writeFileSync(join(dir, 'world.edl'), 'include "shared.edl"');
+    writeFileSync(join(dir, 'game/world.edl'), 'include "../shared.edl"');
+    const client = new LspTestClient();
+    await client.initialize(dir);
+    const uri = filePathToUri(join(dir, 'shared.edl'));
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'edl',
+        text: 'def position { x: int }\nentity a {  }',
+        uri,
+        version: 1
+      }
+    });
+    const items = await client.request<LspCompletionItem[]>(
+      'textDocument/completion',
+      { position: { character: 11, line: 1 }, textDocument: { uri } }
+    );
+    expect(items.find(i => i.label === 'position')?.sortText).toBe(
+      '0_position'
+    );
+    expect(await client.shutdownAndExit()).toBe(0);
+  });
 });
