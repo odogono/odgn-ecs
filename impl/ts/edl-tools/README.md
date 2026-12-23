@@ -74,8 +74,33 @@ Default output prints `file:line:column` lines with severity, diagnostic kind, m
 
 Each entry in `diagnostics` uses the standard EDL diagnostic shape (`source`, `line`, `column`, `kind`, `message`, `related`, and optional `name`, `path`, `entry`) plus `severity` (`"error"` or `"warning"`).
 
-| Exit status | Meaning                                                             |
-| ----------- | ------------------------------------------------------------------- |
-| `0`         | Success (no errors; warnings may be present)                        |
-| `1`         | `check` found errors                                                |
-| `2`         | Bad usage, unreadable entry file, or invalid `edl.json` / catalogue |
+| Exit status | Meaning                                                                                      |
+| ----------- | -------------------------------------------------------------------------------------------- |
+| `0`         | Success (no errors; warnings may be present; plain `compare` finished)                       |
+| `1`         | `check` found errors, or `compare --check` found differences                                 |
+| `2`         | Bad usage, unreadable entry file, invalid `edl.json` / catalogue, or invalid `compare` input |
+
+## `edl compare`
+
+```sh
+edl compare [options] <left> <right>
+```
+
+Compares two EDL entry points (each resolving its own nearest `edl.json` for include `roots`, or pass a directory with a single-entry `edl.json`) and reports a **Comparison** of effective values after Atom inheritance, Overrides and References. Host `catalogue` files are not compared because Comparison covers EDL Compositions only and does not apply Store defaults.
+
+- **Named Entities** match by Definition name. When an Entity declares `was <old>`, it matches `<old>` on the left if `<old>` is gone from the right.
+- **Atoms** and **Component Definitions (`def`)** match by name and appear in their own sections.
+- **Anonymous Entities** are compared as a multiset, ignoring declaration order and line positions.
+- **Defaults** are not applied, so an omitted property differs from one set explicitly (including explicit `null` or a value equal to a column's default).
+- **Lineage** changes are listed separately; moving a value into an Atom without changing any effective Entity value reports no Entity value changes.
+- **Grouping & attribution:** effective Entity changes are grouped by the winning declaration on each side (following path References to the declaration that supplied the target's value), showing earlier contributions and any Entities that inherited from the same Atom but stayed unchanged because of an Override or later declaration.
+- Moving a declaration to another line or file without changing effective values is not a difference.
+
+Options:
+
+- `--check`: exit `1` when differences are found (`0` when identical). Plain `edl compare` exits `0` even when differences are found.
+- `--json`: print one versioned JSON object (`version: 1`) listing every changed, added, removed and renamed Entity in full, alongside groups, Atoms, Component Definitions, Lineage and anonymous Entities.
+- `--no-config`: ignore `edl.json` on both sides.
+- `--root <name>=<dir>`, `--left-root <name>=<dir>`, `--right-root <name>=<dir>`: override named include roots.
+
+Comparison checks EDL sources only; detecting conflicts with play requires [Preflight](../../../spec/edl.md#preflight) against the live World.

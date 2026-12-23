@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { relative, resolve as resolvePath } from 'node:path';
+import { resolve as resolvePath } from 'node:path';
 
 import {
   EDLError,
@@ -37,6 +37,7 @@ import {
 } from '@odgn/ecs/store';
 
 import { findDuplicateMapKeys } from './map-keys';
+import { displayPath } from './paths';
 import {
   CHECK_OUTPUT_VERSION,
   type CheckDiagnostic,
@@ -961,14 +962,6 @@ export const checkFiles = (options: CheckFilesOptions): CheckResult => {
     ok: !diagnostics.some(d => d.severity === 'error'),
     version: CHECK_OUTPUT_VERSION
   };
-};
-
-const displayPath = (file: string, cwd: string): string => {
-  if (file === '<input>') {
-    return file;
-  }
-  const rel = relative(cwd, file);
-  return rel && !rel.startsWith('..') ? rel : file;
 };
 
 /** Formats diagnostics for human readers (`file:line:column ...`). */
