@@ -86,7 +86,7 @@ Each entry in `diagnostics` uses the standard EDL diagnostic shape (`source`, `l
 edl compare [options] <left> <right>
 ```
 
-Compares two EDL entry points (each resolving its own nearest `edl.json`, or pass a directory with a single-entry `edl.json`) and reports a **Comparison** of effective values after Atom inheritance, Overrides and References.
+Compares two EDL entry points (each resolving its own nearest `edl.json` for include `roots`, or pass a directory with a single-entry `edl.json`) and reports a **Comparison** of effective values after Atom inheritance, Overrides and References. Host `catalogue` files are not compared because Comparison covers EDL Compositions only and does not apply Store defaults.
 
 - **Named Entities** match by Definition name. When an Entity declares `was <old>`, it matches `<old>` on the left if `<old>` is gone from the right.
 - **Atoms** and **Component Definitions (`def`)** match by name and appear in their own sections.

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { relative, resolve as resolvePath } from 'node:path';
+import { resolve as resolvePath } from 'node:path';
 
 import {
   composeEDL,
@@ -15,6 +15,8 @@ import {
   type ComponentData,
   type EDLComponentDef
 } from '@odgn/ecs/internal/edl';
+
+import { displayPath } from './paths';
 
 export const COMPARE_OUTPUT_VERSION = 1;
 
@@ -67,7 +69,7 @@ export type LineageChange = {
   to: string[];
 };
 
-export type PropertyDiff = {
+export type PropertyChange = {
   after: CompareValueState;
   before: CompareValueState;
   component: string;
@@ -100,7 +102,7 @@ export type EntityRename = {
 };
 
 export type EntityChange = {
-  changes: PropertyDiff[];
+  changes: PropertyChange[];
   from?: string;
   leftLocation: EDLLocation;
   name: string;
@@ -108,7 +110,7 @@ export type EntityChange = {
 };
 
 export type AtomChange = {
-  changes: PropertyDiff[];
+  changes: PropertyChange[];
   leftLocation: EDLLocation;
   name: string;
   rightLocation: EDLLocation;
@@ -124,10 +126,11 @@ export type PropertyChangeGroup = {
   before: CompareValueState;
   component: string;
   componentAction?: 'added' | 'removed';
-  earlier: OriginRef[];
   entities: string[];
+  leftEarlier: OriginRef[];
   leftOrigin?: OriginRef;
   property?: string;
+  rightEarlier: OriginRef[];
   rightOrigin?: OriginRef;
   unchanged: UnchangedOverride[];
 };
@@ -411,15 +414,15 @@ const compareDefinitions = (
   return { added, changed, removed };
 };
 
-// -- Entity / Atom component diffing ------------------------------------------
+// -- Entity / Atom component comparison ---------------------------------------
 
-const diffEntityComponents = (
+const compareEntityComponents = (
   left: ComposedEntity,
   right: ComposedEntity,
   leftEntities: ReadonlyMap<string, ComposedEntity>,
   rightEntities: ReadonlyMap<string, ComposedEntity>
-): PropertyDiff[] => {
-  const diffs: PropertyDiff[] = [];
+): PropertyChange[] => {
+  const changes: PropertyChange[] = [];
   const compNames = [
     ...new Set([
       ...Object.keys(left.components),
@@ -436,7 +439,7 @@ const diffEntityComponents = (
     if (!lFields && rFields) {
       const propNames = Object.keys(rFields).sort(compareCodePoints);
       if (propNames.length === 0) {
-        diffs.push({
+        changes.push({
           after: { present: true, value: {} },
           before: { present: false },
           component: comp,
@@ -450,7 +453,7 @@ const diffEntityComponents = (
       } else {
         for (const prop of propNames) {
           const rPropProv = right.provenance[comp]?.[prop];
-          diffs.push({
+          changes.push({
             after: { present: true, value: rFields[prop] },
             before: { present: false },
             component: comp,
@@ -472,7 +475,7 @@ const diffEntityComponents = (
     if (lFields && !rFields) {
       const propNames = Object.keys(lFields).sort(compareCodePoints);
       if (propNames.length === 0) {
-        diffs.push({
+        changes.push({
           after: { present: false },
           before: { present: true, value: {} },
           component: comp,
@@ -486,7 +489,7 @@ const diffEntityComponents = (
       } else {
         for (const prop of propNames) {
           const lPropProv = left.provenance[comp]?.[prop];
-          diffs.push({
+          changes.push({
             after: { present: false },
             before: { present: true, value: lFields[prop] },
             component: comp,
@@ -520,7 +523,7 @@ const diffEntityComponents = (
       }
       const lPropProv = left.provenance[comp]?.[prop];
       const rPropProv = right.provenance[comp]?.[prop];
-      diffs.push({
+      changes.push({
         after: rPresent
           ? { present: true, value: rFields[prop] }
           : { present: false },
@@ -545,7 +548,7 @@ const diffEntityComponents = (
     }
   }
 
-  return diffs;
+  return changes;
 };
 
 // -- Grouping effective changes by winning declaration ------------------------
@@ -574,10 +577,11 @@ const buildPropertyGroups = (
     before: CompareValueState;
     component: string;
     componentAction?: 'added' | 'removed';
-    earlier: Map<string, OriginRef>;
     entities: string[];
+    leftEarlier: Map<string, OriginRef>;
     leftOrigin?: OriginRef;
     property?: string;
+    rightEarlier: Map<string, OriginRef>;
     rightOrigin?: OriginRef;
   };
 
@@ -585,48 +589,56 @@ const buildPropertyGroups = (
   const changedByEntityProp = new Set<string>();
 
   for (const ec of entityChanges) {
-    for (const diff of ec.changes) {
-      const propKey = `${ec.name}\0${diff.component}\0${diff.property ?? ''}`;
+    for (const change of ec.changes) {
+      const propKey = `${ec.name}\0${change.component}\0${change.property ?? ''}`;
       changedByEntityProp.add(propKey);
       const groupKey = [
-        diff.component,
-        diff.property ?? '',
-        diff.componentAction ?? '',
-        stateKey(diff.before),
-        stateKey(diff.after),
-        originIdentityKey(diff.leftOrigin),
-        originIdentityKey(diff.rightOrigin)
+        change.component,
+        change.property ?? '',
+        change.componentAction ?? '',
+        stateKey(change.before),
+        stateKey(change.after),
+        originIdentityKey(change.leftOrigin),
+        originIdentityKey(change.rightOrigin)
       ].join('\0');
 
       let entry = groups.get(groupKey);
       if (!entry) {
         entry = {
-          after: diff.after,
-          before: diff.before,
-          component: diff.component,
-          componentAction: diff.componentAction,
-          earlier: new Map(),
+          after: change.after,
+          before: change.before,
+          component: change.component,
+          componentAction: change.componentAction,
           entities: [],
-          leftOrigin: diff.leftOrigin,
-          property: diff.property,
-          rightOrigin: diff.rightOrigin
+          leftEarlier: new Map(),
+          leftOrigin: change.leftOrigin,
+          property: change.property,
+          rightEarlier: new Map(),
+          rightOrigin: change.rightOrigin
         };
         groups.set(groupKey, entry);
       } else {
         if (
           entry.rightOrigin?.via &&
-          diff.rightOrigin &&
-          !diff.rightOrigin.via
+          change.rightOrigin &&
+          !change.rightOrigin.via
         ) {
-          entry.rightOrigin = diff.rightOrigin;
+          entry.rightOrigin = change.rightOrigin;
         }
-        if (entry.leftOrigin?.via && diff.leftOrigin && !diff.leftOrigin.via) {
-          entry.leftOrigin = diff.leftOrigin;
+        if (
+          entry.leftOrigin?.via &&
+          change.leftOrigin &&
+          !change.leftOrigin.via
+        ) {
+          entry.leftOrigin = change.leftOrigin;
         }
       }
       entry.entities.push(ec.name);
-      for (const prior of diff.rightEarlier) {
-        entry.earlier.set(originIdentityKey(prior), prior);
+      for (const prior of change.leftEarlier) {
+        entry.leftEarlier.set(originIdentityKey(prior), prior);
+      }
+      for (const prior of change.rightEarlier) {
+        entry.rightEarlier.set(originIdentityKey(prior), prior);
       }
     }
   }
@@ -691,10 +703,11 @@ const buildPropertyGroups = (
       ...(entry.componentAction
         ? { componentAction: entry.componentAction }
         : {}),
-      earlier: [...entry.earlier.values()],
       entities: entry.entities,
+      leftEarlier: [...entry.leftEarlier.values()],
       ...(entry.leftOrigin ? { leftOrigin: entry.leftOrigin } : {}),
       ...(entry.property !== undefined ? { property: entry.property } : {}),
+      rightEarlier: [...entry.rightEarlier.values()],
       ...(entry.rightOrigin ? { rightOrigin: entry.rightOrigin } : {}),
       unchanged
     });
@@ -719,10 +732,10 @@ const serialiseValueState = (state: CompareValueState): CompareValueState => {
   return { present: true, value: cloneValue(state.value) };
 };
 
-const serialisePropertyDiff = (diff: PropertyDiff): PropertyDiff => ({
-  ...diff,
-  after: serialiseValueState(diff.after),
-  before: serialiseValueState(diff.before)
+const serialisePropertyChange = (change: PropertyChange): PropertyChange => ({
+  ...change,
+  after: serialiseValueState(change.after),
+  before: serialiseValueState(change.before)
 });
 
 // -- Anonymous Entities (multiset comparison, ignoring order & locations) -----
@@ -829,10 +842,10 @@ const compareAtoms = (
         to: [...r.extends]
       });
     }
-    const diffs = diffEntityComponents(l, r, leftEntities, rightEntities);
-    if (diffs.length > 0) {
+    const changes = compareEntityComponents(l, r, leftEntities, rightEntities);
+    if (changes.length > 0) {
       changed.push({
-        changes: diffs.map(serialisePropertyDiff),
+        changes: changes.map(serialisePropertyChange),
         leftLocation: l.location,
         name,
         rightLocation: r.location
@@ -955,10 +968,10 @@ export const compareCompositions = (
         to: [...r.extends]
       });
     }
-    const diffs = diffEntityComponents(l, r, leftNamed, rightNamed);
-    if (diffs.length > 0) {
+    const changes = compareEntityComponents(l, r, leftNamed, rightNamed);
+    if (changes.length > 0) {
       entityChangesRaw.push({
-        changes: diffs,
+        changes,
         ...(from ? { from } : {}),
         leftLocation: l.location,
         name: r.name,
@@ -974,7 +987,7 @@ export const compareCompositions = (
   );
   const changedEntities: EntityChange[] = entityChangesRaw.map(ec => ({
     ...ec,
-    changes: ec.changes.map(serialisePropertyDiff)
+    changes: ec.changes.map(serialisePropertyChange)
   }));
 
   const definitions = compareDefinitions(left.definitions, right.definitions);
@@ -1057,14 +1070,6 @@ export const compareEntries = (
 };
 
 // -- Human & JSON formatting --------------------------------------------------
-
-const displayPath = (file: string, cwd: string): string => {
-  if (file === '<input>' || file === '<left>' || file === '<right>') {
-    return file;
-  }
-  const rel = relative(cwd, file);
-  return rel && !rel.startsWith('..') ? rel : file;
-};
 
 const formatLocation = (loc: EDLLocation, cwd: string): string =>
   `${displayPath(loc.source, cwd)}:${loc.line}:${loc.column}`;
@@ -1190,12 +1195,12 @@ export const formatComparisonText = (
   }
   for (const atom of result.atoms.changed) {
     atomLines.push(`  ~ atom ${atom.name}`);
-    for (const diff of atom.changes) {
-      const target = diff.property
-        ? `${diff.component}.${diff.property}`
-        : diff.component;
+    for (const change of atom.changes) {
+      const target = change.property
+        ? `${change.component}.${change.property}`
+        : change.component;
       atomLines.push(
-        `      ${target}  ${formatValue(diff.before)} → ${formatValue(diff.after)}`
+        `      ${target}  ${formatValue(change.before)} → ${formatValue(change.after)}`
       );
     }
   }
@@ -1256,9 +1261,14 @@ export const formatComparisonText = (
       `${target}  ${formatValue(group.before)} → ${formatValue(group.after)}${actionTag}${originText}`,
       `  ${formatEntityList(group.entities)}`
     );
-    if (group.earlier.length > 0) {
+    if (group.rightEarlier.length > 0) {
       entityLines.push(
-        `  earlier: ${group.earlier.map(e => formatOrigin(e, cwd)).join('; ')}`
+        `  earlier: ${group.rightEarlier.map(e => formatOrigin(e, cwd)).join('; ')}`
+      );
+    }
+    if (group.leftEarlier.length > 0) {
+      entityLines.push(
+        `  earlier (was): ${group.leftEarlier.map(e => formatOrigin(e, cwd)).join('; ')}`
       );
     }
     for (const u of group.unchanged) {

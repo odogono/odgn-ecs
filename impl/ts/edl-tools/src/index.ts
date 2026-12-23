@@ -27,8 +27,8 @@ export {
   type EntitySnapshot,
   type LineageChange,
   type OriginRef,
+  type PropertyChange,
   type PropertyChangeGroup,
-  type PropertyDiff,
   type UnchangedOverride
 } from './compare';
 export { runCli, type CliIo } from './cli-main';

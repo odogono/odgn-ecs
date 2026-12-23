@@ -208,28 +208,47 @@ entity fresh { tag {} }
     });
   });
 
-  test('shows earlier contributions when an Override replaces an Atom value', () => {
-    const left = `atom gate { position { x: 0 } }
+  test('shows earlier contributions when an Override is added or removed', () => {
+    const base = `atom gate { position { x: 0 } }
 entity g : gate {}
 `;
-    const right = `atom gate { position { x: 0 } }
+    const withOverride = `atom gate { position { x: 0 } }
 entity g : gate {}
 override g { position { x: 7 } }
 `;
-    const result = compareEntries(
-      { path: '/a/world.edl', text: left },
-      { path: '/b/world.edl', text: right }
+    const added = compareEntries(
+      { path: '/a/world.edl', text: base },
+      { path: '/b/world.edl', text: withOverride }
     );
-    expect(result.entities.groups).toHaveLength(1);
-    expect(result.entities.groups[0]?.earlier).toEqual([
+    expect(added.entities.groups).toHaveLength(1);
+    expect(added.entities.groups[0]?.rightEarlier).toEqual([
       {
         kind: 'atom',
         location: { column: 24, line: 1, source: '/b/world.edl' },
         name: 'gate'
       }
     ]);
-    const text = formatComparisonText(result, '/b');
-    expect(text).toContain('earlier: atom gate, world.edl:1:24');
+    expect(added.entities.groups[0]?.leftEarlier).toEqual([]);
+    const addedText = formatComparisonText(added, '/b');
+    expect(addedText).toContain('earlier: atom gate, world.edl:1:24');
+
+    const removed = compareEntries(
+      { path: '/a/world.edl', text: withOverride },
+      { path: '/b/world.edl', text: base }
+    );
+    expect(removed.entities.groups).toHaveLength(1);
+    expect(removed.entities.groups[0]?.rightEarlier).toEqual([]);
+    expect(removed.entities.groups[0]?.leftEarlier).toEqual([
+      {
+        kind: 'atom',
+        location: { column: 24, line: 1, source: '/a/world.edl' },
+        name: 'gate'
+      }
+    ]);
+    const removedText = formatComparisonText(removed, '/b');
+    expect(removedText).toContain(
+      'earlier (was): atom gate, /a/world.edl:1:24'
+    );
   });
 
   test('does not apply defaults: omitted property differs from explicit value or null', () => {
