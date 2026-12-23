@@ -31,7 +31,7 @@ export {
   type PropertyChangeGroup,
   type UnchangedOverride
 } from './compare';
-export { parseLspArgs, runCli, type CliIo } from './cli-main';
+export { runCli, type CliIo } from './cli-main';
 export {
   CONFIG_FILENAME,
   ConfigError,
@@ -41,69 +41,11 @@ export {
 } from './config';
 export { FORMAT_MAX_LINE_WIDTH, formatEDL, type FormatResult } from './format';
 export {
-  EdlWorkspace,
-  JSON_RPC_ERRORS,
-  LSP_COMPLETION_ITEM_KIND,
-  LSP_DIAGNOSTIC_SEVERITY,
-  LSP_SYMBOL_KIND,
-  codePointToLspPosition,
-  computeLineStarts,
   createLspServer,
-  createLspTransport,
-  edlLocationToLspRange,
-  encodeLspMessage,
-  filePathToUri,
-  fullDocumentRange,
-  locateCatalogueTarget,
-  lspPositionToOffset,
-  offsetInRange,
-  offsetToLspPosition,
-  provideCompletion,
-  provideDefinition,
-  provideDocumentSymbols,
-  provideFormatting,
-  provideHover,
-  provideReferences,
-  resolveIncludePath,
-  sourceRangeToLspRange,
   startLspServer,
-  uriToFilePath,
-  type EntryContext,
-  type FileWorkspaceContext,
-  type JsonRpcError,
-  type JsonRpcId,
-  type JsonRpcMessage,
-  type JsonRpcNotification,
-  type JsonRpcRequest,
-  type JsonRpcResponse,
-  type LspCompletionItem,
-  type LspContentChangeEvent,
-  type LspDiagnostic,
-  type LspDiagnosticRelatedInformation,
-  type LspDidChangeParams,
-  type LspDidCloseParams,
-  type LspDidOpenParams,
-  type LspDidSaveParams,
-  type LspDocumentSymbol,
-  type LspFormattingParams,
-  type LspHover,
-  type LspInitializeParams,
-  type LspLocation,
-  type LspMarkupContent,
-  type LspPosition,
-  type LspRange,
-  type LspReferenceParams,
   type LspServer,
-  type LspServerOptions,
-  type LspTextDocumentIdentifier,
-  type LspTextDocumentItem,
-  type LspTextDocumentPositionParams,
-  type LspTextEdit,
-  type LspTransport,
-  type LspVersionedTextDocumentIdentifier,
-  type LspWorkspaceFolder,
-  type OpenDocument
-} from './lsp/index';
+  type LspServerOptions
+} from './lsp/server';
 export { findDuplicateMapKeys } from './map-keys';
 export {
   parseTolerant,

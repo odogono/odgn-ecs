@@ -3,8 +3,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
+import { vsixFileName } from '../../../../tools/release/versions';
 import { DIST_DIR, EXT_ROOT, buildExtension } from './build';
 import { createZip, type ZipEntryInput } from './zip';
+
+export { vsixFileName };
 
 const REPO_ROOT = resolve(EXT_ROOT, '../../..');
 
@@ -72,10 +75,6 @@ const buildVsixManifest = (
   </Assets>
 </PackageManifest>
 `;
-
-/** Produces the packed filename (`edl-vscode-<version>.vsix`). */
-export const vsixFileName = (version: string): string =>
-  `edl-vscode-${version}.vsix`;
 
 /** Builds the bundles and writes a self-contained `.vsix` package. */
 export const packageVsix = async (outputPath?: string): Promise<string> => {

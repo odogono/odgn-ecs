@@ -443,6 +443,11 @@ const collectTolerantPropertyHistory = (
     if (targetDoc) {
       pushOwnProp(targetDecl, targetDoc, targetFilePath);
     }
+    if (targetDecl.name) {
+      for (const ov of overridesByName.get(targetDecl.name.value) ?? []) {
+        pushOwnProp(ov.decl, ov.doc, ov.filePath);
+      }
+    }
     return history;
   }
 
@@ -793,13 +798,8 @@ const formatContributionLine = (
   return `- \`${subject}\` = \`${formatDisplayValue(contrib.value)}\` — \`${where}\`${marker}`;
 };
 
-const formatComponentDoc = (
-  comp: Component,
-  fromCatalogue: boolean
-): string => {
-  const lines = [
-    `**Component \`${comp.name}\`** (${fromCatalogue ? 'catalogue' : 'def'})`
-  ];
+const formatComponentDoc = (comp: Component, sourceLabel: string): string => {
+  const lines = [`**Component Definition \`${comp.name}\`** (${sourceLabel})`];
   if (comp.columns.length === 0) {
     lines.push('\n*Tag component (no columns).*');
   } else {
@@ -809,6 +809,44 @@ const formatComponentDoc = (
     }
   }
   return lines.join('\n');
+};
+
+const hasEdlDef = (entry: EntryContext, compName: string): boolean => {
+  if (entry.composition?.definitions.some(d => d.id === compName)) {
+    return true;
+  }
+  for (const doc of entry.reachableDocs.values()) {
+    for (const decl of doc.declarations) {
+      if (decl.kind === 'def' && decl.name?.value === compName) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+const formatTolerantContributionLine = (
+  item: TolerantContribution,
+  baseDir: string,
+  isLatest: boolean
+): string => {
+  const subject = item.name ? `${item.kind} ${item.name}` : item.kind;
+  const rawVal = item.prop.value
+    ? item.doc.source.slice(
+        item.prop.value.range.start.offset,
+        item.prop.value.range.end.offset
+      )
+    : '?';
+  const where = formatRelativeLocation(
+    {
+      column: item.prop.name.range.start.column,
+      line: item.prop.name.range.start.line,
+      source: item.filePath
+    },
+    baseDir
+  );
+  const marker = isLatest ? ' *(latest)*' : '';
+  return `- \`${subject}\` = \`${rawVal}\` — \`${where}\`${marker}`;
 };
 
 /** Resolves LSP `textDocument/hover` at `position` in `filePath`. */
@@ -849,13 +887,23 @@ export const provideHover = (
         ? `**\`${compName}.${propName}\`**: \`${formatColumnSignature(colDef)}\``
         : `**\`${compName}.${propName}\`**`;
 
-      type EntryPropView = {
-        configDir: string;
-        effectiveKey: string;
-        effectiveValue: unknown;
-        entryLabel: string;
-        history: EDLContribution[];
-      };
+      type EntryPropView =
+        | {
+            composed: true;
+            configDir: string;
+            effectiveKey: string;
+            effectiveValue: unknown;
+            entryLabel: string;
+            history: EDLContribution[];
+          }
+        | {
+            composed: false;
+            configDir: string;
+            effectiveKey: string;
+            entryLabel: string;
+            latestRaw?: string;
+            tolerantHistory: TolerantContribution[];
+          };
       const views: EntryPropView[] = [];
 
       for (const entry of ctx.entries) {
@@ -874,82 +922,58 @@ export const provideHover = (
             ? `ref:${effectiveValue.path}`
             : stableJson(effectiveValue);
           views.push({
+            composed: true,
             configDir: entry.configDir,
             effectiveKey,
             effectiveValue,
             entryLabel: entry.entryLabel,
             history: hist
           });
+        } else {
+          const tolHistory = collectTolerantPropertyHistory(
+            entry,
+            target.decl,
+            abs,
+            compName,
+            propName
+          );
+          const last = tolHistory.at(-1);
+          const latestRaw = last?.prop.value
+            ? last.doc.source.slice(
+                last.prop.value.range.start.offset,
+                last.prop.value.range.end.offset
+              )
+            : undefined;
+          views.push({
+            composed: false,
+            configDir: entry.configDir,
+            effectiveKey: `uncomposed:${latestRaw ?? ''}`,
+            entryLabel: entry.entryLabel,
+            latestRaw,
+            tolerantHistory: tolHistory
+          });
         }
       }
 
-      if (views.length === 0) {
-        // Fallback when file doesn't parse/compose.
-        const tolHistory = collectTolerantPropertyHistory(
-          firstEntry,
-          target.decl,
-          abs,
-          compName,
-          propName
-        );
-        if (tolHistory.length === 0 && !colDef) {
-          return null;
-        }
-        const lines = [header];
-        if (tolHistory.length > 0) {
-          lines.push('', '**Provenance:**');
-          for (let i = 0; i < tolHistory.length; i++) {
-            const item = tolHistory[i]!;
-            const subject = item.name ? `${item.kind} ${item.name}` : item.kind;
-            const rawVal = item.prop.value
-              ? item.doc.source.slice(
-                  item.prop.value.range.start.offset,
-                  item.prop.value.range.end.offset
-                )
-              : '?';
-            const where = formatRelativeLocation(
-              {
-                column: item.prop.name.range.start.column,
-                line: item.prop.name.range.start.line,
-                source: item.filePath
-              },
-              firstEntry.configDir
-            );
-            const marker = i === tolHistory.length - 1 ? ' *(latest)*' : '';
-            lines.push(
-              `- \`${subject}\` = \`${rawVal}\` — \`${where}\`${marker}`
-            );
-          }
-        }
-        return makeHover(lines.join('\n'), target.prop.name.range);
+      if (
+        views.every(v => !v.composed && v.tolerantHistory.length === 0) &&
+        !colDef
+      ) {
+        return null;
       }
 
       const distinctValues = new Set(views.map(v => v.effectiveKey));
+      const allComposed = views.every(v => v.composed);
       const lines = [header];
 
-      if (distinctValues.size === 1) {
+      if (views.length === 1 || (allComposed && distinctValues.size === 1)) {
         const view = views[0]!;
-        lines.push(
-          '',
-          `Effective value: \`${formatDisplayValue(view.effectiveValue)}\``,
-          '',
-          '**Provenance:**'
-        );
-        for (let i = 0; i < view.history.length; i++) {
-          lines.push(
-            formatContributionLine(
-              view.history[i]!,
-              view.configDir,
-              i === view.history.length - 1
-            )
-          );
-        }
-      } else {
-        lines.push('', 'Effective value differs across entry points:');
-        for (const view of views) {
+        if (view.composed) {
           lines.push(
             '',
-            `**Entry \`${view.entryLabel}\`**: \`${formatDisplayValue(view.effectiveValue)}\``
+            `Effective value: \`${formatDisplayValue(view.effectiveValue)}\``,
+            '',
+            '**Provenance:**'
           );
           for (let i = 0; i < view.history.length; i++) {
             lines.push(
@@ -959,6 +983,51 @@ export const provideHover = (
                 i === view.history.length - 1
               )
             );
+          }
+        } else if (view.tolerantHistory.length > 0) {
+          lines.push('', '**Provenance** *(entry did not compose)*:');
+          for (let i = 0; i < view.tolerantHistory.length; i++) {
+            lines.push(
+              formatTolerantContributionLine(
+                view.tolerantHistory[i]!,
+                view.configDir,
+                i === view.tolerantHistory.length - 1
+              )
+            );
+          }
+        }
+      } else {
+        lines.push('', 'Effective value differs across entry points:');
+        for (const view of views) {
+          if (view.composed) {
+            lines.push(
+              '',
+              `**Entry \`${view.entryLabel}\`**: \`${formatDisplayValue(view.effectiveValue)}\``
+            );
+            for (let i = 0; i < view.history.length; i++) {
+              lines.push(
+                formatContributionLine(
+                  view.history[i]!,
+                  view.configDir,
+                  i === view.history.length - 1
+                )
+              );
+            }
+          } else {
+            const valNote =
+              view.latestRaw !== undefined
+                ? `\`${view.latestRaw}\` *(not composed)*`
+                : '*(not composed)*';
+            lines.push('', `**Entry \`${view.entryLabel}\`**: ${valNote}`);
+            for (let i = 0; i < view.tolerantHistory.length; i++) {
+              lines.push(
+                formatTolerantContributionLine(
+                  view.tolerantHistory[i]!,
+                  view.configDir,
+                  i === view.tolerantHistory.length - 1
+                )
+              );
+            }
           }
         }
       }
@@ -978,11 +1047,17 @@ export const provideHover = (
       }
       const inCatalogue =
         firstEntry.catalogue?.some(c => c.name === compName) ?? false;
+      const inDef = hasEdlDef(firstEntry, compName);
+      const sourceLabel = inDef
+        ? inCatalogue
+          ? 'def, extending catalogue'
+          : 'def'
+        : 'catalogue';
       const range =
         target.kind === 'component_name'
           ? target.comp.name.range
           : target.name.range;
-      return makeHover(formatComponentDoc(compDef, inCatalogue), range);
+      return makeHover(formatComponentDoc(compDef, sourceLabel), range);
     }
 
     case 'def_column': {
@@ -1508,12 +1583,20 @@ const collectSymbolsFromDocs = (
   return { atoms, defs, entities, entityComponents };
 };
 
-const listEdlFilesInDir = (dir: string): string[] => {
+const listIncludeEntriesInDir = (
+  dir: string
+): { isDir: boolean; name: string }[] => {
   try {
     return readdirSync(dir, { withFileTypes: true })
-      .filter(e => e.isFile() && e.name.endsWith('.edl'))
-      .map(e => e.name)
-      .sort(compareCodePoints);
+      .filter(
+        e =>
+          (e.isDirectory() &&
+            !e.name.startsWith('.') &&
+            e.name !== 'node_modules') ||
+          (e.isFile() && e.name.endsWith('.edl'))
+      )
+      .map(e => ({ isDir: e.isDirectory(), name: e.name }))
+      .sort((a, b) => compareCodePoints(a.name, b.name));
   } catch {
     return [];
   }
@@ -1546,38 +1629,62 @@ export const provideCompletion = (
   const includeMatch = /^\s*include\s+["']([^"']*)$/.exec(linePrefix);
   if (includeMatch) {
     const typed = includeMatch[1]!;
+    const replaceRange: LspRange = {
+      end: position,
+      start: offsetToLspPosition(doc.source, offset - typed.length, lineStarts)
+    };
     const items: LspCompletionItem[] = [];
     const colon = typed.indexOf(':');
     if (colon > 1) {
       const rootName = typed.slice(0, colon);
       const rootDir = firstEntry?.roots[rootName];
+      const afterColon = typed.slice(colon + 1);
+      const slash = afterColon.lastIndexOf('/');
+      const subDir = slash === -1 ? '' : afterColon.slice(0, slash + 1);
       if (rootDir) {
-        for (const file of listEdlFilesInDir(rootDir)) {
+        const targetDir = resolve(rootDir, subDir);
+        for (const entry of listIncludeEntriesInDir(targetDir)) {
+          const text = `${rootName}:${subDir}${entry.name}${entry.isDir ? '/' : ''}`;
           items.push({
-            detail: `${rootName}:${file}`,
-            kind: LSP_COMPLETION_ITEM_KIND.FILE,
-            label: `${rootName}:${file}`
+            detail: entry.isDir ? 'Directory' : 'EDL file',
+            kind: entry.isDir
+              ? LSP_COMPLETION_ITEM_KIND.MODULE
+              : LSP_COMPLETION_ITEM_KIND.FILE,
+            label: text,
+            textEdit: { newText: text, range: replaceRange }
           });
         }
       }
     } else {
-      for (const rootName of Object.keys(firstEntry?.roots ?? {}).sort(
-        compareCodePoints
-      )) {
-        items.push({
-          detail: 'Include root',
-          kind: LSP_COMPLETION_ITEM_KIND.MODULE,
-          label: `${rootName}:`
-        });
-      }
-      for (const file of listEdlFilesInDir(dirname(abs))) {
-        if (resolve(dirname(abs), file) !== abs) {
+      const slash = typed.lastIndexOf('/');
+      const subDir = slash === -1 ? '' : typed.slice(0, slash + 1);
+      if (subDir === '') {
+        for (const rootName of Object.keys(firstEntry?.roots ?? {}).sort(
+          compareCodePoints
+        )) {
+          const text = `${rootName}:`;
           items.push({
-            detail: 'EDL file',
-            kind: LSP_COMPLETION_ITEM_KIND.FILE,
-            label: file
+            detail: 'Include root',
+            kind: LSP_COMPLETION_ITEM_KIND.MODULE,
+            label: text,
+            textEdit: { newText: text, range: replaceRange }
           });
         }
+      }
+      const targetDir = resolve(dirname(abs), subDir);
+      for (const entry of listIncludeEntriesInDir(targetDir)) {
+        if (!entry.isDir && resolve(targetDir, entry.name) === abs) {
+          continue;
+        }
+        const text = `${subDir}${entry.name}${entry.isDir ? '/' : ''}`;
+        items.push({
+          detail: entry.isDir ? 'Directory' : 'EDL file',
+          kind: entry.isDir
+            ? LSP_COMPLETION_ITEM_KIND.MODULE
+            : LSP_COMPLETION_ITEM_KIND.FILE,
+          label: text,
+          textEdit: { newText: text, range: replaceRange }
+        });
       }
     }
     return items;
@@ -1589,12 +1696,28 @@ export const provideCompletion = (
     const pathText = refMatch[1]!;
     const parts = pathText.split('.');
     if (parts.length === 1) {
+      const dollarStart = offset - pathText.length - 1;
+      const replaceRange: LspRange = {
+        end: position,
+        start: offsetToLspPosition(doc.source, dollarStart, lineStarts)
+      };
       return [...entities].sort(compareCodePoints).map(name => ({
         detail: 'Entity reference',
+        filterText: `$${name}`,
         kind: LSP_COMPLETION_ITEM_KIND.REFERENCE,
-        label: name
+        label: `$${name}`,
+        textEdit: { newText: `$${name}`, range: replaceRange }
       }));
     }
+    const lastSeg = parts.at(-1) ?? '';
+    const segReplaceRange: LspRange = {
+      end: position,
+      start: offsetToLspPosition(
+        doc.source,
+        offset - lastSeg.length,
+        lineStarts
+      )
+    };
     if (parts.length === 2) {
       const entityName = parts[0]!;
       const comps = entityComponents.get(entityName);
@@ -1604,7 +1727,8 @@ export const provideCompletion = (
       return names.map(name => ({
         detail: `Component on $${entityName}`,
         kind: LSP_COMPLETION_ITEM_KIND.STRUCT,
-        label: name
+        label: name,
+        textEdit: { newText: name, range: segReplaceRange }
       }));
     }
     if (parts.length === 3) {
@@ -1619,7 +1743,8 @@ export const provideCompletion = (
       return [...propNames].sort(compareCodePoints).map(name => ({
         detail: `Property on $${entityName}.${compName}`,
         kind: LSP_COMPLETION_ITEM_KIND.PROPERTY,
-        label: name
+        label: name,
+        textEdit: { newText: name, range: segReplaceRange }
       }));
     }
   }
@@ -1728,18 +1853,19 @@ export const provideCompletion = (
   );
   if (enclosingComp) {
     const compDef = defs.get(enclosingComp.name.value);
-    const activeProp = enclosingComp.properties.find(
-      p =>
-        p.colonRange &&
-        offset >= p.colonRange.end.offset &&
-        offset <= p.range.end.offset
-    );
-    // Check if cursor is in value position (after `prop:`) on the current line.
-    const propValMatch = /([A-Z_a-z]\w*)\s*:\s*[^:{}]*$/.exec(linePrefix);
-    const propName = activeProp?.name.value ?? propValMatch?.[1];
+    let lastProp: PropertyNode | undefined;
+    for (const p of enclosingComp.properties) {
+      if (p.range.start.offset <= offset) {
+        lastProp = p;
+      }
+    }
+    // Cursor is in value position only when after `prop:` and not past a completed value.
     const inValuePosition =
-      Boolean(activeProp) ||
-      (propValMatch !== null && !linePrefix.trimEnd().endsWith('}'));
+      lastProp?.colonRange !== undefined &&
+      offset >= lastProp.colonRange.end.offset &&
+      (lastProp.value === undefined ||
+        offset <= lastProp.value.range.end.offset);
+    const propName = inValuePosition ? lastProp?.name.value : undefined;
 
     if (inValuePosition && propName && compDef) {
       const col = compDef.columns.find(c => c.name === propName);

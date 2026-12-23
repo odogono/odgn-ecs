@@ -29,8 +29,7 @@ export const activate = async (context: ExtensionContext): Promise<void> => {
     synchronize: {
       fileEvents: [
         workspace.createFileSystemWatcher('**/*.edl'),
-        workspace.createFileSystemWatcher('**/edl.json'),
-        workspace.createFileSystemWatcher('**/components.json')
+        workspace.createFileSystemWatcher('**/*.json')
       ]
     }
   };

@@ -104,9 +104,11 @@ export const LSP_COMPLETION_ITEM_KIND = {
 export type LspCompletionItem = {
   detail?: string;
   documentation?: LspMarkupContent | string;
+  filterText?: string;
   insertText?: string;
   kind?: number;
   label: string;
+  textEdit?: LspTextEdit;
 };
 
 export const LSP_SYMBOL_KIND = {

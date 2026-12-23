@@ -15,7 +15,13 @@ import {
   formatComparisonJson,
   formatComparisonText
 } from './compare';
-import { CONFIG_FILENAME, ConfigError, findConfig, loadConfig } from './config';
+import {
+  CONFIG_FILENAME,
+  ConfigError,
+  findConfig,
+  isDirectory,
+  loadConfig
+} from './config';
 import { formatEDL } from './format';
 import { displayPath } from './paths';
 import type { CheckResult, LoadedConfig } from './types';
@@ -66,14 +72,6 @@ Exit codes:
   1  check found errors, compare --check found differences, fmt --check found unformatted files, or fmt hit syntax errors
   2  Bad usage, unreadable file, invalid configuration/catalogue or invalid compare input
 `;
-
-const isDirectory = (path: string): boolean => {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-};
 
 type SharedCliOptions = {
   configPath?: string;

@@ -56,7 +56,7 @@ These need someone with the accounts. Confirm each before tagging:
 ## Releasing a version
 
 1. **The release PR:**
-   - run `bun tools/release/prepare.ts <version>`, which bumps all seven manifests, updates `impl/elixir/odgn_ecs_sqlite/README.md` and `bun.lock`, folds `changelog/unreleased/*.md` into `CHANGELOG.md` with the NorthTalk pairing intro, and deletes the folded fragments;
+   - run `bun tools/release/prepare.ts <version>`, which bumps all eight manifests (the seven libraries plus `edl-vscode`), updates `impl/elixir/odgn_ecs_sqlite/README.md` and `bun.lock`, folds `changelog/unreleased/*.md` into `CHANGELOG.md` with the NorthTalk pairing intro, and deletes the folded fragments;
    - check that `bun run release:check -- --released` passes.
 
    Merge it.

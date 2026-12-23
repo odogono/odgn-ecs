@@ -68,6 +68,7 @@ export {
   EdlWorkspace,
   locateCatalogueTarget,
   resolveIncludePath,
+  type ConfigLoadIssue,
   type EntryContext,
   type FileWorkspaceContext,
   type OpenDocument

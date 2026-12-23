@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
-// Checks that the seven libraries are released as one: the four npm
-// packages and the three Mix projects name the same version, and, for a
-// release, that the tag and the changelog name it too (docs/release.md).
+// Checks that the eight release manifests (four npm packages, three Mix
+// projects, and the private `edl-vscode` extension) name the same version,
+// and, for a release, that the tag and the changelog name it too
+// (docs/release.md).
 //
 //   bun tools/release/versions.ts                    the versions agree
 //   bun tools/release/versions.ts --tag v0.1.0       and the tag is theirs

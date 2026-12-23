@@ -35,7 +35,6 @@ export type LspServerOptions = {
 
 export type LspServer = {
   dispose: () => void;
-  getWorkspace: () => EdlWorkspace;
 };
 
 const isRequest = (msg: JsonRpcMessage): msg is JsonRpcRequest =>
@@ -301,6 +300,7 @@ export const createLspServer = (options: LspServerOptions = {}): LspServer => {
       }
 
       case 'workspace/didChangeWatchedFiles': {
+        workspace.invalidateConfigCache();
         publishAllOpenDiagnostics();
         return;
       }
@@ -324,15 +324,14 @@ export const createLspServer = (options: LspServerOptions = {}): LspServer => {
       sendError(null, JSON_RPC_ERRORS.PARSE_ERROR, error.message);
     },
     () => {
-      finish(shutdownRequested ? 0 : 0);
+      finish(shutdownRequested ? 0 : 1);
     }
   );
 
   return {
     dispose: () => {
       transportRef.current?.close();
-    },
-    getWorkspace: () => workspace
+    }
   };
 };
 

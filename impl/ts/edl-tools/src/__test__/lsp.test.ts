@@ -886,4 +886,373 @@ describe('edl lsp over stdio', () => {
 
     expect(await client.shutdownAndExit()).toBe(0);
   });
+
+  test('reports invalid edl.json and malformed catalogue as errors without misleading hints or warnings', async () => {
+    const dir = makeTemp();
+    writeFileSync(join(dir, 'edl.json'), '{\n  "entries": ["world.edl"],\n}\n');
+    const worldPath = resolve(dir, 'world.edl');
+    const worldUri = filePathToUri(worldPath);
+    const worldText = 'def p { x: int not null }\nentity a { p { x: 1 } }\n';
+    writeFileSync(worldPath, worldText);
+
+    const client = new LspTestClient();
+    await client.initialize(dir);
+
+    let cursor = client.diagCursor();
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'edl',
+        text: worldText,
+        uri: worldUri,
+        version: 1
+      }
+    });
+    const cfgDiags = await client.waitForDiagnostics(
+      worldUri,
+      () => true,
+      cursor
+    );
+    expect(
+      cfgDiags.diagnostics.some(
+        d =>
+          d.code === 'invalid_config' &&
+          d.severity === LSP_DIAGNOSTIC_SEVERITY.ERROR
+      )
+    ).toBe(true);
+    expect(cfgDiags.diagnostics.some(d => d.code === 'standalone_entry')).toBe(
+      false
+    );
+
+    // Fix edl.json to point to a malformed components.json
+    writeFileSync(
+      join(dir, 'edl.json'),
+      JSON.stringify({ catalogue: 'components.json', entries: ['world.edl'] })
+    );
+    writeFileSync(join(dir, 'components.json'), '{ invalid json');
+    cursor = client.diagCursor();
+    client.notify('workspace/didChangeWatchedFiles', { changes: [] });
+    const catDiags = await client.waitForDiagnostics(
+      worldUri,
+      ds => ds.some(d => d.code === 'invalid_catalogue'),
+      cursor
+    );
+    expect(
+      catDiags.diagnostics.some(
+        d =>
+          d.code === 'invalid_catalogue' &&
+          d.severity === LSP_DIAGNOSTIC_SEVERITY.ERROR
+      )
+    ).toBe(true);
+    expect(
+      catDiags.diagnostics.some(d => d.code === 'unchecked_component')
+    ).toBe(false);
+
+    expect(await client.shutdownAndExit()).toBe(0);
+  });
+
+  test('disambiguates colliding entry labels across configs and discovers configs deeper than 4 levels', async () => {
+    const dir = makeTemp();
+    mkdirSync(join(dir, 'a'), { recursive: true });
+    mkdirSync(join(dir, 'b'), { recursive: true });
+    mkdirSync(join(dir, 'p/q/r/s/t'), { recursive: true });
+
+    const sharedPath = resolve(dir, 's.edl');
+    const sharedText = [
+      'def p { x: int not null }',
+      'entity e {',
+      '  p { x: "bad" }',
+      '  only_a { v: "bad" }',
+      '}',
+      ''
+    ].join('\n');
+    writeFileSync(sharedPath, sharedText);
+    writeFileSync(
+      join(dir, 'a/edl.json'),
+      JSON.stringify({ entries: ['main.edl'] })
+    );
+    writeFileSync(
+      join(dir, 'a/main.edl'),
+      'def only_a { v: int not null }\ninclude "../s.edl"\n'
+    );
+    writeFileSync(
+      join(dir, 'b/edl.json'),
+      JSON.stringify({ entries: ['main.edl'] })
+    );
+    writeFileSync(join(dir, 'b/main.edl'), 'include "../s.edl"\n');
+
+    // Deeply nested config (5 levels below workspace root) reaching deep_shared.edl
+    const deepSharedPath = resolve(dir, 'deep_shared.edl');
+    const deepSharedText = 'atom deep_base {}\n';
+    writeFileSync(deepSharedPath, deepSharedText);
+    writeFileSync(
+      join(dir, 'p/q/r/s/t/edl.json'),
+      JSON.stringify({ entries: ['main.edl'] })
+    );
+    writeFileSync(
+      join(dir, 'p/q/r/s/t/main.edl'),
+      'include "../../../../../deep_shared.edl"\nentity x : deep_base {}\n'
+    );
+
+    const client = new LspTestClient();
+    await client.initialize(dir);
+
+    const sharedUri = filePathToUri(sharedPath);
+    let cursor = client.diagCursor();
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'edl',
+        text: sharedText,
+        uri: sharedUri,
+        version: 1
+      }
+    });
+    const diags = await client.waitForDiagnostics(
+      sharedUri,
+      () => true,
+      cursor
+    );
+    const sharedErr = diags.diagnostics.find(
+      d => d.code === 'invalid_value' && d.range.start.line === 2
+    );
+    expect(sharedErr).toBeDefined();
+    // Shared by both a/main.edl and b/main.edl -> no partial entry suffix
+    expect(sharedErr!.message).not.toContain('(in ');
+
+    const partialErr = diags.diagnostics.find(
+      d => d.code === 'invalid_value' && d.range.start.line === 3
+    );
+    expect(partialErr).toBeDefined();
+    expect(partialErr!.message).toContain('(in a/main.edl)');
+
+    // Deeply nested config reaches deep_shared.edl -> no standalone_entry hint
+    const deepUri = filePathToUri(deepSharedPath);
+    cursor = client.diagCursor();
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'edl',
+        text: deepSharedText,
+        uri: deepUri,
+        version: 1
+      }
+    });
+    const deepDiags = await client.waitForDiagnostics(
+      deepUri,
+      () => true,
+      cursor
+    );
+    expect(deepDiags.diagnostics).toEqual([]);
+
+    expect(await client.shutdownAndExit()).toBe(0);
+  });
+
+  test('hover lists uncomposed entries and labels def extending catalogue as Component Definition', async () => {
+    const dir = makeTemp();
+    writeFileSync(
+      join(dir, 'components.json'),
+      JSON.stringify({
+        components: [
+          {
+            buildable: false,
+            columns: [
+              {
+                case_insensitive: false,
+                default: 0,
+                index: false,
+                name: 'x',
+                on_delete: 'restrict',
+                optional: false,
+                type: 'int',
+                unique: false
+              }
+            ],
+            name: 'position',
+            play_state: true
+          }
+        ],
+        version: 1
+      })
+    );
+    writeFileSync(
+      join(dir, 'edl.json'),
+      JSON.stringify({
+        catalogue: 'components.json',
+        entries: ['a.edl', 'b.edl']
+      })
+    );
+    const sharedPath = resolve(dir, 'shared.edl');
+    const sharedText = [
+      'def position {',
+      '  x: int not null default 0',
+      '  z: int default 0',
+      '}',
+      'entity gate {',
+      '  position { x: 1 z: 2 }',
+      '}',
+      ''
+    ].join('\n');
+    writeFileSync(sharedPath, sharedText);
+    writeFileSync(
+      join(dir, 'a.edl'),
+      'include "shared.edl"\noverride gate { position { x: 9 } }\n'
+    );
+    // b.edl overrides x to 7 but fails composition due to an unknown Reference
+    writeFileSync(
+      join(dir, 'b.edl'),
+      'include "shared.edl"\noverride gate { position { x: 7 } }\nentity broken { position { x: $missing.position.x } }\n'
+    );
+
+    const client = new LspTestClient();
+    await client.initialize(dir);
+
+    const sharedUri = filePathToUri(sharedPath);
+    const cursor = client.diagCursor();
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'edl',
+        text: sharedText,
+        uri: sharedUri,
+        version: 1
+      }
+    });
+    await client.waitForDiagnostics(sharedUri, () => true, cursor);
+
+    // Hover on `x: 1` lists BOTH a.edl (9) and uncomposed b.edl (7)
+    const propHover = await client.request<LspHover | null>(
+      'textDocument/hover',
+      {
+        position: { character: 13, line: 5 },
+        textDocument: { uri: sharedUri }
+      }
+    );
+    expect(propHover!.contents.value).toContain('a.edl');
+    expect(propHover!.contents.value).toContain('`9`');
+    expect(propHover!.contents.value).toContain('b.edl');
+    expect(propHover!.contents.value).toContain('`7`');
+    expect(propHover!.contents.value).toContain('not composed');
+
+    // Hover on component name `position` says Component Definition (def, extending catalogue)
+    const compHover = await client.request<LspHover | null>(
+      'textDocument/hover',
+      {
+        position: { character: 4, line: 5 },
+        textDocument: { uri: sharedUri }
+      }
+    );
+    expect(compHover!.contents.value).toContain(
+      '**Component Definition `position`** (def, extending catalogue)'
+    );
+
+    expect(await client.shutdownAndExit()).toBe(0);
+  });
+
+  test('completes one-line properties after a completed value, subdirectory includes, and $references with textEdit', async () => {
+    const dir = makeTemp();
+    cpSync(EXAMPLE_DIR, dir, { recursive: true });
+    mkdirSync(join(dir, 'sub'), { recursive: true });
+    writeFileSync(join(dir, 'sub/extra.edl'), 'atom extra {}\n');
+
+    const client = new LspTestClient();
+    await client.initialize(dir);
+
+    const worldPath = resolve(dir, 'world.edl');
+    const worldUri = filePathToUri(worldPath);
+
+    // 1. One-line property completion after `x: 1 ` and `x: 1 y`
+    const oneLineText = [
+      'include "generated.edl"',
+      'entity probe {',
+      '  position { x: 1  }',
+      '  position { x: 1 y }',
+      '  door { target: $north }',
+      '}',
+      ''
+    ].join('\n');
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'edl',
+        text: oneLineText,
+        uri: worldUri,
+        version: 1
+      }
+    });
+
+    const afterSpace = await client.request<LspCompletionItem[]>(
+      'textDocument/completion',
+      {
+        position: { character: 18, line: 2 },
+        textDocument: { uri: worldUri }
+      }
+    );
+    expect(afterSpace.map(i => i.label)).toContain('y');
+
+    const afterY = await client.request<LspCompletionItem[]>(
+      'textDocument/completion',
+      {
+        position: { character: 19, line: 3 },
+        textDocument: { uri: worldUri }
+      }
+    );
+    expect(afterY.map(i => i.label)).toContain('y');
+
+    // 2. Partly typed `$north` reference returns explicit textEdit replacing `$north`
+    const refItems = await client.request<LspCompletionItem[]>(
+      'textDocument/completion',
+      {
+        position: { character: 23, line: 4 },
+        textDocument: { uri: worldUri }
+      }
+    );
+    const northGateItem = refItems.find(i => i.label === '$north_gate');
+    expect(northGateItem).toBeDefined();
+    expect(northGateItem!.textEdit).toEqual({
+      newText: '$north_gate',
+      range: {
+        end: { character: 23, line: 4 },
+        start: { character: 17, line: 4 }
+      }
+    });
+
+    // 3. Include completions for `shared:` root and `sub/` subdirectory with textEdit
+    const incText = 'include "shared:\ninclude "sub/\n';
+    client.notify('textDocument/didChange', {
+      contentChanges: [{ text: incText }],
+      textDocument: { uri: worldUri, version: 2 }
+    });
+
+    const rootIncItems = await client.request<LspCompletionItem[]>(
+      'textDocument/completion',
+      {
+        position: { character: 16, line: 0 },
+        textDocument: { uri: worldUri }
+      }
+    );
+    const atomsItem = rootIncItems.find(i => i.label === 'shared:atoms.edl');
+    expect(atomsItem).toBeDefined();
+    expect(atomsItem!.textEdit).toEqual({
+      newText: 'shared:atoms.edl',
+      range: {
+        end: { character: 16, line: 0 },
+        start: { character: 9, line: 0 }
+      }
+    });
+
+    const subIncItems = await client.request<LspCompletionItem[]>(
+      'textDocument/completion',
+      {
+        position: { character: 13, line: 1 },
+        textDocument: { uri: worldUri }
+      }
+    );
+    const extraItem = subIncItems.find(i => i.label === 'sub/extra.edl');
+    expect(extraItem).toBeDefined();
+    expect(extraItem!.textEdit).toEqual({
+      newText: 'sub/extra.edl',
+      range: {
+        end: { character: 13, line: 1 },
+        start: { character: 9, line: 1 }
+      }
+    });
+
+    expect(await client.shutdownAndExit()).toBe(0);
+  });
 });

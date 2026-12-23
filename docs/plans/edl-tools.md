@@ -126,7 +126,7 @@ The language server runs over stdio and works with any editor that supports the 
 
 - **Entry points:** compose every entry that includes the open file, using unsaved buffers in place of files on disk. Merge identical diagnostics and name the entry when only some are affected. Treat a file that no entry reaches as its own entry, with a hint.
 - **Broken files:** completion, outline and navigation use the tolerant parser and keep working while a file doesn't parse.
-- **Go to definition:** a property goes to the contribution it directly replaces, so repeated jumps walk down its history. The lowest contribution goes to the `def` column or the catalogue entry. Bases, Override targets, References and `include` paths go to what they name.
+- **Go to definition:** a property goes to the contribution it directly replaces, so repeated jumps walk down an Entity's Override/declaration/base chain and each Atom's own base chain (Hover shows the complete Provenance including sibling bases when an Entity mixes several Atoms). The lowest contribution goes to the `def` column or the catalogue entry. Bases, Override targets, References and `include` paths go to what they name.
 - **Hover** shows a property's whole Provenance. If its value differs between entries, list each one.
 - **Also included:** completion, find-references, formatting and a document outline.
 - **Left out:** rename and quick fixes. Renaming a Definition name may need a `was` clause to keep existing Worlds intact, so it needs its own design.
