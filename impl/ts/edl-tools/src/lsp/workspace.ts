@@ -1011,11 +1011,12 @@ export class EdlWorkspace {
     const merged = new Map<string, MergedBucket>();
 
     for (const entry of ctx.entries) {
+      // Suspend downstream checks for entries whose configured catalogue is invalid.
+      if (entry.catalogueError) {
+        continue;
+      }
       for (const diag of entry.checkResult.diagnostics) {
         if (resolve(diag.source) !== abs) {
-          continue;
-        }
-        if (entry.catalogueError && diag.kind === 'unchecked_component') {
           continue;
         }
         const key = JSON.stringify([

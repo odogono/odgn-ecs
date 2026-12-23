@@ -108,6 +108,7 @@ export type LspCompletionItem = {
   insertText?: string;
   kind?: number;
   label: string;
+  sortText?: string;
   textEdit?: LspTextEdit;
 };
 

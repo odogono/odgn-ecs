@@ -51,6 +51,7 @@ const SERVER_CAPABILITIES = {
   documentFormattingProvider: true,
   documentSymbolProvider: true,
   hoverProvider: true,
+  positionEncoding: 'utf-16',
   referencesProvider: true,
   textDocumentSync: {
     change: 2, // Incremental

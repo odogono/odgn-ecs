@@ -1255,4 +1255,130 @@ describe('edl lsp over stdio', () => {
 
     expect(await client.shutdownAndExit()).toBe(0);
   });
+
+  test('handles unsaved config/catalogue edits, multi-context completion ranking, and emoji-before-Reference on CRLF lines', async () => {
+    const dir = makeTemp();
+    const cfgPath = resolve(dir, 'edl.json');
+    const catPath = resolve(dir, 'components.json');
+    const sharedPath = resolve(dir, 'shared.edl');
+    const entryAPath = resolve(dir, 'a.edl');
+    const entryBPath = resolve(dir, 'b.edl');
+
+    writeFileSync(
+      catPath,
+      JSON.stringify({
+        components: [
+          {
+            buildable: false,
+            columns: [
+              {
+                case_insensitive: false,
+                default: null,
+                index: false,
+                name: 'text',
+                on_delete: 'restrict',
+                optional: true,
+                type: 'string',
+                unique: false
+              },
+              {
+                case_insensitive: false,
+                default: null,
+                index: false,
+                name: 'target',
+                on_delete: 'restrict',
+                optional: true,
+                type: 'eid',
+                unique: false
+              }
+            ],
+            name: 'note',
+            play_state: false
+          }
+        ],
+        version: 1
+      })
+    );
+    writeFileSync(
+      cfgPath,
+      JSON.stringify({
+        catalogue: 'components.json',
+        entries: ['a.edl', 'b.edl']
+      })
+    );
+    // CRLF line with an emoji (surrogate pair: 2 UTF-16 code units, 1 code point) before `$missing`
+    const sharedText =
+      'entity anchor {}\r\nentity hero {\r\n  note { text: "😀" target: $missing }\r\n}\r\n';
+    writeFileSync(sharedPath, sharedText);
+    writeFileSync(
+      entryAPath,
+      'def only_a { v: int }\ninclude "shared.edl"\nentity a_only {}\n'
+    );
+    writeFileSync(entryBPath, 'include "shared.edl"\nentity b_only {}\n');
+
+    const client = new LspTestClient();
+    const init = await client.initialize(dir);
+    expect(init.capabilities.positionEncoding).toBe('utf-16');
+
+    const sharedUri = filePathToUri(sharedPath);
+    const catUri = filePathToUri(catPath);
+    let cursor = client.diagCursor();
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'edl',
+        text: sharedText,
+        uri: sharedUri,
+        version: 1
+      }
+    });
+    const crlfDiags = await client.waitForDiagnostics(
+      sharedUri,
+      ds => ds.some(d => d.code === 'unknown_reference'),
+      cursor
+    );
+    const refErr = crlfDiags.diagnostics.find(
+      d => d.code === 'unknown_reference'
+    )!;
+    // Line 2: `  note { text: "😀" target: $missing }`
+    // UTF-16 offset of `$missing`: `  note { text: "` (16) + `😀` (2) + `" target: ` (10) = 28
+    expect(refErr.range.start).toEqual({ character: 28, line: 2 });
+
+    // Multi-context completion: `anchor` (in all entries) ranks before `a_only` (only in a.edl)
+    const rankedRefs = await client.request<LspCompletionItem[]>(
+      'textDocument/completion',
+      {
+        position: { character: 29, line: 2 },
+        textDocument: { uri: sharedUri }
+      }
+    );
+    const anchorIdx = rankedRefs.findIndex(i => i.label === '$anchor');
+    const aOnlyIdx = rankedRefs.findIndex(i => i.label === '$a_only');
+    expect(anchorIdx).toBeGreaterThanOrEqual(0);
+    expect(aOnlyIdx).toBeGreaterThan(anchorIdx);
+    expect(rankedRefs[aOnlyIdx]!.detail).toContain('a.edl');
+
+    // Unsaved broken edit to open components.json reports invalid_catalogue and suspends downstream checks
+    cursor = client.diagCursor();
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'json',
+        text: '{ broken',
+        uri: catUri,
+        version: 1
+      }
+    });
+    const catBrokenDiags = await client.waitForDiagnostics(
+      sharedUri,
+      ds => ds.some(d => d.code === 'invalid_catalogue'),
+      cursor
+    );
+    expect(
+      catBrokenDiags.diagnostics.some(d => d.code === 'invalid_catalogue')
+    ).toBe(true);
+    expect(
+      catBrokenDiags.diagnostics.some(d => d.code === 'unknown_reference')
+    ).toBe(false);
+
+    expect(await client.shutdownAndExit()).toBe(0);
+  });
 });
