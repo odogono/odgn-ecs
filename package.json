@@ -13,7 +13,7 @@
     "setup": "bun install && sh tools/elixir/deps.sh",
     "check": "bun run check:ts && bun run check:elixir",
     "check:ts": "bun run lint && bun run format:check && bun run typecheck && bun run test && bun run check:edl",
-    "check:edl": "bun impl/ts/edl-tools/src/cli.ts check examples/edl && bun impl/ts/edl-tools/src/cli.ts fmt --check examples/edl",
+    "check:edl": "bun impl/ts/edl-tools/src/cli.ts check examples/edl && bun tools/ci/edl-examples.ts",
     "check:elixir": "sh tools/elixir/check.sh",
     "check:northtalk": "bun tools/northtalk/pins.ts",
     "pack": "bun tools/pack/pack.ts",

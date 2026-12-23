@@ -1,4 +1,6 @@
-import { EDLParseError, type EDLDiagnostic } from '@odgn/ecs/edl';
+import { isDeepStrictEqual } from 'node:util';
+
+import { EDLParseError, parseEDL, type EDLDiagnostic } from '@odgn/ecs/edl';
 import { parseNodes } from '@odgn/ecs/internal/edl';
 
 import {
@@ -38,9 +40,6 @@ export type FormatResult =
     };
 
 const indentStr = (level: number): string => INDENT_UNIT.repeat(level);
-
-const blankLineSep = (prevLine: number, nextLine: number): string =>
-  nextLine - prevLine >= 2 ? '\n\n' : '\n';
 
 const formatSingleLineValue = (value: TolerantValue): string => {
   switch (value.kind) {
@@ -130,16 +129,6 @@ const formatSingleLineDef = (decl: ComponentDefDeclaration): string => {
 const formatIncludeDeclaration = (decl: IncludeDeclaration): string =>
   `include ${decl.path?.raw ?? ''}`;
 
-const wrapBlock = (
-  header: string,
-  body: string,
-  closePad: string,
-  closeDelim: string
-): string =>
-  body.length > 0
-    ? `${header}\n${body}\n${closePad}${closeDelim}`
-    : `${header}\n${closePad}${closeDelim}`;
-
 type CommentedListOptions<T> = {
   closeOffset: number;
   endLineOf: (item: T) => number;
@@ -153,7 +142,20 @@ type CommentedListOptions<T> = {
 };
 
 const formatDocument = (doc: TolerantDocument): string => {
-  const { comments } = doc;
+  const { comments, lineEnding: eol = '\n' } = doc;
+  const blankLineSep = (prevLine: number, nextLine: number): string =>
+    nextLine - prevLine >= 2 ? eol + eol : eol;
+
+  const wrapBlock = (
+    header: string,
+    body: string,
+    closePad: string,
+    closeDelim: string
+  ): string =>
+    body.length > 0
+      ? `${header}${eol}${body}${eol}${closePad}${closeDelim}`
+      : `${header}${eol}${closePad}${closeDelim}`;
+
   let commentIdx = 0;
 
   const hasCommentsInRange = (
@@ -239,7 +241,7 @@ const formatDocument = (doc: TolerantDocument): string => {
           : `${blankLineSep(prevLine, c.range.start.line)}${pad}${c.raw}`;
       prevLine = c.range.end.line;
     }
-    out += `\n${pad}`;
+    out += `${eol}${pad}`;
     return { hadComments: true, text: out };
   };
 
@@ -840,44 +842,87 @@ const formatDocument = (doc: TolerantDocument): string => {
     startOffsetOf: decl => decl.range.start.offset
   });
 
-  return out.length > 0 ? `${out}\n` : '';
+  return out.length > 0 ? `${out}${eol}` : '';
 };
 
-/**
- * Formats an EDL source string using the single canonical layout.
- *
- * Uses the core parser (`parseNodes`) as the authority on syntax validity (ADR
- * 0015): when `text` has a syntax error, returns `{ ok: false, changed: false,
- * formatted: text, error }` so callers leave invalid files untouched.
- */
-export const formatEDL = (text: string, source = '<input>'): FormatResult => {
+// Supplying locate keeps ordered block and property occurrences (even duplicates)
+// in the core tree. Give every position the same value without touching user data.
+const syntaxTree = (text: string) =>
+  parseEDL(text, { locate: () => undefined });
+
+const verifyFormat = (
+  doc: TolerantDocument,
+  tree: ReturnType<typeof syntaxTree>,
+  formatted: string
+): FormatResult => {
+  const { source: text, sourceName: source } = doc;
+  const refuse = (message: string): FormatResult => ({
+    changed: false,
+    error: {
+      column: 1,
+      kind: 'format_mismatch',
+      line: 1,
+      message,
+      related: [],
+      source
+    },
+    formatted: text,
+    ok: false
+  });
+  if (formatted === text) {
+    return { changed: false, formatted, ok: true };
+  }
+  let candidate;
   try {
-    parseNodes(text, source);
+    candidate = syntaxTree(formatted);
+  } catch {
+    return refuse('Formatted output failed to parse.');
+  }
+  if (!isDeepStrictEqual(tree, candidate)) {
+    return refuse('Formatting changed the syntax tree.');
+  }
+  if (
+    doc.comments.length > 0 &&
+    !isDeepStrictEqual(
+      doc.comments.map(c => c.raw),
+      parseTolerant(formatted, source).comments.map(c => c.raw)
+    )
+  ) {
+    return refuse('Formatting changed the comments.');
+  }
+  return { changed: true, formatted, ok: true };
+};
+
+/** Return the original text on syntax errors or unsafe formatter output. */
+export const formatWithPrinter = (
+  text: string,
+  source: string,
+  print: (doc: TolerantDocument) => string
+): FormatResult => {
+  let tree;
+  try {
+    tree = syntaxTree(text);
   } catch (error) {
-    if (error instanceof EDLParseError) {
-      const diag = error.diagnostics[0];
-      return {
-        changed: false,
-        error: {
-          column: diag?.column ?? 1,
-          kind: 'syntax',
-          line: diag?.line ?? 1,
-          message: error.message,
-          related: [],
-          source: diag?.source ?? source
-        },
-        formatted: text,
-        ok: false
-      };
+    // Use the compiler's code-point coordinates and source excerpt on failure.
+    try {
+      parseNodes(text, source);
+    } catch (error_) {
+      if (error_ instanceof EDLParseError) {
+        return {
+          changed: false,
+          error: error_.diagnostics[0]!,
+          formatted: text,
+          ok: false
+        };
+      }
+      throw error_;
     }
     throw error;
   }
-
   const doc = parseTolerant(text, source);
-  const formatted = formatDocument(doc);
-  return {
-    changed: formatted !== text,
-    formatted,
-    ok: true
-  };
+  return verifyFormat(doc, tree, print(doc));
 };
+
+/** Format one source without resolving includes or composing the project. */
+export const formatEDL = (text: string, source = '<input>'): FormatResult =>
+  formatWithPrinter(text, source, formatDocument);

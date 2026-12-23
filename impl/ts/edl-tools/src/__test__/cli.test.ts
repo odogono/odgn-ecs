@@ -28,7 +28,11 @@ afterEach(() => {
   }
 });
 
-const captureCli = (argv: string[], cwd: string) => {
+const captureCli = (
+  argv: string[],
+  cwd: string,
+  input?: string | Uint8Array
+) => {
   let stdout = '';
   let stderr = '';
   const code = runCli(argv, {
@@ -36,6 +40,7 @@ const captureCli = (argv: string[], cwd: string) => {
     stderr: s => {
       stderr += s;
     },
+    stdin: input === undefined ? undefined : () => input,
     stdout: s => {
       stdout += s;
     }
@@ -279,53 +284,84 @@ describe('edl CLI', () => {
     expect(readFileSync(brokenPath, 'utf8')).toBe(broken);
   });
 
-  test('edl fmt uses edl.json entries when no files are given, accepts directories, and exits 2 on bad usage or missing files', () => {
+  test('edl fmt selects only named files and rejects invalid targets before writing', () => {
     const root = makeTemp();
-    mkdirSync(join(root, 'nested'), { recursive: true });
-    writeFileSync(join(root, 'world.edl'), 'entity   a  {}\n');
+    const entry = join(root, 'world.edl');
+    const generated = join(root, 'generated.edl');
+    const messy = 'include  "generated.edl"\n';
+    writeFileSync(entry, messy);
+    writeFileSync(generated, 'entity   a{}\n');
     writeFileSync(
       join(root, 'edl.json'),
       JSON.stringify({ entries: ['world.edl'] })
     );
+    for (const args of [
+      [],
+      ['--check'],
+      ['--config', 'edl.json'],
+      ['world.edl', '.'],
+      ['world.edl', '-'],
+      ['world.edl', 'missing.edl']
+    ]) {
+      expect(captureCli(['fmt', ...args], root).code).toBe(2);
+      expect(readFileSync(entry, 'utf8')).toBe(messy);
+    }
+    expect(captureCli(['fmt', 'world.edl'], root).code).toBe(0);
+    expect(readFileSync(entry, 'utf8')).toBe('include "generated.edl"\n');
+    expect(readFileSync(generated, 'utf8')).toBe('entity   a{}\n');
+  });
 
-    const checkCfg = captureCli(['fmt', '--check'], join(root, 'nested'));
-    expect(checkCfg.code).toBe(1);
-    expect(readFileSync(join(root, 'world.edl'), 'utf8')).toBe(
-      'entity   a  {}\n'
-    );
+  test('edl fmt streams standalone inputs and keeps stdout clean on errors and checks', () => {
+    const root = makeTemp();
+    const input = 'include  "missing.edl"\r\noverride   a{}\r\n';
+    const formatted = 'include "missing.edl"\r\noverride a {}\r\n';
+    expect(captureCli(['fmt'], root, input).code).toBe(2);
+    expect(captureCli(['fmt', '--check'], root, '').code).toBe(2);
+    expect(captureCli(['fmt', '--check', '-'], root, '').code).toBe(0);
+    for (const text of [input, formatted]) {
+      expect(captureCli(['fmt', '-'], root, text)).toEqual({
+        code: 0,
+        stderr: '',
+        stdout: formatted
+      });
+      expect(captureCli(['fmt', '--check', '-'], root, text)).toEqual({
+        code: text === input ? 1 : 0,
+        stderr: '',
+        stdout: ''
+      });
+    }
+    const bad = captureCli(['fmt', '-'], root, 'entity a {');
+    expect(bad.code).toBe(1);
+    expect(bad.stdout).toBe('');
+    expect(bad.stderr).toContain('<stdin>:1:');
+  });
 
-    const fmtCfg = captureCli(['fmt'], join(root, 'nested'));
-    expect(fmtCfg.code).toBe(0);
-    expect(readFileSync(join(root, 'world.edl'), 'utf8')).toBe('entity a {}\n');
+  test('edl fmt refuses invalid UTF-8 before replacing bytes inside literals', () => {
+    const root = makeTemp();
+    const bytes = Buffer.concat([
+      Buffer.from('entity   a { c { x: "'),
+      Buffer.from([255]),
+      Buffer.from('" } }')
+    ]);
+    const path = join(root, 'bad.edl');
+    writeFileSync(path, bytes);
+    for (const arg of ['bad.edl', '-']) {
+      const result = captureCli(['fmt', arg], root, bytes);
+      expect(result.code).toBe(2);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toContain('invalid UTF-8');
+    }
+    expect(readFileSync(path)).toEqual(bytes);
+  });
 
-    const repoRoot = resolve(import.meta.dir, '../../../../..');
-    const exampleCheck = captureCli(
-      ['fmt', '--check', join(repoRoot, 'examples', 'edl')],
-      repoRoot
-    );
-    expect(exampleCheck.code).toBe(0);
-    expect(exampleCheck.stdout).toBe('');
-    expect(exampleCheck.stderr).toBe('');
-
+  test('fmt and lsp report usage errors and support help', () => {
+    const root = makeTemp();
     expect(captureCli(['fmt', '--unknown-flag'], root).code).toBe(2);
     expect(captureCli(['fmt', 'missing.edl'], root).code).toBe(2);
     expect(captureCli(['fmt', '--no-config'], root).code).toBe(2);
     expect(captureCli(['fmt', '--help'], root).code).toBe(0);
     expect(captureCli(['lsp', '--help'], root).code).toBe(0);
     expect(captureCli(['lsp', '--unknown-flag'], root).code).toBe(2);
-
-    // An empty directory with no .edl files must exit 2 (even if --config is given)
-    const emptyDir = join(root, 'empty-dir');
-    mkdirSync(emptyDir, { recursive: true });
-    const emptyCheck = captureCli(['fmt', '--check', emptyDir], root);
-    expect(emptyCheck.code).toBe(2);
-    expect(emptyCheck.stderr).toContain('No EDL files found');
-    const emptyWithConfig = captureCli(
-      ['fmt', '--check', '-c', join(root, 'edl.json'), emptyDir],
-      root
-    );
-    expect(emptyWithConfig.code).toBe(2);
-    expect(emptyWithConfig.stderr).toContain('No EDL files found');
   });
 });
 

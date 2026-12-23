@@ -87,11 +87,11 @@ Default output prints `file:line:column` lines with severity, diagnostic kind, m
 
 Each entry in `diagnostics` uses the standard EDL diagnostic shape (`source`, `line`, `column`, `kind`, `message`, `related`, and optional `name`, `path`, `entry`) plus `severity` (`"error"` or `"warning"`). A missing `entry` means the diagnostic applies to every checked entry. When only some entries are affected, JSON names each one in a separate record. Text output groups them on one line, for example `(via a.edl, b.edl)`.
 
-| Exit status | Meaning                                                                                                                                                    |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`         | Success, including warnings under the default policy or a completed plain `compare`                                                                        |
-| `1`         | `check` found errors or warnings treated as errors, `compare --check` found differences, `fmt --check` found unformatted files, or `fmt` hit syntax errors |
-| `2`         | Bad usage, unreadable file, invalid `edl.json` / catalogue, or invalid `compare` input                                                                     |
+| Exit status | Meaning                                                                                                                                                                  |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `0`         | Success, including warnings under the default policy or a completed plain `compare`                                                                                      |
+| `1`         | `check` found errors or warnings treated as errors, `compare --check` found differences, `fmt --check` found unformatted files, or `fmt` refused invalid or unsafe input |
+| `2`         | Bad usage, unreadable file, invalid `edl.json` / catalogue, or invalid `compare` input                                                                                   |
 
 ## `edl compare`
 
@@ -133,17 +133,19 @@ Each property change has `before` and `after` states. `present: false` means omi
 
 ## `edl fmt`
 
+**Formatting can require a Migration.** Changing source text changes the EDL hash. A World built from the previous text reports `isEDLChanged` and needs a Migration even when all effective values stay the same.
+
 ```sh
-edl fmt [options] [files...]
+edl fmt world.edl shared/atoms.edl
+edl fmt --check world.edl shared/atoms.edl
+edl fmt - < world.edl > formatted.edl
 ```
 
-Formats EDL files in place using a single canonical layout (no layout options). Passing a directory formats every `.edl` file inside it recursively; passing no files formats the `entries` from the nearest `edl.json`.
+Only explicitly named files are formatted in place. List individual files instead of passing a directory or relying on `edl.json`. The formatter never follows includes. For pipelines, pass `-` as the only input. Omitting the input exits `2`, even with redirected stdin. Formatted text goes to stdout and diagnostics go to stderr.
 
-### Options
+`--check` leaves files untouched and exits `1` if formatting would change the input. It prints the paths of unformatted files. With stdin it leaves stdout empty.
 
-- `--check`: check whether files are already formatted without writing; prints unformatted paths and exits `1` if any file would change.
-- `-c, --config <path>`: use a specific `edl.json` configuration file when no files are given.
-- `--no-config`: ignore `edl.json`.
+The core parser checks the original and the proposed output without resolving references. Their syntax trees must agree apart from source locations. This works for standalone Overrides, too. On a syntax error or failed verification, the formatter reports `syntax` or `format_mismatch`, leaves that file untouched, continues with the remaining files and exits `1`. Usage errors, invalid UTF-8 and I/O errors exit `2`.
 
 ### Layout rules
 
@@ -152,11 +154,7 @@ Formats EDL files in place using a single canonical layout (no layout options). 
 - Put commas between list items and none between map pairs.
 - Reduce runs of blank lines to one.
 - Keep comments, declaration and property order, and the original spelling of strings and numbers. Leave the inside of strings alone, including line breaks.
-- Leave files with syntax errors untouched and exit `1` with the core parser's `syntax` diagnostic.
-
-### EDL hash and Migrations
-
-Formatting changes the EDL text and therefore changes the EDL hash recorded in a World. A World built from the unformatted text will report `isEDLChanged` and need a Migration, which changes nothing because Composition is unchanged.
+- Use the first line ending outside strings (LF or CRLF) for layout. Default to LF when there is none.
 
 ## Editor integration (`edl lsp`)
 

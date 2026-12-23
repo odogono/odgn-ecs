@@ -2153,7 +2153,7 @@ export const provideDocumentSymbols = (
   return symbols;
 };
 
-/** Formats an EDL document for LSP `textDocument/formatting`, returning `[]` on syntax errors. */
+/** Formats an EDL document for LSP `textDocument/formatting`, returning no edits for unchanged text, syntax errors or failed verification. */
 export const provideFormatting = (
   text: string,
   filePath: string

@@ -237,6 +237,8 @@ export type TolerantDocument = {
   comments: CommentNode[];
   declarations: TolerantDeclaration[];
   errors: TolerantError[];
+  /** First line break outside a literal, if present. */
+  lineEnding?: '\n' | '\r\n';
   source: string;
   sourceName: string;
 };
@@ -371,10 +373,18 @@ export const parseTolerant = (
     });
   };
 
+  let lineEnding: TolerantDocument['lineEnding'];
+  const consumeLF = () => {
+    lineEnding ??= source[pos - 1] === '\r' ? '\r\n' : '\n';
+    pos++;
+  };
+
   const skipTrivia = () => {
     while (pos < len) {
       const ch = source.charCodeAt(pos);
-      if (isWs(ch)) {
+      if (ch === 0x0a) {
+        consumeLF();
+      } else if (isWs(ch)) {
         pos++;
       } else if (ch === 0x23) {
         readComment();
@@ -1046,11 +1056,9 @@ export const parseTolerant = (
     }
     if (pos < len && source.charCodeAt(pos) === 0x0d) {
       pos++;
-      if (pos < len && source.charCodeAt(pos) === 0x0a) {
-        pos++;
-      }
-    } else if (pos < len && source.charCodeAt(pos) === 0x0a) {
-      pos++;
+    }
+    if (source.charCodeAt(pos) === 0x0a) {
+      consumeLF();
     }
   };
 
@@ -1585,6 +1593,7 @@ export const parseTolerant = (
     comments,
     declarations,
     errors,
+    lineEnding,
     source,
     sourceName
   };

@@ -10,7 +10,7 @@ import {
   type ReadOptions
 } from '@odgn/ecs/edl';
 
-import { FORMAT_MAX_LINE_WIDTH, formatEDL } from '../format';
+import { FORMAT_MAX_LINE_WIDTH, formatEDL, formatWithPrinter } from '../format';
 import { countCodePoints, parseTolerant } from '../tolerant-parser';
 
 const REPO_ROOT = resolve(import.meta.dir, '../../../../..');
@@ -504,12 +504,47 @@ describe('formatEDL', () => {
     });
   });
 
-  test('normalises CRLF outside strings while keeping interior CRLF inside multiline strings', () => {
-    const input = 'entity a {\r\n  note { text: "line 1\r\nline 2" }\r\n}\r\n';
-    const formatted = assertIdempotentAndCommentsPreserved(input);
-    expect(formatted).toBe(
-      'entity a {\n  note {\n    text: "line 1\r\nline 2"\n  }\n}\n'
+  test('uses the first structural line ending and leaves multiline strings untouched', () => {
+    for (const [outer, inner] of [
+      ['\r\n', '\n'],
+      ['\n', '\r\n']
+    ] as const) {
+      const literal = `"line 1${inner}line 2"`;
+      const input = `entity a { note { text: ${literal} }${outer}}${inner}`;
+      const formatted = assertIdempotentAndCommentsPreserved(input);
+      expect(formatted).toBe(
+        ['entity a {', '  note {', `    text: ${literal}`, '  }', '}', ''].join(
+          outer
+        )
+      );
+      assertCompositionUnchanged(input, formatted);
+    }
+    expect(
+      assertIdempotentAndCommentsPreserved('# "quoted\r\n\r\nentity   a{}')
+    ).toBe('# "quoted\r\n\r\nentity a {}\r\n');
+    expect(assertIdempotentAndCommentsPreserved('entity   a{}')).toBe(
+      'entity a {}\n'
     );
-    assertCompositionUnchanged(input, formatted);
+  });
+
+  test('refuses unparseable output, changed values, lost occurrences and missing comments', () => {
+    for (const [input, candidate] of [
+      ['entity a {}', 'entity a {'],
+      ['override a { c { x: $b } }', 'override a { c { x: "$b" } }'],
+      [
+        'entity a { c { x: { location: 1 } } }',
+        'entity a { c { x: { location: 2 } } }'
+      ],
+      ['entity a { c { x: 1 x: 2 } }', 'entity a { c { x: 2 } }'],
+      ['entity a {} # keep', 'entity a {}']
+    ] as const) {
+      const result = formatWithPrinter(input, 'unsafe.edl', () => candidate);
+      expect(result).toMatchObject({
+        changed: false,
+        error: { kind: 'format_mismatch', source: 'unsafe.edl' },
+        formatted: input,
+        ok: false
+      });
+    }
   });
 });
