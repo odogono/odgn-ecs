@@ -31,7 +31,7 @@ import { parseArgs } from 'node:util';
 
 import { PACKAGES, STAGE_ROOT, tarballName } from '../pack/pack';
 import { OutputRefusal, planOutput, prepareOutput } from './output-directory';
-import { MANIFESTS, versionOf } from './versions';
+import { MANIFESTS, versionOf, vsixFileName } from './versions';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const HEX = ['odgn_ecs', 'odgn_ecs_sqlite'] as const;
@@ -161,6 +161,7 @@ try {
     [
       'rehearsal.md',
       ...PACKAGES.map(p => `npm/${tarballName(p.name, version)}`),
+      `vscode/${vsixFileName(version)}`,
       ...HEX.map(app => `hex/${app}-${version}.tar`)
     ],
     { checkout: ROOT, protect: [STAGE_ROOT] }
@@ -212,6 +213,28 @@ for (const file of readdirSync(npm)
   });
   run(`npm publish --dry-run ${name}`, ['npm', 'publish', '--dry-run', path]);
 }
+
+// -- 3b. VS Code extension (.vsix) -----------------------------------------------------
+
+const vsixFile = vsixFileName(version);
+const vsixPath = join(out, 'vscode', vsixFile);
+run('pack vsix', [
+  'bun',
+  'impl/ts/edl-vscode/scripts/package-vsix.ts',
+  vsixPath
+]);
+run('verify vsix', [
+  'bun',
+  'impl/ts/edl-vscode/scripts/verify-vsix.ts',
+  vsixPath
+]);
+artifacts.push({
+  file: `vscode/${vsixFile}`,
+  name: 'edl-vscode',
+  registry: 'GitHub Release',
+  sha256: sha256(vsixPath),
+  size: readFileSync(vsixPath).length
+});
 
 // -- 4. Hex ----------------------------------------------------------------------------
 

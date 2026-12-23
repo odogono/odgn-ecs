@@ -7,6 +7,7 @@ All seven libraries are released together, under one version, one tag and one ch
 | `@odgn/ecs`, `@odgn/ecs-sqlite`, `@odgn/ecs-talk`, `@odgn/edl-tools` | npm | packages built by [`tools/pack`](../tools/pack/pack.ts) |
 | `odgn_ecs`, `odgn_ecs_sqlite` | Hex | the core and SQLite packages ([`impl/elixir/README.md`](../impl/elixir/README.md)) |
 | `odgn_ecs_talk` | Git | the tag `v<version>`, in `impl/elixir/odgn_ecs_talk`, with `north_talk` from Hex |
+| `edl-vscode` | GitHub Release | `.vsix` extension built by [`impl/ts/edl-vscode/scripts/package-vsix.ts`](../impl/ts/edl-vscode/scripts/package-vsix.ts) |
 
 Ordinary CI runs on Woodpecker ([`tools/ci`](../tools/ci/README.md)). Releasing runs on GitHub Actions:
 
@@ -15,7 +16,7 @@ Ordinary CI runs on Woodpecker ([`tools/ci`](../tools/ci/README.md)). Releasing 
 
 ## The checks
 
-**`bun run release:check`** ([`tools/release/versions.ts`](../tools/release/versions.ts)) checks that the four `package.json` and three `mix.exs` files name one version. Two options add to it:
+**`bun run release:check`** ([`tools/release/versions.ts`](../tools/release/versions.ts)) checks that the five `package.json` files (four npm libraries plus the private `edl-vscode` extension) and three `mix.exs` files name one version. Two options add to it:
 
 - **`--tag v<version>`:** the tag must be that version.
 - **`--released`:** `CHANGELOG.md` must have that version's section, and no fragment may be left in `changelog/unreleased`.
@@ -25,15 +26,16 @@ Ordinary CI runs on Woodpecker ([`tools/ci`](../tools/ci/README.md)). Releasing 
 1. checks the versions, and with `--tag`, that the tag on origin is the commit being rehearsed;
 2. runs `bun run check` and `check:northtalk`;
 3. packs the npm packages, installs those very tarballs outside the workspace and uses them, and runs `npm publish --dry-run` on each;
-4. builds both Hex packages and supplies those tarballs to the temporary registry.
-5. installs the Elixir release in clean Mix projects, from a throwaway Hex registry and a disposable Git mirror (`tools/elixir/rehearse.sh`);
-6. looks up each name on npm and Hex, and reports who holds it. It fails if the release's version is already published, or if a registry gives any answer but found or not found. No release tag may be pushed yet, unless it is rehearsing that tag.
+4. builds the `edl-vscode` `.vsix` package and verifies its contents and bundled language server (`impl/ts/edl-vscode/scripts/verify-vsix.ts`);
+5. builds both Hex packages and supplies those tarballs to the temporary registry.
+6. installs the Elixir release in clean Mix projects, from a throwaway Hex registry and a disposable Git mirror (`tools/elixir/rehearse.sh`);
+7. looks up each name on npm and Hex, and reports who holds it. It fails if the release's version is already published, or if a registry gives any answer but found or not found. No release tag may be pushed yet, unless it is rehearsing that tag.
 
 It writes `dist/release/rehearsal.md` with the candidate commit, every step's result and each artifact's SHA-256, and keeps the artifacts beside it. The Release check uploads that folder.
 
 ### Output directories
 
-The rehearsal's `--out` and the packer's `<outdir>` (`bun tools/pack/pack.ts <outdir>`, `dist/packages` by default) are checked before anything changes, by [`tools/release/output-directory.ts`](../tools/release/output-directory.ts). Each may be absent or empty, or hold an earlier run's files at exactly this version's names: `rehearsal.md`, `npm/<package>-<version>.tgz` and `hex/<app>-<version>.tar` for the rehearsal, and the three tarballs for the packer. A rerun replaces those files, whether the earlier run finished or not, and removes no folder.
+The rehearsal's `--out` and the packer's `<outdir>` (`bun tools/pack/pack.ts <outdir>`, `dist/packages` by default) are checked before anything changes, by [`tools/release/output-directory.ts`](../tools/release/output-directory.ts). Each may be absent or empty, or hold an earlier run's files at exactly this version's names: `rehearsal.md`, `npm/<package>-<version>.tgz`, `vscode/edl-vscode-<version>.vsix` and `hex/<app>-<version>.tar` for the rehearsal, and the four tarballs for the packer. A rerun replaces those files, whether the earlier run finished or not, and removes no folder.
 
 Anything else stops the command before it builds or writes a report, naming the path: a hidden file, another version's tarball, a folder of notes, a link, or a file where a folder goes. So does the checkout itself, or a folder that holds it, the packer's `dist/stage`, or an empty argument. Choose a new or empty directory, or move the files yourself; the commands never delete them. A dirty checkout stops the rehearsal the same way, before it writes anything.
 
@@ -65,7 +67,7 @@ These need someone with the accounts. Confirm each before tagging:
      - **`npm`:** publishes `@odgn/ecs`, `@odgn/ecs-sqlite`, `@odgn/ecs-talk`, then `@odgn/edl-tools`, with provenance;
      - **`hex`:** publishes `odgn_ecs` followed by `odgn_ecs_sqlite`, posting the clickable staged-release approval links in the workflow run summary;
    - **`published`:** packs all four packages from npm, compares their SHA-256 with the checked tarballs, installs and verifies them outside the workspace, then installs the Elixir release from hex.pm and the tag (`PUBLIC=1 sh tools/elixir/rehearse.sh`);
-   - **`github-release`:** creates the GitHub Release for `v<version>` automatically via [`tools/release/notes.ts`](../tools/release/notes.ts), including the `CHANGELOG.md` section, npm SHA-256 values, Hex checksums, NorthTalk pairing, and storage format.
+   - **`github-release`:** creates the GitHub Release for `v<version>` automatically via [`tools/release/notes.ts`](../tools/release/notes.ts) and attaches `edl-vscode-<version>.vsix`, including the `CHANGELOG.md` section, npm SHA-256 values, `.vsix` SHA-256, Hex checksums, NorthTalk pairing, and storage format.
 
 Historical releases up to 0.3.0 are recorded below; from 0.4.0 onward, per-release checksums and notes live on [GitHub Releases](https://github.com/odogono/odgn-ecs/releases) with no separate post-release PR required.
 

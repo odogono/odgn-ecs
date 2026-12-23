@@ -8,4 +8,5 @@ impl/ts/ecs/generated
 _build
 deps
 /dist
+impl/ts/edl-vscode/dist
 erl_crash.dump
