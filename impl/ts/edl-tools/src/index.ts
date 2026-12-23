@@ -39,7 +39,41 @@ export {
   loadConfig,
   parseConfig
 } from './config';
+export { FORMAT_MAX_LINE_WIDTH, formatEDL, type FormatResult } from './format';
 export { findDuplicateMapKeys } from './map-keys';
+export {
+  parseTolerant,
+  type ArrayElementNode,
+  type ArrayValueNode,
+  type BasesClause,
+  type BlockDeclaration,
+  type BooleanValueNode,
+  type ColumnDefNode,
+  type ColumnDefaultNode,
+  type ColumnFlagKind,
+  type ColumnFlagNode,
+  type CommentNode,
+  type ComponentDefDeclaration,
+  type ComponentNode,
+  type ErrorDeclaration,
+  type ErrorValueNode,
+  type IncludeDeclaration,
+  type MapPairNode,
+  type MapValueNode,
+  type NameNode,
+  type NullValueNode,
+  type NumberValueNode,
+  type PropertyNode,
+  type ReferenceValueNode,
+  type SourcePosition,
+  type SourceRange,
+  type StringValueNode,
+  type TolerantDeclaration,
+  type TolerantDocument,
+  type TolerantError,
+  type TolerantValue,
+  type WasClause
+} from './tolerant-parser';
 export {
   CHECK_OUTPUT_VERSION,
   type CheckDiagnostic,

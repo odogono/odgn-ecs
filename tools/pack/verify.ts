@@ -960,6 +960,50 @@ check(
     ).hasDifferences === true,
   `Node.js runs packed edl compare --check --json and reports exit 1 on differences`
 );
+const edlNodeFmtExample = sh(
+  ['node', edlBin, 'fmt', '--check', edlExample],
+  edlToolsOnly
+);
+check(
+  edlNodeFmtExample.ok && edlNodeFmtExample.out === '',
+  `Node.js runs packed edl fmt --check on examples/edl`
+);
+const messyEdl = join(edlToolsOnly, 'messy.edl');
+await Bun.write(messyEdl, 'entity   a  {\n  pos{x:1   y:[1 2, 3,]}\n}\n');
+const edlNodeFmtCheckBad = Bun.spawnSync(
+  ['node', edlBin, 'fmt', '--check', messyEdl],
+  { cwd: edlToolsOnly, stderr: 'pipe', stdout: 'pipe' }
+);
+check(
+  edlNodeFmtCheckBad.exitCode === 1 &&
+    (await Bun.file(messyEdl).text()) ===
+      'entity   a  {\n  pos{x:1   y:[1 2, 3,]}\n}\n',
+  `Node.js runs packed edl fmt --check and exits 1 without writing`
+);
+const edlNodeFmtWrite = sh(['node', edlBin, 'fmt', messyEdl], edlToolsOnly);
+const edlNodeFmtCheckAfter = sh(
+  ['node', edlBin, 'fmt', '--check', messyEdl],
+  edlToolsOnly
+);
+check(
+  edlNodeFmtWrite.ok &&
+    edlNodeFmtCheckAfter.ok &&
+    (await Bun.file(messyEdl).text()) ===
+      'entity a {\n  pos { x: 1 y: [1, 2, 3] }\n}\n',
+  `Node.js runs packed edl fmt to format a file cleanly`
+);
+const brokenEdl = join(edlToolsOnly, 'broken.edl');
+await Bun.write(brokenEdl, 'entity a {\n  c { x: }\n}\n');
+const edlNodeFmtBroken = Bun.spawnSync(['node', edlBin, 'fmt', brokenEdl], {
+  cwd: edlToolsOnly,
+  stderr: 'pipe',
+  stdout: 'pipe'
+});
+check(
+  edlNodeFmtBroken.exitCode === 1 &&
+    (await Bun.file(brokenEdl).text()) === 'entity a {\n  c { x: }\n}\n',
+  `Node.js runs packed edl fmt and leaves syntax-error file untouched with exit 1`
+);
 
 for (const dir of [unpacked, full, alone, talkOnly, sqliteOnly, edlToolsOnly]) {
   rmSync(dir, { force: true, recursive: true });
