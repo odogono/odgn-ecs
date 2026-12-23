@@ -1494,38 +1494,10 @@ export const provideReferences = (
   return [];
 };
 
-const collectSymbolsFromDocs = (
-  entries: readonly EntryContext[]
-): {
-  atomEntries: Map<string, string[]>;
-  atoms: Set<string>;
-  defEntries: Map<string, string[]>;
-  defs: Map<string, Component>;
-  entities: Set<string>;
-  entityComponents: Map<string, Map<string, Set<string>>>;
-  entityEntries: Map<string, string[]>;
-} => {
+const collectEntrySymbols = (entry: EntryContext) => {
   const atoms = new Set<string>();
   const entities = new Set<string>();
-  const defs = new Map<string, Component>();
   const entityComponents = new Map<string, Map<string, Set<string>>>();
-  const atomEntries = new Map<string, string[]>();
-  const entityEntries = new Map<string, string[]>();
-  const defEntries = new Map<string, string[]>();
-
-  const recordEntry = (
-    map: Map<string, string[]>,
-    key: string,
-    label: string
-  ) => {
-    const list = map.get(key);
-    if (!list) {
-      map.set(key, [label]);
-    } else if (!list.includes(label)) {
-      list.push(label);
-    }
-  };
-
   const recordEntityComp = (
     entityName: string,
     comp: string,
@@ -1546,97 +1518,72 @@ const collectSymbolsFromDocs = (
     }
   };
 
-  for (const entry of entries) {
-    for (const [name, def] of entry.defs) {
-      defs.set(name, def);
-      recordEntry(defEntries, name, entry.entryLabel);
+  if (entry.composition) {
+    for (const atom of entry.composition.atoms) {
+      atoms.add(atom.name);
     }
-    if (entry.composition) {
-      for (const atom of entry.composition.atoms) {
-        atoms.add(atom.name);
-        recordEntry(atomEntries, atom.name, entry.entryLabel);
+    for (const entity of entry.composition.entities) {
+      if (!entity.name) {
+        continue;
       }
-      for (const entity of entry.composition.entities) {
-        if (!entity.name) {
-          continue;
-        }
-        entities.add(entity.name);
-        recordEntry(entityEntries, entity.name, entry.entryLabel);
-        for (const [compName, fields] of Object.entries(entity.components)) {
-          recordEntityComp(entity.name, compName);
-          for (const propName of Object.keys(fields)) {
-            recordEntityComp(entity.name, compName, propName);
-          }
+      entities.add(entity.name);
+      for (const [compName, fields] of Object.entries(entity.components)) {
+        recordEntityComp(entity.name, compName);
+        for (const propName of Object.keys(fields)) {
+          recordEntityComp(entity.name, compName, propName);
         }
       }
     }
-    for (const doc of entry.reachableDocs.values()) {
-      for (const decl of doc.declarations) {
-        if (decl.kind === 'atom' && decl.name) {
-          atoms.add(decl.name.value);
-          recordEntry(atomEntries, decl.name.value, entry.entryLabel);
-        } else if (decl.kind === 'entity' && decl.name) {
+  }
+  const atomBlocks = new Map<string, BlockDeclaration>();
+  const entityBlocks: BlockDeclaration[] = [];
+  for (const doc of entry.reachableDocs.values()) {
+    for (const decl of doc.declarations) {
+      if (decl.kind === 'atom' && decl.name) {
+        atoms.add(decl.name.value);
+        atomBlocks.set(decl.name.value, decl);
+      } else if (
+        (decl.kind === 'entity' || decl.kind === 'override') &&
+        decl.name
+      ) {
+        if (decl.kind === 'entity') {
           entities.add(decl.name.value);
-          recordEntry(entityEntries, decl.name.value, entry.entryLabel);
-          for (const comp of decl.components) {
-            recordEntityComp(decl.name.value, comp.name.value);
-            for (const prop of comp.properties) {
-              recordEntityComp(
-                decl.name.value,
-                comp.name.value,
-                prop.name.value
-              );
-            }
+        }
+        entityBlocks.push(decl);
+      }
+    }
+  }
+  // A partially typed Reference can prevent Composition. Follow the tolerant
+  // base lists after indexing all files, including forward and cyclic bases.
+  for (const block of entityBlocks) {
+    const name = block.name!.value;
+    const pending = [block];
+    const seen = new Set<BlockDeclaration>();
+    while (pending.length) {
+      const decl = pending.pop()!;
+      if (seen.has(decl)) {
+        continue;
+      }
+      seen.add(decl);
+      if (!entry.composition) {
+        for (const base of decl.bases?.bases ?? []) {
+          const atom = atomBlocks.get(base.value);
+          if (atom) {
+            pending.push(atom);
           }
-        } else if (decl.kind === 'override' && decl.name) {
-          for (const comp of decl.components) {
-            recordEntityComp(decl.name.value, comp.name.value);
-            for (const prop of comp.properties) {
-              recordEntityComp(
-                decl.name.value,
-                comp.name.value,
-                prop.name.value
-              );
-            }
-          }
+        }
+      }
+      for (const comp of decl.components) {
+        recordEntityComp(name, comp.name.value);
+        for (const prop of comp.properties) {
+          recordEntityComp(name, comp.name.value, prop.name.value);
         }
       }
     }
   }
 
-  return {
-    atomEntries,
-    atoms,
-    defEntries,
-    defs,
-    entities,
-    entityComponents,
-    entityEntries
-  };
+  return { atoms, entities, entityComponents };
 };
-
-const rankCompletionItem = (
-  item: LspCompletionItem,
-  applicableEntries: readonly string[] | undefined,
-  totalEntries: number
-): LspCompletionItem => {
-  if (totalEntries <= 1 || !applicableEntries) {
-    return item;
-  }
-  const inAll = applicableEntries.length >= totalEntries;
-  const sortText = `${inAll ? '0' : '1'}_${item.label}`;
-  if (inAll) {
-    return { ...item, sortText };
-  }
-  const suffix = `(${applicableEntries.join(', ')})`;
-  const detail = item.detail ? `${item.detail} ${suffix}` : suffix;
-  return { ...item, detail, sortText };
-};
-
-const sortRankedItems = (items: LspCompletionItem[]): LspCompletionItem[] =>
-  items.sort((a, b) =>
-    compareCodePoints(a.sortText ?? a.label, b.sortText ?? b.label)
-  );
 
 const listIncludeEntriesInDir = (
   dir: string
@@ -1668,24 +1615,62 @@ export const provideCompletion = (
   if (!doc) {
     return [];
   }
+  const { entries } = edlWorkspace.resolveContext(abs);
+  const first = entries[0];
+  if (!first) {
+    return [];
+  }
+  if (entries.length === 1) {
+    return completeEntry(doc, abs, position, first);
+  }
+
+  // Different projects may define the same Component with different columns.
+  // Keep each schema intact until its suggestions have been calculated.
+  const suggestions = new Map<
+    string,
+    { item: LspCompletionItem; labels: Map<string, string> }
+  >();
+  for (const entry of entries) {
+    for (const item of completeEntry(doc, abs, position, entry)) {
+      const key = item.label;
+      const match = suggestions.get(key) ?? {
+        item,
+        labels: new Map<string, string>()
+      };
+      if (match.item.detail !== item.detail) {
+        delete match.item.detail;
+      }
+      match.labels.set(entry.entryKey, entry.entryLabel);
+      suggestions.set(key, match);
+    }
+  }
+  const items = [...suggestions.values()].map(({ item, labels }) => {
+    const common = labels.size === entries.length;
+    if (!common) {
+      item.detail = [item.detail, `(${[...labels.values()].join(', ')})`]
+        .filter(Boolean)
+        .join(' ');
+    }
+    item.sortText = `${common ? '0' : '1'}_${item.label}`;
+    return item;
+  });
+  return items.sort((a, b) => compareCodePoints(a.sortText!, b.sortText!));
+};
+
+const completeEntry = (
+  doc: TolerantDocument,
+  abs: string,
+  position: LspPosition,
+  entry: EntryContext
+): LspCompletionItem[] => {
   const lineStarts = computeLineStarts(doc.source);
   const offset = lspPositionToOffset(doc.source, position, lineStarts);
   const lineStart =
     lineStarts[Math.min(position.line, lineStarts.length - 1)] ?? 0;
   const linePrefix = doc.source.slice(lineStart, offset);
 
-  const ctx = edlWorkspace.resolveContext(abs);
-  const totalEntries = ctx.entries.length;
-  const {
-    atomEntries,
-    atoms,
-    defEntries,
-    defs,
-    entities,
-    entityComponents,
-    entityEntries
-  } = collectSymbolsFromDocs(ctx.entries);
-  const firstEntry = ctx.entries[0];
+  const { defs } = entry;
+  const { atoms, entities, entityComponents } = collectEntrySymbols(entry);
 
   // 1. Inside an `include "..."` string.
   const includeMatch = /^\s*include\s+["']([^"']*)$/.exec(linePrefix);
@@ -1699,7 +1684,7 @@ export const provideCompletion = (
     const colon = typed.indexOf(':');
     if (colon > 1) {
       const rootName = typed.slice(0, colon);
-      const rootDir = firstEntry?.roots[rootName];
+      const rootDir = entry.roots[rootName];
       const afterColon = typed.slice(colon + 1);
       const slash = afterColon.lastIndexOf('/');
       const subDir = slash === -1 ? '' : afterColon.slice(0, slash + 1);
@@ -1721,7 +1706,7 @@ export const provideCompletion = (
       const slash = typed.lastIndexOf('/');
       const subDir = slash === -1 ? '' : typed.slice(0, slash + 1);
       if (subDir === '') {
-        for (const rootName of Object.keys(firstEntry?.roots ?? {}).sort(
+        for (const rootName of Object.keys(entry.roots).sort(
           compareCodePoints
         )) {
           const text = `${rootName}:`;
@@ -1763,21 +1748,16 @@ export const provideCompletion = (
         end: position,
         start: offsetToLspPosition(doc.source, dollarStart, lineStarts)
       };
-      return sortRankedItems(
-        [...entities].sort(compareCodePoints).map(name =>
-          rankCompletionItem(
-            {
-              detail: 'Entity reference',
-              filterText: `$${name}`,
-              kind: LSP_COMPLETION_ITEM_KIND.REFERENCE,
-              label: `$${name}`,
-              textEdit: { newText: `$${name}`, range: replaceRange }
-            },
-            entityEntries.get(name),
-            totalEntries
-          )
-        )
-      );
+      return [...entities].sort(compareCodePoints).map(name => ({
+        detail: 'Entity reference',
+        filterText: `$${name}`,
+        kind: LSP_COMPLETION_ITEM_KIND.REFERENCE,
+        label: `$${name}`,
+        textEdit: { newText: `$${name}`, range: replaceRange }
+      }));
+    }
+    if (!entities.has(parts[0]!)) {
+      return [];
     }
     const lastSeg = parts.at(-1) ?? '';
     const segReplaceRange: LspRange = {
@@ -1791,9 +1771,7 @@ export const provideCompletion = (
     if (parts.length === 2) {
       const entityName = parts[0]!;
       const comps = entityComponents.get(entityName);
-      const names = comps
-        ? [...comps.keys()].sort(compareCodePoints)
-        : [...defs.keys()].sort(compareCodePoints);
+      const names = [...(comps?.keys() ?? [])].sort(compareCodePoints);
       return names.map(name => ({
         detail: `Component on $${entityName}`,
         kind: LSP_COMPLETION_ITEM_KIND.STRUCT,
@@ -1804,6 +1782,9 @@ export const provideCompletion = (
     if (parts.length === 3) {
       const entityName = parts[0]!;
       const compName = parts[1]!;
+      if (!entityComponents.get(entityName)?.has(compName)) {
+        return [];
+      }
       const propNames = new Set<string>(
         entityComponents.get(entityName)?.get(compName) ?? []
       );
@@ -1828,38 +1809,22 @@ export const provideCompletion = (
   if (!enclosingDecl) {
     // Check header completions on the current line.
     if (/^\s*override\s+\w*$/.test(linePrefix)) {
-      return sortRankedItems(
-        [...entities].sort(compareCodePoints).map(name =>
-          rankCompletionItem(
-            {
-              detail: 'Entity',
-              kind: LSP_COMPLETION_ITEM_KIND.CLASS,
-              label: name
-            },
-            entityEntries.get(name),
-            totalEntries
-          )
-        )
-      );
+      return [...entities].sort(compareCodePoints).map(name => ({
+        detail: 'Entity',
+        kind: LSP_COMPLETION_ITEM_KIND.CLASS,
+        label: name
+      }));
     }
     if (
       /^\s*(?:atom|entity)\s+(?:[A-Z_a-z]\w*|"[^"]*"|'[^']*')?\s*:\s*[\s\w]*$/.test(
         linePrefix
       )
     ) {
-      return sortRankedItems(
-        [...atoms].sort(compareCodePoints).map(name =>
-          rankCompletionItem(
-            {
-              detail: 'Atom',
-              kind: LSP_COMPLETION_ITEM_KIND.CLASS,
-              label: name
-            },
-            atomEntries.get(name),
-            totalEntries
-          )
-        )
-      );
+      return [...atoms].sort(compareCodePoints).map(name => ({
+        detail: 'Atom',
+        kind: LSP_COMPLETION_ITEM_KIND.CLASS,
+        label: name
+      }));
     }
     return ['include', 'def', 'atom', 'entity', 'override'].map(kw => ({
       detail: 'EDL declaration',
@@ -1906,19 +1871,11 @@ export const provideCompletion = (
     offset < enclosingDecl.openBraceRange.end.offset;
   if (beforeBody) {
     if (enclosingDecl.kind === 'override') {
-      return sortRankedItems(
-        [...entities].sort(compareCodePoints).map(name =>
-          rankCompletionItem(
-            {
-              detail: 'Entity',
-              kind: LSP_COMPLETION_ITEM_KIND.CLASS,
-              label: name
-            },
-            entityEntries.get(name),
-            totalEntries
-          )
-        )
-      );
+      return [...entities].sort(compareCodePoints).map(name => ({
+        detail: 'Entity',
+        kind: LSP_COMPLETION_ITEM_KIND.CLASS,
+        label: name
+      }));
     }
     if (
       enclosingDecl.bases &&
@@ -1926,22 +1883,14 @@ export const provideCompletion = (
     ) {
       const selfName =
         enclosingDecl.kind === 'atom' ? enclosingDecl.name?.value : undefined;
-      return sortRankedItems(
-        [...atoms]
-          .filter(a => a !== selfName)
-          .sort(compareCodePoints)
-          .map(name =>
-            rankCompletionItem(
-              {
-                detail: 'Atom',
-                kind: LSP_COMPLETION_ITEM_KIND.CLASS,
-                label: name
-              },
-              atomEntries.get(name),
-              totalEntries
-            )
-          )
-      );
+      return [...atoms]
+        .filter(a => a !== selfName)
+        .sort(compareCodePoints)
+        .map(name => ({
+          detail: 'Atom',
+          kind: LSP_COMPLETION_ITEM_KIND.CLASS,
+          label: name
+        }));
     }
     return [];
   }
@@ -2018,25 +1967,17 @@ export const provideCompletion = (
       .filter(c => !offsetInRange(offset, c.name.range))
       .map(c => c.name.value)
   );
-  return sortRankedItems(
-    [...defs.values()]
-      .filter(c => !existingComps.has(c.name))
-      .sort((a, b) => compareCodePoints(a.name, b.name))
-      .map(c =>
-        rankCompletionItem(
-          {
-            detail:
-              c.columns.length === 0
-                ? 'Tag component'
-                : `Component (${c.columns.map(col => col.name).join(', ')})`,
-            kind: LSP_COMPLETION_ITEM_KIND.STRUCT,
-            label: c.name
-          },
-          defEntries.get(c.name),
-          totalEntries
-        )
-      )
-  );
+  return [...defs.values()]
+    .filter(c => !existingComps.has(c.name))
+    .sort((a, b) => compareCodePoints(a.name, b.name))
+    .map(c => ({
+      detail:
+        c.columns.length === 0
+          ? 'Tag component'
+          : `Component (${c.columns.map(col => col.name).join(', ')})`,
+      kind: LSP_COMPLETION_ITEM_KIND.STRUCT,
+      label: c.name
+    }));
 };
 
 const clampSelectionRange = (

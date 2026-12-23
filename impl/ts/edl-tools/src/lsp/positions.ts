@@ -175,3 +175,40 @@ export const fullDocumentRange = (text: string): LspRange => {
 /** Checks whether `offset` falls within `[range.start.offset, range.end.offset]`. */
 export const offsetInRange = (offset: number, range: SourceRange): boolean =>
   offset >= range.start.offset && offset <= range.end.offset;
+
+// eslint-disable-next-line unicorn/text-encoding-identifier-case -- LSP specifies the hyphenated spelling.
+export const LSP_UTF8 = 'utf-8';
+export type PositionEncoding = typeof LSP_UTF8 | 'utf-16' | 'utf-32';
+
+const width = (ch: string, encoding: PositionEncoding) =>
+  encoding === LSP_UTF8
+    ? Buffer.byteLength(ch)
+    : encoding === 'utf-32'
+      ? 1
+      : ch.length;
+
+/** The workspace uses JS offsets. Convert only at the protocol boundary. */
+export const convertPosition = (
+  text: string,
+  position: LspPosition,
+  from: PositionEncoding,
+  to: PositionEncoding,
+  starts: readonly number[] = computeLineStarts(text)
+): LspPosition => {
+  const { character, line } = position;
+  const start = starts[line];
+  if (from === to || start === undefined) {
+    return position;
+  }
+  const end = start + lineLength(text, line, starts);
+  let consumed = 0;
+  let converted = 0;
+  for (const ch of text.slice(start, end)) {
+    consumed += width(ch, from);
+    if (consumed > character) {
+      break;
+    }
+    converted += width(ch, to);
+  }
+  return { character: converted, line };
+};

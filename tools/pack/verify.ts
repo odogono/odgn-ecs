@@ -98,8 +98,9 @@ for (const name of NAMES) {
       .filter(f => /\.(js|ts|json)$/.test(f))
       .map(f => Bun.file(join(pkg, f)).text())
   );
+  // Match package specifiers in strings. LSP capabilities have a workspace property.
   const leaks = fileTexts.filter(t =>
-    /workspace:|\/Users\/|\/home\/|impl\/(ts|elixir)\//.test(t)
+    /["'`]workspace:|\/Users\/|\/home\/|impl\/(ts|elixir)\//.test(t)
   );
   check(leaks.length === 0, `${name}: no workspace or local paths`);
   if (name === '@odgn/ecs') {

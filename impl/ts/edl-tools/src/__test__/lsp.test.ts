@@ -27,6 +27,10 @@ import {
   type LspLocation,
   type LspTextEdit
 } from '../lsp/index';
+import { LSP_UTF8 } from '../lsp/positions';
+
+const positionEntry = (column: string) =>
+  `def position {\n  shared: int\n  ${column}: int\n}\ninclude "shared.edl"\n`;
 
 const HERE = import.meta.dirname;
 const CLI_PATH = resolve(HERE, '..', 'cli.ts');
@@ -160,15 +164,20 @@ class LspTestClient {
     });
   }
 
+  diagnosticsSince(cursor: number) {
+    return this.diagLog.slice(cursor);
+  }
+
   diagCursor(): number {
     return this.diagLog.length;
   }
 
-  async initialize(rootDir: string) {
+  async initialize(rootDir: string, positionEncodings?: string[]) {
     const initResult = await this.request<{
       capabilities: Record<string, unknown>;
       serverInfo?: { name: string };
     }>('initialize', {
+      capabilities: { general: { positionEncodings } },
       rootUri: filePathToUri(rootDir),
       workspaceFolders: [{ name: 'test', uri: filePathToUri(rootDir) }]
     });
@@ -907,21 +916,15 @@ describe('edl lsp over stdio', () => {
         version: 1
       }
     });
-    const cfgDiags = await client.waitForDiagnostics(
-      worldUri,
-      () => true,
-      cursor
-    );
+    const configUri = filePathToUri(join(dir, 'edl.json'));
+    const cfgDiags = await client.waitForDiagnostics(configUri, () => true, 0);
+    expect(cfgDiags.diagnostics).toMatchObject([
+      { code: 'invalid_config', severity: LSP_DIAGNOSTIC_SEVERITY.ERROR }
+    ]);
     expect(
-      cfgDiags.diagnostics.some(
-        d =>
-          d.code === 'invalid_config' &&
-          d.severity === LSP_DIAGNOSTIC_SEVERITY.ERROR
-      )
-    ).toBe(true);
-    expect(cfgDiags.diagnostics.some(d => d.code === 'standalone_entry')).toBe(
-      false
-    );
+      (await client.waitForDiagnostics(worldUri, () => true, cursor))
+        .diagnostics
+    ).toEqual([]);
 
     // Fix edl.json to point to a malformed components.json
     writeFileSync(
@@ -932,20 +935,21 @@ describe('edl lsp over stdio', () => {
     cursor = client.diagCursor();
     client.notify('workspace/didChangeWatchedFiles', { changes: [] });
     const catDiags = await client.waitForDiagnostics(
-      worldUri,
-      ds => ds.some(d => d.code === 'invalid_catalogue'),
+      filePathToUri(join(dir, 'components.json')),
+      () => true,
       cursor
     );
+    expect(catDiags.diagnostics).toMatchObject([
+      { code: 'invalid_catalogue', severity: LSP_DIAGNOSTIC_SEVERITY.ERROR }
+    ]);
     expect(
-      catDiags.diagnostics.some(
-        d =>
-          d.code === 'invalid_catalogue' &&
-          d.severity === LSP_DIAGNOSTIC_SEVERITY.ERROR
-      )
-    ).toBe(true);
+      (await client.waitForDiagnostics(configUri, () => true, cursor))
+        .diagnostics
+    ).toEqual([]);
     expect(
-      catDiags.diagnostics.some(d => d.code === 'unchecked_component')
-    ).toBe(false);
+      (await client.waitForDiagnostics(worldUri, () => true, cursor))
+        .diagnostics
+    ).toEqual([]);
 
     expect(await client.shutdownAndExit()).toBe(0);
   });
@@ -1368,17 +1372,448 @@ describe('edl lsp over stdio', () => {
       }
     });
     const catBrokenDiags = await client.waitForDiagnostics(
-      sharedUri,
-      ds => ds.some(d => d.code === 'invalid_catalogue'),
+      catUri,
+      () => true,
       cursor
     );
+    expect(catBrokenDiags.diagnostics).toMatchObject([
+      { code: 'invalid_catalogue' }
+    ]);
     expect(
-      catBrokenDiags.diagnostics.some(d => d.code === 'invalid_catalogue')
-    ).toBe(true);
-    expect(
-      catBrokenDiags.diagnostics.some(d => d.code === 'unknown_reference')
-    ).toBe(false);
+      (await client.waitForDiagnostics(sharedUri, () => true, cursor))
+        .diagnostics
+    ).toEqual([]);
 
+    cursor = client.diagCursor();
+    client.notify('textDocument/didChange', {
+      contentChanges: [{ text: readFileSync(catPath, 'utf8') }],
+      textDocument: { uri: catUri, version: 2 }
+    });
+    expect(
+      (await client.waitForDiagnostics(catUri, () => true, cursor)).diagnostics
+    ).toEqual([]);
+    await client.waitForDiagnostics(
+      sharedUri,
+      ds => ds.some(d => d.code === 'unknown_reference'),
+      cursor
+    );
+
+    const cfgUri = filePathToUri(cfgPath);
+    cursor = client.diagCursor();
+    client.notify('textDocument/didOpen', {
+      textDocument: { languageId: 'json', text: '{', uri: cfgUri, version: 1 }
+    });
+    expect(
+      (await client.waitForDiagnostics(cfgUri, () => true, cursor)).diagnostics
+    ).toMatchObject([{ code: 'invalid_config' }]);
+    expect(
+      (await client.waitForDiagnostics(sharedUri, () => true, cursor))
+        .diagnostics
+    ).toEqual([]);
+    cursor = client.diagCursor();
+    client.notify('textDocument/didChange', {
+      contentChanges: [
+        {
+          text: JSON.stringify({
+            catalogue: 'components.json',
+            entries: ['b.edl']
+          })
+        }
+      ],
+      textDocument: { uri: cfgUri, version: 2 }
+    });
+    expect(
+      (await client.waitForDiagnostics(cfgUri, () => true, cursor)).diagnostics
+    ).toEqual([]);
+    await client.waitForDiagnostics(
+      sharedUri,
+      ds => ds.some(d => d.code === 'unknown_reference'),
+      cursor
+    );
+    const refs = await client.request<LspCompletionItem[]>(
+      'textDocument/completion',
+      { position: { character: 29, line: 2 }, textDocument: { uri: sharedUri } }
+    );
+    expect(refs.map(item => item.label)).not.toContain('$a_only');
+    expect(refs.map(item => item.label)).toContain('$b_only');
+
+    expect(await client.shutdownAndExit()).toBe(0);
+  });
+
+  test('adding and removing a workspace folder updates shared files and clears catalogue errors', async () => {
+    const dir = makeTemp();
+    const other = makeTemp();
+    const uri = filePathToUri(join(dir, 'shared.edl'));
+    const catalogue = filePathToUri(join(other, 'custom.json'));
+    const folder = { name: 'consumer', uri: filePathToUri(other) };
+    writeFileSync(
+      join(other, 'edl.json'),
+      JSON.stringify({
+        catalogue: 'custom.json',
+        entries: [join(dir, 'shared.edl')]
+      })
+    );
+    writeFileSync(
+      join(other, 'custom.json'),
+      JSON.stringify({ components: [], extra: true, version: 1 })
+    );
+    const client = new LspTestClient();
+    await client.initialize(dir);
+    let cursor = client.diagCursor();
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'edl',
+        text: 'entity gate {}',
+        uri,
+        version: 1
+      }
+    });
+    await client.waitForDiagnostics(
+      uri,
+      ds => ds.some(d => d.code === 'standalone_entry'),
+      cursor
+    );
+    cursor = client.diagCursor();
+    client.notify('workspace/didChangeWorkspaceFolders', {
+      event: { added: [folder], removed: [] }
+    });
+    const invalid = await client.waitForDiagnostics(
+      catalogue,
+      () => true,
+      cursor
+    );
+    expect(invalid.diagnostics[0]?.message).toContain('unknown field extra');
+    expect(
+      (await client.waitForDiagnostics(uri, () => true, cursor)).diagnostics
+    ).toEqual([]);
+    cursor = client.diagCursor();
+    client.notify('workspace/didChangeWorkspaceFolders', {
+      event: { added: [], removed: [folder] }
+    });
+    expect(
+      (await client.waitForDiagnostics(catalogue, () => true, cursor))
+        .diagnostics
+    ).toEqual([]);
+    await client.waitForDiagnostics(
+      uri,
+      ds => ds.some(d => d.code === 'standalone_entry'),
+      cursor
+    );
+    expect(await client.shutdownAndExit()).toBe(0);
+  });
+
+  test('merges competing schemas, labels partial completions and recovers each entry independently', async () => {
+    const dir = makeTemp();
+    const shared = join(dir, 'shared.edl');
+    const uri = filePathToUri(shared);
+    const a = filePathToUri(join(dir, 'a.edl'));
+    const text = 'entity gate { position {  } }\n';
+
+    writeFileSync(
+      join(dir, 'edl.json'),
+      JSON.stringify({ entries: ['a.edl', 'b.edl'] })
+    );
+    writeFileSync(shared, text);
+    writeFileSync(join(dir, 'a.edl'), positionEntry('alpha'));
+    writeFileSync(join(dir, 'b.edl'), positionEntry('beta'));
+    const client = new LspTestClient();
+    await client.initialize(dir);
+    client.notify('textDocument/didOpen', {
+      textDocument: { languageId: 'edl', text, uri, version: 1 }
+    });
+    const suggestions = await client.request<LspCompletionItem[]>(
+      'textDocument/completion',
+      {
+        position: { character: text.indexOf('  }') + 1, line: 0 },
+        textDocument: { uri }
+      }
+    );
+    expect(suggestions.map(i => i.label)).toEqual(['shared', 'alpha', 'beta']);
+    expect(suggestions[1]?.detail).toContain('a.edl');
+    expect(suggestions[2]?.detail).toContain('b.edl');
+
+    let cursor = client.diagCursor();
+    const withAlpha = 'entity gate { position { alpha: 1 } }\n';
+    client.notify('textDocument/didChange', {
+      contentChanges: [{ text: withAlpha }],
+      textDocument: { uri, version: 2 }
+    });
+    const partial = await client.waitForDiagnostics(uri, () => true, cursor);
+    expect(partial.diagnostics[0]?.message).toContain('b.edl');
+    const locations = await client.request<LspLocation[]>(
+      'textDocument/definition',
+      {
+        position: { character: withAlpha.indexOf('alpha'), line: 0 },
+        textDocument: { uri }
+      }
+    );
+    expect(locations.map(l => l.uri)).toEqual([a]);
+
+    cursor = client.diagCursor();
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'edl',
+        text: positionEntry('alpha') + 'entity broken {',
+        uri: a,
+        version: 1
+      }
+    });
+    expect(
+      (await client.waitForDiagnostics(a, () => true, cursor)).diagnostics.map(
+        d => d.code
+      )
+    ).toEqual(['syntax']);
+    expect(
+      (await client.waitForDiagnostics(uri, () => true, cursor)).diagnostics
+    ).toEqual(partial.diagnostics);
+    cursor = client.diagCursor();
+    client.notify('textDocument/didChange', {
+      contentChanges: [
+        {
+          text:
+            positionEntry('alpha') +
+            'entity broken { position { alpha: $missing } }'
+        }
+      ],
+      textDocument: { uri: a, version: 2 }
+    });
+    expect(
+      (await client.waitForDiagnostics(a, () => true, cursor)).diagnostics.map(
+        d => d.code
+      )
+    ).toContain('unknown_reference');
+    cursor = client.diagCursor();
+    client.notify('textDocument/didClose', { textDocument: { uri: a } });
+    expect(
+      (await client.waitForDiagnostics(a, () => true, cursor)).diagnostics
+    ).toEqual([]);
+    expect(await client.shutdownAndExit()).toBe(0);
+  });
+
+  for (const [encoding, width] of [
+    [LSP_UTF8, 4],
+    ['utf-16', 2],
+    ['utf-32', 1]
+  ] as const) {
+    test(`negotiates ${encoding} for CRLF diagnostics, incremental edits and navigation`, async () => {
+      const dir = makeTemp();
+      const uri = filePathToUri(join(dir, 'world.edl'));
+      const client = new LspTestClient();
+      const init = await client.initialize(dir, [encoding, 'utf-16']);
+      expect(init.capabilities.positionEncoding).toBe(encoding);
+      const prefix = 'entity a { c { name: "';
+      const tail = '" x: ';
+      const text = `entity target {}\r\n${prefix}😀${tail}$missing } }\r\n`;
+      const start = { character: prefix.length + width + tail.length, line: 1 };
+      let cursor = client.diagCursor();
+      client.notify('textDocument/didOpen', {
+        textDocument: { languageId: 'edl', text, uri, version: 1 }
+      });
+      const diags = await client.waitForDiagnostics(uri, () => true, cursor);
+      expect(
+        diags.diagnostics.find(d => d.code === 'unknown_reference')?.range.start
+      ).toEqual(start);
+      cursor = client.diagCursor();
+      client.notify('textDocument/didChange', {
+        contentChanges: [
+          {
+            range: { end: { character: start.character + 8, line: 1 }, start },
+            text: '$target'
+          }
+        ],
+        textDocument: { uri, version: 2 }
+      });
+      const fixed = await client.waitForDiagnostics(uri, () => true, cursor);
+      expect(fixed.diagnostics.filter(d => d.severity === 1)).toEqual([]);
+      const locations = await client.request<LspLocation[]>(
+        'textDocument/definition',
+        {
+          position: { character: start.character + 1, line: 1 },
+          textDocument: { uri }
+        }
+      );
+      expect(locations[0]?.range.start).toEqual({ character: 7, line: 0 });
+      const refs = await client.request<LspLocation[]>(
+        'textDocument/references',
+        {
+          context: { includeDeclaration: false },
+          position: { character: 8, line: 0 },
+          textDocument: { uri }
+        }
+      );
+      // Find references selects the name after the dollar sign.
+      expect(refs[0]?.range.start).toEqual({
+        ...start,
+        character: start.character + 1
+      });
+      expect(await client.shutdownAndExit()).toBe(0);
+    });
+  }
+  test('completes inherited Components and properties while typing a Reference', async () => {
+    const dir = makeTemp();
+    const client = new LspTestClient();
+    await client.initialize(dir);
+    const uri = filePathToUri(join(dir, 'world.edl'));
+    const prefix = [
+      'def position { x: int }',
+      'def link { target: eid }',
+      'atom base { position { x: 1 } }',
+      'atom derived : base {}',
+      'entity gate : derived {}',
+      'entity user { link { target: '
+    ];
+    client.notify('textDocument/didOpen', {
+      textDocument: { languageId: 'edl', text: '', uri, version: 1 }
+    });
+    let version = 1;
+    for (const [ref, label] of [
+      ['$gate.', 'position'],
+      ['$gate.po', 'position'],
+      ['$gate.position.', 'x']
+    ] as const) {
+      const text = prefix.join('\n') + ref;
+      client.notify('textDocument/didChange', {
+        contentChanges: [{ text }],
+        textDocument: { uri, version: ++version }
+      });
+      const items = await client.request<LspCompletionItem[]>(
+        'textDocument/completion',
+        {
+          position: { character: prefix[5]!.length + ref.length, line: 5 },
+          textDocument: { uri }
+        }
+      );
+      expect(items.map(item => item.label)).toEqual([label]);
+    }
+    expect(await client.shutdownAndExit()).toBe(0);
+  });
+
+  test('retains config errors across client URI spellings and clears missing entries on buffer open', async () => {
+    const dir = join(makeTemp(), '@game');
+    mkdirSync(dir);
+    const path = join(dir, 'edl.json');
+    const uri = filePathToUri(path).replace('@', '%40');
+    writeFileSync(path, '{');
+    const client = new LspTestClient();
+    await client.initialize(dir);
+    await client.waitForDiagnostics(filePathToUri(path), () => true, 0);
+    for (const method of ['didOpen', 'didClose']) {
+      const cursor = client.diagCursor();
+      client.notify('textDocument/' + method, {
+        textDocument: { languageId: 'json', text: '{', uri, version: 1 }
+      });
+      await client.request('textDocument/documentSymbol', {
+        textDocument: { uri }
+      });
+      expect(client.diagnosticsSince(cursor).at(-1)?.diagnostics[0]?.code).toBe(
+        'invalid_config'
+      );
+    }
+    let cursor = client.diagCursor();
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'json',
+        text: JSON.stringify({ entries: ['missing.edl'] }),
+        uri,
+        version: 2
+      }
+    });
+    const missing = await client.waitForDiagnostics(uri, () => true, cursor);
+    expect(missing.diagnostics[0]?.message).toContain('missing.edl');
+    cursor = client.diagCursor();
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'edl',
+        text: 'entity a {}',
+        uri: filePathToUri(join(dir, 'missing.edl')),
+        version: 1
+      }
+    });
+    expect(
+      (await client.waitForDiagnostics(uri, () => true, cursor)).diagnostics
+    ).toEqual([]);
+    expect(await client.shutdownAndExit()).toBe(0);
+  });
+
+  test('suspends standalone errors on an external Override while its project is invalid', async () => {
+    const dir = makeTemp();
+    mkdirSync(join(dir, 'game'));
+    const cfg = join(dir, 'game/edl.json');
+    writeFileSync(cfg, JSON.stringify({ entries: ['world.edl'] }));
+    writeFileSync(
+      join(dir, 'game/world.edl'),
+      'entity a {}\ninclude "../shared.edl"'
+    );
+    const uri = filePathToUri(join(dir, 'shared.edl'));
+    const client = new LspTestClient();
+    await client.initialize(dir);
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'edl',
+        text: 'override a {}',
+        uri,
+        version: 1
+      }
+    });
+    expect(
+      (await client.waitForDiagnostics(uri, () => true, 0)).diagnostics
+    ).toEqual([]);
+    let cursor = client.diagCursor();
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'json',
+        text: '{',
+        uri: filePathToUri(cfg),
+        version: 1
+      }
+    });
+    expect(
+      (await client.waitForDiagnostics(uri, () => true, cursor)).diagnostics
+    ).toEqual([]);
+    cursor = client.diagCursor();
+    client.notify('textDocument/didChange', {
+      contentChanges: [{ text: 'override a {' }],
+      textDocument: { uri, version: 2 }
+    });
+    expect(
+      (
+        await client.waitForDiagnostics(uri, () => true, cursor)
+      ).diagnostics.map(d => d.code)
+    ).toEqual(['syntax']);
+    expect(await client.shutdownAndExit()).toBe(0);
+  });
+
+  test('counts entry keys when nested projects share the same entry file', async () => {
+    const dir = makeTemp();
+    mkdirSync(join(dir, 'game'));
+    writeFileSync(
+      join(dir, 'edl.json'),
+      JSON.stringify({ entries: ['world.edl', 'game/world.edl'] })
+    );
+    writeFileSync(
+      join(dir, 'game/edl.json'),
+      JSON.stringify({ entries: ['world.edl'] })
+    );
+    writeFileSync(join(dir, 'world.edl'), 'include "shared.edl"');
+    writeFileSync(join(dir, 'game/world.edl'), 'include "../shared.edl"');
+    const client = new LspTestClient();
+    await client.initialize(dir);
+    const uri = filePathToUri(join(dir, 'shared.edl'));
+    client.notify('textDocument/didOpen', {
+      textDocument: {
+        languageId: 'edl',
+        text: 'def position { x: int }\nentity a {  }',
+        uri,
+        version: 1
+      }
+    });
+    const items = await client.request<LspCompletionItem[]>(
+      'textDocument/completion',
+      { position: { character: 11, line: 1 }, textDocument: { uri } }
+    );
+    expect(items.find(i => i.label === 'position')?.sortText).toBe(
+      '0_position'
+    );
     expect(await client.shutdownAndExit()).toBe(0);
   });
 });

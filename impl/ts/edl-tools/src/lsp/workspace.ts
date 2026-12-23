@@ -1,4 +1,10 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import {
+  accessSync,
+  constants,
+  existsSync,
+  readFileSync,
+  readdirSync
+} from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
 import { composeEDL, type EDLComposition } from '@odgn/ecs/edl';
@@ -7,7 +13,6 @@ import {
   COLUMN_TYPES,
   column,
   component,
-  parseCatalogue,
   type ColumnType,
   type Component
 } from '@odgn/ecs/store';
@@ -18,18 +23,21 @@ import {
   findConfig,
   isDirectory,
   isFile,
-  parseConfig
+  parseConfig,
+  parseProjectCatalogue
 } from '../config';
 import { displayPath } from '../paths';
 import { parseTolerant, type TolerantDocument } from '../tolerant-parser';
 import type { CheckDiagnostic, CheckEntryResult, LoadedConfig } from '../types';
 import {
   computeLineStarts,
+  convertPosition,
   edlLocationToLspRange,
   filePathToUri,
   lspPositionToOffset,
   offsetToLspPosition,
-  uriToFilePath
+  uriToFilePath,
+  type PositionEncoding
 } from './positions';
 import {
   LSP_DIAGNOSTIC_SEVERITY,
@@ -95,14 +103,23 @@ export const resolveIncludePath = (
 
 const applyContentChange = (
   text: string,
-  change: LspContentChangeEvent
+  change: LspContentChangeEvent,
+  encoding: PositionEncoding
 ): string => {
   if (!change.range) {
     return change.text;
   }
   const lineStarts = computeLineStarts(text);
-  const start = lspPositionToOffset(text, change.range.start, lineStarts);
-  const end = lspPositionToOffset(text, change.range.end, lineStarts);
+  const start = lspPositionToOffset(
+    text,
+    convertPosition(text, change.range.start, encoding, 'utf-16', lineStarts),
+    lineStarts
+  );
+  const end = lspPositionToOffset(
+    text,
+    convertPosition(text, change.range.end, encoding, 'utf-16', lineStarts),
+    lineStarts
+  );
   return `${text.slice(0, start)}${change.text}${text.slice(end)}`;
 };
 
@@ -421,22 +438,25 @@ const disambiguateEntryLabels = (
     for (const entry of group) {
       entry.entryLabel = displayPath(entry.entryPath, baseDir);
     }
-    // If two different configs list the exact same entry file, append config path.
-    const stillColliding = new Map<string, EntryContext[]>();
-    for (const entry of group) {
-      const list = stillColliding.get(entry.entryLabel) ?? [];
-      list.push(entry);
-      stillColliding.set(entry.entryLabel, list);
+  }
+  // Expanding one label may make it collide with a different group's label.
+  const labels = new Set<string>();
+  const collisions = new Set<string>();
+  for (const { entryLabel } of entries) {
+    if (labels.has(entryLabel)) {
+      collisions.add(entryLabel);
     }
-    for (const dupes of stillColliding.values()) {
-      if (dupes.length < 2) {
-        continue;
-      }
-      for (const entry of dupes) {
-        if (entry.configPath) {
-          entry.entryLabel = `${entry.entryLabel} (${displayPath(entry.configPath, baseDir)})`;
-        }
-      }
+    labels.add(entryLabel);
+  }
+  if (!collisions.size) {
+    return;
+  }
+  const base = commonAncestorDir(
+    entries.map(e => join(e.configDir, CONFIG_FILENAME))
+  );
+  for (const entry of entries) {
+    if (entry.configPath && collisions.has(entry.entryLabel)) {
+      entry.entryLabel = `${entry.entryLabel} (${displayPath(entry.configPath, base)})`;
     }
   }
 };
@@ -500,7 +520,8 @@ export class EdlWorkspace {
   didChange(
     uri: string,
     version: number,
-    changes: readonly LspContentChangeEvent[]
+    changes: readonly LspContentChangeEvent[],
+    encoding: PositionEncoding = 'utf-16'
   ): OpenDocument | undefined {
     const filePath = uriToFilePath(uri);
     if (!filePath) {
@@ -509,7 +530,7 @@ export class EdlWorkspace {
     const existing = this.openDocs.get(filePath);
     let text = existing?.text ?? '';
     for (const change of changes) {
-      text = applyContentChange(text, change);
+      text = applyContentChange(text, change, encoding);
     }
     const doc: OpenDocument = { path: filePath, text, uri, version };
     this.openDocs.set(filePath, doc);
@@ -630,7 +651,19 @@ export class EdlWorkspace {
       };
     }
     try {
-      return { config: parseConfig(text, abs) };
+      const config = parseConfig(text, abs);
+      const missing = config.entries.filter(path => !this.entryReadable(path));
+      // Valid siblings still provide context even when another entry is unavailable.
+      if (missing.length) {
+        return {
+          config,
+          error: {
+            message: `Cannot read EDL entries: ${missing.map(path => displayPath(path, config.dir)).join(', ')}`,
+            path: abs
+          }
+        };
+      }
+      return { config };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return { error: { message, path: abs } };
@@ -651,6 +684,68 @@ export class EdlWorkspace {
     return this.cachedWorkspaceConfigs;
   }
 
+  private nearestConfigPath(filePath: string): string | undefined {
+    return findConfig(
+      dirname(filePath),
+      path => this.openDocs.has(path) || isFile(path)
+    );
+  }
+
+  private entryReadable(path: string): boolean {
+    if (this.openDocs.has(path)) {
+      return true;
+    }
+    if (!isFile(path)) {
+      return false;
+    }
+    try {
+      accessSync(path, constants.R_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Validate project inputs at their own URIs, even when only the EDL is open. */
+  projectInputs() {
+    const paths = new Set(this.getWorkspaceConfigPaths());
+    for (const doc of this.openDocs.values()) {
+      const path = this.nearestConfigPath(doc.path);
+      if (path) {
+        paths.add(path);
+      }
+    }
+    const diagnostics = new Map<string, LspDiagnostic[]>();
+    const catalogues = new Set<string>();
+    const record = (path: string, code: string, error?: ConfigLoadIssue) => {
+      diagnostics.set(
+        path,
+        error
+          ? [
+              {
+                code,
+                message: error.message,
+                range: firstLineRange(this.tryReadFile(path) ?? ''),
+                severity: LSP_DIAGNOSTIC_SEVERITY.ERROR,
+                source: 'edl'
+              }
+            ]
+          : []
+      );
+    };
+    for (const path of paths) {
+      const { config, error } = this.tryLoadConfig(path);
+      record(path, 'invalid_config', error);
+      if (config?.catalogue) {
+        catalogues.add(config.catalogue);
+      }
+    }
+    for (const path of catalogues) {
+      record(path, 'invalid_catalogue', this.loadCatalogue(path).error);
+    }
+    return { catalogues, diagnostics };
+  }
+
   private discoverConfigs(filePath: string): {
     configErrors: ConfigLoadIssue[];
     configs: LoadedConfig[];
@@ -658,8 +753,7 @@ export class EdlWorkspace {
     nearestConfigError?: ConfigLoadIssue;
   } {
     const configPaths = new Set<string>(this.getWorkspaceConfigPaths());
-    const nearestPath = findConfig(dirname(filePath));
-    const nearestAbs = nearestPath ? resolve(nearestPath) : undefined;
+    const nearestAbs = this.nearestConfigPath(filePath);
     if (nearestAbs) {
       configPaths.add(nearestAbs);
     }
@@ -682,7 +776,8 @@ export class EdlWorkspace {
         if (cfgPath === nearestAbs) {
           nearestConfig = loaded.config;
         }
-      } else if (loaded.error) {
+      }
+      if (loaded.error) {
         configErrors.push(loaded.error);
         if (cfgPath === nearestAbs) {
           nearestConfigError = loaded.error;
@@ -711,13 +806,11 @@ export class EdlWorkspace {
       };
     }
     try {
-      const parsed = parseCatalogue(text);
-      return { components: parsed.components, text };
+      return { components: parseProjectCatalogue(text), text };
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       return {
-        error: { message: `Invalid catalogue ${abs}: ${reason}`, path: abs },
-        text
+        error: { message: `Invalid catalogue ${abs}: ${reason}`, path: abs }
       };
     }
   }
@@ -861,7 +954,7 @@ export class EdlWorkspace {
         if (seenEntryKeys.has(key)) {
           continue;
         }
-        if (!this.openDocs.has(entryAbs) && !isFile(entryAbs)) {
+        if (!this.entryReadable(entryAbs)) {
           continue;
         }
         const reachableDocs = this.collectReachableDocs(entryAbs, cfg.roots);
@@ -936,28 +1029,9 @@ export class EdlWorkspace {
     const diagnostics: LspDiagnostic[] = [];
     const headerRange = firstLineRange(text);
 
-    if (ctx.nearestConfigError) {
-      const cfgPath = ctx.nearestConfigError.path;
-      diagnostics.push({
-        code: 'invalid_config',
-        message: ctx.nearestConfigError.message,
-        range: headerRange,
-        relatedInformation: [
-          {
-            location: {
-              range: {
-                end: { character: 0, line: 0 },
-                start: { character: 0, line: 0 }
-              },
-              uri: filePathToUri(cfgPath)
-            },
-            message: `Invalid configuration file (${displayPath(cfgPath, dirname(abs))})`
-          }
-        ],
-        severity: LSP_DIAGNOSTIC_SEVERITY.ERROR,
-        source: 'edl'
-      });
-    } else if (ctx.standalone) {
+    // A project outside this file's ancestors may reach it through an include.
+    const unknownReachability = ctx.standalone && ctx.configErrors.length > 0;
+    if (ctx.standalone && !unknownReachability) {
       const hintMessage = ctx.nearestConfig
         ? `Not reached by any entry point in ${displayPath(ctx.nearestConfig.path, dirname(abs))}; checking this file as its own entry.`
         : 'Not reached by any configured edl.json entry point; checking this file as its own entry.';
@@ -970,39 +1044,6 @@ export class EdlWorkspace {
       });
     }
 
-    // Surface unreadable or malformed catalogues instead of misleading
-    // `unchecked_component` ("no catalogue was provided") warnings.
-    const seenCatalogueErrors = new Set<string>();
-    for (const entry of ctx.entries) {
-      if (!entry.catalogueError) {
-        continue;
-      }
-      const key = `${entry.catalogueError.path}::${entry.catalogueError.message}`;
-      if (seenCatalogueErrors.has(key)) {
-        continue;
-      }
-      seenCatalogueErrors.add(key);
-      diagnostics.push({
-        code: 'invalid_catalogue',
-        message: entry.catalogueError.message,
-        range: headerRange,
-        relatedInformation: [
-          {
-            location: {
-              range: {
-                end: { character: 0, line: 0 },
-                start: { character: 0, line: 0 }
-              },
-              uri: filePathToUri(entry.catalogueError.path)
-            },
-            message: `Invalid Component catalogue (${displayPath(entry.catalogueError.path, dirname(abs))})`
-          }
-        ],
-        severity: LSP_DIAGNOSTIC_SEVERITY.ERROR,
-        source: 'edl'
-      });
-    }
-
     type MergedBucket = {
       diag: CheckDiagnostic;
       entryKeys: Set<string>;
@@ -1011,11 +1052,11 @@ export class EdlWorkspace {
     const merged = new Map<string, MergedBucket>();
 
     for (const entry of ctx.entries) {
-      // Suspend downstream checks for entries whose configured catalogue is invalid.
-      if (entry.catalogueError) {
-        continue;
-      }
+      const blocked = entry.catalogueError || unknownReachability;
       for (const diag of entry.checkResult.diagnostics) {
+        if (blocked && diag.kind !== 'syntax') {
+          continue;
+        }
         if (resolve(diag.source) !== abs) {
           continue;
         }
