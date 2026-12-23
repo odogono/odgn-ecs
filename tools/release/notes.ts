@@ -4,13 +4,14 @@
 //
 //   bun tools/release/notes.ts --tag v0.4.0 --artifacts release [--out notes.md]
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { STORAGE_FORMAT } from '../../impl/ts/ecs/src/store/format';
 import { readNorthTalkPins } from '../northtalk/pins';
 import { tarballName } from '../pack/pack';
+import { vsixFileName } from './versions';
 
 const ROOT = resolve(import.meta.dir, '../..');
 
@@ -40,6 +41,7 @@ export type ReleaseNotesInput = {
   publishRunUrl?: string;
   storageFormat?: number;
   tag: string;
+  vsixSha?: string;
 };
 
 /** Renders the GitHub Release body for `tag` */
@@ -52,13 +54,19 @@ export const formatReleaseNotes = ({
   npmShas,
   publishRunUrl,
   storageFormat = STORAGE_FORMAT,
-  tag
+  tag,
+  vsixSha
 }: ReleaseNotesInput): string => {
   const version = tag.replace(/^v/, '');
   const shortCommit = commit.slice(0, 7);
   const publishLink = publishRunUrl
     ? `[\`published\` job](${publishRunUrl})`
     : '`published` job';
+  const vsixRows = vsixSha
+    ? [
+        `| \`${vsixFileName(version)}\` | GitHub Release asset (VS Code / Cursor) | SHA-256 \`${vsixSha}\` |`
+      ]
+    : [];
   return [
     `All seven libraries are released together as ${version}, from [\`${shortCommit}\`](https://github.com/odogono/odgn-ecs/commit/${commit}).`,
     '',
@@ -73,6 +81,7 @@ export const formatReleaseNotes = ({
     `| \`odgn_ecs\` | Hex | checksum \`${hexChecksums.odgn_ecs}\` |`,
     `| \`odgn_ecs_sqlite\` | Hex | checksum \`${hexChecksums.odgn_ecs_sqlite}\` |`,
     `| \`odgn_ecs_talk\` | Git, this tag, \`subdir: "impl/elixir/odgn_ecs_talk"\` | locked at \`${shortCommit}\` |`,
+    ...vsixRows,
     '',
     `**NorthTalk pairing:** \`@northtalk/ts\` ${northTalkTsVersion} and \`north_talk\` [${northTalkHexVersion}](https://hex.pm/packages/north_talk/${northTalkHexVersion}).`,
     '',
@@ -167,6 +176,8 @@ if (import.meta.main) {
     readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8'),
     version
   );
+  const vsixPath = join(artifacts, 'vscode', vsixFileName(version));
+  const vsixSha = existsSync(vsixPath) ? sha256File(vsixPath) : undefined;
   const body = formatReleaseNotes({
     changelogSection,
     commit,
@@ -175,7 +186,8 @@ if (import.meta.main) {
     northTalkTsVersion,
     npmShas,
     publishRunUrl: values['run-url'],
-    tag
+    tag,
+    vsixSha
   });
   if (values.out) {
     writeFileSync(values.out, body);

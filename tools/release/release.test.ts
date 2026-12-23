@@ -127,11 +127,14 @@ test('extracts a changelog section and formats GitHub release notes', () => {
       '@odgn/edl-tools': 'sha4'
     },
     publishRunUrl: 'https://example.com/runs/1',
-    tag: 'v0.4.0'
+    tag: 'v0.4.0',
+    vsixSha: 'vsixsha'
   });
   expect(notes).toContain('`efd1d31`');
   expect(notes).toContain('SHA-256 `sha1`');
   expect(notes).toContain('checksum `hex2`');
+  expect(notes).toContain('`edl-vscode-0.4.0.vsix`');
+  expect(notes).toContain('SHA-256 `vsixsha`');
   expect(notes).toContain('`@northtalk/ts` 0.20.0');
   expect(notes).toContain('https://hex.pm/packages/north_talk/0.7.0');
   expect(notes).toContain('### Added\n\n- feat A');

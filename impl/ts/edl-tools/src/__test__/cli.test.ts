@@ -310,6 +310,8 @@ describe('edl CLI', () => {
     expect(captureCli(['fmt', 'missing.edl'], root).code).toBe(2);
     expect(captureCli(['fmt', '--no-config'], root).code).toBe(2);
     expect(captureCli(['fmt', '--help'], root).code).toBe(0);
+    expect(captureCli(['lsp', '--help'], root).code).toBe(0);
+    expect(captureCli(['lsp', '--unknown-flag'], root).code).toBe(2);
 
     // An empty directory with no .edl files must exit 2 (even if --config is given)
     const emptyDir = join(root, 'empty-dir');

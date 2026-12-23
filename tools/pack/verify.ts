@@ -1004,6 +1004,32 @@ check(
     (await Bun.file(brokenEdl).text()) === 'entity a {\n  c { x: }\n}\n',
   `Node.js runs packed edl fmt and leaves syntax-error file untouched with exit 1`
 );
+const lspFrame = (msg: object) => {
+  const body = JSON.stringify(msg);
+  return `Content-Length: ${Buffer.byteLength(body, 'utf8')}\r\n\r\n${body}`;
+};
+const lspInput =
+  lspFrame({
+    id: 1,
+    jsonrpc: '2.0',
+    method: 'initialize',
+    params: { rootUri: null }
+  }) +
+  lspFrame({ jsonrpc: '2.0', method: 'initialized', params: {} }) +
+  lspFrame({ id: 2, jsonrpc: '2.0', method: 'shutdown', params: null }) +
+  lspFrame({ jsonrpc: '2.0', method: 'exit' });
+const edlNodeLsp = Bun.spawnSync(['node', edlBin, 'lsp', '--stdio'], {
+  cwd: edlToolsOnly,
+  stderr: 'pipe',
+  stdin: Buffer.from(lspInput, 'utf8'),
+  stdout: 'pipe'
+});
+check(
+  edlNodeLsp.exitCode === 0 &&
+    edlNodeLsp.stdout.toString().includes('"name":"edl-lsp"') &&
+    edlNodeLsp.stdout.toString().includes('"definitionProvider":true'),
+  `Node.js runs packed edl lsp over stdio and responds to initialize/shutdown/exit`
+);
 
 for (const dir of [unpacked, full, alone, talkOnly, sqliteOnly, edlToolsOnly]) {
   rmSync(dir, { force: true, recursive: true });

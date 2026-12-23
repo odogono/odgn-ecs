@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
-// Checks that the seven libraries are released as one: the four npm
-// packages and the three Mix projects name the same version, and, for a
-// release, that the tag and the changelog name it too (docs/release.md).
+// Checks that the eight release manifests (four npm packages, three Mix
+// projects, and the private `edl-vscode` extension) name the same version,
+// and, for a release, that the tag and the changelog name it too
+// (docs/release.md).
 //
 //   bun tools/release/versions.ts                    the versions agree
 //   bun tools/release/versions.ts --tag v0.1.0       and the tag is theirs
@@ -15,16 +16,21 @@ import { parseArgs } from 'node:util';
 
 const ROOT = resolve(import.meta.dir, '../..');
 
-/** Every library released together, as a manifest path */
+/** Every library and extension released together, as a manifest path */
 export const MANIFESTS = [
   'impl/ts/ecs/package.json',
   'impl/ts/ecs-sqlite/package.json',
   'impl/ts/ecs-talk/package.json',
   'impl/ts/edl-tools/package.json',
+  'impl/ts/edl-vscode/package.json',
   'impl/elixir/odgn_ecs/mix.exs',
   'impl/elixir/odgn_ecs_sqlite/mix.exs',
   'impl/elixir/odgn_ecs_talk/mix.exs'
 ] as const;
+
+/** Packed VS Code / Cursor extension filename for `version`. */
+export const vsixFileName = (version: string): string =>
+  `edl-vscode-${version}.vsix`;
 
 /** A manifest's version: package.json's `version`, or mix.exs's `@version` */
 export const versionOf = (path: string, text: string): string | undefined =>

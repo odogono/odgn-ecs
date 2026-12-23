@@ -219,7 +219,8 @@ jobs:
             --artifacts release \
             --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
             --out release-notes.md
-          gh release create "$TAG" --title "$TAG" --notes-file release-notes.md
+          version="${TAG#v}"
+          gh release create "$TAG" "release/vscode/edl-vscode-${version}.vsix" --title "$TAG" --notes-file release-notes.md
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.verify.outputs.tag }}

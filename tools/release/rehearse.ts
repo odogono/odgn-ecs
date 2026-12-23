@@ -1,17 +1,19 @@
 #!/usr/bin/env bun
 /* eslint-disable no-console */
-// Rehearses the release of all six libraries without publishing anything
-// (docs/release.md). On a clean checkout it:
+// Rehearses the release of all seven libraries and the VS Code extension
+// without publishing anything (docs/release.md). On a clean checkout it:
 //
 //   1. checks the versions agree, and with --tag that they are the tag's;
 //   2. runs `bun run check` and the NorthTalk pins;
-//   3. packs the three npm packages, installs the very tarballs outside the
+//   3. packs the four npm packages, installs the very tarballs outside the
 //      workspace and uses them (tools/pack/verify.ts), and runs
 //      `npm publish --dry-run` on each;
-//   4. builds both Hex packages in release mode;
-//   5. installs the Elixir release from a throwaway Hex registry and Git
+//   4. builds the `edl-vscode` `.vsix` package and verifies its contents
+//      and bundled language server;
+//   5. builds both Hex packages in release mode;
+//   6. installs the Elixir release from a throwaway Hex registry and Git
 //      mirror in clean projects (tools/elixir/rehearse.sh);
-//   6. checks no name and version is on npm or Hex yet;
+//   7. checks no name and version is on npm or Hex yet;
 //
 // then writes a report, with the candidate commit and each artifact's
 // SHA-256, to <out>/rehearsal.md, and keeps the artifacts beside it. <out>
@@ -31,7 +33,7 @@ import { parseArgs } from 'node:util';
 
 import { PACKAGES, STAGE_ROOT, tarballName } from '../pack/pack';
 import { OutputRefusal, planOutput, prepareOutput } from './output-directory';
-import { MANIFESTS, versionOf } from './versions';
+import { MANIFESTS, versionOf, vsixFileName } from './versions';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const HEX = ['odgn_ecs', 'odgn_ecs_sqlite'] as const;
@@ -161,6 +163,7 @@ try {
     [
       'rehearsal.md',
       ...PACKAGES.map(p => `npm/${tarballName(p.name, version)}`),
+      `vscode/${vsixFileName(version)}`,
       ...HEX.map(app => `hex/${app}-${version}.tar`)
     ],
     { checkout: ROOT, protect: [STAGE_ROOT] }
@@ -212,6 +215,28 @@ for (const file of readdirSync(npm)
   });
   run(`npm publish --dry-run ${name}`, ['npm', 'publish', '--dry-run', path]);
 }
+
+// -- 3b. VS Code extension (.vsix) -----------------------------------------------------
+
+const vsixFile = vsixFileName(version);
+const vsixPath = join(out, 'vscode', vsixFile);
+run('pack vsix', [
+  'bun',
+  'impl/ts/edl-vscode/scripts/package-vsix.ts',
+  vsixPath
+]);
+run('verify vsix', [
+  'bun',
+  'impl/ts/edl-vscode/scripts/verify-vsix.ts',
+  vsixPath
+]);
+artifacts.push({
+  file: `vscode/${vsixFile}`,
+  name: 'edl-vscode',
+  registry: 'GitHub Release',
+  sha256: sha256(vsixPath),
+  size: readFileSync(vsixPath).length
+});
 
 // -- 4. Hex ----------------------------------------------------------------------------
 

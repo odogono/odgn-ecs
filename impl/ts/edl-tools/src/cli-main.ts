@@ -17,7 +17,13 @@ import {
   formatComparisonJson,
   formatComparisonText
 } from './compare';
-import { CONFIG_FILENAME, ConfigError, findConfig, loadConfig } from './config';
+import {
+  CONFIG_FILENAME,
+  ConfigError,
+  findConfig,
+  isDirectory,
+  loadConfig
+} from './config';
 import { formatEDL } from './format';
 import { displayPath } from './paths';
 import type { CheckEntryResult, LoadedConfig } from './types';
@@ -34,6 +40,7 @@ Commands:
   check [options] [files...]          Validate EDL files without opening a World
   compare [options] <left> <right>    Compare effective values of two EDL entry points
   fmt [options] [files...]            Format EDL files in the canonical layout
+  lsp [options]                       Start the EDL Language Server over stdio
 
 Options for check:
   -c, --config, --project <path>  Use a specific edl.json file
@@ -60,19 +67,15 @@ Options for fmt:
       --no-config              Ignore any edl.json configuration file
   -h, --help                   Show this help message
 
+Options for lsp:
+      --stdio                  Communicate over stdin/stdout (default)
+  -h, --help                   Show this help message
+
 Exit codes:
   0  Success (check found no errors, fmt succeeded, or plain compare finished)
   1  check found errors or warnings treated as errors, compare --check found differences, fmt --check found unformatted files, or fmt hit syntax errors
   2  Bad usage, unreadable file, invalid configuration/catalogue or invalid compare input
 `;
-
-const isDirectory = (path: string): boolean => {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-};
 
 type SharedCliOptions = {
   configPath?: string;
@@ -742,6 +745,22 @@ const runFmtCommand = (
   return hasFailure ? 1 : 0;
 };
 
+/** Parses arguments for `edl lsp` (`--stdio`, `-h`/`--help`). */
+export const parseLspArgs = (argv: readonly string[]): { help: boolean } => {
+  let help = false;
+  for (const arg of argv) {
+    if (arg === '-h' || arg === '--help') {
+      help = true;
+      continue;
+    }
+    if (arg === '--stdio') {
+      continue;
+    }
+    throw new ConfigError(`Unknown option '${arg}'.`);
+  }
+  return { help };
+};
+
 /** Runs the `edl` CLI and returns its POSIX exit status (0, 1 or 2). */
 export const runCli = (argv: readonly string[], io: CliIo = {}): number => {
   const cwd = io.cwd ?? process.cwd();
@@ -760,6 +779,23 @@ export const runCli = (argv: readonly string[], io: CliIo = {}): number => {
   if (command === 'fmt') {
     try {
       return runFmtCommand(rest, cwd, stdout, stderr);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      stderr(`edl: ${message}\n`);
+      return 2;
+    }
+  }
+  if (command === 'lsp') {
+    try {
+      const args = parseLspArgs(rest);
+      if (args.help) {
+        stdout(HELP);
+        return 0;
+      }
+      stderr(
+        "edl: run 'edl lsp' via the CLI executable to start the stdio server.\n"
+      );
+      return 2;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       stderr(`edl: ${message}\n`);

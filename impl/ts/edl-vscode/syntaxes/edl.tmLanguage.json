@@ -1,0 +1,143 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "EDL",
+  "scopeName": "source.edl",
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#include-declaration" },
+    { "include": "#def-declaration" },
+    { "include": "#block-declaration" },
+    { "include": "#strings" },
+    { "include": "#reference" },
+    { "include": "#constants" },
+    { "include": "#numbers" },
+    { "include": "#property-key" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.line.number-sign.edl",
+      "match": "#.*$"
+    },
+    "include-declaration": {
+      "begin": "\\b(include)\\b",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.import.edl" }
+      },
+      "end": "$",
+      "patterns": [{ "include": "#comment" }, { "include": "#strings" }]
+    },
+    "def-declaration": {
+      "begin": "\\b(def)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(\\{)",
+      "beginCaptures": {
+        "1": { "name": "keyword.declaration.def.edl" },
+        "2": { "name": "entity.name.type.component.edl" },
+        "3": { "name": "punctuation.section.block.begin.edl" }
+      },
+      "end": "(\\})",
+      "endCaptures": {
+        "1": { "name": "punctuation.section.block.end.edl" }
+      },
+      "patterns": [
+        { "include": "#comment" },
+        {
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(:)\\s*([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "variable.other.member.edl" },
+            "2": { "name": "punctuation.separator.key-value.edl" },
+            "3": { "name": "storage.type.edl" }
+          }
+        },
+        {
+          "name": "storage.modifier.edl",
+          "match": "\\b(?:not\\s+null|null|is_unique|default)\\b"
+        },
+        { "include": "#strings" },
+        { "include": "#constants" },
+        { "include": "#numbers" },
+        { "include": "#punctuation" }
+      ]
+    },
+    "block-declaration": {
+      "match": "\\b(atom|entity|override)\\b(?:\\s+([A-Za-z_][A-Za-z0-9_]*))?(?:\\s+\\b(was)\\b\\s+([A-Za-z_][A-Za-z0-9_]*))?",
+      "captures": {
+        "1": { "name": "keyword.declaration.block.edl" },
+        "2": { "name": "entity.name.class.edl" },
+        "3": { "name": "keyword.other.was.edl" },
+        "4": { "name": "entity.name.class.former.edl" }
+      }
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.edl",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.edl",
+              "match": "\\\\[\"\\\\nrt]"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.edl",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.edl",
+              "match": "\\\\['\\\\nrt]"
+            }
+          ]
+        }
+      ]
+    },
+    "reference": {
+      "name": "variable.other.reference.edl",
+      "match": "\\$[A-Za-z_][A-Za-z0-9_]*(?:\\.(?:[A-Za-z_][A-Za-z0-9_]*|-?[0-9]+))*"
+    },
+    "constants": {
+      "name": "constant.language.edl",
+      "match": "\\b(?:true|false|null)\\b"
+    },
+    "numbers": {
+      "name": "constant.numeric.edl",
+      "match": "(?<![A-Za-z0-9_])-?[0-9]+(?:\\.[0-9]+)?\\b"
+    },
+    "property-key": {
+      "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=:)",
+      "captures": {
+        "1": { "name": "variable.other.property.edl" }
+      }
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.section.block.begin.edl",
+          "match": "\\{"
+        },
+        {
+          "name": "punctuation.section.block.end.edl",
+          "match": "\\}"
+        },
+        {
+          "name": "punctuation.section.brackets.begin.edl",
+          "match": "\\["
+        },
+        {
+          "name": "punctuation.section.brackets.end.edl",
+          "match": "\\]"
+        },
+        {
+          "name": "punctuation.separator.key-value.edl",
+          "match": ":"
+        },
+        {
+          "name": "punctuation.separator.comma.edl",
+          "match": ","
+        }
+      ]
+    }
+  }
+}

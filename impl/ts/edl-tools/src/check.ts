@@ -85,7 +85,8 @@ const sortDiagnostics = (diagnostics: CheckDiagnostic[]): CheckDiagnostic[] => {
   });
 };
 
-const resolveIncludeTarget = (
+/** Resolves an EDL `include` target path against `from` and configured roots. */
+export const resolveIncludeTarget = (
   include: string,
   from: string | undefined,
   roots: Readonly<Record<string, string>>
