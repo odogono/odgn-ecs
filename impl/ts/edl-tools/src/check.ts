@@ -73,7 +73,9 @@ const sortDiagnostics = (diagnostics: CheckDiagnostic[]): CheckDiagnostic[] => {
       d.kind,
       d.name ?? null,
       d.path ?? null,
-      d.message
+      d.message,
+      d.related,
+      d.entry
     ]);
     if (seen.has(key)) {
       return false;
@@ -111,59 +113,6 @@ const resolveIncludeTarget = (
     );
   }
   return resolve(dirname(from), include);
-};
-
-/**
- * Extracts `include "..."` / `include '...'` lines from a file that failed to
- * parse, so other reachable files can still be checked for parse errors.
- */
-const scanIncludesFromBrokenSource = (
-  text: string,
-  source: string
-): { location: EDLLocation; path: string }[] => {
-  const includes: { location: EDLLocation; path: string }[] = [];
-  const lines = text.split(/\r?\n/);
-  let openQuote: '"' | "'" | undefined;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (!openQuote) {
-      const match =
-        /^([\t ]*)include[\t ]+(?:"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)')[\t ]*(?:#.*)?$/.exec(
-          line
-        );
-      if (match) {
-        const raw = match[2] ?? match[3] ?? '';
-        const unescaped = raw.replaceAll(/\\(["'\\nrt])/g, (_m, ch: string) =>
-          ch === 'n' ? '\n' : ch === 'r' ? '\r' : ch === 't' ? '\t' : ch
-        );
-        includes.push({
-          location: {
-            column: Array.from(match[1]!).length + 1,
-            line: i + 1,
-            source
-          },
-          path: unescaped
-        });
-        continue;
-      }
-    }
-    // Track multiline string quotes so an `include` inside text is ignored.
-    for (let j = 0; j < line.length; j++) {
-      const ch = line[j]!;
-      if (openQuote) {
-        if (ch === '\\') {
-          j++;
-        } else if (ch === openQuote) {
-          openQuote = undefined;
-        }
-      } else if (ch === '#') {
-        break;
-      } else if (ch === '"' || ch === "'") {
-        openQuote = ch;
-      }
-    }
-  }
-  return includes;
 };
 
 type ReachableFile = {
@@ -214,7 +163,7 @@ const collectReachableAndParse = (
           severity: 'error',
           source: diag?.source ?? source
         });
-        includes = scanIncludesFromBrokenSource(text, source);
+        return;
       } else {
         throw error;
       }
@@ -260,6 +209,34 @@ const collectReachableAndParse = (
 
   visit(entryText, entryPath);
   return { errors, files };
+};
+
+const read = (file: string) => readFileSync(file, 'utf8');
+
+/** Index each project once, using exactly the same include traversal as checkEntry. */
+export const indexProject = (
+  entries: readonly string[],
+  roots: Record<string, string>
+) => {
+  const consumers = new Map<string, Set<string>>();
+
+  for (const entry of entries) {
+    let text: string;
+    try {
+      text = read(entry);
+    } catch {
+      // An unrelated unreadable entry must not prevent checking an explicit file.
+      // Checking the project itself still reports that entry as a usage error.
+      continue;
+    }
+    const { files } = collectReachableAndParse(text, entry, roots, read);
+    for (const file of files) {
+      const owners = consumers.get(resolvePath(file.path)) ?? new Set<string>();
+      owners.add(entry);
+      consumers.set(resolvePath(file.path), owners);
+    }
+  }
+  return consumers;
 };
 
 const checkRenames = (
@@ -524,6 +501,22 @@ const checkEntities = ({
   return { materialised, triggeredBadDefaults };
 };
 
+// Compare the shape and calendar value without consulting the system clock.
+const possibleClockValue = (value: unknown, token: string, fold: boolean) => {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const text = fold ? value.replaceAll(/[tz]/g, c => c.toUpperCase()) : value;
+  const iso =
+    token === 'current_date'
+      ? text + 'T00:00:00.000Z'
+      : token === 'current_time'
+        ? '2000-01-01T' + text + 'Z'
+        : text;
+  const date = new Date(iso);
+  return Number.isFinite(date.getTime()) && date.toISOString() === iso;
+};
+
 const checkUniqueness = (
   defs: ReadonlyMap<string, Component>,
   materialised: readonly { data: ComponentData; entity: ComposedEntity }[],
@@ -535,20 +528,45 @@ const checkUniqueness = (
         continue;
       }
       const path = [name, col.name];
+      let dynamic: ComposedEntity | undefined;
+      let explicit: ComposedEntity | undefined;
+      const token =
+        typeof col.default === 'string' && DYNAMIC_DEFAULTS.has(col.default)
+          ? col.default
+          : undefined;
       const seenValues = new Map<string, ComposedEntity>();
       for (const { data, entity } of materialised) {
         const compData = data[name];
         if (!compData) {
           continue;
         }
-        const omittedDynamic =
-          !Object.hasOwn(entity.components[name] ?? {}, col.name) &&
-          typeof col.default === 'string' &&
-          DYNAMIC_DEFAULTS.has(col.default);
-        if (omittedDynamic) {
-          continue;
-        }
         const raw = compData[col.name];
+        if (token) {
+          const omitted = !Object.hasOwn(
+            entity.components[name] ?? {},
+            col.name
+          );
+          if (omitted || possibleClockValue(raw, token, col.caseInsensitive)) {
+            const other = omitted ? (dynamic ?? explicit) : dynamic;
+            if (other) {
+              const { location, related } = provenanceFor(entity, path);
+              diagnostics.push({
+                ...location,
+                kind: 'clock_dependent_unique',
+                message: `The ${token} default for '${name}.${col.name}' may duplicate another value at Build time.`,
+                name: entity.name,
+                path,
+                related: [...related, provenanceFor(other, path).location],
+                severity: 'warning'
+              });
+            }
+            if (omitted) {
+              dynamic ??= entity;
+              continue;
+            }
+            explicit ??= entity;
+          }
+        }
         if (raw == null) {
           continue;
         }
@@ -789,12 +807,7 @@ export type CheckEntryOptions = {
  * and authoring warnings without opening a World.
  */
 export const checkEntry = (options: CheckEntryOptions): CheckEntryResult => {
-  const {
-    catalogue,
-    path: rawPath,
-    readFile = (file: string) => readFileSync(file, 'utf8'),
-    roots = {}
-  } = options;
+  const { catalogue, path: rawPath, readFile = read, roots = {} } = options;
   const entryPath = rawPath ? resolve(rawPath) : undefined;
   const entryLabel = entryPath ?? '<input>';
   const entryText =
@@ -939,27 +952,46 @@ export type CheckFilesOptions = {
 
 /** Checks one or more entry point files and aggregates their diagnostics. */
 export const checkFiles = (options: CheckFilesOptions): CheckResult => {
-  const entries = options.entries.map(entry => resolvePath(entry));
-  const multi = entries.length > 1;
-  const all: CheckDiagnostic[] = [];
+  const entries = new Set(options.entries.map(entry => resolvePath(entry)));
+  return combineChecks(
+    [...entries].map(path =>
+      checkEntry({
+        catalogue: options.catalogue,
+        path,
+        readFile: options.readFile,
+        roots: options.roots
+      })
+    )
+  );
+};
 
-  for (const entry of entries) {
-    const result = checkEntry({
-      catalogue: options.catalogue,
-      path: entry,
-      readFile: options.readFile,
-      roots: options.roots
-    });
-    for (const diag of result.diagnostics) {
-      all.push(multi ? { ...diag, entry } : diag);
+/** A shared diagnostic applies to all entries unless its entry is named. */
+export const combineChecks = (
+  results: readonly CheckEntryResult[]
+): CheckResult => {
+  const groups = new Map<
+    string,
+    { diagnostic: CheckDiagnostic; via: string[] }
+  >();
+  for (const { diagnostics, entry } of results) {
+    for (const diagnostic of diagnostics) {
+      const key = JSON.stringify(diagnostic);
+      const group = groups.get(key) ?? { diagnostic, via: [] };
+      group.via.push(entry);
+      groups.set(key, group);
     }
   }
-
-  const diagnostics = sortDiagnostics(all);
+  const diagnostics = sortDiagnostics(
+    [...groups.values()].flatMap(({ diagnostic, via }) =>
+      via.length === results.length
+        ? [diagnostic]
+        : via.map(entry => ({ ...diagnostic, entry }))
+    )
+  );
   return {
     diagnostics,
-    entries,
-    ok: !diagnostics.some(d => d.severity === 'error'),
+    entries: results.map(r => r.entry),
+    ok: results.every(r => r.ok),
     version: CHECK_OUTPUT_VERSION
   };
 };

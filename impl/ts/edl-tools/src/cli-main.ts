@@ -6,9 +6,11 @@ import { compareCodePoints } from '@odgn/ecs/internal/edl';
 import { StoreError, parseCatalogue, type Component } from '@odgn/ecs/store';
 
 import {
-  checkFiles,
+  checkEntry,
+  combineChecks,
   formatDiagnosticsJson,
-  formatDiagnosticsText
+  formatDiagnosticsText,
+  indexProject
 } from './check';
 import {
   compareEntries,
@@ -18,7 +20,7 @@ import {
 import { CONFIG_FILENAME, ConfigError, findConfig, loadConfig } from './config';
 import { formatEDL } from './format';
 import { displayPath } from './paths';
-import type { CheckResult, LoadedConfig } from './types';
+import type { CheckEntryResult, LoadedConfig } from './types';
 
 export type CliIo = {
   cwd?: string;
@@ -34,7 +36,9 @@ Commands:
   fmt [options] [files...]            Format EDL files in the canonical layout
 
 Options for check:
-  -c, --config <path>          Use a specific edl.json configuration file
+  -c, --config, --project <path>  Use a specific edl.json file
+      --require-catalogue      Exit 2 without a Component catalogue
+      --warnings-as-errors     Exit 1 on warnings without changing their severity
       --no-config              Ignore any edl.json configuration file
       --catalogue <path>       Component catalogue JSON file
       --root <name>=<dir>      Named include root (repeatable)
@@ -58,7 +62,7 @@ Options for fmt:
 
 Exit codes:
   0  Success (check found no errors, fmt succeeded, or plain compare finished)
-  1  check found errors, compare --check found differences, fmt --check found unformatted files, or fmt hit syntax errors
+  1  check found errors or warnings treated as errors, compare --check found differences, fmt --check found unformatted files, or fmt hit syntax errors
   2  Bad usage, unreadable file, invalid configuration/catalogue or invalid compare input
 `;
 
@@ -80,7 +84,9 @@ type SharedCliOptions = {
 type ParsedCheckArgs = SharedCliOptions & {
   catalogue?: string;
   json: boolean;
+  requireCatalogue: boolean;
   roots: Record<string, string>;
+  warningsAsErrors: boolean;
 };
 
 type ParsedFmtArgs = SharedCliOptions & {
@@ -90,7 +96,8 @@ type ParsedFmtArgs = SharedCliOptions & {
 const parseSharedArgs = (
   argv: readonly string[],
   cwd: string,
-  handleExtra: (arg: string, takeValue: (flag: string) => string) => boolean
+  handleExtra: (arg: string, takeValue: (flag: string) => string) => boolean,
+  allowProject = false
 ): SharedCliOptions => {
   const result: SharedCliOptions = {
     files: [],
@@ -124,12 +131,19 @@ const parseSharedArgs = (
       }
       return value;
     };
-    if (arg === '-c' || arg === '--config') {
+    if (
+      arg === '-c' ||
+      arg === '--config' ||
+      (allowProject && arg === '--project')
+    ) {
       result.configPath = resolve(cwd, takeValue(arg));
       continue;
     }
-    if (arg.startsWith('--config=')) {
-      result.configPath = resolve(cwd, arg.slice('--config='.length));
+    if (
+      arg.startsWith('--config=') ||
+      (allowProject && arg.startsWith('--project='))
+    ) {
+      result.configPath = resolve(cwd, arg.slice(arg.indexOf('=') + 1));
       continue;
     }
     if (handleExtra(arg, takeValue)) {
@@ -168,37 +182,59 @@ const parseCheckArgs = (
   argv: readonly string[],
   cwd: string
 ): ParsedCheckArgs => {
+  let requireCatalogue = false;
+  let warningsAsErrors = false;
   let catalogue: string | undefined;
   let json = false;
   const roots: Record<string, string> = {};
 
-  const shared = parseSharedArgs(argv, cwd, (arg, takeValue) => {
-    if (arg === '--json') {
-      json = true;
-      return true;
-    }
-    if (arg === '--catalogue') {
-      catalogue = resolve(cwd, takeValue(arg));
-      return true;
-    }
-    if (arg.startsWith('--catalogue=')) {
-      catalogue = resolve(cwd, arg.slice('--catalogue='.length));
-      return true;
-    }
-    if (arg === '--root') {
-      const [name, dir] = parseRootSpec(takeValue(arg), cwd);
-      roots[name] = dir;
-      return true;
-    }
-    if (arg.startsWith('--root=')) {
-      const [name, dir] = parseRootSpec(arg.slice('--root='.length), cwd);
-      roots[name] = dir;
-      return true;
-    }
-    return false;
-  });
+  const shared = parseSharedArgs(
+    argv,
+    cwd,
+    (arg, takeValue) => {
+      if (arg === '--require-catalogue') {
+        requireCatalogue = true;
+        return true;
+      }
+      if (arg === '--warnings-as-errors') {
+        warningsAsErrors = true;
+        return true;
+      }
+      if (arg === '--json') {
+        json = true;
+        return true;
+      }
+      if (arg === '--catalogue') {
+        catalogue = resolve(cwd, takeValue(arg));
+        return true;
+      }
+      if (arg.startsWith('--catalogue=')) {
+        catalogue = resolve(cwd, arg.slice('--catalogue='.length));
+        return true;
+      }
+      if (arg === '--root') {
+        const [name, dir] = parseRootSpec(takeValue(arg), cwd);
+        roots[name] = dir;
+        return true;
+      }
+      if (arg.startsWith('--root=')) {
+        const [name, dir] = parseRootSpec(arg.slice('--root='.length), cwd);
+        roots[name] = dir;
+        return true;
+      }
+      return false;
+    },
+    true
+  );
 
-  return { ...shared, catalogue, json, roots };
+  return {
+    ...shared,
+    catalogue,
+    json,
+    requireCatalogue,
+    roots,
+    warningsAsErrors
+  };
 };
 
 const parseFmtArgs = (argv: readonly string[], cwd: string): ParsedFmtArgs => {
@@ -240,6 +276,42 @@ const resolveDefaultConfig = (
   return cfg;
 };
 
+// The Store has already validated the shape. Check the original keys because
+// normalisation drops misspelled options. Object-valued defaults are user data.
+const checkCatalogueFields = (text: string, file: string) => {
+  const input = JSON.parse(text) as { components: { columns: object[] }[] };
+  const checkKeys = (value: object, allowed: string[], path: string) => {
+    for (const key of Object.keys(value)) {
+      if (!allowed.includes(key)) {
+        throw new ConfigError(
+          `Invalid catalogue ${file}: unknown field ${path}${key}.`
+        );
+      }
+    }
+  };
+  checkKeys(input, ['version', 'components'], '');
+  for (const [i, component] of input.components.entries()) {
+    const path = `components[${i}].`;
+    checkKeys(component, ['name', 'buildable', 'play_state', 'columns'], path);
+    for (const [j, column] of component.columns.entries()) {
+      checkKeys(
+        column,
+        [
+          'name',
+          'type',
+          'optional',
+          'unique',
+          'default',
+          'index',
+          'case_insensitive',
+          'on_delete'
+        ],
+        `${path}columns[${j}].`
+      );
+    }
+  }
+};
+
 const loadCatalogueFile = (
   cataloguePath: string,
   cache: Map<string, Component[]>
@@ -258,6 +330,7 @@ const loadCatalogueFile = (
   }
   try {
     const parsed = parseCatalogue(text);
+    checkCatalogueFields(text, abs);
     cache.set(abs, parsed.components);
     return parsed.components;
   } catch (error) {
@@ -288,6 +361,7 @@ type CheckJob = {
   cataloguePath?: string;
   entries: string[];
   roots: Record<string, string>;
+  standalone?: string;
 };
 
 const buildCheckJobs = (args: ParsedCheckArgs, cwd: string): CheckJob[] => {
@@ -307,6 +381,7 @@ const buildCheckJobs = (args: ParsedCheckArgs, cwd: string): CheckJob[] => {
   }
 
   const jobs: CheckJob[] = [];
+  const indexes = new Map<string, ReturnType<typeof indexProject>>();
   const configCache = new Map<string, LoadedConfig>();
   const getConfig = (path: string) => {
     let cfg = configCache.get(path);
@@ -348,10 +423,21 @@ const buildCheckJobs = (args: ParsedCheckArgs, cwd: string): CheckJob[] => {
         const found = findConfig(dirname(abs));
         return found ? getConfig(found) : undefined;
       })();
+    const roots = { ...cfg?.roots, ...args.roots };
+    let owners: Set<string> | undefined;
+    if (cfg) {
+      let index = indexes.get(cfg.path);
+      if (!index) {
+        index = indexProject(cfg.entries, roots);
+        indexes.set(cfg.path, index);
+      }
+      owners = index.get(abs);
+    }
     jobs.push({
       cataloguePath: args.catalogue ?? cfg?.catalogue,
-      entries: [abs],
-      roots: { ...(cfg?.roots ?? {}), ...args.roots }
+      entries: owners ? [...owners] : [abs],
+      roots,
+      standalone: cfg && !owners ? abs : undefined
     });
   }
 
@@ -694,38 +780,40 @@ export const runCli = (argv: readonly string[], io: CliIo = {}): number => {
 
     const jobs = buildCheckJobs(args, cwd);
     const catalogueCache = new Map<string, Component[]>();
-    const allEntries: string[] = [];
-    const allDiagnostics: CheckResult['diagnostics'] = [];
-
+    const checks = new Map<string, CheckEntryResult>();
     for (const job of jobs) {
-      for (const entry of job.entries) {
-        assertEntryReadable(entry);
+      if (args.requireCatalogue && !job.cataloguePath) {
+        throw new ConfigError(
+          `--require-catalogue needs a catalogue for ${job.entries[0]}. Set catalogue in edl.json or pass --catalogue.`
+        );
       }
       const catalogue = job.cataloguePath
         ? loadCatalogueFile(job.cataloguePath, catalogueCache)
         : undefined;
-      const result = checkFiles({
-        catalogue,
-        entries: job.entries,
-        roots: job.roots
-      });
-      allEntries.push(...result.entries);
-      for (const diag of result.diagnostics) {
-        allDiagnostics.push(
-          diag.entry ? diag : { ...diag, entry: result.entries[0] }
+      for (const entry of job.entries) {
+        const key = JSON.stringify([entry, job.cataloguePath, job.roots]);
+        if (checks.has(key)) {
+          continue;
+        }
+        assertEntryReadable(entry);
+        if (job.standalone) {
+          stderr(
+            `edl: hint: no configured entry reaches ${displayPath(entry, cwd)}. Checking it as its own entry.\n`
+          );
+        }
+        checks.set(
+          key,
+          checkEntry({ catalogue, path: entry, roots: job.roots })
         );
       }
     }
-
-    const multi = allEntries.length > 1;
-    const combined: CheckResult = {
-      diagnostics: multi
-        ? allDiagnostics
-        : allDiagnostics.map(({ entry: _entry, ...restDiag }) => restDiag),
-      entries: allEntries,
-      ok: !allDiagnostics.some(d => d.severity === 'error'),
-      version: 1
-    };
+    const combined = combineChecks([...checks.values()]);
+    if (
+      args.warningsAsErrors &&
+      combined.diagnostics.some(d => d.severity === 'warning')
+    ) {
+      combined.ok = false;
+    }
 
     const output = args.json
       ? formatDiagnosticsJson(combined)
