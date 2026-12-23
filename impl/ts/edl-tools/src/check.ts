@@ -219,25 +219,33 @@ export const indexProject = (
   entries: readonly string[],
   roots: Record<string, string>
 ) => {
-  const consumers = new Map<string, Set<string>>();
-
+  const byFile = new Map<string, Set<string>>();
+  const incomplete = new Set<string>();
   for (const entry of entries) {
     let text: string;
     try {
       text = read(entry);
     } catch {
-      // An unrelated unreadable entry must not prevent checking an explicit file.
-      // Checking the project itself still reports that entry as a usage error.
+      incomplete.add(entry);
       continue;
     }
-    const { files } = collectReachableAndParse(text, entry, roots, read);
+    const { errors, files } = collectReachableAndParse(
+      text,
+      entry,
+      roots,
+      read
+    );
+    if (errors.length) {
+      incomplete.add(entry);
+    }
     for (const file of files) {
-      const owners = consumers.get(resolvePath(file.path)) ?? new Set<string>();
-      owners.add(entry);
-      consumers.set(resolvePath(file.path), owners);
+      const path = resolvePath(file.path);
+      const consumers = byFile.get(path) ?? new Set<string>();
+      consumers.add(entry);
+      byFile.set(path, consumers);
     }
   }
-  return consumers;
+  return { byFile, incomplete };
 };
 
 const checkRenames = (
@@ -966,27 +974,36 @@ export const checkFiles = (options: CheckFilesOptions): CheckResult => {
   );
 };
 
+const groupDiagnostics = (items: readonly CheckDiagnostic[]) => {
+  const groups = new Map<
+    string,
+    { diagnostic: CheckDiagnostic; via: Set<string> }
+  >();
+  for (const { entry, ...diagnostic } of items) {
+    const key = JSON.stringify(diagnostic);
+    const group = groups.get(key) ?? { diagnostic, via: new Set<string>() };
+    if (entry) {
+      group.via.add(entry);
+    }
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+};
+
 /** A shared diagnostic applies to all entries unless its entry is named. */
 export const combineChecks = (
   results: readonly CheckEntryResult[]
 ): CheckResult => {
-  const groups = new Map<
-    string,
-    { diagnostic: CheckDiagnostic; via: string[] }
-  >();
-  for (const { diagnostics, entry } of results) {
-    for (const diagnostic of diagnostics) {
-      const key = JSON.stringify(diagnostic);
-      const group = groups.get(key) ?? { diagnostic, via: [] };
-      group.via.push(entry);
-      groups.set(key, group);
-    }
-  }
+  const groups = groupDiagnostics(
+    results.flatMap(({ diagnostics, entry }) =>
+      diagnostics.map(d => ({ ...d, entry }))
+    )
+  );
   const diagnostics = sortDiagnostics(
-    [...groups.values()].flatMap(({ diagnostic, via }) =>
-      via.length === results.length
+    groups.flatMap(({ diagnostic, via }) =>
+      via.size === results.length
         ? [diagnostic]
-        : via.map(entry => ({ ...diagnostic, entry }))
+        : [...via].map(entry => ({ ...diagnostic, entry }))
     )
   );
   return {
@@ -1006,11 +1023,11 @@ export const formatDiagnosticsText = (
     return '';
   }
   const lines: string[] = [];
-  for (const d of result.diagnostics) {
+  for (const { diagnostic: d, via } of groupDiagnostics(result.diagnostics)) {
     const at = `${displayPath(d.source, cwd)}:${d.line}:${d.column}`;
     const entryNote =
-      result.entries.length > 1 && d.entry
-        ? ` (via ${displayPath(d.entry, cwd)})`
+      result.entries.length > 1 && via.size
+        ? ` (via ${[...via].map(entry => displayPath(entry, cwd)).join(', ')})`
         : '';
     lines.push(`${at} ${d.severity} [${d.kind}]: ${d.message}${entryNote}`);
     for (const rel of d.related) {

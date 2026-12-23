@@ -96,6 +96,7 @@ describe('edl CLI', () => {
 
   test('CLI flags override edl.json fields and warnings keep exit status 0', () => {
     const root = makeTemp();
+    writeFileSync(join(root, 'unused.edl'), 'entity unrelated {}');
     mkdirSync(join(root, 'alt'), { recursive: true });
     writeFileSync(join(root, 'components.json'), CATALOGUE_JSON);
     writeFileSync(
@@ -110,7 +111,7 @@ describe('edl CLI', () => {
       join(root, 'edl.json'),
       JSON.stringify({
         catalogue: 'components.json',
-        entries: ['missing-unused-entry.edl'],
+        entries: ['unused.edl'],
         roots: { shared: './nonexistent' }
       })
     );
@@ -387,6 +388,75 @@ describe('project-aware checks', () => {
       captureCli(['check', '--no-config', '--project', 'game/edl.json'], root)
         .code
     ).toBe(2);
+  });
+
+  test('reports blocked traversal instead of guessing a shared file is standalone', () => {
+    const root = makeTemp();
+    writeFileSync(
+      join(root, 'edl.json'),
+      JSON.stringify({ entries: ['world.edl'] })
+    );
+    writeFileSync(
+      join(root, 'shared.edl'),
+      'override gate { position { x: 2 } }'
+    );
+    const args = ['check', '--json', 'shared.edl'];
+    const missing = captureCli(args, root);
+    expect(missing.code).toBe(2);
+    expect(missing.stderr).toContain('world.edl');
+    expect(missing.stderr).not.toContain('no configured entry reaches');
+    writeFileSync(
+      join(root, 'world.edl'),
+      'include "shared.edl"\nentity gate { x }'
+    );
+    const broken = captureCli(args, root);
+    expect(broken.code).toBe(1);
+    expect(broken.stderr).toContain('shared.edl');
+    expect(broken.stderr).toContain('world.edl');
+    expect(JSON.parse(broken.stdout).diagnostics).toMatchObject([
+      { kind: 'syntax', source: join(root, 'world.edl') }
+    ]);
+    writeFileSync(join(root, 'world.edl'), 'include "parent.edl"');
+    writeFileSync(join(root, 'shared.edl'), 'entity ok {}');
+    expect(captureCli(args, root).code).toBe(1);
+    writeFileSync(join(root, 'parent.edl'), 'include "shared.edl"');
+    const fixed = captureCli(args, root);
+    expect(fixed.code).toBe(0);
+    expect(fixed.stderr).toBe('');
+    expect(JSON.parse(fixed.stdout).entries).toEqual([join(root, 'world.edl')]);
+  });
+
+  test('groups an error shared by a subset in text and keeps per-entry JSON', () => {
+    const root = makeTemp();
+    writeFileSync(
+      join(root, 'edl.json'),
+      JSON.stringify({ entries: ['a.edl', 'b.edl', 'c.edl'] })
+    );
+    writeFileSync(join(root, 's.edl'), 'override gate {}');
+    for (const file of ['a.edl', 'b.edl', 'c.edl']) {
+      writeFileSync(
+        join(root, file),
+        'include "s.edl"' + (file === 'c.edl' ? '\nentity gate {}' : '')
+      );
+    }
+    const text = captureCli(['check', 's.edl'], root);
+    expect(text.code).toBe(1);
+    expect(text.stdout.match(/missing_target/g)).toHaveLength(1);
+    expect(text.stdout).toContain('(via a.edl, b.edl)');
+    const json = captureCli(['check', '--json', 's.edl'], root);
+    expect(JSON.parse(json.stdout).diagnostics).toMatchObject([
+      { entry: join(root, 'a.edl') },
+      { entry: join(root, 'b.edl') }
+    ]);
+  });
+
+  test('suggests inputs only when allowed by configuration flags', () => {
+    const root = makeTemp();
+    expect(captureCli(['check'], root).stderr).toContain('--project');
+    const explicit = captureCli(['check', '--no-config'], root);
+    expect(explicit.code).toBe(2);
+    expect(explicit.stderr).toContain('Pass an EDL file');
+    expect(explicit.stderr).not.toContain('found above');
   });
 
   test('catalogue and warning policies work independently and preserve severity', () => {

@@ -255,7 +255,8 @@ const parseFmtArgs = (argv: readonly string[], cwd: string): ParsedFmtArgs => {
 const resolveDefaultConfig = (
   args: Pick<SharedCliOptions, 'noConfig'>,
   cwd: string,
-  explicitConfig?: LoadedConfig
+  explicitConfig?: LoadedConfig,
+  configFlag = '--config'
 ): LoadedConfig => {
   const cfg =
     explicitConfig ??
@@ -268,7 +269,9 @@ const resolveDefaultConfig = (
     })();
   if (!cfg) {
     throw new ConfigError(
-      `No EDL file given and no ${CONFIG_FILENAME} found above ${cwd}.`
+      args.noConfig
+        ? 'Pass an EDL file when using --no-config.'
+        : `No ${CONFIG_FILENAME} found in or above ${cwd}. Pass an EDL file or select a project with ${configFlag} path/to/edl.json.`
     );
   }
   if (cfg.entries.length === 0) {
@@ -363,8 +366,8 @@ const assertEntryReadable = (entryPath: string) => {
 type CheckJob = {
   cataloguePath?: string;
   entries: string[];
+  hint?: string;
   roots: Record<string, string>;
-  standalone?: string;
 };
 
 const buildCheckJobs = (args: ParsedCheckArgs, cwd: string): CheckJob[] => {
@@ -373,7 +376,7 @@ const buildCheckJobs = (args: ParsedCheckArgs, cwd: string): CheckJob[] => {
     : undefined;
 
   if (args.files.length === 0) {
-    const cfg = resolveDefaultConfig(args, cwd, explicitConfig);
+    const cfg = resolveDefaultConfig(args, cwd, explicitConfig, '--project');
     return [
       {
         cataloguePath: args.catalogue ?? cfg.catalogue,
@@ -427,20 +430,34 @@ const buildCheckJobs = (args: ParsedCheckArgs, cwd: string): CheckJob[] => {
         return found ? getConfig(found) : undefined;
       })();
     const roots = { ...cfg?.roots, ...args.roots };
-    let owners: Set<string> | undefined;
+    let entries = [abs];
+    let hint: string | undefined;
     if (cfg) {
       let index = indexes.get(cfg.path);
       if (!index) {
         index = indexProject(cfg.entries, roots);
         indexes.set(cfg.path, index);
       }
-      owners = index.get(abs);
+      const consumers = index.byFile.get(abs);
+      const file = displayPath(abs, cwd);
+      if (consumers) {
+        entries = [...consumers];
+      } else if (index.incomplete.size) {
+        // A failed traversal cannot establish that the file stands alone.
+        entries = [...index.incomplete];
+        const blocked = entries
+          .map(entry => displayPath(entry, cwd))
+          .join(', ');
+        hint = `cannot determine which entries reach ${file}. Checking incomplete entries: ${blocked}.`;
+      } else {
+        hint = `no configured entry reaches ${file}. Checking it as its own entry.`;
+      }
     }
     jobs.push({
       cataloguePath: args.catalogue ?? cfg?.catalogue,
-      entries: owners ? [...owners] : [abs],
-      roots,
-      standalone: cfg && !owners ? abs : undefined
+      entries,
+      hint,
+      roots
     });
   }
 
@@ -826,17 +843,15 @@ export const runCli = (argv: readonly string[], io: CliIo = {}): number => {
       const catalogue = job.cataloguePath
         ? loadCatalogueFile(job.cataloguePath, catalogueCache)
         : undefined;
+      if (job.hint) {
+        stderr(`edl: hint: ${job.hint}\n`);
+      }
       for (const entry of job.entries) {
         const key = JSON.stringify([entry, job.cataloguePath, job.roots]);
         if (checks.has(key)) {
           continue;
         }
         assertEntryReadable(entry);
-        if (job.standalone) {
-          stderr(
-            `edl: hint: no configured entry reaches ${displayPath(entry, cwd)}. Checking it as its own entry.\n`
-          );
-        }
         checks.set(
           key,
           checkEntry({ catalogue, path: entry, roots: job.roots })

@@ -51,7 +51,7 @@ edl check --project game/edl.json shared/overrides.edl
 edl check --require-catalogue --warnings-as-errors --json
 ```
 
-An entry selected by several arguments runs once. If no configured entry reaches a file, the checker prints a hint to stderr and checks the file as its own entry using the project roots and catalogue. A syntax error stops traversal through that file. Other includes in a successfully parsed parent still get checked.
+An entry selected by several arguments runs once. If traversal confirms that no configured entry reaches a file, the checker prints a hint to stderr and checks the file as its own entry using the project roots and catalogue. If no consumer is known because traversal was incomplete, the checker names the blocking entries and reports their errors. A syntax or include error exits 1. An unreadable entry exits 2. Use `--no-config` to check the file independently. A syntax error stops traversal through that file. Other includes in a successfully parsed parent still get checked.
 
 For CI, `--require-catalogue` exits 2 if a selected project lacks a catalogue. An invalid catalogue, including an unknown field, always exits 2. `--warnings-as-errors` exits 1 on warnings and sets JSON `ok` to `false` while retaining each diagnostic's original severity. The two flags work independently.
 
@@ -85,7 +85,7 @@ Default output prints `file:line:column` lines with severity, diagnostic kind, m
 }
 ```
 
-Each entry in `diagnostics` uses the standard EDL diagnostic shape (`source`, `line`, `column`, `kind`, `message`, `related`, and optional `name`, `path`, `entry`) plus `severity` (`"error"` or `"warning"`). Identical diagnostics shared by every checked entry appear once. Otherwise each affected entry is named in `entry`.
+Each entry in `diagnostics` uses the standard EDL diagnostic shape (`source`, `line`, `column`, `kind`, `message`, `related`, and optional `name`, `path`, `entry`) plus `severity` (`"error"` or `"warning"`). A missing `entry` means the diagnostic applies to every checked entry. When only some entries are affected, JSON names each one in a separate record. Text output groups them on one line, for example `(via a.edl, b.edl)`.
 
 | Exit status | Meaning                                                                                                                                                    |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
