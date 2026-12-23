@@ -31,7 +31,11 @@ export type StoreCondition = {
   name: string;
   op: Op;
   prop: string;
-  /** For `in`, a list */
+  /**
+   * For `in`, a list. It may be of another kind than the property, and then
+   * equals nothing and has no order. For a `json` or `array` property it is
+   * JSON as it would read back.
+   */
   value: unknown;
 };
 

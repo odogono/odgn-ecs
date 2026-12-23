@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Checks that the six libraries are released as one: the three npm
+// Checks that the seven libraries are released as one: the four npm
 // packages and the three Mix projects name the same version, and, for a
 // release, that the tag and the changelog name it too (docs/release.md).
 //
@@ -20,6 +20,7 @@ export const MANIFESTS = [
   'impl/ts/ecs/package.json',
   'impl/ts/ecs-sqlite/package.json',
   'impl/ts/ecs-talk/package.json',
+  'impl/ts/edl-tools/package.json',
   'impl/elixir/odgn_ecs/mix.exs',
   'impl/elixir/odgn_ecs_sqlite/mix.exs',
   'impl/elixir/odgn_ecs_talk/mix.exs'

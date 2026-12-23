@@ -1,0 +1,42 @@
+{
+  "components": [
+    {
+      "name": "v",
+      "columns": [
+        {
+          "name": "j",
+          "type": "json",
+          "unique": true,
+          "case_insensitive": true
+        }
+      ]
+    }
+  ],
+  "entities": [
+    { "id": "a", "components": { "v": { "j": "A" } } },
+    { "id": "b", "components": {} }
+  ],
+  "cases": [
+    {
+      "name": "rewriting a case_insensitive JSON string with only its case changed is no change",
+      "ops": [["put", "a", "v", { "j": "a" }]],
+      "expect": []
+    },
+    {
+      "name": "a unique case_insensitive JSON string clashes ignoring case",
+      "ops": [["fails", "constraint", ["put", "b", "v", { "j": "a" }]]],
+      "expect": []
+    },
+    {
+      "name": "a JSON string and a number of the same text don't clash",
+      "ops": [
+        ["put", "a", "v", { "j": "1" }],
+        ["put", "b", "v", { "j": 1 }]
+      ],
+      "expect": [
+        ["a", "v", "changed", { "j": "1" }],
+        ["b", "v", "added", { "j": 1 }]
+      ]
+    }
+  ]
+}

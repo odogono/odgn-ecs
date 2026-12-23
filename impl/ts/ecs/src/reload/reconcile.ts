@@ -2,6 +2,7 @@ import type { ComponentData } from '../edl/compile';
 import type { ComposedEntity, EDLContribution } from '../edl/compose';
 import type { EDLDiagnostic } from '../edl/errors';
 import { isReference } from '../edl/grammar-types';
+import { provenanceFor } from '../edl/validate';
 import { compareCodePoints } from '../store/query-eval';
 
 type State = { present: false } | { present: true; value: unknown };
@@ -75,16 +76,7 @@ export const issue = (
   path: string[] = [],
   values?: Comparison
 ): ReloadDiagnostic => {
-  const [c, p] = path;
-  const provenance =
-    c && entity
-      ? p
-        ? entity.provenance[c]?.[p]
-        : entity.componentProvenance[c]
-      : undefined;
-  const location = provenance?.winner.location ??
-    (c ? entity?.componentProvenance[c]?.winner.location : undefined) ??
-    entity?.location ?? { column: 1, line: 1, source: '<input>' };
+  const { location, provenance, related } = provenanceFor(entity, path);
   return {
     ...location,
     kind,
@@ -92,7 +84,7 @@ export const issue = (
     name: entity?.name,
     path,
     provenance,
-    related: provenance?.history.slice(0, -1).map(h => h.location) ?? [],
+    related,
     status,
     values
   };

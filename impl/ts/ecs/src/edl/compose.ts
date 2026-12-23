@@ -188,6 +188,21 @@ export const composeEDL = (
     n => n.type === 'entity' || n.type === 'atom'
   );
   const errors: EDLError[] = [];
+  const seenDefs = new Map<string, EDLComponentDef>();
+  for (const def of definitions) {
+    const prior = seenDefs.get(def.id);
+    if (prior) {
+      errors.push(
+        new EDLError(
+          `Component Definition '${def.id}' is defined more than once`
+        ).at('duplicate_definition', def.location!, def.id, undefined, [
+          prior.location!
+        ])
+      );
+    } else {
+      seenDefs.set(def.id, def);
+    }
+  }
   const named = new Map<string, EDLNode>();
   const renames = new Map<string, EDLNode>();
   const layers = new Map<EDLNode, Layer>();

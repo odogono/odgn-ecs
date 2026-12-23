@@ -21,6 +21,27 @@ defmodule OdgnEcs.SQLite.SafeIntegersTest do
     Path.join(dir, "world.db")
   end
 
+  test "conditions take integers beyond 64 bits and refuse values with no JSON form" do
+    huge = 0x8000000000000000
+
+    for target <- [nil, ":memory:"] do
+      {:ok, world} = OdgnEcs.open(target)
+      {:ok, world} = OdgnEcs.define(world, @nums)
+      {:ok, eid} = OdgnEcs.create(world)
+      :ok = OdgnEcs.put(world, eid, "nums", %{"i" => 5, "f" => 1.0e20})
+      where = fn prop, op, value -> OdgnEcs.query(world, where: [{"nums", prop, op, value}]) end
+
+      assert where.("i", :<, huge) == [eid]
+      assert where.("i", :>, -huge - 1) == [eid]
+      assert where.("i", :==, huge) == []
+      assert where.("i", :in, [huge, 5]) == [eid]
+      assert where.("f", :>, huge) == [eid]
+      assert where.("j", :!=, huge) == [eid]
+      assert_raise ArgumentError, fn -> where.("j", :==, {1, 2}) end
+      :ok = OdgnEcs.close(world)
+    end
+  end
+
   test "keeps reading legacy exact 64-bit SQLite INTEGERs beyond ±(2^53 - 1) and refuses REAL in int/eid columns" do
     path = open_temp_path()
     {:ok, world} = OdgnEcs.open(path)

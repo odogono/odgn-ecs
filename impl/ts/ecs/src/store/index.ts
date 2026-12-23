@@ -38,7 +38,32 @@ import { memoryBackend } from './memory';
 import { StoreTransactions } from './transactions';
 
 export type { ChangeSetEntry } from './changes';
-export * from './component';
+export {
+  CATALOGUE_VERSION,
+  exportCatalogue,
+  parseCatalogue,
+  type CatalogueInput,
+  type ComponentCatalogue
+} from './catalogue';
+export {
+  COLUMN_TYPES,
+  ON_DELETE,
+  changes,
+  column,
+  component,
+  defaultValue,
+  fromJSON,
+  normalise,
+  stableJson,
+  toJSON,
+  validate,
+  type Change,
+  type Column,
+  type ColumnInput,
+  type ColumnType,
+  type Component,
+  type OnDelete
+} from './component';
 export { StoreError } from './error';
 export * from './format';
 export { memoryBackend } from './memory';
@@ -408,6 +433,19 @@ const fetchColumn = (store: Store, name: string, prop: string) => {
   return col;
 };
 
+/**
+ * A condition's value for a `json` or `array` property as it would read
+ * back once stored, so backends compare like with like
+ */
+const asJson = (value: unknown): unknown => {
+  if (typeof value === 'number') {
+    return value;
+  }
+  // Undefined for a value JSON has no form for, such as a function
+  const text = JSON.stringify(value) as string | undefined;
+  return text === undefined ? value : (JSON.parse(text) as unknown);
+};
+
 const normaliseCondition = (store: Store, c: Condition): StoreCondition => {
   const [name, prop, op, value] =
     c.length === 3
@@ -422,7 +460,19 @@ const normaliseCondition = (store: Store, c: Condition): StoreCondition => {
   if (op === 'in' && !Array.isArray(value)) {
     throw new TypeError(`Bad value for in: ${JSON.stringify(value)}`);
   }
-  return { column: fetchColumn(store, name, prop), name, op, prop, value };
+  const column = fetchColumn(store, name, prop);
+  const isJson = column.type === 'json' || column.type === 'array';
+  return {
+    column,
+    name,
+    op,
+    prop,
+    value: !isJson
+      ? value
+      : op === 'in'
+        ? (value as unknown[]).map(asJson)
+        : asJson(value)
+  };
 };
 
 const normaliseOrder = (store: Store, o: Order): StoreOrder => {

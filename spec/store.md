@@ -43,15 +43,15 @@ A property has a type and these options:
 
 Every backend accepts the same thirteen types:
 
-| Type                                                               | Written                                                  | Read              |
-| ------------------------------------------------------------------ | -------------------------------------------------------- | ----------------- |
-| `int`                                                              | an integer (or whole-number float) in ±(2<sup>53</sup> − 1) | an integer        |
-| `eid`                                                              | an entity's id (or whole-number float) in ±(2<sup>53</sup> − 1) | an id             |
-| `float`                                                            | any finite number                                        | a number          |
-| `boolean`                                                          | `true` or `false`                                        | `true` or `false` |
+| Type                                                               | Written                                                          | Read              |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------- | ----------------- |
+| `int`                                                              | an integer (or whole-number float) in ±(2<sup>53</sup> − 1)      | an integer        |
+| `eid`                                                              | an entity's id (or whole-number float) in ±(2<sup>53</sup> − 1)  | an id             |
+| `float`                                                            | any finite number                                                | a number          |
+| `boolean`                                                          | `true` or `false`                                                | `true` or `false` |
 | `json`                                                             | any JSON value whose whole numbers stay in ±(2<sup>53</sup> − 1) | the value         |
-| `array`                                                            | a list whose whole numbers stay in ±(2<sup>53</sup> − 1) | the list          |
-| `string`, `email`, `enum`, `datetime`, `date`, `time`, `timestamp` | a string, unchecked                                      | the string        |
+| `array`                                                            | a list whose whole numbers stay in ±(2<sup>53</sup> − 1)         | the list          |
+| `string`, `email`, `enum`, `datetime`, `date`, `time`, `timestamp` | a string, unchecked                                              | the string        |
 
 A value of the wrong type is `invalid_value`. A `json` property holding JSON `null` reads back as null, the same as one that is unset.
 
@@ -75,6 +75,57 @@ Anything else is `incompatible_change`, and the World stays as it was. That incl
 - adding a `unique` property, even an optional one;
 - making a property required with no default;
 - making a property unique while two entities hold the same value.
+
+## Component catalogue
+
+A [Component catalogue](../GLOSSARY.md#the-store) is a versioned JSON file listing the Component Definitions a Host supplies to its Worlds, so authoring tools can check EDL without running Host code. Both languages export the same definitions to identical UTF-8 bytes, allowing a Host to commit the file and compare it as text against a fresh export in its tests.
+
+### Format (version 1)
+
+```json
+{
+  "version": 1,
+  "components": [
+    {
+      "name": "stats",
+      "play_state": false,
+      "buildable": false,
+      "columns": [
+        {
+          "name": "hp",
+          "type": "int",
+          "optional": false,
+          "unique": false,
+          "default": 10,
+          "index": false,
+          "case_insensitive": false,
+          "on_delete": "restrict"
+        }
+      ]
+    }
+  ]
+}
+```
+
+- **Canonical layout:** UTF-8 with LF (`\n`) line endings, 2-space indentation, `": "` between keys and values, `[]` for empty arrays, `{}` for empty objects, and a single trailing newline (`\n`).
+- **Top-level keys:** `"version"` (integer `1`), then `"components"`.
+- **Component order:** `"components"` is sorted by `"name"` in ascending UTF-8 byte order (Unicode code-point order).
+- **Component keys:** `"name"`, `"play_state"`, `"buildable"`, `"columns"`. Column order is preserved as declared.
+- **Column keys:** every column writes all eight keys in order: `"name"`, `"type"`, `"optional"`, `"unique"`, `"default"`, `"index"`, `"case_insensitive"`, `"on_delete"`.
+- **Defaults:**
+  - Time defaults (`"current_timestamp"`, `"current_date"`, `"current_time"`) are written as those literal strings, never resolved against the clock.
+  - Nested object keys inside `"default"` are sorted in ascending UTF-8 byte order.
+  - Strings escape `"`, `\`, `\b`, `\f`, `\n`, `\r`, `\t`, and control characters `U+0000..U+001F` as lowercase `\u00xx`; other UTF-8 characters (including `/`) are written unescaped.
+  - Numbers follow ECMAScript `Number::toString` / RFC 8785 (JCS) formatting: `-0` / `-0.0` writes `0`, whole-number floats such as `2.0` write `2`, and all other finite numbers use shortest round-trip decimal notation.
+
+### Exporting and parsing
+
+- **Exporting** (`exportCatalogue(definitions)` in TypeScript, `OdgnEcs.Catalogue.export/1` / `export!/1` in Elixir) validates every Component Definition as [Component Definitions](#component-definitions) does (`invalid_component` or `reserved_column`), refuses duplicate component names (`invalid_component`), and validates every non-null `default` against its column type and safe-integer range (`invalid_value`, keeping time defaults literal on text/time columns). Checking defaults up front is intentionally stricter than an initial `define` (which checks a default only when a write applies it or a redefinition adds or fills a column), so broken defaults fail at catalogue export rather than slipping into authoring tools.
+- **Parsing** (`parseCatalogue(json)` in TypeScript, `OdgnEcs.Catalogue.parse/1` / `parse!/1` in Elixir) reads a catalogue JSON string into `{version, components}` (preserving the file's component order).
+  - Malformed JSON, duplicate keys in any JSON object, non-finite/overflowing numbers (such as `1e400`), unpaired UTF-16 surrogates (such as `"\ud800"`), a non-object root, a missing or non-positive-whole-number `version` (or one outside the safe integer range), or a missing or non-array `components` field fails with `invalid_format`.
+  - A whole-number `version` (such as `1`, `1.0`, or `1e0`) is accepted as an integer; any whole-number `version` greater than `1` (such as `2` or `2.0`) fails with `newer_format`.
+  - Omitted optional fields take their defaults (`play_state: false`, `buildable: false`, `optional: true`, `unique: false`, `default: null`, `index: false`, `case_insensitive: false`, `on_delete: "restrict"`).
+  - Invalid component or column shapes, non-boolean flags, duplicate component names, unknown types, or invalid defaults fail with `invalid_component`, `reserved_column`, or `invalid_value` as in export. Whole-number float defaults on `int` or `eid` columns normalise to integers.
 
 ## Writing and reading components
 
@@ -112,16 +163,18 @@ A query lists entity ids. Its options all have to hold:
 - **`where`**: conditions on properties. A condition implies `with` for its component, and a condition on a component that isn't defined matches nothing.
   - `[component, property, value]` and the `==` operator test equality, where null equals a null property.
   - `!=` with a value also matches a null property, as long as the entity has the component. `!=` with null matches every property that isn't null.
-  - `<`, `<=`, `>` and `>=` compare numbers numerically and strings by their code points, and never match null.
+  - `<`, `<=`, `>` and `>=` compare numbers numerically, strings by their code points, and booleans with `false` before `true`. They never match null, a list or an object, on either side.
   - `in` takes a list and matches any of its values. It never matches a null property, even when the list holds null. An empty list matches nothing.
-  - A `case_insensitive` property compares ignoring ASCII case.
+  - A `case_insensitive` property compares ignoring ASCII case. On a `json` property that covers a string it holds directly, not one nested in a list or an object.
+  - **Values of different kinds never match.** The kinds are number, boolean, string, list and object, and nothing is converted between them: `1`, `true` and `"1"` are three different values. A condition whose value is of another kind than the property's isn't malformed. `==`, `<`, `<=`, `>` and `>=` match nothing, `!=` matches every entity with the component, and `in` skips that value and still tests the others. All numbers are one kind, so an `int` or `eid` property can be compared with `2.0` or `1.5`.
+  - A `json` property compares by the kind of the value each entity holds. Lists and objects, in `json` and `array` properties, are equal when their contents are, whatever the order of an object's keys, and nested values of different kinds are unequal.
 - **`eids`**: only these entities.
 - **`order_by`**: a list of `[component, property]`, each ascending unless `desc` is given. It doesn't filter: a null property, or a missing component, sorts first in ascending order and last in descending order.
 - **`limit`**: at most this many.
 
 Without `order_by` the results come in ascending id order. With `order_by`, ties are broken by ascending id.
 
-**Select** runs the same query and returns, for each entity, the data of each named component it has. A named component that isn't defined is left out.
+**Select** runs the same query and returns, for each entity, the data of each named component it has. A named component that isn't defined is left out. The conditions and the data come from one consistent read, even while another connection writes to the World.
 
 Queries and `select` also run inside open transactions and savepoints (where [read-only inspection](#read-only-inspection) returns `busy`), observing uncommitted creates, writes, removals, deletions, Reference actions, redefinitions and rollbacks.
 
@@ -307,26 +360,26 @@ A World moves between backends (such as SQLite to memory, memory to SQLite, or b
 
 A failed operation reports one of these codes. Every backend reports the same code for the same failure.
 
-| Code                  | When                                                                                                              |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `unknown_component`   | a component name that isn't defined                                                                               |
-| `unknown_collection`  | a Host collection name that isn't declared                                                                        |
-| `unknown_entity`      | an entity that doesn't exist                                                                                      |
-| `unknown_property`    | data with a property the definition doesn't have                                                                  |
-| `invalid_value`       | a value of the wrong type or an exhausted Entity ID range                                                         |
-| `missing_value`       | a required property with no value and no default                                                                  |
-| `invalid_component`   | a definition with a bad name, an unknown type, a property named twice, or a bad option                            |
-| `reserved_column`     | a property named `id` or `eid`                                                                                    |
-| `incompatible_change` | a redefinition that isn't one of the compatible changes                                                           |
-| `dangling_reference`  | a stored Reference to an entity that doesn't exist, found when an older World's References are brought up to date |
-| `referenced`          | a delete refused by a `restrict` Reference                                                                        |
-| `constraint`          | a unique clash, or a Reference to an entity that doesn't exist                                                    |
-| `invalid_transaction`     | `begin` with a transaction or savepoint open, or ending a transaction or savepoint that isn't open               |
-| `newer_format`            | opening a World file whose format is newer than the library reads ([`storage.md`](storage.md#the-format))         |
-| `invalid_format`          | opening a World file whose format marker isn't valid ([`storage.md`](storage.md#the-format))                      |
-| `unavailable_backend`     | requesting a storage backend that is not installed or configured                                                  |
-| `uncommitted_transaction` | capturing a World snapshot or loading one into a destination while a transaction or savepoint is open             |
-| `lossy_transfer`          | a transfer that would lose data (unmapped custom SQL table or non-empty destination)                              |
-| `authority_required`      | restoring a World without establishing fresh Writer authority                                                     |
+| Code                      | When                                                                                                                                                                                            |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unknown_component`       | a component name that isn't defined                                                                                                                                                             |
+| `unknown_collection`      | a Host collection name that isn't declared                                                                                                                                                      |
+| `unknown_entity`          | an entity that doesn't exist                                                                                                                                                                    |
+| `unknown_property`        | data with a property the definition doesn't have                                                                                                                                                |
+| `invalid_value`           | a value of the wrong type or an exhausted Entity ID range                                                                                                                                       |
+| `missing_value`           | a required property with no value and no default                                                                                                                                                |
+| `invalid_component`       | a definition with a bad name, an unknown type, a property named twice, or a bad option                                                                                                          |
+| `reserved_column`         | a property named `id` or `eid`                                                                                                                                                                  |
+| `incompatible_change`     | a redefinition that isn't one of the compatible changes                                                                                                                                         |
+| `dangling_reference`      | a stored Reference to an entity that doesn't exist, found when an older World's References are brought up to date                                                                               |
+| `referenced`              | a delete refused by a `restrict` Reference                                                                                                                                                      |
+| `constraint`              | a unique clash, or a Reference to an entity that doesn't exist                                                                                                                                  |
+| `invalid_transaction`     | `begin` with a transaction or savepoint open, or ending a transaction or savepoint that isn't open                                                                                              |
+| `newer_format`            | opening a World file or parsing a Component catalogue whose format version is newer than the library reads ([`storage.md`](storage.md#the-format), [Component catalogue](#component-catalogue)) |
+| `invalid_format`          | opening a World file or parsing a Component catalogue whose format marker or envelope isn't valid ([`storage.md`](storage.md#the-format), [Component catalogue](#component-catalogue))          |
+| `unavailable_backend`     | requesting a storage backend that is not installed or configured                                                                                                                                |
+| `uncommitted_transaction` | capturing a World snapshot or loading one into a destination while a transaction or savepoint is open                                                                                           |
+| `lossy_transfer`          | a transfer that would lose data (unmapped custom SQL table or non-empty destination)                                                                                                            |
+| `authority_required`      | restoring a World without establishing fresh Writer authority                                                                                                                                   |
 
 A backend reports any other failure under its own name, such as `sqlite`, with the cause. The corpus never asserts those codes.

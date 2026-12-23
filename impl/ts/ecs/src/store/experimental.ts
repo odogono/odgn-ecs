@@ -31,6 +31,7 @@ export { entityAllocation } from './entity-ids';
 export { normaliseQuery } from './index';
 export { isSafeJson } from './json';
 export { memoryBackend } from './memory';
+export { matchesCondition, scalarKind } from './query-eval';
 export {
   registerSqliteOpener,
   type SqliteBackendOpener,

@@ -1,10 +1,10 @@
 # Releasing
 
-All six libraries are released together, under one version, one tag and one changelog:
+All seven libraries are released together, under one version, one tag and one changelog:
 
 | Library | Released to | As |
 | --- | --- | --- |
-| `@odgn/ecs`, `@odgn/ecs-sqlite`, `@odgn/ecs-talk` | npm | packages built by [`tools/pack`](../tools/pack/pack.ts) |
+| `@odgn/ecs`, `@odgn/ecs-sqlite`, `@odgn/ecs-talk`, `@odgn/edl-tools` | npm | packages built by [`tools/pack`](../tools/pack/pack.ts) |
 | `odgn_ecs`, `odgn_ecs_sqlite` | Hex | the core and SQLite packages ([`impl/elixir/README.md`](../impl/elixir/README.md)) |
 | `odgn_ecs_talk` | Git | the tag `v<version>`, in `impl/elixir/odgn_ecs_talk`, with `north_talk` from Hex |
 
@@ -15,7 +15,7 @@ Ordinary CI runs on Woodpecker ([`tools/ci`](../tools/ci/README.md)). Releasing 
 
 ## The checks
 
-**`bun run release:check`** ([`tools/release/versions.ts`](../tools/release/versions.ts)) checks that the three `package.json` and three `mix.exs` files name one version. Two options add to it:
+**`bun run release:check`** ([`tools/release/versions.ts`](../tools/release/versions.ts)) checks that the four `package.json` and three `mix.exs` files name one version. Two options add to it:
 
 - **`--tag v<version>`:** the tag must be that version.
 - **`--released`:** `CHANGELOG.md` must have that version's section, and no fragment may be left in `changelog/unreleased`.
@@ -54,7 +54,7 @@ These need someone with the accounts. Confirm each before tagging:
 ## Releasing a version
 
 1. **The release PR:**
-   - run `bun tools/release/prepare.ts <version>`, which bumps all six manifests, updates `impl/elixir/odgn_ecs_sqlite/README.md` and `bun.lock`, folds `changelog/unreleased/*.md` into `CHANGELOG.md` with the NorthTalk pairing intro, and deletes the folded fragments;
+   - run `bun tools/release/prepare.ts <version>`, which bumps all seven manifests, updates `impl/elixir/odgn_ecs_sqlite/README.md` and `bun.lock`, folds `changelog/unreleased/*.md` into `CHANGELOG.md` with the NorthTalk pairing intro, and deletes the folded fragments;
    - check that `bun run release:check -- --released` passes.
 
    Merge it.
@@ -62,9 +62,9 @@ These need someone with the accounts. Confirm each before tagging:
 3. **Approve and publish:** pushing the tag starts **[Publish](../.github/workflows/publish.yml)** automatically. Its jobs:
    - **`verify`:** rehearses the tag once and uploads the checked artifacts (`rehearsal.md` and tarballs);
    - **`npm` & `hex`** pause at the `release` environment for maintainer approval:
-     - **`npm`:** publishes `@odgn/ecs`, `@odgn/ecs-sqlite`, then `@odgn/ecs-talk`, with provenance;
+     - **`npm`:** publishes `@odgn/ecs`, `@odgn/ecs-sqlite`, `@odgn/ecs-talk`, then `@odgn/edl-tools`, with provenance;
      - **`hex`:** publishes `odgn_ecs` followed by `odgn_ecs_sqlite`, posting the clickable staged-release approval links in the workflow run summary;
-   - **`published`:** packs all three packages from npm, compares their SHA-256 with the checked tarballs, installs and verifies them outside the workspace, then installs the Elixir release from hex.pm and the tag (`PUBLIC=1 sh tools/elixir/rehearse.sh`);
+   - **`published`:** packs all four packages from npm, compares their SHA-256 with the checked tarballs, installs and verifies them outside the workspace, then installs the Elixir release from hex.pm and the tag (`PUBLIC=1 sh tools/elixir/rehearse.sh`);
    - **`github-release`:** creates the GitHub Release for `v<version>` automatically via [`tools/release/notes.ts`](../tools/release/notes.ts), including the `CHANGELOG.md` section, npm SHA-256 values, Hex checksums, NorthTalk pairing, and storage format.
 
 Historical releases up to 0.3.0 are recorded below; from 0.4.0 onward, per-release checksums and notes live on [GitHub Releases](https://github.com/odogono/odgn-ecs/releases) with no separate post-release PR required.

@@ -1,6 +1,6 @@
 name: Publish
 
-# Rehearses and publishes all six libraries on every pushed `v*` release tag
+# Rehearses and publishes all seven libraries on every pushed `v*` release tag
 # (and by hand via workflow_dispatch for reruns). The `verify` job runs once
 # and uploads the checked tarballs; `npm` and `hex` pause at the `release`
 # environment for maintainer approval before anything is published, then
@@ -103,7 +103,7 @@ jobs:
         run: |
           version="${TAG#v}"
           # each package, and the file it is packed in
-          for name in ecs ecs-sqlite ecs-talk; do
+          for name in ecs ecs-sqlite ecs-talk edl-tools; do
             if npm view "@odgn/$name@$version" version >/dev/null 2>&1; then
               echo "@odgn/$name@$version is already published; skipping it"
               continue
@@ -175,7 +175,7 @@ jobs:
         run: |
           version="${TAG#v}"
           mkdir -p published
-          for name in ecs ecs-sqlite ecs-talk; do
+          for name in ecs ecs-sqlite ecs-talk edl-tools; do
             for _ in $(seq 1 30); do
               npm pack "@odgn/$name@$version" --pack-destination published >/dev/null 2>&1 && break
               sleep 10

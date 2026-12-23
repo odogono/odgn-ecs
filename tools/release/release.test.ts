@@ -123,7 +123,8 @@ test('extracts a changelog section and formats GitHub release notes', () => {
     npmShas: {
       '@odgn/ecs': 'sha1',
       '@odgn/ecs-sqlite': 'sha2',
-      '@odgn/ecs-talk': 'sha3'
+      '@odgn/ecs-talk': 'sha3',
+      '@odgn/edl-tools': 'sha4'
     },
     publishRunUrl: 'https://example.com/runs/1',
     tag: 'v0.4.0'

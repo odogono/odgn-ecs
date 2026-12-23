@@ -40,6 +40,7 @@ defmodule OdgnEdl.Error do
           | :invalid_rename
           | :check_failed
           | :duplicate_name
+          | :duplicate_definition
           | :duplicate_component
           | :duplicate_property
           | :missing_target

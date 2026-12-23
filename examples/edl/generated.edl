@@ -1,0 +1,24 @@
+# Generated World layout; authored Overrides live in world.edl.
+
+include "shared:atoms.edl"
+
+entity courtyard : room {
+  label { title: "Courtyard" slug: "courtyard" }
+  position { x: 0 y: 0 }
+}
+
+entity hall : room {
+  label { title: "Great Hall" slug: "hall" }
+  position { x: 10 y: 0 }
+}
+
+entity north_gate : gate {
+  label { title: "North Gate" slug: "north-gate" }
+  position { x: 5 y: 0 }
+  door { target: $hall }
+}
+
+entity beacon {
+  label { title: "Gate Beacon" }
+  position { x: $north_gate.position.x y: 1 }
+}

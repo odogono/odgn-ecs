@@ -8,11 +8,12 @@ An entity-component store in TypeScript and Elixir. Both default to private memo
   - `ecs` (`@odgn/ecs`): the store, EDL and engine, with the memory backend. Read `impl/ts/ecs/AGENTS.md`.
   - `ecs-sqlite` (`@odgn/ecs-sqlite`): the optional SQLite backend, drivers and World file helpers.
   - `ecs-talk` (`@odgn/ecs-talk`): the NorthTalk adapter.
+  - `edl-tools` (`@odgn/edl-tools`): the `edl` command-line authoring tools (ADR 0015; runs on Node and Bun).
 - `impl/elixir/`: three Mix projects, mirroring the packages: `odgn_ecs`, `odgn_ecs_sqlite` and `odgn_ecs_talk`, the last two depending on `odgn_ecs` by relative path. Each builds and tests with Mix alone.
 - `spec/`: the written rules, indexed in `spec/README.md`. `spec/discrepancies.md` lists where the languages still differ; check there before taking a difference for a bug, and move an entry to Resolved when you fix it.
 - `corpus/`: the shared cases every implementation runs. `corpus/README.md` has their format and the one table of which test runs each suite.
 - `spec/ecs-baseline/`: the pre-extraction evidence. Its generators only run in Hero World. Don't regenerate it here.
-- `examples/arcade`, `bench/`, `tools/`. `tools/interchange` passes World files between the languages (`bun run check:interchange`), and `tools/conformance` runs generated Store-op cases across every backend (`bun run check:conformance`).
+- `examples/arcade`, `examples/edl`, `bench/`, `tools/`. `tools/interchange` passes World files between the languages (`bun run check:interchange`), and `tools/conformance` runs generated Store-op cases across every backend (`bun run check:conformance`).
 - `docs/adr/` and `GLOSSARY.md`: decisions and terms (`docs/agents/domain.md`).
 - [Plans](docs/plans/README.md) link issues to stages, implementation PRs and current specs. `docs/import/`: how the code came from Hero World.
 
@@ -37,7 +38,7 @@ A change to shared behaviour updates, in the same PR:
 
 ## Conventions
 
-- In TypeScript, use Bun throughout: `bun`, `bunx`, `bun:test` and `bun:sqlite`.
+- In TypeScript, use Bun throughout: `bun`, `bunx`, `bun:test` and `bun:sqlite`. Exception: `impl/ts/edl-tools` targets both Node.js and Bun, so its runtime code uses `node:*` built-ins and `#!/usr/bin/env node` (tests still use `bun:test`).
 - Files: `kebab-case.ts`. Tests sit in `src/**/__test__/*.test.ts`.
 - Imports inside `ecs` are relative, not aliases, so other packages can typecheck its sources.
 - Name things as `GLOSSARY.md` does.

@@ -156,6 +156,29 @@ describe('Component Definitions to SQL', () => {
     expect(result.sql).toContain('status TEXT NOT NULL');
   });
 
+  test('escapes single quotes in string and JSON object defaults', () => {
+    const nullProto = Object.assign(Object.create(null), { a: "it's" });
+    const cdef: CDef = {
+      id: 'note',
+      hash: '1234567',
+      columns: [
+        { name: 'label', type: 'string', default: "it's ok" },
+        {
+          name: 'meta',
+          type: 'json',
+          default: nullProto as unknown as string
+        }
+      ]
+    };
+
+    const result = cdefToSql(cdef);
+
+    expect(result.sql).toContain("label TEXT NOT NULL DEFAULT 'it''s ok'");
+    expect(result.sql).toContain(
+      'meta TEXT NOT NULL DEFAULT \'{"a":"it\'\'s"}\''
+    );
+  });
+
   describe('cdefToSqlInsert', () => {
     test('should convert a component definition to a SQL insert', () => {
       const cdef: CDef = {

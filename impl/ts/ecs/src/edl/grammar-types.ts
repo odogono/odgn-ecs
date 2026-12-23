@@ -27,6 +27,7 @@ export type EDLComponentColumn = {
 export type EDLComponentDef = {
   columns: EDLComponentColumn[];
   id: string;
+  location?: EDLLocation;
   tableName?: string;
   type: 'component';
 };

@@ -314,6 +314,167 @@
           }
         }
       ]
+    },
+    {
+      "name": "def blocks keep single-column syntax, comments, unquoted defaults and json flags valid",
+      "steps": [
+        {
+          "build": "def p { x: int }\ndef c { v: int # inline comment\n}\ndef note {\n  # leading comment\n  title: string default hello world # trailing comment\n  width: string default 5\" wide # trailing comment\n  raw: string default \"abc\n  tag: string default \"a # b\" # comment after quoted hash\n  meta: json null is_unique default { a: 1 }\n}\nentity a {\n  p { x: 1 }\n  c { v: 2 }\n  note {}\n}\n",
+          "expect": {
+            "components": ["c", "note", "p"],
+            "world": {
+              "a": {
+                "p": { "x": 1 },
+                "c": { "v": 2 },
+                "note": {
+                  "title": "hello world",
+                  "width": "5\" wide",
+                  "raw": "\"abc",
+                  "tag": "a # b",
+                  "meta": { "a": 1 }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "unrecognised tokens in def blocks fail with syntax at the offending token",
+      "steps": [
+        {
+          "parse": "def p { x: int y: int }\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 1,
+            "column": 16
+          }
+        },
+        {
+          "parse": "def p {\n  x: int not nul defualt 3\n}\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 2,
+            "column": 14
+          }
+        },
+        {
+          "parse": "def p {\n  x: int defualt 3\n}\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 2,
+            "column": 10
+          }
+        },
+        {
+          "parse": "def p {\n  x: int nullable\n}\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 2,
+            "column": 10
+          }
+        },
+        {
+          "parse": "def p {\n  x: int not_null\n}\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 2,
+            "column": 10
+          }
+        },
+        {
+          "parse": "def p { x: int default }\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 1,
+            "column": 24
+          }
+        },
+        {
+          "parse": "def p {\n  x: int default # comment\n}\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 2,
+            "column": 18
+          }
+        },
+        {
+          "parse": "def p { x: json default { a: 1 } y: int }\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 1,
+            "column": 34
+          }
+        },
+        {
+          "parse": "def p { x: int # c }",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 1,
+            "column": 21
+          }
+        },
+        {
+          "files": {
+            "parts/bad_def.edl": "def p {\n  x: int y: int\n}\n"
+          },
+          "parse": "include \"parts/bad_def.edl\"\n",
+          "expect": {
+            "error": "syntax",
+            "file": "parts/bad_def.edl",
+            "line": 2,
+            "column": 10
+          }
+        }
+      ]
+    },
+    {
+      "name": "a Build or Migration with an invalid def block leaves the World unchanged",
+      "steps": [
+        {
+          "build": "def ok { a: int }\ndef bad { x: int y: int }\nentity e { ok { a: 1 } }\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 2,
+            "column": 18,
+            "world": {},
+            "names": {},
+            "components": []
+          }
+        },
+        {
+          "build": "def m { x: int }\nentity ok { m { x: 1 } }\n",
+          "expect": {
+            "components": ["m"],
+            "world": {
+              "ok": { "m": { "x": 1 } }
+            }
+          }
+        },
+        {
+          "migrate": "def m { x: int }\ndef extra { a: int }\ndef bad {\n  x: int not nul defualt 3\n}\nentity ok { m { x: 2 } }\n",
+          "expect": {
+            "error": "syntax",
+            "file": "main.edl",
+            "line": 4,
+            "column": 14,
+            "components": ["m"],
+            "world": {
+              "ok": { "m": { "x": 1 } }
+            }
+          }
+        }
+      ]
     }
   ]
 }
