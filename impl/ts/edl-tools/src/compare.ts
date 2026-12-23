@@ -15,18 +15,37 @@ import {
   type ComponentData,
   type EDLComponentDef
 } from '@odgn/ecs/internal/edl';
+import type { Component } from '@odgn/ecs/store';
 
+import {
+  canonicalKey,
+  compareCatalogues,
+  projectComposition,
+  projectPath,
+  referenceKey,
+  referencePaths,
+  valueDeltas,
+  type Renames,
+  type ValueDelta
+} from './compare-values';
 import { displayPath } from './paths';
 
 export const COMPARE_OUTPUT_VERSION = 1;
 
 export const PREFLIGHT_NOTE =
-  'Comparison covers EDL sources only; detecting conflicts with play requires Preflight against the live World.';
+  'Detecting conflicts with play requires Preflight against the live World.';
 
 export type CompareValueState =
-  { present: false } | { present: true; reference?: true; value: unknown };
+  | { present: false }
+  | {
+      present: true;
+      reference?: true;
+      referencePaths?: string[][];
+      value: unknown;
+    };
 
 export type OriginRef = {
+  assignment?: CompareValueState;
   kind: EDLContribution['kind'];
   location: EDLLocation;
   name?: string;
@@ -69,11 +88,27 @@ export type LineageChange = {
   to: string[];
 };
 
+export type ProvenanceChange = {
+  component?: string;
+  from: OriginRef[];
+  kind: 'entity' | 'atom';
+  name: string;
+  property?: string;
+  to: OriginRef[];
+};
+
+export type ElementChange = ValueDelta & {
+  leftEarlier: OriginRef[];
+  leftOrigin?: OriginRef;
+  rightEarlier: OriginRef[];
+  rightOrigin?: OriginRef;
+};
 export type PropertyChange = {
   after: CompareValueState;
   before: CompareValueState;
   component: string;
   componentAction?: 'added' | 'removed';
+  elements?: ElementChange[];
   leftEarlier: OriginRef[];
   leftOrigin?: OriginRef;
   property?: string;
@@ -86,12 +121,14 @@ export type EntitySnapshot = {
   extends: string[];
   location: EDLLocation;
   name: string;
+  referencePaths?: string[][];
 };
 
 export type AnonymousSnapshot = {
   components: ComponentData;
   extends: string[];
   location: EDLLocation;
+  referencePaths?: string[][];
 };
 
 export type EntityRename = {
@@ -129,12 +166,17 @@ export type PropertyChangeGroup = {
   entities: string[];
   leftEarlier: OriginRef[];
   leftOrigin?: OriginRef;
+  path?: string[];
   property?: string;
   rightEarlier: OriginRef[];
   rightOrigin?: OriginRef;
   unchanged: UnchangedOverride[];
 };
 
+export type CompareOptions = {
+  includeCatalogue?: boolean;
+  includeProvenance?: boolean;
+};
 export type CompareResult = {
   anonymous: {
     added: AnonymousSnapshot[];
@@ -146,6 +188,7 @@ export type CompareResult = {
     lineageChanges: LineageChange[];
     removed: EntitySnapshot[];
   };
+  catalogue?: ValueDelta[];
   definitions: {
     added: DefinitionSnapshot[];
     changed: DefinitionChange[];
@@ -162,70 +205,12 @@ export type CompareResult = {
   hasDifferences: boolean;
   left: string;
   note: string;
+  provenance: ProvenanceChange[];
   right: string;
   version: number;
 };
 
 // -- Structural value comparison & canonical keys -----------------------------
-
-const valuesEqual = (a: unknown, b: unknown): boolean => {
-  if (a === b) {
-    return true;
-  }
-  if (isReference(a) || isReference(b)) {
-    return isReference(a) && isReference(b) && a.path === b.path;
-  }
-  if (
-    !a ||
-    !b ||
-    typeof a !== 'object' ||
-    typeof b !== 'object' ||
-    Array.isArray(a) !== Array.isArray(b)
-  ) {
-    return false;
-  }
-  if (Array.isArray(a) && Array.isArray(b)) {
-    return (
-      a.length === b.length && a.every((item, i) => valuesEqual(item, b[i]))
-    );
-  }
-  const aKeys = Object.keys(a);
-  const bKeys = Object.keys(b);
-  return (
-    aKeys.length === bKeys.length &&
-    aKeys.every(
-      k =>
-        Object.hasOwn(b, k) &&
-        valuesEqual(
-          (a as Record<string, unknown>)[k],
-          (b as Record<string, unknown>)[k]
-        )
-    )
-  );
-};
-
-const canonicalKey = (value: unknown): string => {
-  if (isReference(value)) {
-    return `ref:${JSON.stringify(value.path)}`;
-  }
-  if (value === null || value === undefined) {
-    return 'null';
-  }
-  if (typeof value === 'number') {
-    return value === 0 ? '0' : JSON.stringify(value);
-  }
-  if (typeof value !== 'object') {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map(canonicalKey).join(',')}]`;
-  }
-  const data = value as Record<string, unknown>;
-  const entries = Object.keys(data)
-    .sort(compareCodePoints)
-    .map(k => `${JSON.stringify(k)}:${canonicalKey(data[k])}`);
-  return `{${entries.join(',')}}`;
-};
 
 const stateKey = (state: CompareValueState): string =>
   state.present ? `val:${canonicalKey(state.value)}` : 'absent';
@@ -241,7 +226,7 @@ const cloneValue = (value: unknown): unknown => {
     return value.map(cloneValue);
   }
   if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
+    const out: Record<string, unknown> = Object.create(null);
     for (const key of Object.keys(value).sort(compareCodePoints)) {
       out[key] = cloneValue((value as Record<string, unknown>)[key]);
     }
@@ -251,10 +236,10 @@ const cloneValue = (value: unknown): unknown => {
 };
 
 const cloneComponents = (components: ComponentData): ComponentData => {
-  const out: ComponentData = {};
+  const out: ComponentData = Object.create(null);
   for (const comp of Object.keys(components).sort(compareCodePoints)) {
     const fields = components[comp]!;
-    const copied: Record<string, unknown> = {};
+    const copied: Record<string, unknown> = Object.create(null);
     for (const prop of Object.keys(fields).sort(compareCodePoints)) {
       copied[prop] = cloneValue(fields[prop]);
     }
@@ -275,44 +260,51 @@ const toOrigin = (
   ...(via && via.length > 0 ? { via } : {})
 });
 
-/**
- * Traces the supplying declaration of `contribution`. If `contribution.value`
- * is a path Reference (`$entity.comp.prop...`), follows it through the target
- * Entity's Provenance until reaching the declaration that supplied the value.
- */
+// Follow the original expression at a changed leaf, including References to
+// entire Components, subtrees and other References.
 const traceSupplier = (
   contribution: EDLContribution,
-  namedEntities: ReadonlyMap<string, ComposedEntity>
+  namedEntities: ReadonlyMap<string, ComposedEntity>,
+  path: readonly string[] = [],
+  earlier?: OriginRef[]
 ): OriginRef => {
   let current = contribution;
+  let value = current.value;
+  let keys = [...path];
   const via: string[] = [];
-  const seen = new Set<string>();
-
-  while (isReference(current.value)) {
-    const refPath = current.value.path;
-    const parts = refPath.slice(1).split('.');
-    // A bare `$entity` Reference refers to the entity ID itself, not another property's value.
-    if (parts.length < 3) {
+  const seen = new Set<EDLContribution>();
+  while (true) {
+    if (isReference(value)) {
+      const ref = value.path;
+      const [name, component, ...steps] = ref.slice(1).split('.');
+      if (!component) {
+        break;
+      }
+      keys = [...steps, ...keys];
+      const property = keys.shift();
+      const next = property
+        ? namedEntities.get(name!)?.provenance[component]?.[property]
+        : undefined;
+      if (!next || seen.has(next.winner)) {
+        break;
+      }
+      seen.add(next.winner);
+      via.push(ref);
+      if (earlier) {
+        for (const previous of next.history.slice(0, -1)) {
+          earlier.push(toOrigin(previous, [...via]));
+        }
+      }
+      current = next.winner;
+      value = current.value;
+    } else if (keys.length && value && typeof value === 'object') {
+      value = (value as Record<string, unknown>)[keys.shift()!];
+    } else {
       break;
     }
-    if (seen.has(refPath)) {
-      break;
-    }
-    seen.add(refPath);
-    const [targetName, comp, prop] = parts;
-    const target = targetName ? namedEntities.get(targetName) : undefined;
-    const targetEntry =
-      comp && prop ? target?.provenance[comp]?.[prop] : undefined;
-    if (!targetEntry) {
-      break;
-    }
-    via.push(refPath);
-    current = targetEntry.winner;
   }
-
   return toOrigin(current, via);
 };
-
 // -- Definitions comparison ---------------------------------------------------
 
 const normaliseDefinition = (def: EDLComponentDef): DefinitionSnapshot => {
@@ -391,7 +383,7 @@ const compareDefinitions = (
         (lc.type !== rc.type ||
           lc.optional !== rc.optional ||
           lc.unique !== rc.unique ||
-          !valuesEqual(lc.default, rc.default))
+          canonicalKey(lc.default) !== canonicalKey(rc.default))
       ) {
         colChanges.push({
           after: rc,
@@ -416,138 +408,176 @@ const compareDefinitions = (
 
 // -- Entity / Atom component comparison ---------------------------------------
 
+type Context = {
+  leftDir?: string;
+  leftEntities: ReadonlyMap<string, ComposedEntity>;
+  provenance: ProvenanceChange[];
+  renames: Renames;
+  rightDir?: string;
+  rightEntities: ReadonlyMap<string, ComposedEntity>;
+};
+
+type History = ComposedEntity['componentProvenance'][string];
+
+const originKey = (origin: OriginRef, dir?: string, renames?: Renames) => [
+  origin.kind,
+  origin.name && origin.kind !== 'atom'
+    ? (renames?.get(origin.name) ?? origin.name)
+    : origin.name,
+  projectPath(origin.location.source, dir),
+  origin.via?.map(ref => referenceKey(ref, renames))
+];
+
+const originHistory = (
+  history: History,
+  entities: Context['leftEntities'],
+  path: string[]
+) => {
+  const origins: OriginRef[] = history.history.map(h => ({
+    ...toOrigin(h),
+    assignment: serialiseValueState({ present: true, value: h.value })
+  }));
+  const supplier = traceSupplier(history.winner, entities, path);
+  if (supplier.via) {
+    origins.push(supplier);
+  }
+  return origins;
+};
+
+const changeOrigins = (
+  left: History | undefined,
+  right: History | undefined,
+  context: Context,
+  { after, before, path }: ValueDelta
+) => {
+  const leftEarlier = left?.history.slice(0, -1).map(h => toOrigin(h)) ?? [];
+  const rightEarlier = right?.history.slice(0, -1).map(h => toOrigin(h)) ?? [];
+  return {
+    leftEarlier,
+    leftOrigin:
+      left && before.present
+        ? traceSupplier(left.winner, context.leftEntities, path, leftEarlier)
+        : undefined,
+    rightEarlier,
+    rightOrigin:
+      right && after.present
+        ? traceSupplier(right.winner, context.rightEntities, path, rightEarlier)
+        : undefined
+  };
+};
+
+const historyKey = (
+  history: History,
+  items: OriginRef[],
+  dir?: string,
+  renames?: Renames
+) =>
+  JSON.stringify([
+    items.map(o => originKey(o, dir, renames)),
+    history.history.map(h => canonicalKey(h.value, renames))
+  ]);
+
 const compareEntityComponents = (
   left: ComposedEntity,
   right: ComposedEntity,
-  leftEntities: ReadonlyMap<string, ComposedEntity>,
-  rightEntities: ReadonlyMap<string, ComposedEntity>
+  context: Context,
+  kind: 'atom' | 'entity'
 ): PropertyChange[] => {
+  const {
+    leftDir,
+    leftEntities,
+    provenance,
+    renames,
+    rightDir,
+    rightEntities
+  } = context;
+  const initialOrigins = provenance.length;
   const changes: PropertyChange[] = [];
-  const compNames = [
+  const names = [
     ...new Set([
       ...Object.keys(left.components),
       ...Object.keys(right.components)
     ])
   ].sort(compareCodePoints);
-
-  for (const comp of compNames) {
-    const lFields = left.components[comp];
-    const rFields = right.components[comp];
-    const lCompProv = left.componentProvenance[comp];
-    const rCompProv = right.componentProvenance[comp];
-
-    if (!lFields && rFields) {
-      const propNames = Object.keys(rFields).sort(compareCodePoints);
-      if (propNames.length === 0) {
-        changes.push({
-          after: { present: true, value: {} },
-          before: { present: false },
-          component: comp,
-          componentAction: 'added',
-          leftEarlier: [],
-          rightEarlier: rCompProv
-            ? rCompProv.history.slice(0, -1).map(h => toOrigin(h))
-            : [],
-          rightOrigin: rCompProv ? toOrigin(rCompProv.winner) : undefined
-        });
-      } else {
-        for (const prop of propNames) {
-          const rPropProv = right.provenance[comp]?.[prop];
-          changes.push({
-            after: { present: true, value: rFields[prop] },
-            before: { present: false },
-            component: comp,
-            componentAction: 'added',
-            leftEarlier: [],
-            property: prop,
-            rightEarlier: rPropProv
-              ? rPropProv.history.slice(0, -1).map(h => toOrigin(h))
-              : [],
-            rightOrigin: rPropProv
-              ? traceSupplier(rPropProv.winner, rightEntities)
-              : undefined
-          });
-        }
-      }
-      continue;
-    }
-
-    if (lFields && !rFields) {
-      const propNames = Object.keys(lFields).sort(compareCodePoints);
-      if (propNames.length === 0) {
-        changes.push({
-          after: { present: false },
-          before: { present: true, value: {} },
-          component: comp,
-          componentAction: 'removed',
-          leftEarlier: lCompProv
-            ? lCompProv.history.slice(0, -1).map(h => toOrigin(h))
-            : [],
-          leftOrigin: lCompProv ? toOrigin(lCompProv.winner) : undefined,
-          rightEarlier: []
-        });
-      } else {
-        for (const prop of propNames) {
-          const lPropProv = left.provenance[comp]?.[prop];
-          changes.push({
-            after: { present: false },
-            before: { present: true, value: lFields[prop] },
-            component: comp,
-            componentAction: 'removed',
-            leftEarlier: lPropProv
-              ? lPropProv.history.slice(0, -1).map(h => toOrigin(h))
-              : [],
-            leftOrigin: lPropProv
-              ? traceSupplier(lPropProv.winner, leftEntities)
-              : undefined,
-            property: prop,
-            rightEarlier: []
-          });
-        }
-      }
-      continue;
-    }
-
-    if (!lFields || !rFields) {
-      continue;
-    }
-
-    const propNames = [
-      ...new Set([...Object.keys(lFields), ...Object.keys(rFields)])
+  for (const component of names) {
+    const a = left.components[component];
+    const b = right.components[component];
+    const keys = [
+      ...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])
     ].sort(compareCodePoints);
-    for (const prop of propNames) {
-      const lPresent = Object.hasOwn(lFields, prop);
-      const rPresent = Object.hasOwn(rFields, prop);
-      if (lPresent && rPresent && valuesEqual(lFields[prop], rFields[prop])) {
+    const properties = keys.length ? keys : [undefined];
+    for (const property of properties) {
+      const l =
+        property === undefined
+          ? left.componentProvenance[component]
+          : left.provenance[component]?.[property];
+      const r =
+        property === undefined
+          ? right.componentProvenance[component]
+          : right.provenance[component]?.[property];
+      const field = (data: typeof a): CompareValueState =>
+        data && (property === undefined || Object.hasOwn(data, property))
+          ? {
+              present: true,
+              value: property === undefined ? data : data[property]
+            }
+          : { present: false };
+      const before = field(a);
+      const after = field(b);
+      const deltas = valueDeltas(before, after, renames);
+      if (!deltas.length) {
+        if (l && r) {
+          const from = originHistory(l, leftEntities, []);
+          const to = originHistory(r, rightEntities, []);
+          if (
+            historyKey(l, from, leftDir, renames) !==
+            historyKey(r, to, rightDir)
+          ) {
+            provenance.push({
+              component,
+              from,
+              kind,
+              name: right.name!,
+              property,
+              to
+            });
+          }
+        }
         continue;
       }
-      const lPropProv = left.provenance[comp]?.[prop];
-      const rPropProv = right.provenance[comp]?.[prop];
+      const elements = deltas
+        .filter(d => d.path.length)
+        .map(d => ({ ...d, ...changeOrigins(l, r, context, d) }));
       changes.push({
-        after: rPresent
-          ? { present: true, value: rFields[prop] }
-          : { present: false },
-        before: lPresent
-          ? { present: true, value: lFields[prop] }
-          : { present: false },
-        component: comp,
-        leftEarlier: lPropProv
-          ? lPropProv.history.slice(0, -1).map(h => toOrigin(h))
-          : [],
-        leftOrigin: lPropProv
-          ? traceSupplier(lPropProv.winner, leftEntities)
-          : undefined,
-        property: prop,
-        rightEarlier: rPropProv
-          ? rPropProv.history.slice(0, -1).map(h => toOrigin(h))
-          : [],
-        rightOrigin: rPropProv
-          ? traceSupplier(rPropProv.winner, rightEntities)
-          : undefined
+        after,
+        before,
+        component,
+        property,
+        ...(!a
+          ? { componentAction: 'added' as const }
+          : !b
+            ? { componentAction: 'removed' as const }
+            : {}),
+        ...(elements.length ? { elements } : {}),
+        ...changeOrigins(l, r, context, { after, before, path: [] })
       });
     }
   }
-
+  // Empty declarations and declarations with only inherited properties can
+  // move without moving a property assignment of their own.
+  if (
+    provenance.length === initialOrigins &&
+    !changes.length &&
+    projectPath(left.location.source, leftDir) !==
+      projectPath(right.location.source, rightDir)
+  ) {
+    provenance.push({
+      from: [{ kind, location: left.location, name: left.name }],
+      kind,
+      name: right.name!,
+      to: [{ kind, location: right.location, name: right.name }]
+    });
+  }
   return changes;
 };
 
@@ -580,6 +610,7 @@ const buildPropertyGroups = (
     entities: string[];
     leftEarlier: Map<string, OriginRef>;
     leftOrigin?: OriginRef;
+    path?: string[];
     property?: string;
     rightEarlier: Map<string, OriginRef>;
     rightOrigin?: OriginRef;
@@ -589,60 +620,64 @@ const buildPropertyGroups = (
   const changedByEntityProp = new Set<string>();
 
   for (const ec of entityChanges) {
-    for (const change of ec.changes) {
-      const propKey = `${ec.name}\0${change.component}\0${change.property ?? ''}`;
-      changedByEntityProp.add(propKey);
-      const groupKey = [
-        change.component,
-        change.property ?? '',
-        change.componentAction ?? '',
-        stateKey(change.before),
-        stateKey(change.after),
-        originIdentityKey(change.leftOrigin),
-        originIdentityKey(change.rightOrigin)
-      ].join('\0');
+    for (const property of ec.changes) {
+      for (const element of property.elements ?? [undefined]) {
+        const change = element ? { ...property, ...element } : property;
+        const propKey = `${ec.name}\0${change.component}\0${change.property ?? ''}`;
+        changedByEntityProp.add(propKey);
+        const groupKey = [
+          JSON.stringify(element?.path),
+          change.component,
+          change.property ?? '',
+          change.componentAction ?? '',
+          stateKey(change.before),
+          stateKey(change.after),
+          originIdentityKey(change.leftOrigin),
+          originIdentityKey(change.rightOrigin)
+        ].join('\0');
 
-      let entry = groups.get(groupKey);
-      if (!entry) {
-        entry = {
-          after: change.after,
-          before: change.before,
-          component: change.component,
-          componentAction: change.componentAction,
-          entities: [],
-          leftEarlier: new Map(),
-          leftOrigin: change.leftOrigin,
-          property: change.property,
-          rightEarlier: new Map(),
-          rightOrigin: change.rightOrigin
-        };
-        groups.set(groupKey, entry);
-      } else {
-        if (
-          entry.rightOrigin?.via &&
-          change.rightOrigin &&
-          !change.rightOrigin.via
-        ) {
-          entry.rightOrigin = change.rightOrigin;
+        let entry = groups.get(groupKey);
+        if (!entry) {
+          entry = {
+            after: change.after,
+            before: change.before,
+            component: change.component,
+            componentAction: change.componentAction,
+            entities: [],
+            leftEarlier: new Map(),
+            leftOrigin: change.leftOrigin,
+            path: element?.path,
+            property: change.property,
+            rightEarlier: new Map(),
+            rightOrigin: change.rightOrigin
+          };
+          groups.set(groupKey, entry);
+        } else {
+          if (
+            entry.rightOrigin?.via &&
+            change.rightOrigin &&
+            !change.rightOrigin.via
+          ) {
+            entry.rightOrigin = change.rightOrigin;
+          }
+          if (
+            entry.leftOrigin?.via &&
+            change.leftOrigin &&
+            !change.leftOrigin.via
+          ) {
+            entry.leftOrigin = change.leftOrigin;
+          }
         }
-        if (
-          entry.leftOrigin?.via &&
-          change.leftOrigin &&
-          !change.leftOrigin.via
-        ) {
-          entry.leftOrigin = change.leftOrigin;
+        entry.entities.push(ec.name);
+        for (const prior of change.leftEarlier) {
+          entry.leftEarlier.set(originIdentityKey(prior), prior);
         }
-      }
-      entry.entities.push(ec.name);
-      for (const prior of change.leftEarlier) {
-        entry.leftEarlier.set(originIdentityKey(prior), prior);
-      }
-      for (const prior of change.rightEarlier) {
-        entry.rightEarlier.set(originIdentityKey(prior), prior);
+        for (const prior of change.rightEarlier) {
+          entry.rightEarlier.set(originIdentityKey(prior), prior);
+        }
       }
     }
   }
-
   const out: PropertyChangeGroup[] = [];
   for (const entry of groups.values()) {
     // Identify matched Entities that inherited from the same Atom for this
@@ -697,6 +732,7 @@ const buildPropertyGroups = (
     unchanged.sort((a, b) => compareCodePoints(a.entity, b.entity));
 
     out.push({
+      ...(entry.path ? { path: entry.path } : {}),
       after: serialiseValueState(entry.after),
       before: serialiseValueState(entry.before),
       component: entry.component,
@@ -729,30 +765,47 @@ const serialiseValueState = (state: CompareValueState): CompareValueState => {
   if (isReference(state.value)) {
     return { present: true, reference: true, value: state.value.path };
   }
-  return { present: true, value: cloneValue(state.value) };
+  return {
+    present: true,
+    value: cloneValue(state.value),
+    ...referencePaths(state.value)
+  };
 };
 
 const serialisePropertyChange = (change: PropertyChange): PropertyChange => ({
   ...change,
+  ...(change.elements
+    ? {
+        elements: change.elements.map(e => ({
+          ...e,
+          after: serialiseValueState(e.after),
+          before: serialiseValueState(e.before)
+        }))
+      }
+    : {}),
   after: serialiseValueState(change.after),
   before: serialiseValueState(change.before)
 });
 
 // -- Anonymous Entities (multiset comparison, ignoring order & locations) -----
 
-const anonymousFingerprint = (entity: ComposedEntity): string =>
+const anonymousFingerprint = (
+  entity: ComposedEntity,
+  renames?: Renames
+): string =>
   JSON.stringify({
-    components: canonicalKey(entity.components),
+    components: canonicalKey(entity.components, renames),
     extends: entity.extends
   });
 
 const compareAnonymous = (
   left: readonly ComposedEntity[],
-  right: readonly ComposedEntity[]
+  right: readonly ComposedEntity[],
+  renames: Renames
 ): CompareResult['anonymous'] => {
   const leftBuckets = new Map<string, ComposedEntity[]>();
   for (const entity of left) {
-    const key = anonymousFingerprint(entity);
+    const key = anonymousFingerprint(entity, renames);
     const list = leftBuckets.get(key) ?? [];
     list.push(entity);
     leftBuckets.set(key, list);
@@ -767,6 +820,7 @@ const compareAnonymous = (
     } else {
       added.push({
         components: cloneComponents(entity.components),
+        ...referencePaths(entity.components),
         extends: [...entity.extends],
         location: entity.location
       });
@@ -775,12 +829,13 @@ const compareAnonymous = (
 
   const removed: AnonymousSnapshot[] = [];
   for (const entity of left) {
-    const key = anonymousFingerprint(entity);
+    const key = anonymousFingerprint(entity, renames);
     const bucket = leftBuckets.get(key);
     if (bucket && bucket.length > 0 && bucket[0] === entity) {
       bucket.shift();
       removed.push({
         components: cloneComponents(entity.components),
+        ...referencePaths(entity.components),
         extends: [...entity.extends],
         location: entity.location
       });
@@ -795,8 +850,7 @@ const compareAnonymous = (
 const compareAtoms = (
   leftAtoms: readonly (ComposedEntity & { name: string })[],
   rightAtoms: readonly (ComposedEntity & { name: string })[],
-  leftEntities: ReadonlyMap<string, ComposedEntity>,
-  rightEntities: ReadonlyMap<string, ComposedEntity>
+  context: Context
 ): CompareResult['atoms'] => {
   const leftByName = new Map(leftAtoms.map(a => [a.name, a]));
   const rightByName = new Map(rightAtoms.map(a => [a.name, a]));
@@ -815,6 +869,7 @@ const compareAtoms = (
     if (!l && r) {
       added.push({
         components: cloneComponents(r.components),
+        ...referencePaths(r.components),
         extends: [...r.extends],
         location: r.location,
         name
@@ -824,6 +879,7 @@ const compareAtoms = (
     if (l && !r) {
       removed.push({
         components: cloneComponents(l.components),
+        ...referencePaths(l.components),
         extends: [...l.extends],
         location: l.location,
         name
@@ -842,7 +898,7 @@ const compareAtoms = (
         to: [...r.extends]
       });
     }
-    const changes = compareEntityComponents(l, r, leftEntities, rightEntities);
+    const changes = compareEntityComponents(l, r, context, 'atom');
     if (changes.length > 0) {
       changed.push({
         changes: changes.map(serialisePropertyChange),
@@ -862,11 +918,34 @@ const compareAtoms = (
 export const compareCompositions = (
   left: EDLComposition,
   right: EDLComposition,
-  labels: { left?: string; right?: string } = {}
+  labels: CompareOptions & {
+    left?: string;
+    leftCatalogue?: readonly Component[];
+    leftDir?: string;
+    right?: string;
+    rightCatalogue?: readonly Component[];
+    rightDir?: string;
+  } = {}
 ): CompareResult => {
+  if (
+    labels.includeCatalogue &&
+    (!labels.leftCatalogue || !labels.rightCatalogue)
+  ) {
+    const missing = [
+      !labels.leftCatalogue && 'left',
+      !labels.rightCatalogue && 'right'
+    ]
+      .filter(Boolean)
+      .join(' and ');
+    throw new Error(
+      `--include-catalogue requires a catalogue on the ${missing} side.`
+    );
+  }
+  const leftProject = projectComposition(left, labels.leftDir);
+  const rightProject = projectComposition(right, labels.rightDir);
   const leftNamed = new Map<string, ComposedEntity & { name: string }>();
   const leftAnonymous: ComposedEntity[] = [];
-  for (const entity of left.entities) {
+  for (const entity of leftProject.entities) {
     if (entity.name) {
       leftNamed.set(entity.name, entity as ComposedEntity & { name: string });
     } else {
@@ -876,7 +955,7 @@ export const compareCompositions = (
 
   const rightNamed = new Map<string, ComposedEntity & { name: string }>();
   const rightAnonymous: ComposedEntity[] = [];
-  for (const entity of right.entities) {
+  for (const entity of rightProject.entities) {
     if (entity.name) {
       rightNamed.set(entity.name, entity as ComposedEntity & { name: string });
     } else {
@@ -894,6 +973,31 @@ export const compareCompositions = (
   const matchedLeft = new Set<string>();
   const matchedRight = new Set<string>();
   const renamed: EntityRename[] = [];
+
+  const claim = (e: ComposedEntity) =>
+    `'${e.name}' at ${formatLocation(e.location, process.cwd())}`;
+  const claims = new Map<string, ComposedEntity>();
+  for (const entity of rightNamed.values()) {
+    if (
+      !entity.was ||
+      !leftNamed.has(entity.was) ||
+      rightNamed.has(entity.was)
+    ) {
+      continue;
+    }
+    const previous = claims.get(entity.was);
+    if (previous) {
+      throw new Error(
+        `Ambiguous rename of '${entity.was}' claimed by ${claim(previous)} and ${claim(entity)}.`
+      );
+    }
+    if (leftNamed.has(entity.name)) {
+      throw new Error(
+        `Ambiguous rename of '${entity.was}' to ${claim(entity)}: the left input already contains '${entity.name}' at ${formatLocation(leftNamed.get(entity.name)!.location, process.cwd())}.`
+      );
+    }
+    claims.set(entity.was, entity);
+  }
 
   for (const name of [...rightNamed.keys()].sort(compareCodePoints)) {
     const l = leftNamed.get(name);
@@ -934,6 +1038,7 @@ export const compareCompositions = (
       const r = rightNamed.get(name)!;
       addedEntities.push({
         components: cloneComponents(r.components),
+        ...referencePaths(r.components),
         extends: [...r.extends],
         location: r.location,
         name
@@ -947,6 +1052,7 @@ export const compareCompositions = (
       const l = leftNamed.get(name)!;
       removedEntities.push({
         components: cloneComponents(l.components),
+        ...referencePaths(l.components),
         extends: [...l.extends],
         location: l.location,
         name
@@ -954,6 +1060,14 @@ export const compareCompositions = (
     }
   }
 
+  const context: Context = {
+    leftDir: leftProject.dir,
+    leftEntities: leftNamed,
+    provenance: [],
+    renames: new Map(renamed.map(({ from, to }) => [from, to])),
+    rightDir: rightProject.dir,
+    rightEntities: rightNamed
+  };
   const entityChangesRaw: EntityChange[] = [];
   const entityLineageChanges: LineageChange[] = [];
 
@@ -968,7 +1082,7 @@ export const compareCompositions = (
         to: [...r.extends]
       });
     }
-    const changes = compareEntityComponents(l, r, leftNamed, rightNamed);
+    const changes = compareEntityComponents(l, r, context, 'entity');
     if (changes.length > 0) {
       entityChangesRaw.push({
         changes,
@@ -991,10 +1105,20 @@ export const compareCompositions = (
   }));
 
   const definitions = compareDefinitions(left.definitions, right.definitions);
-  const atoms = compareAtoms(left.atoms, right.atoms, leftNamed, rightNamed);
-  const anonymous = compareAnonymous(leftAnonymous, rightAnonymous);
+  const atoms = compareAtoms(leftProject.atoms, rightProject.atoms, context);
+  const anonymous = compareAnonymous(
+    leftAnonymous,
+    rightAnonymous,
+    context.renames
+  );
+  const catalogue =
+    labels.leftCatalogue && labels.rightCatalogue
+      ? compareCatalogues(labels.leftCatalogue, labels.rightCatalogue)
+      : undefined;
 
   const hasDifferences =
+    (!!labels.includeCatalogue && !!catalogue?.length) ||
+    (!!labels.includeProvenance && context.provenance.length > 0) ||
     definitions.added.length > 0 ||
     definitions.removed.length > 0 ||
     definitions.changed.length > 0 ||
@@ -1013,6 +1137,7 @@ export const compareCompositions = (
   return {
     anonymous,
     atoms,
+    catalogue,
     definitions,
     entities: {
       added: addedEntities,
@@ -1025,13 +1150,16 @@ export const compareCompositions = (
     hasDifferences,
     left: labels.left ?? left.path ?? '<left>',
     note: PREFLIGHT_NOTE,
+    provenance: context.provenance,
     right: labels.right ?? right.path ?? '<right>',
     version: COMPARE_OUTPUT_VERSION
   };
 };
 
 export type CompareSideInput = {
+  catalogue?: readonly Component[];
   path?: string;
+  projectDir?: string;
   readFile?: (file: string) => string;
   roots?: Readonly<Record<string, string>>;
   text?: string;
@@ -1042,7 +1170,8 @@ const defaultReadFile = (file: string) => readFileSync(file, 'utf8');
 /** Composes two EDL entry points and compares their effective values. */
 export const compareEntries = (
   left: CompareSideInput,
-  right: CompareSideInput
+  right: CompareSideInput,
+  options: CompareOptions = {}
 ): CompareResult => {
   const readLeft = left.readFile ?? defaultReadFile;
   const readRight = right.readFile ?? defaultReadFile;
@@ -1064,8 +1193,13 @@ export const compareEntries = (
   });
 
   return compareCompositions(leftComp, rightComp, {
+    ...options,
     left: leftPath ?? '<left>',
-    right: rightPath ?? '<right>'
+    leftCatalogue: left.catalogue,
+    leftDir: left.projectDir,
+    right: rightPath ?? '<right>',
+    rightCatalogue: right.catalogue,
+    rightDir: right.projectDir
   });
 };
 
@@ -1111,6 +1245,34 @@ const formatValue = (state: CompareValueState): string => {
   if (state.reference && typeof state.value === 'string') {
     return state.value;
   }
+  if (state.referencePaths?.length) {
+    const references = new Set(
+      state.referencePaths.map(p => JSON.stringify(p))
+    );
+    const render = (value: unknown, path: string[]): string => {
+      if (references.has(JSON.stringify(path))) {
+        return String(value);
+      }
+      if (Array.isArray(value)) {
+        return (
+          '[' +
+          value.map((v, i) => render(v, [...path, String(i)])).join(', ') +
+          ']'
+        );
+      }
+      if (value && typeof value === 'object') {
+        return (
+          '{' +
+          Object.entries(value)
+            .map(([k, v]) => JSON.stringify(k) + ': ' + render(v, [...path, k]))
+            .join(', ') +
+          '}'
+        );
+      }
+      return JSON.stringify(value);
+    };
+    return render(state.value, []);
+  }
   return JSON.stringify(state.value);
 };
 
@@ -1145,11 +1307,38 @@ export const formatComparisonText = (
   result: CompareResult,
   cwd: string = process.cwd()
 ): string => {
-  if (!result.hasDifferences) {
+  if (
+    !result.hasDifferences &&
+    !result.provenance.length &&
+    !result.catalogue?.length
+  ) {
     return `No differences.\n${result.note}\n`;
   }
 
   const sections: string[] = [];
+
+  if (result.catalogue?.length) {
+    const lines = result.catalogue.map(
+      d =>
+        `  ${d.path.join('.')}  ${formatValue(d.before)} → ${formatValue(d.after)}`
+    );
+    sections.push(`Component catalogue\n${lines.join('\n')}`);
+  }
+  if (result.provenance.length) {
+    const history = (items: OriginRef[]) =>
+      items
+        .map(
+          o =>
+            formatOrigin(o, cwd) +
+            (o.assignment ? ' = ' + formatValue(o.assignment) : '')
+        )
+        .join(' → ');
+    const lines = result.provenance.map(d => {
+      const path = [d.component, d.property].filter(Boolean).join('.');
+      return `  ${d.kind} ${d.name} ${path}  ${history(d.from)} → ${history(d.to)}`;
+    });
+    sections.push(`Provenance\n${lines.join('\n')}`);
+  }
 
   // Component Definitions
   const defLines: string[] = [];
@@ -1258,7 +1447,7 @@ export const formatComparisonText = (
     const originText =
       originParts.length > 0 ? `    ${originParts.join(' ')}` : '';
     entityLines.push(
-      `${target}  ${formatValue(group.before)} → ${formatValue(group.after)}${actionTag}${originText}`,
+      `${target}${group.path?.map(key => `[${JSON.stringify(/^\d+$/.test(key) ? Number(key) : key)}]`).join('') ?? ''}  ${formatValue(group.before)} → ${formatValue(group.after)}${actionTag}${originText}`,
       `  ${formatEntityList(group.entities)}`
     );
     if (group.rightEarlier.length > 0) {
