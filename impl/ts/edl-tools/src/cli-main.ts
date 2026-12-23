@@ -1,8 +1,7 @@
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { EDLError } from '@odgn/ecs/edl';
-import { compareCodePoints } from '@odgn/ecs/internal/edl';
 import { StoreError, parseCatalogue, type Component } from '@odgn/ecs/store';
 
 import {
@@ -31,6 +30,7 @@ import type { CheckEntryResult, LoadedConfig } from './types';
 export type CliIo = {
   cwd?: string;
   stderr?: (text: string) => void;
+  stdin?: () => string;
   stdout?: (text: string) => void;
 };
 
@@ -67,8 +67,8 @@ Options for compare:
 
 Options for fmt:
       --check                  Check whether files are formatted without writing
-  -c, --config <path>          Use a specific edl.json configuration file
-      --no-config              Ignore any edl.json configuration file
+  <file>...                    Format only the named files in place
+  -                            Read stdin and write stdout (also accepts piped input without paths)
   -h, --help                   Show this help message
 
 Options for lsp:
@@ -77,7 +77,7 @@ Options for lsp:
 
 Exit codes:
   0  Success (check found no errors, fmt succeeded, or plain compare finished)
-  1  check found errors or warnings treated as errors, compare --check found differences, fmt --check found unformatted files, or fmt hit syntax errors
+  1  check found errors or warnings treated as errors, compare --check found differences, fmt --check found unformatted files, or fmt refused unsafe or invalid input
   2  Bad usage, unreadable file, invalid configuration/catalogue or invalid compare input
 `;
 
@@ -104,7 +104,7 @@ const parseSharedArgs = (
   argv: readonly string[],
   cwd: string,
   handleExtra: (arg: string, takeValue: (flag: string) => string) => boolean,
-  allowProject = false
+  allowConfig = false
 ): SharedCliOptions => {
   const result: SharedCliOptions = {
     files: [],
@@ -127,7 +127,7 @@ const parseSharedArgs = (
       result.help = true;
       continue;
     }
-    if (arg === '--no-config') {
+    if (allowConfig && arg === '--no-config') {
       result.noConfig = true;
       continue;
     }
@@ -139,16 +139,15 @@ const parseSharedArgs = (
       return value;
     };
     if (
-      arg === '-c' ||
-      arg === '--config' ||
-      (allowProject && arg === '--project')
+      allowConfig &&
+      (arg === '-c' || arg === '--config' || arg === '--project')
     ) {
       result.configPath = resolve(cwd, takeValue(arg));
       continue;
     }
     if (
-      arg.startsWith('--config=') ||
-      (allowProject && arg.startsWith('--project='))
+      allowConfig &&
+      (arg.startsWith('--config=') || arg.startsWith('--project='))
     ) {
       result.configPath = resolve(cwd, arg.slice(arg.indexOf('=') + 1));
       continue;
@@ -259,8 +258,7 @@ const parseFmtArgs = (argv: readonly string[], cwd: string): ParsedFmtArgs => {
 const resolveDefaultConfig = (
   args: Pick<SharedCliOptions, 'noConfig'>,
   cwd: string,
-  explicitConfig?: LoadedConfig,
-  configFlag = '--config'
+  explicitConfig?: LoadedConfig
 ): LoadedConfig => {
   const cfg =
     explicitConfig ??
@@ -275,7 +273,7 @@ const resolveDefaultConfig = (
     throw new ConfigError(
       args.noConfig
         ? 'Pass an EDL file when using --no-config.'
-        : `No ${CONFIG_FILENAME} found in or above ${cwd}. Pass an EDL file or select a project with ${configFlag} path/to/edl.json.`
+        : `No ${CONFIG_FILENAME} found in or above ${cwd}. Pass an EDL file or select a project with --project path/to/edl.json.`
     );
   }
   if (cfg.entries.length === 0) {
@@ -380,7 +378,7 @@ const buildCheckJobs = (args: ParsedCheckArgs, cwd: string): CheckJob[] => {
     : undefined;
 
   if (args.files.length === 0) {
-    const cfg = resolveDefaultConfig(args, cwd, explicitConfig, '--project');
+    const cfg = resolveDefaultConfig(args, cwd, explicitConfig);
     return [
       {
         cataloguePath: args.catalogue ?? cfg.catalogue,
@@ -683,86 +681,12 @@ const runCompareCommand = (
   }
 };
 
-const SKIP_DIRS = new Set(['.git', 'node_modules']);
-
-const collectEdlFilesInDir = (dir: string): string[] => {
-  const results: string[] = [];
-  const walkDir = (current: string) => {
-    let entries;
-    try {
-      entries = readdirSync(current, { withFileTypes: true });
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new ConfigError(`Cannot read directory ${current}: ${reason}`);
-    }
-    const sorted = [...entries].sort((a, b) =>
-      compareCodePoints(a.name, b.name)
-    );
-    for (const entry of sorted) {
-      const full = join(current, entry.name);
-      if (entry.isDirectory()) {
-        if (!SKIP_DIRS.has(entry.name)) {
-          walkDir(full);
-        }
-      } else if (entry.isFile() && entry.name.endsWith('.edl')) {
-        results.push(full);
-      }
-    }
-  };
-  walkDir(dir);
-  return results;
-};
-
-const resolveFmtTargets = (args: ParsedFmtArgs, cwd: string): string[] => {
-  const explicitConfig: LoadedConfig | undefined = args.configPath
-    ? loadConfig(args.configPath)
-    : undefined;
-
-  const targets: string[] = [];
-  const seen = new Set<string>();
-  const addTarget = (file: string) => {
-    const abs = resolve(file);
-    if (!seen.has(abs)) {
-      seen.add(abs);
-      targets.push(abs);
-    }
-  };
-
-  if (args.files.length === 0) {
-    const cfg = resolveDefaultConfig(args, cwd, explicitConfig);
-    for (const entry of cfg.entries) {
-      assertEntryReadable(entry);
-      addTarget(entry);
-    }
-    return targets;
-  }
-
-  for (const rawFile of args.files) {
-    const abs = resolve(cwd, rawFile);
-    if (isDirectory(abs)) {
-      const found = collectEdlFilesInDir(abs);
-      if (found.length === 0) {
-        throw new ConfigError(`No EDL files found in '${rawFile}'.`);
-      }
-      for (const file of found) {
-        assertEntryReadable(file);
-        addTarget(file);
-      }
-      continue;
-    }
-
-    assertEntryReadable(abs);
-    addTarget(abs);
-  }
-
-  return targets;
-};
-
 const runFmtCommand = (
   rest: readonly string[],
   cwd: string,
   stdout: (text: string) => void,
-  stderr: (text: string) => void
+  stderr: (text: string) => void,
+  stdin?: () => string
 ): number => {
   const args = parseFmtArgs(rest, cwd);
   if (args.help) {
@@ -770,30 +694,49 @@ const runFmtCommand = (
     return 0;
   }
 
-  const targets = resolveFmtTargets(args, cwd);
-  let hasFailure = false;
-
-  for (const file of targets) {
-    const original = readFileSync(file, 'utf8');
-    const result = formatEDL(original, file);
-    const label = displayPath(file, cwd);
+  const formatInput = (original: string, file?: string): boolean => {
+    const label = file ? displayPath(file, cwd) : '<stdin>';
+    const result = formatEDL(original, file ?? label);
     if (!result.ok) {
       stderr(
-        `${label}:${result.error.line}:${result.error.column} error [syntax]: ${result.error.message}\n`
+        `${label}:${result.error.line}:${result.error.column} error [${result.error.kind}]: ${result.error.message}\n`
       );
-      hasFailure = true;
-      continue;
+      return false;
     }
-    if (result.changed) {
-      if (args.check) {
+    if (args.check) {
+      if (file && result.changed) {
         stdout(`${label}\n`);
-        hasFailure = true;
-      } else {
-        writeFileSync(file, result.formatted, 'utf8');
       }
+      return !result.changed;
     }
+    if (!file) {
+      stdout(result.formatted);
+    } else if (result.changed) {
+      writeFileSync(file, result.formatted, 'utf8');
+    }
+    return true;
+  };
+
+  if (args.files.length === 0 || args.files.includes('-')) {
+    if (args.files.length > 1) {
+      throw new ConfigError('Pass stdin (-) alone, without file paths.');
+    }
+    if (!stdin) {
+      throw new ConfigError('Pass individual EDL files or pipe EDL to stdin.');
+    }
+    return formatInput(stdin()) ? 0 : 1;
   }
 
+  const targets = new Set(args.files.map(file => resolve(cwd, file)));
+  for (const file of targets) {
+    assertEntryReadable(file);
+  }
+  let hasFailure = false;
+  for (const file of targets) {
+    if (!formatInput(readFileSync(file, 'utf8'), file)) {
+      hasFailure = true;
+    }
+  }
   return hasFailure ? 1 : 0;
 };
 
@@ -830,7 +773,7 @@ export const runCli = (argv: readonly string[], io: CliIo = {}): number => {
   }
   if (command === 'fmt') {
     try {
-      return runFmtCommand(rest, cwd, stdout, stderr);
+      return runFmtCommand(rest, cwd, stdout, stderr, io.stdin);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       stderr(`edl: ${message}\n`);

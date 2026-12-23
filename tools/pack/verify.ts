@@ -960,8 +960,28 @@ check(
     ).hasDifferences === true,
   `Node.js runs packed edl compare --check --json and reports exit 1 on differences`
 );
+const edlNodeFmtPipe = Bun.spawnSync(['node', edlBin, 'fmt'], {
+  cwd: edlToolsOnly,
+  stdin: Buffer.from('entity   a{}\r\n'),
+  stdout: 'pipe',
+  stderr: 'pipe'
+});
+check(
+  edlNodeFmtPipe.exitCode === 0 &&
+    edlNodeFmtPipe.stdout.toString() === 'entity a {}\r\n' &&
+    edlNodeFmtPipe.stderr.length === 0,
+  'Node.js formats piped EDL with the packed CLI'
+);
 const edlNodeFmtExample = sh(
-  ['node', edlBin, 'fmt', '--check', edlExample],
+  [
+    'node',
+    edlBin,
+    'fmt',
+    '--check',
+    join(edlExample, 'world.edl'),
+    join(edlExample, 'generated.edl'),
+    join(edlExample, 'shared', 'atoms.edl')
+  ],
   edlToolsOnly
 );
 check(
