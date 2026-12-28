@@ -234,6 +234,12 @@ A **Script** the adapter has loaded into a **Script Group**. It can have zero or
 **Script owner**:
 In EDL, the **Atom** or **Entity** that declares a Script. On a **Loaded Script**, the `owner` field identifies the Atom, Entity or named Service the adapter loaded it for. An Atom's copies share that Script owner. See **Owner** for the Host Object that represents the Atom inside a Script.
 
+**Host Manifest**:
+A description of the objects, messages and operations a **Host** makes available to a kind of **Script**. NorthTalk tooling uses it to check and complete Script source.
+
+**Owner Kind**:
+The kind of Host Object that `me` denotes in a **Script**. In an **Atom** Script it describes the **Owner**, even when the **Receiver** is an **Entity**.
+
 **Script Group**:
 The **Scripts** a **Host** runs together under NorthTalk, with their shared clock, queued messages and **Runs**.
 _Avoid_: World, engine
