@@ -34,7 +34,12 @@ export {
   type PropertyChangeGroup,
   type UnchangedOverride
 } from './compare';
-export { runCli, type CliIo } from './cli-main';
+export {
+  loadCatalogueFile,
+  parseRootSpec,
+  runCli,
+  type CliIo
+} from './cli-main';
 export {
   CONFIG_FILENAME,
   ConfigError,

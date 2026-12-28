@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
 /* eslint-disable no-console */
-// Rehearses the release of all seven libraries and the VS Code extension
+// Rehearses the release of all eight packages and the VS Code extension
 // without publishing anything (docs/release.md). On a clean checkout it:
 //
 //   1. checks the versions agree, and with --tag that they are the tag's;
 //   2. runs `bun run check` and the NorthTalk pins;
-//   3. packs the four npm packages, installs the very tarballs outside the
+//   3. packs the five npm packages, installs the very tarballs outside the
 //      workspace and uses them (tools/pack/verify.ts), and runs
 //      `npm publish --dry-run` on each;
 //   4. builds the `edl-vscode` `.vsix` package and verifies its contents

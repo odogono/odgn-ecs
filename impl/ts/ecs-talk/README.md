@@ -14,6 +14,8 @@ The caller drives it: it Pumps with `pump(now)` or `pumpUntilIdle(now)` inside i
 
 ## Generate Host Manifests
 
+For file generation and read-only CI checks use [`ecs-talk manifest`](../../../impl/ts/ecs-talk-tools).
+
 Use a Composition and the Host's definitions to check Script properties before opening a World. Each binding contains `owner`, entry-relative `src` and NorthTalk Manifest `json`. The caller handles file I/O. A shared Script has one binding per owner.
 
 ```ts

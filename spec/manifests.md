@@ -58,3 +58,15 @@ Use NorthTalk's canonical Host Manifest encoding with Host kind `odgn-ecs`, Host
 Collect independent diagnostics for invalid options, invalid or duplicate messages, invalid or incompatible definitions, missing definitions and unresolvable paths. Check duplicate selectors even if a record with a valid name has unexpected fields. Identify the owner and source location when available. On any error return no bindings. No Script declarations is a successful empty result.
 
 The [common fixtures](../corpus/manifests) fix the bytes for both modes and demonstrate how two Atoms can use one Script with different receiving Entity properties.
+
+## Authoring command
+
+The [Node.js and Bun CLI](../impl/ts/ecs-talk-tools/README.md) serves projects in either language. `ecs-talk manifest <entry.edl> --out <directory>` composes exactly one explicit entry. Use the nearest `edl.json` for roots and catalogue unless the caller selects another project or disables discovery. Resolve CLI overrides against the working directory. Use the physical entry directory for discovery and resolve directory aliases on the entry directory and named roots before Composition. Preserve include spellings below those directories when resolving Script paths. Script files need not exist. Pass `--strict` and `--world-access full|read-only|none` to select the mapping above.
+
+The optional `--messages` document has exactly `version` (the number 1) and `messages` (an array of the declarations above). The independent `index.json` format has exactly `version` (the number 1) and `bindings` (an array in generation order). Each binding names its `owner`, entry-relative `src` and output-relative `manifest`. For example, `{"kind":"entity","index":2}` identifies an anonymous owner. Encode the index as UTF-8 JSON with two-space indentation and a final LF.
+
+Manifest filenames end in `.talk-manifest.json`. Prefix a named owner with `atom-` or `entity-` and an anonymous index with `anonymous-`. Keep lowercase ASCII letters, digits, underscores and hyphens in names. Escape every other UTF-8 byte as `~` and two lowercase hexadecimal digits, including uppercase letters to avoid case-folding collisions. For an escaped name over 200 characters use `~long-` and the lowercase SHA-256 hex digest of the original UTF-8 name. Reject collisions.
+
+Validate all bindings before changing output. Only a previous index binding whose filename matches the one derived from its owner authorizes removing an obsolete file. Reject duplicate bindings, links at the output directory or generated paths, and non-regular file targets. Reject an unindexed manifest at a desired path even if its bytes match. Leave unrelated files alone. Stage changed files and publish the index last.
+
+`--check` performs no writes. Compare exact bytes, including the index, and report missing, changed and obsolete files. Exit with 0 on success, 1 for differences in check mode or 2 for invalid input, unsafe paths or I/O errors.

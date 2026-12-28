@@ -174,14 +174,16 @@ export const normaliseComponent = (input: CatalogueInput): Component => {
 
 const JSON_NUMBER_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[Ee][+-]?\d+)?/;
 
-const failFormat: (detail: string) => never = detail => {
-  throw new StoreError(
-    'invalid_format',
-    `Component catalogue is not valid JSON: ${detail}`
-  );
-};
-
-const parseStrictJson = (text: string): unknown => {
+export const parseStrictJson = (
+  text: string,
+  label = 'Component catalogue'
+): unknown => {
+  const failFormat: (detail: string) => never = detail => {
+    throw new StoreError(
+      'invalid_format',
+      `${label} is not valid JSON: ${detail}`
+    );
+  };
   if (!text.isWellFormed()) {
     failFormat('input contains unpaired UTF-16 surrogates.');
   }

@@ -23,4 +23,4 @@ export {
   type ValidateEntitySchemaOptions
 } from './validate';
 export { DEFINITION } from './record';
-export { normaliseComponent } from '../store/catalogue';
+export { normaliseComponent, parseStrictJson } from '../store/catalogue';
