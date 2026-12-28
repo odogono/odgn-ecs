@@ -18,3 +18,4 @@ Architecture decisions about the libraries, numbered in order. Decisions made wh
 - [0014](0014-keep-shared-integers-within-the-safe-range.md) explains why both languages limit shared integers to ±(2^53 − 1)
 - [0015](0015-write-edl-authoring-tools-once-in-typescript.md) explains why the EDL checker, formatter, comparison and language server exist only in TypeScript, with a tolerant parser of their own
 - [0016](0016-version-the-component-catalogue-independently.md) explains why the Component catalogue has its own version and preserves column order
+- [0017](0017-preserve-script-ownership-in-host-manifests.md) explains why Host Manifests distinguish an Atom Script’s Owner from the receiving Entity
