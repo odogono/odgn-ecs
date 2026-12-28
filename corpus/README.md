@@ -122,6 +122,8 @@ Each file builds the World from `components` and `entities`, as the query cases 
 
 Compose [world.edl](manifests/world.edl) with its included Override and supply [components.json](manifests/components.json). Compare the entire binding list and each [expected file](manifests/expected) byte for byte, including the final LF. Defaults use `atom.json` and `entity.json`. Strict mode with [messages.json](manifests/messages.json) and read-only World access uses `gate.json`, `chest.json`, `north.json` and `anonymous.json`. These files follow the [NorthTalk encoding](../spec/manifests.md), so preserve their compact formatting.
 
+[Additional cases](manifests/cases.json) supply inline EDL alongside the same catalogue. Compare diagnostic kinds in order and exact messages where given. A successful case can name an expected file and Script path. Preserve the number spellings in this input to exercise JSON decoders that distinguish floats from integers.
+
 ## Script Reload cases (`reload/batch.json`)
 
 Build `edl` with the loaded `sources`. Suspend a prompt and an independent timed Run. Apply `scripts` while changing the gate’s hp from 10 to 20, then apply `again` before pumping. Each case specifies where the answer waits (`host` or `queued`) and the gate and lamp replies before and after publication. The native runners inject failures and check recovery separately.

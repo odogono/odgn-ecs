@@ -18,7 +18,7 @@ defmodule OdgnEcsTalk.Manifests do
     access = Keyword.get(opts, :world_access, :full)
 
     errors =
-      if is_boolean(strict) and access in [:full, :read_only, :none],
+      if is_boolean(strict) and access in OdgnEcsTalk.Builtins.world_access(),
         do: [],
         else: [%{kind: :invalid_option, message: "Invalid strict or world_access option"}]
 
@@ -35,17 +35,11 @@ defmodule OdgnEcsTalk.Manifests do
     if errors == [] do
       all = defs |> Map.values() |> Enum.sort_by(& &1.name)
 
+      context = ManifestJSON.context(all, messages, strict, access)
+
       manifests =
         for {node, owner, src} <- bindings do
-          selected =
-            if strict do
-              Enum.filter(all, fn c ->
-                Map.has_key?(node.components, c.name) or
-                  (c.name == "edl_definition" and owner.kind == :entity and node.name != nil)
-              end)
-            end
-
-          json = ManifestJSON.encode(owner, all, selected, messages, strict, access)
+          json = ManifestJSON.encode(context, owner, node)
           %{owner: owner, src: src, json: json}
         end
 

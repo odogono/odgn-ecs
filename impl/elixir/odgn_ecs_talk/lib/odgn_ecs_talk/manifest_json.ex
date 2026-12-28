@@ -3,59 +3,90 @@ defmodule OdgnEcsTalk.ManifestJSON do
 
   # NorthTalk's Elixir package does not yet export Host Manifests. Keep the
   # field order and escaping of exportManifest, including controls as \u00xx.
-  def encode(owner, components, selected, messages, strict, access) do
-    receiver = if strict, do: "receiver", else: "entity"
+  alias Jason.OrderedObject
+  alias OdgnEcsTalk.Builtins
+  @atom Builtins.atom()
+  @entity Builtins.entity()
 
-    messages =
+  def context(components, messages, strict, access) do
+    receiver = if strict, do: "receiver", else: @entity
+
+    declarations =
       Enum.map(messages, fn m ->
-        Keyword.update!(m, :receivers, fn kinds ->
+        m
+        |> Keyword.update!(:receivers, fn kinds ->
           kinds
           |> Enum.map(fn
-            "entity" -> receiver
-            "atom" -> "atom"
+            @entity -> receiver
+            @atom -> @atom
           end)
           |> Enum.sort()
         end)
+        |> OrderedObject.new()
       end)
 
-    atom = [name: "atom", props: [], parentKinds: ["atom"]]
-    kinds = [atom, entity("entity", components, strict)]
-    kinds = if strict, do: kinds ++ [entity("receiver", selected, true)], else: kinds
+    atom = OrderedObject.new(name: @atom, props: [], parentKinds: [@atom])
 
-    data = [
-      kind: "odgn-ecs",
-      version: "1",
-      language: "1.0-rc.6",
+    %{
+      components: components,
+      strict: strict,
+      receiver: receiver,
       grants: grants(access),
-      libraries: [],
-      messages: messages,
-      objectKinds: kinds,
-      objects: [],
-      ownerKind: if(owner.kind == :atom, do: "atom", else: receiver)
-    ]
+      messages: declarations,
+      kinds: [atom, entity(@entity, components, strict)]
+    }
+  end
+
+  def encode(context, owner, node) do
+    kinds =
+      if context.strict do
+        selected =
+          Enum.filter(context.components, fn c ->
+            Map.has_key?(node.components, c.name) or
+              (c.name == "edl_definition" and owner.kind == :entity and node.name != nil)
+          end)
+
+        context.kinds ++ [entity(context.receiver, selected, true)]
+      else
+        context.kinds
+      end
+
+    data =
+      OrderedObject.new(
+        kind: "odgn-ecs",
+        version: "1",
+        language: "1.0-rc.6",
+        grants: context.grants,
+        libraries: [],
+        messages: context.messages,
+        objectKinds: kinds,
+        objects: [],
+        ownerKind: if(owner.kind == :atom, do: @atom, else: context.receiver)
+      )
 
     IO.iodata_to_binary([json(data), "\n"])
   end
 
-  defp cost(n), do: [fuel: n, alloc: 0]
+  defp cost(n), do: OrderedObject.new(fuel: n, alloc: 0)
 
   defp grants(access) do
-    now = [
-      name: "now",
-      mode: "immediate",
-      ask: "for",
-      args: [],
-      result: "instant",
-      cost: cost(1),
-      errors: []
-    ]
+    now =
+      OrderedObject.new(
+        name: "now",
+        mode: "immediate",
+        ask: Builtins.clock_now()[:ask],
+        args: [],
+        result: "instant",
+        cost: cost(Builtins.clock_now()[:cost]),
+        errors: []
+      )
 
-    clock = [name: "clock", capability: "clock", operations: [now]]
+    clock = OrderedObject.new(name: "clock", capability: "clock", operations: [now])
     ops = OdgnEcsTalk.world_operations(access) |> Enum.sort() |> Enum.map(&operation/1)
 
     if ops == [],
       do: [clock],
-      else: [clock, [name: "world", capability: "world", operations: ops]]
+      else: [clock, OrderedObject.new(name: "world", capability: "world", operations: ops)]
   end
 
   defp operation({name, op}) do
@@ -71,63 +102,65 @@ defmodule OdgnEcsTalk.ManifestJSON do
       command: op[:command]
     ]
     |> Enum.reject(fn {_, v} -> is_nil(v) end)
+    |> OrderedObject.new()
   end
 
   defp entity(name, components, strict) do
     props =
       for c <- components do
-        fields = for col <- c.columns, do: [key: col.name, shape: column(col)]
+        fields = for col <- c.columns, do: OrderedObject.new(key: col.name, shape: column(col))
 
-        [
+        OrderedObject.new(
           name: c.name,
-          shape: [optional: [map: fields]],
+          shape: %{"optional" => %{"map" => fields}},
           readOnly: true,
-          getCost: cost(1),
+          getCost: cost(Builtins.property_cost()),
           setCost: cost(0)
-        ]
+        )
       end
 
-    kind = [name: name, props: props, parentKinds: ["atom"]]
+    kind = [name: name, props: props, parentKinds: [@atom]]
 
-    if strict,
-      do: kind,
-      else:
-        kind ++
-          [
-            elements: [
-              shape: [object: "entity"],
-              countCost: cost(2),
-              atCost: cost(2),
-              findCost: cost(2)
-            ]
-          ]
+    if strict do
+      OrderedObject.new(kind)
+    else
+      cost = cost(Builtins.element_cost())
+
+      elements =
+        OrderedObject.new(
+          shape: %{"object" => @entity},
+          countCost: cost,
+          atCost: cost,
+          findCost: cost
+        )
+
+      OrderedObject.new(kind ++ [elements: elements])
+    end
   end
 
-  defp column(%{type: :eid}), do: [optional: [object: "entity"]]
+  defp column(%{type: :eid}), do: %{"optional" => %{"object" => @entity}}
 
   defp column(%{type: type, optional: nullable}) do
     shape =
       case type do
         t when t in [:int, :float] -> "number"
         :boolean -> "boolean"
-        :array -> [list: "value"]
+        :array -> %{"list" => "value"}
         :json -> "value"
         _ -> "text"
       end
 
-    if nullable, do: [optional: shape], else: shape
+    if nullable, do: %{"optional" => shape}, else: shape
   end
 
-  # Ordered keyword lists are objects. The runtime's operation Shapes also
-  # use single-key maps. An empty list always denotes a JSON array.
-  defp json([{_, _} | _] = fields),
+  defp json(%OrderedObject{values: fields}),
     do: [
       "{",
       Enum.map_intersperse(fields, ",", fn {k, v} -> [json(to_string(k)), ":", json(v)] end),
       "}"
     ]
 
-  defp json(m) when is_map(m) and map_size(m) == 1, do: json(Map.to_list(m))
+  defp json(m) when is_map(m) and map_size(m) == 1, do: json(OrderedObject.new(Map.to_list(m)))
   defp json(xs) when is_list(xs), do: ["[", Enum.map_intersperse(xs, ",", &json/1), "]"]
 
   defp json(s) when is_binary(s) do

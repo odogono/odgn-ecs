@@ -10,21 +10,23 @@ import {
   type Shape
 } from '@northtalk/ts/lean';
 
+import { ATOM_KIND, ENTITY_KIND } from './world-capability';
+
 const record = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x);
 const text = (x: unknown): x is string =>
   typeof x === 'string' && x.isWellFormed();
-const keys = (data: Record<string, unknown>, allowed: string[]) =>
+const onlyAllowedKeys = (data: Record<string, unknown>, allowed: string[]) =>
   Object.keys(data).every(k => allowed.includes(k));
-const kind = (x: unknown): x is 'entity' | 'atom' =>
-  x === 'entity' || x === 'atom';
+const isReceiverKind = (x: unknown): x is 'entity' | 'atom' =>
+  x === ENTITY_KIND || x === ATOM_KIND;
 
 const invalid = (): never => {
   throw new Error('Invalid message Shape');
 };
 
 /** Decode the portable subset of NorthTalk Manifest Shapes, preserving field order. */
-const argument = (data: unknown): Shape => {
+const decodeShape = (data: unknown): Shape => {
   if (data === 'value' || data === 'any') {
     return shape[data];
   }
@@ -36,14 +38,14 @@ const argument = (data: unknown): Shape => {
   }
   if (
     Array.isArray(data.map) &&
-    keys(data, ['map', 'open']) &&
+    onlyAllowedKeys(data, ['map', 'open']) &&
     (data.open === undefined || typeof data.open === 'boolean')
   ) {
     const seen = new Set<string>();
     const fields = data.map.map(f => {
       if (
         !record(f) ||
-        !keys(f, ['key', 'shape', 'optional']) ||
+        !onlyAllowedKeys(f, ['key', 'shape', 'optional']) ||
         !text(f.key) ||
         seen.has(f.key) ||
         (f.optional !== undefined && typeof f.optional !== 'boolean')
@@ -54,7 +56,7 @@ const argument = (data: unknown): Shape => {
       return {
         key: f.key,
         optional: f.optional === true,
-        shape: argument(f.shape)
+        shape: decodeShape(f.shape)
       };
     });
     return { fields, k: 'map', open: data.open === true };
@@ -62,17 +64,17 @@ const argument = (data: unknown): Shape => {
   if (Object.keys(data).length !== 1) {
     return invalid();
   }
-  if (kind(data.object)) {
+  if (isReceiverKind(data.object)) {
     return { k: 'object', kind: data.object };
   }
   if ('optional' in data) {
-    return shape.optional(argument(data.optional));
+    return shape.optional(decodeShape(data.optional));
   }
   if ('list' in data) {
-    return shape.listOf(argument(data.list));
+    return shape.listOf(decodeShape(data.list));
   }
   if (Array.isArray(data.oneOf) && data.oneOf.length) {
-    return shape.oneOf(...data.oneOf.map(argument));
+    return shape.oneOf(...data.oneOf.map(decodeShape));
   }
   if (text(data.quantity) && units.some(u => u.name === data.quantity)) {
     return shape.quantityOf(data.quantity);
@@ -124,11 +126,7 @@ export const parseMessages = (
   }
   const seen = new Set<string>();
   for (const [index, m] of input.entries()) {
-    if (
-      !record(m) ||
-      !text(m.name) ||
-      !keys(m, ['name', 'args', 'receivers', 'description', 'examples'])
-    ) {
+    if (!record(m) || !text(m.name)) {
       report(`Invalid message at index ${index}`);
       continue;
     }
@@ -137,6 +135,18 @@ export const parseMessages = (
       report(`Duplicate selector '${name}'`);
     }
     seen.add(name);
+    if (
+      !onlyAllowedKeys(m, [
+        'name',
+        'args',
+        'receivers',
+        'description',
+        'examples'
+      ])
+    ) {
+      report(`Invalid message at index ${index}`);
+      continue;
+    }
     if (
       !Array.isArray(args) ||
       !validMessageSelector(name, args.length) ||
@@ -151,7 +161,7 @@ export const parseMessages = (
     }
     if (
       !Array.isArray(receivers) ||
-      !receivers.every(kind) ||
+      !receivers.every(isReceiverKind) ||
       new Set(receivers).size !== receivers.length
     ) {
       report(`Invalid receiver kinds for '${name}'`);
@@ -167,7 +177,7 @@ export const parseMessages = (
     }
     try {
       messages.push({
-        args: args.map(argument),
+        args: args.map(decodeShape),
         description,
         examples,
         name,

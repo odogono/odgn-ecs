@@ -57,58 +57,83 @@ test('canonical bytes and direct owners in both modes', () => {
   });
 });
 
-test('an entry in memory needs no Script file and no World grant', () => {
-  const c = composeEDL(
-    'def script { src: string } entity { script {src: "../no.talk"} }'
-  );
-  const {
-    manifests: [m]
-  } = generateManifests(c, { worldAccess: 'none' });
-  expect(m?.src).toBe('../no.talk');
-  expect(
-    JSON.parse(m!.json).grants.map((g: { name: string }) => g.name)
-  ).toEqual(['clock']);
+const cases: {
+  details?: string[];
+  diagnostics: string[];
+  edl: string;
+  expected?: string;
+  messages?: unknown;
+  name: string;
+  src?: string;
+  worldAccess?: 'none';
+}[] = JSON.parse(read('cases.json'));
+if (!cases.length) {
+  throw new Error('No manifest cases');
+}
+for (const fixture of cases) {
+  test(fixture.name, () => {
+    const { diagnostics, manifests } = generateManifests(
+      composeEDL(fixture.edl),
+      {
+        components,
+        messages: fixture.messages,
+        worldAccess: fixture.worldAccess
+      }
+    );
+    expect(diagnostics.map(d => d.kind as string)).toEqual(fixture.diagnostics);
+    if (fixture.details) {
+      expect(diagnostics.map(d => d.message)).toEqual(fixture.details);
+    }
+    if (fixture.diagnostics.includes('missing_definition')) {
+      expect(diagnostics.at(-1)).toMatchObject({
+        location: { line: 1 },
+        message: expect.stringContaining('absent'),
+        owner: { name: 'bad' }
+      });
+    }
+    if (fixture.diagnostics.includes('invalid_path')) {
+      expect(diagnostics[0]?.owner).toEqual({ index: 0, kind: 'entity' });
+    }
+    expect(manifests).toEqual(
+      fixture.expected
+        ? [
+            {
+              json: read(`expected/${fixture.expected}`),
+              owner: { index: 0, kind: 'entity' },
+              src: fixture.src!
+            }
+          ]
+        : []
+    );
+  });
+}
+
+test('reject ill-formed Unicode before encoding', () => {
+  const bad = '\ud800';
+  for (const field of [
+    { name: bad },
+    { description: bad },
+    { examples: [bad] },
+    { args: [{ literal: bad }] },
+    { args: [{ map: [{ key: bad, shape: 'text' }] }] }
+  ]) {
+    const result = generateManifests(composeEDL('entity {}'), {
+      messages: [{ name: 'sample', ...field }]
+    });
+    expect(result.diagnostics.map(d => d.kind)).toEqual(['invalid_message']);
+  }
 });
 
-test('collect independent errors without publishing partial output', () => {
-  const c = composeEDL(
-    'def position { x: string } def script { src: string } atom good {script {src: "a"}} entity bad { absent {} }'
-  );
-  const { diagnostics, manifests } = generateManifests(c, {
-    components,
-    messages: [
-      { name: 'open' },
-      { name: 'open' },
-      { name: 'drop', receivers: ['unknown'] },
-      { args: ['number'], name: 'give:to:' },
-      { args: [{ list: 'bogus' }], name: 'foo' },
-      { name: 'on' }
-    ]
-  });
-  expect(manifests).toEqual([]);
-  expect(diagnostics.map(d => d.kind)).toEqual([
-    ...Array.from({ length: 5 }, () => 'invalid_message' as const),
-    'invalid_definition',
-    'missing_definition'
-  ]);
-  expect(diagnostics.at(-1)).toMatchObject({
-    location: { line: 1 },
-    message: expect.stringContaining('absent'),
-    owner: { name: 'bad' }
-  });
-});
-
-test('empty declarations produce no bindings and paths require a common base', () => {
-  const empty = composeEDL(
-    'def script {src: string} entity {script {src: ""}}'
-  );
-  expect(generateManifests(empty)).toEqual({ diagnostics: [], manifests: [] });
-  const unanchored = composeEDL(
-    'def script {src: string} entity {script {src: "/game/look.talk"}}'
-  );
-  expect(generateManifests(unanchored).diagnostics).toMatchObject([
-    { kind: 'invalid_path', owner: { index: 0, kind: 'entity' } }
-  ]);
+test('decimal fractional place limit', () => {
+  for (const places of [6176, 6177]) {
+    const literal = { $dec: '0.' + '0'.repeat(places - 1) + '1' };
+    const { diagnostics } = generateManifests(composeEDL('entity {}'), {
+      messages: [{ args: [{ literal }], name: 'sample' }]
+    });
+    expect(diagnostics.map(d => d.kind)).toEqual(
+      places === 6176 ? [] : ['invalid_message']
+    );
+  }
 });
 
 test('reordering message declarations leaves the bytes unchanged', () => {

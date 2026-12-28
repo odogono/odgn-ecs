@@ -67,8 +67,9 @@ defmodule OdgnEcsTalk do
     :on_report
   ]
 
-  @entity "entity"
-  @atom "atom"
+  alias OdgnEcsTalk.Builtins
+  @entity Builtins.entity()
+  @atom Builtins.atom()
   @world_read_ops ["find", "named", "resolve"]
   @max_safe_int 9_007_199_254_740_991
 
@@ -124,7 +125,7 @@ defmodule OdgnEcsTalk do
   def start(%OdgnEcs{} = world, opts \\ []) do
     world_access = Keyword.get(opts, :world_access, :full)
 
-    unless world_access in [:full, :read_only, :none] do
+    unless world_access in Builtins.world_access() do
       raise ArgumentError, "Invalid world_access: #{inspect(world_access)}"
     end
 
@@ -675,7 +676,7 @@ defmodule OdgnEcsTalk do
   def restore(%OdgnEcs{} = world, checkpoint, opts \\ []) do
     world_access = Keyword.get(opts, :world_access, :full)
 
-    unless world_access in [:full, :read_only, :none] do
+    unless world_access in Builtins.world_access() do
       raise ArgumentError, "Invalid world_access: #{inspect(world_access)}"
     end
 
@@ -2381,7 +2382,7 @@ defmodule OdgnEcsTalk do
 
   defp clock_capability do
     Capability.from_functions("clock", %{
-      "now" => {[result: "any", cost: 1, ask: "for"], fn [], call -> {:ok, call_now(call)} end}
+      "now" => {[result: "any"] ++ Builtins.clock_now(), fn [], call -> {:ok, call_now(call)} end}
     })
   end
 
@@ -2595,7 +2596,7 @@ defmodule OdgnEcsTalk do
       for {name, component} <- OdgnEcs.definitions(world), into: %{} do
         {name,
          [
-           get_cost: 1,
+           get_cost: Builtins.property_cost(),
            get: fn eid ->
              case current_entity?(talk, eid) && OdgnEcs.get(world, eid, name) do
                data when is_map(data) ->
@@ -2613,9 +2614,9 @@ defmodule OdgnEcsTalk do
       parent_kinds: [@atom],
       elements: [
         shape: %{"object" => @entity},
-        count_cost: 2,
-        at_cost: 2,
-        find_cost: 2,
+        count_cost: Builtins.element_cost(),
+        at_cost: Builtins.element_cost(),
+        find_cost: Builtins.element_cost(),
         count: fn eid -> {:ok, length(current_element_ids(talk, eid))} end,
         at: fn eid, i ->
           ids = current_element_ids(talk, eid)

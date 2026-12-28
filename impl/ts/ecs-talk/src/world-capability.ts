@@ -11,6 +11,13 @@ import {
 
 import type { EntityNative } from './values';
 
+export const ENTITY_KIND = 'entity';
+export const ATOM_KIND = 'atom';
+export const WORLD_ACCESS_VALUES = new Set<string>([
+  'full',
+  'read-only',
+  'none'
+]);
 export const WORLD_READ_OPS = ['find', 'named', 'resolve'] as const;
 export const COST = { fuel: 1 };
 export const ELEMENT_COST = { fuel: 2 };

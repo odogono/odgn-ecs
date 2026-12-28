@@ -32,8 +32,11 @@ import type { WorldAccess } from './ecs-talk';
 import { parseMessages } from './manifest-messages';
 import type { EntityNative } from './values';
 import {
+  ATOM_KIND,
   COST,
   ELEMENT_COST,
+  ENTITY_KIND,
+  WORLD_ACCESS_VALUES,
   WORLD_READ_OPS,
   defineWorldCapability
 } from './world-capability';
@@ -68,7 +71,7 @@ const columnShape = (column: Column): Shape => {
   let value: Shape;
   switch (column.type) {
     case 'eid':
-      return shape.optional({ k: 'object', kind: 'entity' });
+      return shape.optional({ k: 'object', kind: ENTITY_KIND });
     case 'int':
     case 'float':
       value = shape.number;
@@ -120,10 +123,10 @@ const entityKind = (name: string, components: Component[], strict: boolean) => {
           countCost: ELEMENT_COST,
           find: unavailable,
           findCost: ELEMENT_COST,
-          shape: { k: 'object', kind: 'entity' }
+          shape: { k: 'object', kind: ENTITY_KIND }
         },
     name,
-    parentKinds: ['atom'],
+    parentKinds: [ATOM_KIND],
     props
   });
 };
@@ -269,14 +272,14 @@ const scriptBindings = (
     }
   };
   for (const atom of composition.atoms) {
-    visit(atom, { kind: 'atom', name: atom.name });
+    visit(atom, { kind: ATOM_KIND, name: atom.name });
   }
   composition.entities.forEach((node, index) =>
     visit(
       node,
       node.name
-        ? { kind: 'entity', name: node.name }
-        : { index, kind: 'entity' }
+        ? { kind: ENTITY_KIND, name: node.name }
+        : { index, kind: ENTITY_KIND }
     )
   );
   return bindings;
@@ -294,10 +297,7 @@ export const generateManifests = (
     strict = false,
     worldAccess = 'full'
   } = options;
-  if (
-    typeof strict !== 'boolean' ||
-    !['full', 'read-only', 'none'].includes(worldAccess)
-  ) {
+  if (typeof strict !== 'boolean' || !WORLD_ACCESS_VALUES.has(worldAccess)) {
     diagnostics.push({
       kind: 'invalid_option',
       message: 'Invalid strict or worldAccess option'
@@ -313,10 +313,10 @@ export const generateManifests = (
   }
 
   const all = [...defs.values()];
-  const entity = entityKind('entity', all, strict);
+  const entity = entityKind(ENTITY_KIND, all, strict);
   const atom = defineObjectKind({
-    name: 'atom',
-    parentKinds: ['atom'],
+    name: ATOM_KIND,
+    parentKinds: [ATOM_KIND],
     props: {}
   });
   const builtins = grants(entity, worldAccess);
@@ -328,7 +328,7 @@ export const generateManifests = (
             c =>
               Object.hasOwn(node.components, c.name) ||
               (c.name === DEFINITION.name &&
-                owner.kind === 'entity' &&
+                owner.kind === ENTITY_KIND &&
                 'name' in owner)
           ),
           true
@@ -339,10 +339,10 @@ export const generateManifests = (
       kind: 'odgn-ecs',
       messages: declarations.map(m => ({
         ...m,
-        receivers: m.receivers.map(k => (k === 'atom' ? atom : receiver))
+        receivers: m.receivers.map(k => (k === ATOM_KIND ? atom : receiver))
       })),
       objectKinds: strict ? [atom, entity, receiver] : [atom, entity],
-      ownerKind: owner.kind === 'atom' ? atom : receiver,
+      ownerKind: owner.kind === ATOM_KIND ? atom : receiver,
       version: '1'
     });
     return { json, owner, src };

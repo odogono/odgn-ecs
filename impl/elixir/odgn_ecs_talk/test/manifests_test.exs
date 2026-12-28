@@ -46,52 +46,88 @@ defmodule OdgnEcsTalk.ManifestsTest do
              Enum.map(strict, fn m -> %{m | json: read("expected/#{m.owner.kind}.json")} end)
   end
 
-  test "an entry in memory needs no Script file and no World grant" do
-    {:ok, c} =
-      OdgnEdl.compose(~s(def script { src: string } entity { script {src: "../no.talk"} }))
+  @cases File.read!(Path.join(@root, "cases.json")) |> Jason.decode!()
+  if @cases == [], do: raise("No manifest cases")
 
-    assert {:ok, [%{src: "../no.talk", json: json}]} = Manifests.generate(c, world_access: :none)
-    assert [%{"name" => "clock"}] = Jason.decode!(json)["grants"]
+  for fixture <- @cases do
+    @fixture fixture
+    test fixture["name"] do
+      fixture = @fixture
+      {:ok, c} = OdgnEdl.compose(fixture["edl"])
+      access = Map.fetch!(%{nil => :full, "none" => :none}, fixture["worldAccess"])
+
+      result =
+        Manifests.generate(c,
+          components: components(),
+          messages: Map.get(fixture, "messages", []),
+          world_access: access
+        )
+
+      case fixture["diagnostics"] do
+        [] ->
+          expected =
+            if file = fixture["expected"] do
+              [
+                %{
+                  owner: %{kind: :entity, index: 0},
+                  src: fixture["src"],
+                  json: read("expected/" <> file)
+                }
+              ]
+            else
+              []
+            end
+
+          assert result == {:ok, expected}
+
+        kinds ->
+          assert {:error, errors} = result
+          assert Enum.map(errors, &Atom.to_string(&1.kind)) == kinds
+          if fixture["details"], do: assert(Enum.map(errors, & &1.message) == fixture["details"])
+
+          if "missing_definition" in kinds do
+            assert %{owner: %{name: "bad"}, location: %{line: 1}, message: message} =
+                     List.last(errors)
+
+            assert message =~ "absent"
+          end
+
+          if "invalid_path" in kinds, do: assert(hd(errors).owner == %{kind: :entity, index: 0})
+      end
+    end
   end
 
-  test "collect independent errors without publishing partial output" do
-    {:ok, c} =
-      OdgnEdl.compose(
-        ~s(def position { x: string } def script { src: string } atom good {script {src: "a"}} entity bad { absent {} })
-      )
+  test "reject invalid UTF-8 before encoding" do
+    {:ok, c} = OdgnEdl.compose("entity {}")
+    bad = <<255>>
 
-    assert {:error, errors} =
-             Manifests.generate(c,
-               components: components(),
-               messages: [
-                 %{"name" => "open"},
-                 %{"name" => "open"},
-                 %{"name" => "drop", "receivers" => ["unknown"]},
-                 %{"name" => "give:to:", "args" => ["number"]},
-                 %{"name" => "foo", "args" => [%{"list" => "bogus"}]},
-                 %{"name" => "on"}
-               ]
-             )
-
-    assert Enum.frequencies_by(errors, & &1.kind) == %{
-             invalid_message: 5,
-             invalid_definition: 1,
-             missing_definition: 1
-           }
-
-    assert %{owner: %{name: "bad"}, location: %{line: 1}, message: message} = List.last(errors)
-    assert message =~ "absent"
+    for field <- [
+          %{"name" => bad},
+          %{"description" => bad},
+          %{"examples" => [bad]},
+          %{"args" => [%{"literal" => bad}]},
+          %{"args" => [%{"map" => [%{"key" => bad, "shape" => "text"}]}]}
+        ] do
+      assert {:error, [%{kind: :invalid_message}]} =
+               Manifests.generate(c, messages: [Map.merge(%{"name" => "sample"}, field)])
+    end
   end
 
-  test "empty declarations produce no bindings and paths require a common base" do
-    {:ok, empty} = OdgnEdl.compose(~s(def script {src: string} entity {script {src: ""}}))
-    assert {:ok, []} = Manifests.generate(empty)
+  test "decimal fractional place limit" do
+    {:ok, c} = OdgnEdl.compose("entity {}")
 
-    {:ok, unanchored} =
-      OdgnEdl.compose(~s(def script {src: string} entity {script {src: "/game/look.talk"}}))
+    for places <- [6176, 6177] do
+      literal = %{"$dec" => "0." <> String.duplicate("0", places - 1) <> "1"}
 
-    assert {:error, [%{kind: :invalid_path, owner: %{kind: :entity, index: 0}}]} =
-             Manifests.generate(unanchored)
+      result =
+        Manifests.generate(c,
+          messages: [%{"name" => "sample", "args" => [%{"literal" => literal}]}]
+        )
+
+      if places == 6176,
+        do: assert(result == {:ok, []}),
+        else: assert({:error, [%{kind: :invalid_message}]} = result)
+    end
   end
 
   test "reordering message declarations leaves the bytes unchanged" do

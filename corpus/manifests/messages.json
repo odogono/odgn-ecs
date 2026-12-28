@@ -9,6 +9,7 @@
         "optional": {
           "oneOf": [
             { "literal": 3 },
+            { "literal": "e\u0301" },
             { "literal": { "$dec": "4.50" } },
             { "literal": { "$quantity": ["2", "kg"] } }
           ]

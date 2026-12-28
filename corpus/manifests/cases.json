@@ -1,0 +1,110 @@
+[
+  {
+    "name": "only clock access with integral JSON numbers and canonical literals",
+    "edl": "def script {src: string} entity {script {src: \"../no.talk\"}}",
+    "worldAccess": "none",
+    "messages": [
+      {
+        "name": "readings",
+        "args": [
+          { "literal": 3.0 },
+          { "literal": 1e2 },
+          { "literal": -0.0 },
+          { "literal": 9007199254740991 },
+          { "literal": { "$dec": "1234567890123456789012345678901234" } },
+          {
+            "literal": {
+              "$quantity": ["-0.0001234567890123456789012345678901234", "kg"]
+            }
+          }
+        ]
+      }
+    ],
+    "src": "../no.talk",
+    "expected": "clock.json",
+    "diagnostics": []
+  },
+  {
+    "name": "precision and unsafe or noncanonical numeric literals",
+    "edl": "def script {src: string} atom gate {script {src: \"a\"}}",
+    "messages": [
+      {
+        "name": "fraction",
+        "args": [
+          { "literal": { "$dec": "1234567890123456789012345678901234.5" } }
+        ]
+      },
+      {
+        "name": "huge",
+        "args": [
+          {
+            "literal": {
+              "$dec": "12345678901234567890123456789012345678901234567890"
+            }
+          }
+        ]
+      },
+      {
+        "name": "mass",
+        "args": [
+          {
+            "literal": {
+              "$quantity": ["12345678901234567890123456789012345678", "kg"]
+            }
+          }
+        ]
+      },
+      { "name": "unsafe", "args": [{ "literal": 9007199254740992 }] },
+      { "name": "inexact", "args": [{ "literal": 3.5 }] },
+      { "name": "zero", "args": [{ "literal": { "$dec": "-0.0" } }] },
+      { "name": "plain", "args": [{ "literal": { "$dec": "2" } }] }
+    ],
+    "diagnostics": [
+      "invalid_message",
+      "invalid_message",
+      "invalid_message",
+      "invalid_message",
+      "invalid_message",
+      "invalid_message",
+      "invalid_message"
+    ]
+  },
+  {
+    "name": "a malformed record can also duplicate a selector",
+    "edl": "entity {}",
+    "messages": [{ "name": "m" }, { "name": "m", "x": 1 }],
+    "diagnostics": ["invalid_message", "invalid_message"],
+    "details": ["Duplicate selector 'm'", "Invalid message at index 1"]
+  },
+  {
+    "name": "collect independent errors without partial output",
+    "edl": "def position { x: string } def script { src: string } atom good {script {src: \"a\"}} entity bad { absent {} }",
+    "messages": [
+      { "name": "open" },
+      { "name": "open" },
+      { "name": "drop", "receivers": ["unknown"] },
+      { "name": "give:to:", "args": ["number"] },
+      { "name": "foo", "args": [{ "list": "bogus" }] },
+      { "name": "on" }
+    ],
+    "diagnostics": [
+      "invalid_message",
+      "invalid_message",
+      "invalid_message",
+      "invalid_message",
+      "invalid_message",
+      "invalid_definition",
+      "missing_definition"
+    ]
+  },
+  {
+    "name": "empty Script declarations produce no bindings",
+    "edl": "def script {src: string} entity {script {src: \"\"}}",
+    "diagnostics": []
+  },
+  {
+    "name": "paths require a common base",
+    "edl": "def script {src: string} entity {script {src: \"/game/look.talk\"}}",
+    "diagnostics": ["invalid_path"]
+  }
+]

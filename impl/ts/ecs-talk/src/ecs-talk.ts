@@ -67,8 +67,11 @@ import { linearize } from './message-path';
 import { timerArgs } from './timers';
 import { componentValue, fromScript, type EntityNative } from './values';
 import {
+  ATOM_KIND,
   COST,
   ELEMENT_COST,
+  ENTITY_KIND,
+  WORLD_ACCESS_VALUES,
   WORLD_READ_OPS,
   defineWorldCapability
 } from './world-capability';
@@ -89,8 +92,7 @@ export type ActiveRun = {
   target: [kind: string, id: string] | null;
 };
 
-export const ENTITY_KIND = 'entity';
-export const ATOM_KIND = 'atom';
+export { ATOM_KIND, ENTITY_KIND };
 
 /** The native data behind an atom's, a copy's or a Service's Host Object */
 export type AtomNative = { atom: string };
@@ -107,8 +109,6 @@ export const location = defineComponent({
 
 /** How much of the built-in `world` Capability is granted by default */
 export type WorldAccess = 'full' | 'none' | 'read-only';
-
-const WORLD_ACCESS_VALUES = new Set<string>(['full', 'read-only', 'none']);
 
 /** A Script's Grants and Limits, beside the adapter's */
 export type ScriptOptions = {
