@@ -8,6 +8,8 @@
 
 Each project builds and tests with Mix alone. Run `mix deps.get` and `mix test` in any of their directories.
 
+To generate Host Manifests in a build script or CI, use the optional [`ecs-talk manifest` command](../ts/ecs-talk-tools) on Node.js or Bun. For a Mix-only workflow call `OdgnEcsTalk.Manifests.generate/2` directly.
+
 ## Using this checkout
 
 ```elixir

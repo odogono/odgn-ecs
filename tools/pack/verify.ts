@@ -1057,7 +1057,57 @@ check(
   `Node.js runs packed edl lsp over stdio and responds to initialize/shutdown/exit`
 );
 
-for (const dir of [unpacked, full, alone, talkOnly, sqliteOnly, edlToolsOnly]) {
+// -- 10. Generate with each runtime, check the same bytes with the other.
+const manifestOnly = consumer(['@odgn/ecs-talk-tools']);
+install(manifestOnly);
+const manifestBin = join(manifestOnly, 'node_modules/.bin/ecs-talk');
+const fixture = join(ROOT, 'corpus/manifests');
+const messages = await Bun.file(join(fixture, 'messages.json')).json();
+await Bun.write(
+  join(manifestOnly, 'messages.json'),
+  JSON.stringify({ version: 1, messages })
+);
+const manifestArgs = [
+  manifestBin,
+  'manifest',
+  join(fixture, 'world.edl'),
+  '--no-config',
+  '--out',
+  'out',
+  '--catalogue',
+  join(fixture, 'components.json'),
+  '--messages',
+  'messages.json',
+  '--strict',
+  '--world-access',
+  'read-only'
+];
+for (const [runtime, other] of [
+  ['node', 'bun'],
+  ['bun', 'node']
+] as const) {
+  const output = join(manifestOnly, 'out');
+  rmSync(output, { recursive: true, force: true });
+  const generated = sh([runtime, ...manifestArgs], manifestOnly);
+  const checked = sh([other, ...manifestArgs, '--check'], manifestOnly);
+  check(
+    generated.ok &&
+      checked.ok &&
+      (await Bun.file(join(output, 'atom-gate.talk-manifest.json')).text()) ===
+        (await Bun.file(join(fixture, 'expected/gate.json')).text()),
+    `${runtime} generates the shared manifest with packed ecs-talk and ${other} checks it: ${generated.out}${checked.out}`
+  );
+}
+
+for (const dir of [
+  unpacked,
+  full,
+  alone,
+  talkOnly,
+  sqliteOnly,
+  edlToolsOnly,
+  manifestOnly
+]) {
   rmSync(dir, { force: true, recursive: true });
 }
 console.log(failed ? 'packages: FAILED' : 'packages: all checks passed');

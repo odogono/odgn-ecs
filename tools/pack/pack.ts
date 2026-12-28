@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Builds the four TypeScript packages and packs each as npm would publish
+// Builds the five TypeScript packages and packs each as npm would publish
 // it: ESM in dist/, declarations beside it, and a manifest whose exports
 // point there and whose workspace dependencies name exact versions.
 //
@@ -38,7 +38,8 @@ export const PACKAGES = [
   { dir: 'impl/ts/ecs', name: '@odgn/ecs' },
   { dir: 'impl/ts/ecs-sqlite', name: '@odgn/ecs-sqlite' },
   { dir: 'impl/ts/ecs-talk', name: '@odgn/ecs-talk' },
-  { dir: 'impl/ts/edl-tools', name: '@odgn/edl-tools' }
+  { dir: 'impl/ts/edl-tools', name: '@odgn/edl-tools' },
+  { dir: 'impl/ts/ecs-talk-tools', name: '@odgn/ecs-talk-tools' }
 ] as const;
 
 type Manifest = {

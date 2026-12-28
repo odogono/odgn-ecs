@@ -17,6 +17,8 @@ Use as much of it as you need:
 | Optional SQLite | [`@odgn/ecs-sqlite`](impl/ts/ecs-sqlite) | [`odgn_ecs_sqlite`](impl/elixir/odgn_ecs_sqlite) |
 | Optional NorthTalk adapter | [`@odgn/ecs-talk`](impl/ts/ecs-talk) | [`odgn_ecs_talk`](impl/elixir/odgn_ecs_talk) |
 
+For either language, use [`edl`](impl/ts/edl-tools) to check and format EDL and [`ecs-talk manifest`](impl/ts/ecs-talk-tools) to generate NorthTalk Host Manifests. Both commands run on Node.js and Bun.
+
 The core runs Steps, Systems and Host timers on its own. Add the adapter when Scripts need to receive Deliveries.
 
 See [the 0.3.0 storage migration guide](docs/storage-migration.md) before opening existing files. This layout is in the checkout. For the published 0.1.0 packages see the [release record](docs/release.md#010-2026-12-15). The [migration guide](docs/adr/0003-package-the-store-edl-and-engine-together.md) lists the import and dependency changes.

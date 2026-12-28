@@ -57,6 +57,18 @@
         "@odgn/ecs-sqlite": "workspace:*",
       },
     },
+    "impl/ts/ecs-talk-tools": {
+      "name": "@odgn/ecs-talk-tools",
+      "version": "0.5.0",
+      "bin": {
+        "ecs-talk": "./src/cli.ts",
+      },
+      "dependencies": {
+        "@odgn/ecs": "workspace:*",
+        "@odgn/ecs-talk": "workspace:*",
+        "@odgn/edl-tools": "workspace:*",
+      },
+    },
     "impl/ts/edl-tools": {
       "name": "@odgn/edl-tools",
       "version": "0.5.0",
@@ -193,6 +205,8 @@
     "@odgn/ecs-sqlite": ["@odgn/ecs-sqlite@workspace:impl/ts/ecs-sqlite"],
 
     "@odgn/ecs-talk": ["@odgn/ecs-talk@workspace:impl/ts/ecs-talk"],
+
+    "@odgn/ecs-talk-tools": ["@odgn/ecs-talk-tools@workspace:impl/ts/ecs-talk-tools"],
 
     "@odgn/edl-tools": ["@odgn/edl-tools@workspace:impl/ts/edl-tools"],
 

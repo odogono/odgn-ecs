@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Checks that the eight release manifests (four npm packages, three Mix
+// Checks that the nine release manifests (five npm packages, three Mix
 // projects, and the private `edl-vscode` extension) name the same version,
 // and, for a release, that the tag and the changelog name it too
 // (docs/release.md).
@@ -22,6 +22,7 @@ export const MANIFESTS = [
   'impl/ts/ecs-sqlite/package.json',
   'impl/ts/ecs-talk/package.json',
   'impl/ts/edl-tools/package.json',
+  'impl/ts/ecs-talk-tools/package.json',
   'impl/ts/edl-vscode/package.json',
   'impl/elixir/odgn_ecs/mix.exs',
   'impl/elixir/odgn_ecs_sqlite/mix.exs',
@@ -120,7 +121,7 @@ if (import.meta.main) {
     process.exit(1);
   }
   console.log(
-    `release: all ${MANIFESTS.length} libraries are ${versions[0]![1]}` +
+    `release: all ${MANIFESTS.length} manifests specify ${versions[0]![1]}` +
       (values.tag ? `, tagged ${values.tag}` : '') +
       (values.released ? ', with its changelog' : '')
   );

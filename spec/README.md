@@ -33,6 +33,7 @@ They stay in Hero World as provenance.
 
 These aren't shared, and aren't held to parity. They are listed so that a difference here isn't taken for a discrepancy:
 
+- **Authoring commands** are implemented once in TypeScript for both languages. See [ADR 0015](../docs/adr/0015-write-edl-authoring-tools-once-in-typescript.md) and the [Host Manifest command](manifests.md#authoring-command).
 - **TypeScript's World layer:** change-tracking entity proxies, Change Scopes, Events, the free-running Frame loop and `ecs_meta`'s time.
 - **TypeScript external-source checkpoints:** `talk.save({ sources: 'external' })` and `scriptSources` on `restoreEcsTalk` in `@odgn/ecs-talk` (native TypeScript Core only; Elixir's WASI Core embeds Script sources in Group snapshots).
 - **TypeScript lean entry point:** `@odgn/ecs-talk/lean` exports the same adapter API as `@odgn/ecs-talk` while importing exclusively from `@northtalk/ts/lean` with zero NorthTalk stdlib registration side effects, for tree-shaken browser bundles. The root `@odgn/ecs-talk` entry point keeps registering NorthTalk's stdlib for backwards compatibility.

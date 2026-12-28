@@ -141,7 +141,7 @@ const parseSharedArgs = (
   return result;
 };
 
-const parseRootSpec = (
+export const parseRootSpec = (
   spec: string,
   cwd: string
 ): [name: string, dir: string] => {

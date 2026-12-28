@@ -124,7 +124,8 @@ test('extracts a changelog section and formats GitHub release notes', () => {
       '@odgn/ecs': 'sha1',
       '@odgn/ecs-sqlite': 'sha2',
       '@odgn/ecs-talk': 'sha3',
-      '@odgn/edl-tools': 'sha4'
+      '@odgn/edl-tools': 'sha4',
+      '@odgn/ecs-talk-tools': 'sha5'
     },
     publishRunUrl: 'https://example.com/runs/1',
     tag: 'v0.4.0',
@@ -132,6 +133,7 @@ test('extracts a changelog section and formats GitHub release notes', () => {
   });
   expect(notes).toContain('`efd1d31`');
   expect(notes).toContain('SHA-256 `sha1`');
+  expect(notes).toContain('SHA-256 `sha5`');
   expect(notes).toContain('checksum `hex2`');
   expect(notes).toContain('`edl-vscode-0.4.0.vsix`');
   expect(notes).toContain('SHA-256 `vsixsha`');

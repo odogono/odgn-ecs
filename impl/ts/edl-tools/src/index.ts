@@ -34,13 +34,14 @@ export {
   type PropertyChangeGroup,
   type UnchangedOverride
 } from './compare';
-export { runCli, type CliIo } from './cli-main';
+export { parseRootSpec, runCli, type CliIo } from './cli-main';
 export {
   CONFIG_FILENAME,
   ConfigError,
   findConfig,
   loadConfig,
-  parseConfig
+  parseConfig,
+  parseProjectCatalogue
 } from './config';
 export { FORMAT_MAX_LINE_WIDTH, formatEDL, type FormatResult } from './format';
 export {
