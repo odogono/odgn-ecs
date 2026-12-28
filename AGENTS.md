@@ -47,7 +47,7 @@ A change to shared behaviour updates, in the same PR:
 
 ## Sources outside this repo
 
-- **NorthTalk:** the Script language the adapter hosts. The spec is in [odogono/odgn-talk](https://github.com/odogono/odgn-talk) under `spec/` (embedding: `09-embedding.md`), with the TypeScript host guide at `docs/embedding-typescript.md`. The adapters pin exact Hex and npm releases. `bun run check:northtalk` compares the Elixir release tag with the npm `gitHead`.
+- **NorthTalk:** the Script language the adapter hosts. The spec is in [odogono/odgn-talk](https://github.com/odogono/odgn-talk) under `spec/` (embedding: `09-embedding.md`), with the TypeScript host guide at `docs/embedding-typescript.md`. The adapters pin exact Hex and npm releases. `bun run check:northtalk` compares the Elixir release tag with the npm `gitHead`, then tests manifest lint and completion with that NorthTalk revision.
 - **Hero World:** [odogono/hero-world](https://github.com/odogono/hero-world) is where this code began, and its first consumer. Its ADRs 0001–0029 explain earlier decisions; this repo cites them as "Hero World ADR NNNN", and a bare "ADR NNNN" is in `docs/adr/`.
 
 ## Agent skills

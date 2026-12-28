@@ -4,11 +4,11 @@ Run `bun install` and then `bun run check:northtalk` from the ECS repository roo
 
 ## Try the two owners
 
-Run these commands from the ECS repository root. The first command generates three strict manifests. Open `dist/manifests/index.json` to see which owner uses which file.
+Run these commands from the ECS repository root. The first command generates three strict manifests. Open `dist/example-manifests/index.json` to see which owner uses which file.
 
 ```sh
 bun impl/ts/ecs-talk-tools/src/cli.ts manifest examples/manifests/world.edl \
-  --strict --messages examples/manifests/messages.json --no-config --out dist/manifests
+  --strict --messages examples/manifests/messages.json --no-config --out dist/example-manifests
 ```
 
 NorthTalk ships its CLI in its source workspace. To run the pinned version by hand, use a temporary checkout.
@@ -21,7 +21,7 @@ git -C "$nt" checkout -q FETCH_HEAD
 (cd "$nt" && bun install --frozen-lockfile --ignore-scripts --filter @northtalk/cli)
 for owner in atom-gate atom-chest; do
   echo "$owner"
-  bun "$nt/tooling/cli/src/main.ts" lint --manifest "dist/manifests/$owner.talk-manifest.json" examples/manifests/shared.talk
+  bun "$nt/tooling/cli/src/main.ts" lint --manifest "dist/example-manifests/$owner.talk-manifest.json" examples/manifests/shared.talk
 done
 ```
 
@@ -36,7 +36,7 @@ Advice still exits 0. Check the output for each owner. Strict mode describes the
 ## Change completion in Cursor or VS Code
 
 1. Install the [NorthTalk extension](https://github.com/odogono/odgn-talk/blob/e78046dfc8d16c372872d28a815fe5c066753aeb/tooling/vscode/README.md#install) from the pinned checkout. Run its full install and package steps there. Open the ECS repository root as the first workspace folder.
-2. Set `northtalk.manifest` in workspace settings to `dist/manifests/entity-north.talk-manifest.json`. Run **NorthTalk: Restart Language Server**.
+2. Set `northtalk.manifest` in workspace settings to `dist/example-manifests/entity-north.talk-manifest.json`. Run **NorthTalk: Restart Language Server**.
 3. In [inspect.talk](inspect.talk), delete `position` from `the position of me`. Leave the cursor between the two spaces and run **Trigger Suggest**. The Entity owns this Script, so `me` offers the inherited `position`. Type `positon` to see the spelling warning.
 4. Change `atom located { position { x: 5 } }` to `atom located { colour { name: "red" } }` in [world.edl](world.edl). Save and rerun the generation command. Restart the language server and repeat step 3 with the property blank. Completion now offers `colour` in place of `position`.
-5. Restore both files and regenerate. For [shared.talk](shared.talk), switch the setting between `dist/manifests/atom-gate.talk-manifest.json` and `dist/manifests/atom-chest.talk-manifest.json`. Request completion before `of the target` for each owner.
+5. Restore both files and regenerate. For [shared.talk](shared.talk), switch the setting between `dist/example-manifests/atom-gate.talk-manifest.json` and `dist/example-manifests/atom-chest.talk-manifest.json`. Request completion before `of the target` for each owner.

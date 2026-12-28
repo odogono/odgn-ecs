@@ -155,10 +155,23 @@ export const checkManifests = (commit: string | undefined) => {
     revision,
     'Update the reviewed NorthTalk CLI revision alongside the adapter pins'
   );
+  const guide = readFileSync(
+    join(root, 'examples/manifests/README.md'),
+    'utf8'
+  );
+  assert.deepEqual(
+    guide.match(/\b[0-9a-f]{40}\b/g),
+    [revision, revision],
+    'Update the example checkout and extension link with the NorthTalk pin'
+  );
+  // Git hooks export repository settings that take precedence over cwd.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))
+  );
   const dir = mkdtempSync(join(tmpdir(), 'ecs-northtalk-'));
   try {
     const cwd = join(dir, 'north');
-    execFileSync('git', ['init', '-q', cwd]);
+    execFileSync('git', ['init', '-q', cwd], { env });
     execFileSync(
       'git',
       [
@@ -167,9 +180,9 @@ export const checkManifests = (commit: string | undefined) => {
         'https://github.com/odogono/odgn-talk.git',
         revision
       ],
-      { cwd }
+      { cwd, env }
     );
-    execFileSync('git', ['checkout', '-q', revision], { cwd });
+    execFileSync('git', ['checkout', '-q', revision], { cwd, env });
     execFileSync(
       'bun',
       [
@@ -179,7 +192,7 @@ export const checkManifests = (commit: string | undefined) => {
         '--filter',
         '@northtalk/cli'
       ],
-      { cwd }
+      { cwd, env }
     );
     exercise(join(cwd, 'tooling/cli/src/main.ts'), join(dir, 'example'));
   } finally {

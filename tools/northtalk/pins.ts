@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-// Compare npm's gitHead with the commit tagged for the exact Hex release.
+// Compare npm's gitHead with the Hex release tag, then fetch and install
+// that revision to test Host Manifests with its CLI and language server.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';

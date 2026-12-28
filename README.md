@@ -106,7 +106,7 @@ bun run setup              # bun install, then mix deps.get in each Mix project
 bun run check              # everything: TypeScript, then Elixir
 bun run check:ts           # lint, format, typecheck and tests of the TypeScript packages
 bun run check:elixir       # format, warnings-as-errors compile and tests of each Mix project
-bun run check:northtalk    # the NorthTalk pins agree (asks npm and GitHub)
+bun run check:northtalk    # verify NorthTalk pins, lint and completion (needs network)
 bun run check:packages     # pack the TypeScript packages and use them from outside the workspace
 
 cd impl/elixir/odgn_ecs && mix deps.get && mix test   # one Mix project, without Bun
