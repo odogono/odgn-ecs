@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "components": [
+    {
+      "name": "position",
+      "play_state": false,
+      "buildable": false,
+      "columns": [
+        {
+          "name": "x",
+          "type": "int",
+          "optional": false,
+          "unique": false,
+          "default": null,
+          "index": false,
+          "case_insensitive": false,
+          "on_delete": "restrict"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "optional": true,
+          "unique": false,
+          "default": null,
+          "index": false,
+          "case_insensitive": false,
+          "on_delete": "restrict"
+        }
+      ]
+    }
+  ]
+}

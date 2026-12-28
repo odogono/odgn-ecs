@@ -17,6 +17,24 @@ The caller drives it: it Pumps with `pump/2` inside its own transaction, as Mua'
 
 Before rebuilding, call `OdgnEcsTalk.close(talk)` from the process that started the adapter. This removes the World listener and closes the Group. The adapter stops only an owner it started itself.
 
+## Generate Host Manifests
+
+Use a Composition and the Host's definitions to check Script properties before opening a World. Each binding contains `owner`, entry-relative `src` and NorthTalk Manifest `json`. The caller handles file I/O. A shared Script has one binding per owner.
+
+```elixir
+{:ok, composition} = OdgnEdl.compose(source, path: "/game/world.edl")
+
+{:ok, manifests} =
+  OdgnEcsTalk.Manifests.generate(composition,
+    components: catalogue.components,
+    messages: [%{"name" => "open", "receivers" => ["entity"]}],
+    strict: true,
+    world_access: :read_only
+  )
+```
+
+An Atom Script reads `the position of the target` in the declared Entity Handler. An Entity Script can read `the position of me`. Strict mode narrows the receiving Entity to composed Components and omits named Elements so NorthTalk can flag misspellings. This can also flag valid Element lookups. See the [shared mapping](../../../spec/manifests.md).
+
 ## Inspecting Scripts and Active Runs
 
 Read through the Writer between Steps and Pumps. The World lists EDL declarations and their source paths. The adapter lists loaded Scripts and unfinished Runs separately.

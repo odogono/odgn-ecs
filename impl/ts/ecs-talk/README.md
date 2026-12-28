@@ -12,6 +12,25 @@ const result = await outcome(pending);
 
 The caller drives it: it Pumps with `pump(now)` or `pumpUntilIdle(now)` inside its own transaction, with the Clock as epoch microseconds. The World must define `location` (exported here) before its Build.
 
+## Generate Host Manifests
+
+Use a Composition and the Host's definitions to check Script properties before opening a World. Each binding contains `owner`, entry-relative `src` and NorthTalk Manifest `json`. The caller handles file I/O. A shared Script has one binding per owner.
+
+```ts
+import { generateManifests } from '@odgn/ecs-talk/lean';
+import { composeEDL } from '@odgn/ecs/edl';
+
+const composition = composeEDL(source, { path: '/game/world.edl' });
+const { manifests, diagnostics } = generateManifests(composition, {
+  components: catalogue.components,
+  messages: [{ name: 'open', receivers: ['entity'] }],
+  strict: true,
+  worldAccess: 'read-only'
+});
+```
+
+An Atom Script reads `the position of the target` in the declared Entity Handler. An Entity Script can read `the position of me`. Strict mode narrows the receiving Entity to composed Components and omits named Elements so NorthTalk can flag misspellings. This can also flag valid Element lookups. See the [shared mapping](../../../spec/manifests.md).
+
 ## Inspecting Scripts and Active Runs
 
 Read through the Writer between Steps and Pumps. These three views answer different questions.

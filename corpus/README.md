@@ -18,6 +18,7 @@ This table is the one index of suites and runners; other docs point here rather 
 | [`transfer/`](transfer)       | lossless World snapshot, Restore and Fork                                                        | `impl/ts/ecs/src/store/__test__/transfer.test.ts`, `impl/elixir/odgn_ecs/test/transfer_test.exs`       | `impl/ts/ecs-sqlite/src/__test__/transfer.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/transfer_test.exs`             |
 | [`edl/`](edl)                 | EDL Composition, includes, inheritance, References, Build, Migration, Preflight and Reload       | `impl/ts/ecs/src/edl/__test__/corpus.test.ts`, `impl/elixir/odgn_ecs/test/corpus_test.exs`             | `impl/ts/ecs-sqlite/src/__test__/edl-corpus.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/corpus_test.exs`             |
 | [`format/`](format)           | a World file's storage format, on open                                                           | none: memory has no file                                                                               | `impl/ts/ecs-sqlite/src/__test__/format.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/format_test.exs`                 |
+| [`manifests/`](manifests)     | NorthTalk Host Manifest bytes, Script owners and paths                                           | `impl/ts/ecs-talk/src/__test__/manifests.test.ts`, `impl/elixir/odgn_ecs_talk/test/manifests_test.exs` | no World required                                                                                                    |
 | [`reload/`](reload)           | Script publication with the World commit and buffered prompt answers                             | `impl/ts/ecs-talk/src/__test__/reload.test.ts`, `impl/elixir/odgn_ecs_talk/test/reload_test.exs`       | the same                                                                                                             |
 | [`steps/`](steps)             | Steps without an adapter (`scripts: null`), including receipts                                   | `impl/ts/ecs/src/engine/__test__/steps.test.ts`, `impl/elixir/odgn_ecs/test/steps_test.exs`            | none                                                                                                                 |
 | [`steps/`](steps)             | every Step, through the NorthTalk adapter                                                        | `impl/ts/ecs-talk/src/__test__/steps.test.ts`, `impl/elixir/odgn_ecs_talk/test/steps_test.exs`         | the same                                                                                                             |
@@ -116,6 +117,10 @@ Each file builds the World from `components` and `entities`, as the query cases 
 - **`["next_due", names, expect]`**: when the first armed one is next due, or `null`.
 - **`["run", name, now, expect]`**: runs it at `now`. `expect` lists labels, or `[label, data]` with `select`.
 - Any store op, as in the store-op cases.
+
+## Host Manifest cases (`manifests/`)
+
+Compose [world.edl](manifests/world.edl) with its included Override and supply [components.json](manifests/components.json). Compare the entire binding list and each [expected file](manifests/expected) byte for byte, including the final LF. Defaults use `atom.json` and `entity.json`. Strict mode with [messages.json](manifests/messages.json) and read-only World access uses `gate.json`, `chest.json`, `north.json` and `anonymous.json`. These files follow the [NorthTalk encoding](../spec/manifests.md), so preserve their compact formatting.
 
 ## Script Reload cases (`reload/batch.json`)
 

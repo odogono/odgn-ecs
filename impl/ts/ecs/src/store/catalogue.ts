@@ -79,7 +79,7 @@ const requireBoolean = (
   return value;
 };
 
-const normaliseComponent = (input: CatalogueInput): Component => {
+export const normaliseComponent = (input: CatalogueInput): Component => {
   if (!isRecord(input)) {
     throw new StoreError(
       'invalid_component',

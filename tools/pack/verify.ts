@@ -725,9 +725,17 @@ check(
 const talkSite = join(talkOnly, 'site');
 const browserTalkFixture = (entry: string) => `
 import { createWorld } from '@odgn/ecs/world';
-import { createEcsTalk, location, toValue } from '${entry}';
+import { composeEDL } from '@odgn/ecs/edl';
+import { createEcsTalk, generateManifests, location, toValue } from '${entry}';
 
 const run = async () => {
+  const composition = composeEDL('def script { src: string } atom bell { script { src: "bell.talk" } }');
+  const { manifests, diagnostics } = generateManifests(composition, {
+    components: [location], messages: [{ name: 'ring', receivers: ['entity'] }], strict: true
+  });
+  if (diagnostics.length || JSON.parse(manifests[0].json).ownerKind !== 'atom') {
+    throw new Error('failed to generate an Atom Host Manifest');
+  }
   const world = await createWorld([location]);
   const shown: string[] = [];
   const talk = createEcsTalk(world, { onShow: (_eid, text) => shown.push(text) });

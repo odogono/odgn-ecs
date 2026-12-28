@@ -1,4 +1,4 @@
-/** Shared by the core and `@odgn/edl-tools`. Outside the Host API. */
+/** Shared by the core, EDL tools and Talk adapter. Outside the Host API. */
 export { compareCodePoints } from '../store/query-eval';
 export { parseNodes, type ComponentData, type EDLNode } from './compile';
 export { checkDiagnostics } from './compose';
@@ -22,3 +22,5 @@ export {
   type SchemaIssue,
   type ValidateEntitySchemaOptions
 } from './validate';
+export { DEFINITION } from './record';
+export { normaliseComponent } from '../store/catalogue';
