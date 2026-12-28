@@ -109,7 +109,8 @@ defmodule OdgnEcs.Catalogue do
     end
   end
 
-  defp normalise_component(%Component{} = c) do
+  @doc false
+  def normalise_component(%Component{} = c) do
     with :ok <- require_boolean(c.play_state, "Component '#{c.name}' play_state"),
          :ok <- require_boolean(c.buildable, "Component '#{c.name}' buildable"),
          :ok <- require_list(c.columns, "Component '#{c.name}' columns"),
@@ -121,7 +122,7 @@ defmodule OdgnEcs.Catalogue do
     end
   end
 
-  defp normalise_component(_),
+  def normalise_component(_),
     do:
       {:error,
        Error.new(:invalid_component, "Each catalogue entry must be an OdgnEcs.Component.")}

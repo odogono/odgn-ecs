@@ -1,0 +1,39 @@
+[
+  { "name": "ping" },
+  {
+    "name": "measure",
+    "args": [
+      { "quantity": "kg" },
+      { "unitKind": "mass" },
+      {
+        "optional": {
+          "oneOf": [
+            { "literal": 3 },
+            { "literal": "e\u0301" },
+            { "literal": { "$dec": "4.50" } },
+            { "literal": { "$quantity": ["2", "kg"] } }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "open",
+    "receivers": ["entity"],
+    "description": "Ouvrir 🔑\n\"gate\"",
+    "examples": ["send open to me"]
+  },
+  {
+    "name": "give:to:",
+    "args": [
+      {
+        "map": [
+          { "key": "items", "shape": { "list": "text" }, "optional": true }
+        ],
+        "open": true
+      },
+      { "object": "entity" }
+    ],
+    "receivers": ["entity", "atom"]
+  }
+]

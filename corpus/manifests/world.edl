@@ -1,0 +1,17 @@
+def script { src: string not null }
+def lock {
+  locked: boolean not null
+  target: eid not null
+}
+def data {
+  info: json
+  tags: array
+  amount: float
+}
+atom located { position { x: 5 } }
+atom gate : located { script { src: "shared.talk" } }
+atom chest { script { src: "./shared.talk" } data {} }
+entity inherited : gate {}
+entity north : gate {}
+include "edits/attach.edl"
+entity { script { src: "../inspect.talk" } }

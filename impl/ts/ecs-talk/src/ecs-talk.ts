@@ -4,7 +4,6 @@ import {
   clockCapability,
   codeIdentity,
   compileLibrary,
-  defineCapability,
   defineObjectKind,
   list,
   newGroup,
@@ -12,7 +11,6 @@ import {
   num,
   operationDeclarations,
   restore as restoreGroup,
-  shape,
   type Call,
   type CapabilityDef,
   type Decided,
@@ -68,6 +66,15 @@ import type { World } from '@odgn/ecs/world';
 import { linearize } from './message-path';
 import { timerArgs } from './timers';
 import { componentValue, fromScript, type EntityNative } from './values';
+import {
+  ATOM_KIND,
+  COST,
+  ELEMENT_COST,
+  ENTITY_KIND,
+  WORLD_ACCESS_VALUES,
+  WORLD_READ_OPS,
+  defineWorldCapability
+} from './world-capability';
 
 export type { EntityNative } from './values';
 
@@ -85,8 +92,7 @@ export type ActiveRun = {
   target: [kind: string, id: string] | null;
 };
 
-export const ENTITY_KIND = 'entity';
-export const ATOM_KIND = 'atom';
+export { ATOM_KIND, ENTITY_KIND };
 
 /** The native data behind an atom's, a copy's or a Service's Host Object */
 export type AtomNative = { atom: string };
@@ -103,10 +109,6 @@ export const location = defineComponent({
 
 /** How much of the built-in `world` Capability is granted by default */
 export type WorldAccess = 'full' | 'none' | 'read-only';
-
-const WORLD_READ_OPS = ['find', 'named', 'resolve'] as const;
-
-const WORLD_ACCESS_VALUES = new Set<string>(['full', 'read-only', 'none']);
 
 /** A Script's Grants and Limits, beside the adapter's */
 export type ScriptOptions = {
@@ -334,15 +336,12 @@ export class ScriptLoadError extends Error {
   }
 }
 
-const COST = { fuel: 1 };
-
 // Each Segment is a savepoint inside the caller's transaction (Hero World ADR 0015)
 const segmentSavepoint = (segmentId: string) =>
   `talk_${segmentId.replaceAll(/\W/g, '_')}`;
 
 const samePath = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((atom, i) => atom === b[i]);
-const ELEMENT_COST = { fuel: 2 };
 const OK = { status: 'ok' } as const;
 
 const failed = (error: unknown) => ({
@@ -924,109 +923,51 @@ const buildEcsTalk = <TComponents extends Components>(
     rollback: segment(rollbackTo, -1)
   };
 
-  const entity = shape.object(entityKind);
-
-  const worldCapability = defineCapability(
-    'world',
+  const worldCapability = defineWorldCapability(
+    entityKind,
+    () => segmentCoordinator,
     {
-      change: {
-        args: [entity, shape.text, shape.any],
-        command: true,
-        cost: COST,
-        do: (_call, thing, name, value) => {
-          write(live(thing), name, fromScript(value, live) as Data);
-          return nothing;
-        },
-        mode: 'immediate',
-        segmentBound: true
+      change: (_call, thing, name, value) => {
+        write(live(thing), name, fromScript(value, live) as Data);
+        return nothing;
       },
-      // the Handle stays, reading as gone, so a rollback finds it again
-      destroy: {
-        args: [entity],
-        command: true,
-        cost: COST,
-        do: (_call, thing) => {
-          const eid = live(thing);
-          storeWrite(() => deleteEntity(store, eid));
-          return nothing;
-        },
-        mode: 'immediate',
-        segmentBound: true
+      destroy: (_call, thing) => {
+        const eid = live(thing);
+        storeWrite(() => deleteEntity(store, eid));
+        return nothing;
       },
-      find: {
-        args: [entity, shape.text],
-        cost: COST,
-        do: (_call, place, name) => {
-          if (!store.components.has(name)) {
-            throw new ScriptError('invalid value', `Unknown component ${name}`);
-          }
-          const found = currentElementIds(place.native.eid)
-            .filter(eid => get(store, eid, name) !== undefined)
-            .map(eid => existingHandle(eid)?.value)
-            .filter(v => v !== undefined);
-          return list(...found);
-        },
-        mode: 'immediate',
-        result: shape.listOf(entity)
+      find: (_call, place, name) => {
+        if (!store.components.has(name)) {
+          throw new ScriptError('invalid value', `Unknown component ${name}`);
+        }
+        const found = currentElementIds(place.native.eid)
+          .filter(eid => get(store, eid, name) !== undefined)
+          .map(eid => existingHandle(eid)?.value)
+          .filter(v => v !== undefined);
+        return list(...found);
       },
-      moveTo: {
-        args: [entity, entity],
-        command: true,
-        cost: COST,
-        do: (_call, thing, place) => {
-          const eid = live(thing);
-          write(eid, locationName, { [locationField]: live(place) });
-          return nothing;
-        },
-        mode: 'immediate',
-        segmentBound: true
+      moveTo: (_call, thing, place) => {
+        const eid = live(thing);
+        write(eid, locationName, { [locationField]: live(place) });
+        return nothing;
       },
-      named: {
-        args: [shape.text],
-        cost: COST,
-        do: (_call, name) => {
-          const [eid] = query(store, {
-            where: [['edl_definition', 'name', name]]
-          });
-          return (eid !== undefined && existingHandle(eid)?.value) || nothing;
-        },
-        mode: 'immediate',
-        result: shape.optional(entity)
+      named: (_call, name) => {
+        const [eid] = query(store, {
+          where: [['edl_definition', 'name', name]]
+        });
+        return (eid !== undefined && existingHandle(eid)?.value) || nothing;
       },
-      remove: {
-        args: [entity, shape.text],
-        command: true,
-        cost: COST,
-        do: (_call, thing, name) => {
-          const eid = live(thing);
-          storeWrite(() => removeComponent(store, eid, name));
-          return nothing;
-        },
-        mode: 'immediate',
-        segmentBound: true
+      remove: (_call, thing, name) => {
+        const eid = live(thing);
+        storeWrite(() => removeComponent(store, eid, name));
+        return nothing;
       },
-      resolve: {
-        args: [shape.number],
-        cost: COST,
-        do: (_call, id) => {
-          const eid = Number(id);
-          return (
-            (Number.isInteger(eid) && existingHandle(eid)?.value) || nothing
-          );
-        },
-        mode: 'immediate',
-        result: shape.optional(entity)
+      resolve: (_call, id) => {
+        const eid = Number(id);
+        return (Number.isInteger(eid) && existingHandle(eid)?.value) || nothing;
       },
-      show: {
-        args: [entity, shape.text],
-        command: true,
-        cost: COST,
-        fire: (_call, actor, line) => onShow(live(actor), line),
-        mode: 'fire-and-forget',
-        segmentBound: true
-      }
-    },
-    { coordinator: () => segmentCoordinator }
+      show: (_call, actor, line) => onShow(live(actor), line)
+    }
   );
 
   /** `clock`'s `now` reads the Pump's Clock */

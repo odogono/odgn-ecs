@@ -67,8 +67,9 @@ defmodule OdgnEcsTalk do
     :on_report
   ]
 
-  @entity "entity"
-  @atom "atom"
+  alias OdgnEcsTalk.Builtins
+  @entity Builtins.entity()
+  @atom Builtins.atom()
   @world_read_ops ["find", "named", "resolve"]
   @max_safe_int 9_007_199_254_740_991
 
@@ -124,7 +125,7 @@ defmodule OdgnEcsTalk do
   def start(%OdgnEcs{} = world, opts \\ []) do
     world_access = Keyword.get(opts, :world_access, :full)
 
-    unless world_access in [:full, :read_only, :none] do
+    unless world_access in Builtins.world_access() do
       raise ArgumentError, "Invalid world_access: #{inspect(world_access)}"
     end
 
@@ -675,7 +676,7 @@ defmodule OdgnEcsTalk do
   def restore(%OdgnEcs{} = world, checkpoint, opts \\ []) do
     world_access = Keyword.get(opts, :world_access, :full)
 
-    unless world_access in [:full, :read_only, :none] do
+    unless world_access in Builtins.world_access() do
       raise ArgumentError, "Invalid world_access: #{inspect(world_access)}"
     end
 
@@ -2381,7 +2382,7 @@ defmodule OdgnEcsTalk do
 
   defp clock_capability do
     Capability.from_functions("clock", %{
-      "now" => {[result: "any", cost: 1, ask: "for"], fn [], call -> {:ok, call_now(call)} end}
+      "now" => {[result: "any"] ++ Builtins.clock_now(), fn [], call -> {:ok, call_now(call)} end}
     })
   end
 
@@ -2395,96 +2396,106 @@ defmodule OdgnEcsTalk do
 
   defp world_capability(talk, on_show) do
     world = talk.world
-    entity = %{"object" => @entity}
     {location, field} = talk.location
 
-    Capability.from_functions(
-      "world",
-      %{
-        "change" =>
-          {[args: [entity, "text", "any"], cost: 1, segment_bound: true, command: true],
-           fn [thing, name, value], _ ->
-             with {:ok, eid} <- live(talk, thing),
-                  :ok <- check_handles(talk, value),
-                  data = Values.from_value(value, &entity_id_for_object_id(talk, &1)),
-                  :ok <- check_references(talk, name, data),
-                  :ok <- put(world, eid, name, data),
-                  do: {:ok, nil}
-           end},
-        "remove" =>
-          {[args: [entity, "text"], cost: 1, segment_bound: true, command: true],
-           fn [thing, name], _ ->
-             with {:ok, eid} <- live(talk, thing),
-                  :ok <- remove(world, eid, name),
-                  do: {:ok, nil}
-           end},
-        "destroy" =>
-          {[args: [entity], cost: 1, segment_bound: true, command: true],
-           fn [thing], _ ->
-             with {:ok, eid} <- live(talk, thing),
-                  :ok <- delete(world, eid),
-                  do: {:ok, nil}
-           end},
-        "moveTo" =>
-          {[args: [entity, entity], cost: 1, segment_bound: true, command: true],
-           fn [thing, place], _ ->
-             with {:ok, eid} <- live(talk, thing),
-                  {:ok, place} <- live(talk, place),
-                  :ok <- put(world, eid, location, %{field => place}),
-                  do: {:ok, nil}
-           end},
-        "find" =>
-          {[args: [entity, "text"], result: %{"list" => entity}, cost: 1],
-           fn [place, name], _ ->
-             if OdgnEcs.component(world, name) do
-               found =
-                 for eid <-
-                       current_element_ids(
-                         talk,
-                         Values.from_value(place, &entity_id_for_object_id(talk, &1))
-                       ),
-                     OdgnEcs.get(world, eid, name) != nil,
-                     h = existing_handle(talk, eid),
-                     do: h
+    handlers = %{
+      "change" => fn [thing, name, value], _ ->
+        with {:ok, eid} <- live(talk, thing),
+             :ok <- check_handles(talk, value),
+             data = Values.from_value(value, &entity_id_for_object_id(talk, &1)),
+             :ok <- check_references(talk, name, data),
+             :ok <- put(world, eid, name, data),
+             do: {:ok, nil}
+      end,
+      "remove" => fn [thing, name], _ ->
+        with {:ok, eid} <- live(talk, thing),
+             :ok <- remove(world, eid, name),
+             do: {:ok, nil}
+      end,
+      "destroy" => fn [thing], _ ->
+        with {:ok, eid} <- live(talk, thing),
+             :ok <- delete(world, eid),
+             do: {:ok, nil}
+      end,
+      "moveTo" => fn [thing, place], _ ->
+        with {:ok, eid} <- live(talk, thing),
+             {:ok, place} <- live(talk, place),
+             :ok <- put(world, eid, location, %{field => place}),
+             do: {:ok, nil}
+      end,
+      "find" => fn [place, name], _ ->
+        if OdgnEcs.component(world, name) do
+          found =
+            for eid <-
+                  current_element_ids(
+                    talk,
+                    Values.from_value(place, &entity_id_for_object_id(talk, &1))
+                  ),
+                OdgnEcs.get(world, eid, name) != nil,
+                h = existing_handle(talk, eid),
+                do: h
 
-               {:ok, found}
-             else
-               {:error, %{code: "invalid value", message: "Unknown component #{name}"}}
-             end
-           end},
-        "resolve" =>
-          {[args: ["number"], result: %{"optional" => entity}, cost: 1],
-           fn [id], _ ->
-             case Values.from_value(id) do
-               eid when is_integer(eid) -> {:ok, existing_handle(talk, eid)}
-               _ -> {:ok, nil}
-             end
-           end},
-        "named" =>
-          {[args: ["text"], result: %{"optional" => entity}, cost: 1],
-           fn [name], _ ->
-             case OdgnEdl.entity_named(world, name) do
-               nil -> {:ok, nil}
-               eid -> {:ok, existing_handle(talk, eid)}
-             end
-           end},
-        "show" =>
-          {[
-             args: [entity, "text"],
-             cost: 1,
-             mode: :fire_and_forget,
-             segment_bound: true,
-             command: true
-           ],
-           fn [actor, text], _ ->
-             with {:ok, eid} <- live(talk, actor) do
-               on_show.(eid, text)
-               :noreply
-             end
-           end}
-      },
+          {:ok, found}
+        else
+          {:error, %{code: "invalid value", message: "Unknown component #{name}"}}
+        end
+      end,
+      "resolve" => fn [id], _ ->
+        case Values.from_value(id) do
+          eid when is_integer(eid) -> {:ok, existing_handle(talk, eid)}
+          _ -> {:ok, nil}
+        end
+      end,
+      "named" => fn [name], _ ->
+        case OdgnEdl.entity_named(world, name) do
+          nil -> {:ok, nil}
+          eid -> {:ok, existing_handle(talk, eid)}
+        end
+      end,
+      "show" => fn [actor, text], _ ->
+        with {:ok, eid} <- live(talk, actor) do
+          on_show.(eid, text)
+          :noreply
+        end
+      end
+    }
+
+    operations =
+      Map.new(world_operations(:full), fn {name, decl} ->
+        {name, {decl, Map.fetch!(handlers, name)}}
+      end)
+
+    Capability.from_functions("world", operations,
       coordinator: fn _ -> talk.segment_coordinator end
     )
+  end
+
+  @doc false
+  def world_operations(access) do
+    entity = %{"object" => @entity}
+
+    operations = %{
+      "change" => [args: [entity, "text", "any"], cost: 1, segment_bound: true, command: true],
+      "remove" => [args: [entity, "text"], cost: 1, segment_bound: true, command: true],
+      "destroy" => [args: [entity], cost: 1, segment_bound: true, command: true],
+      "moveTo" => [args: [entity, entity], cost: 1, segment_bound: true, command: true],
+      "find" => [args: [entity, "text"], result: %{"list" => entity}, cost: 1],
+      "resolve" => [args: ["number"], result: %{"optional" => entity}, cost: 1],
+      "named" => [args: ["text"], result: %{"optional" => entity}, cost: 1],
+      "show" => [
+        args: [entity, "text"],
+        cost: 1,
+        mode: :fire_and_forget,
+        segment_bound: true,
+        command: true
+      ]
+    }
+
+    case access do
+      :full -> operations
+      :read_only -> Map.take(operations, @world_read_ops)
+      :none -> %{}
+    end
   end
 
   # Each Segment is a Store savepoint inside the caller's transaction (Hero World ADR 0015)
@@ -2585,7 +2596,7 @@ defmodule OdgnEcsTalk do
       for {name, component} <- OdgnEcs.definitions(world), into: %{} do
         {name,
          [
-           get_cost: 1,
+           get_cost: Builtins.property_cost(),
            get: fn eid ->
              case current_entity?(talk, eid) && OdgnEcs.get(world, eid, name) do
                data when is_map(data) ->
@@ -2603,9 +2614,9 @@ defmodule OdgnEcsTalk do
       parent_kinds: [@atom],
       elements: [
         shape: %{"object" => @entity},
-        count_cost: 2,
-        at_cost: 2,
-        find_cost: 2,
+        count_cost: Builtins.element_cost(),
+        at_cost: Builtins.element_cost(),
+        find_cost: Builtins.element_cost(),
         count: fn eid -> {:ok, length(current_element_ids(talk, eid))} end,
         at: fn eid, i ->
           ids = current_element_ids(talk, eid)

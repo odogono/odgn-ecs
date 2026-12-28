@@ -1,0 +1,4 @@
+override north {
+  script { src: "scripts/../north.talk" }
+  lock { locked: false target: $inherited }
+}
