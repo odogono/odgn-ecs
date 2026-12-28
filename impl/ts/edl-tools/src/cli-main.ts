@@ -275,25 +275,25 @@ const resolveDefaultConfig = (
   return cfg;
 };
 
-const loadCatalogueFile = (
+export const loadCatalogueFile = (
   cataloguePath: string,
-  cache: Map<string, Component[]>
+  cache?: Map<string, Component[]>
 ): Component[] => {
   const abs = resolve(cataloguePath);
-  const cached = cache.get(abs);
+  const cached = cache?.get(abs);
   if (cached) {
     return cached;
   }
   let text: string;
   try {
-    text = readFileSync(abs, 'utf8');
+    text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(abs));
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new ConfigError(`Cannot read catalogue ${abs}: ${reason}`);
   }
   try {
     const components = parseProjectCatalogue(text);
-    cache.set(abs, components);
+    cache?.set(abs, components);
     return components;
   } catch (error) {
     if (error instanceof Error) {

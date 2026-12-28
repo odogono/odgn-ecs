@@ -51,7 +51,7 @@ const ownerValid = (v: unknown): v is ManifestOwner => {
   );
 };
 
-const regularFile = (path: string) => {
+const assertRegularFileIfExists = (path: string) => {
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (stat && !stat.isFile()) {
     throw new Error(
@@ -65,7 +65,7 @@ const regularFile = (path: string) => {
 // exact generated basename can authorize a replacement or removal.
 const previousFiles = (path: string) => {
   const previous = new Set<string>();
-  if (!regularFile(path)) {
+  if (!assertRegularFileIfExists(path)) {
     return previous;
   }
   for (const binding of readList(
@@ -155,18 +155,18 @@ export const syncManifests = (
   const obsolete: string[] = [];
   for (const [name, data] of files) {
     const path = join(dir, name);
-    const exists = regularFile(path);
-    if (exists && readFileSync(path).equals(Buffer.from(data))) {
-      continue;
-    }
+    const exists = assertRegularFileIfExists(path);
     if (exists && name !== INDEX && !previous.has(name)) {
       throw new Error(`${path}: refusing to replace an unindexed file`);
+    }
+    if (exists && readFileSync(path).equals(Buffer.from(data))) {
+      continue;
     }
     writes.set(name, data);
     changes.push(`${exists ? 'changed' : 'missing'} ${name}`);
   }
   for (const name of previous) {
-    if (!files.has(name) && regularFile(join(dir, name))) {
+    if (!files.has(name) && assertRegularFileIfExists(join(dir, name))) {
       obsolete.push(name);
       changes.push(`obsolete ${name}`);
     }

@@ -1,4 +1,5 @@
-import { resolve, sep } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import {
@@ -8,8 +9,8 @@ import {
 import { EDLError, composeEDL } from '@odgn/ecs/edl';
 import {
   findConfig,
+  loadCatalogueFile,
   loadConfig,
-  parseProjectCatalogue,
   parseRootSpec
 } from '@odgn/edl-tools';
 
@@ -46,7 +47,7 @@ const diagnostic = (
   return `${where}: ${kind}${label}: ${message}`;
 };
 
-const settings = (args: string[]) => {
+const resolveSettings = (args: string[]) => {
   const { positionals, tokens, values } = parseArgs({
     allowPositionals: true,
     args,
@@ -103,7 +104,7 @@ const settings = (args: string[]) => {
   ) {
     throw new Error('Expected --world-access full, read-only or none');
   }
-  const path = resolve(entry);
+  const path = join(directoryPath(dirname(resolve(entry))), basename(entry));
   const configPath = values['no-config']
     ? undefined
     : (project ?? findConfig(path));
@@ -119,19 +120,22 @@ const settings = (args: string[]) => {
     out: resolve(values.out),
     path,
     roots: Object.fromEntries(
-      [...roots].map(([name, dir]) => [name, posix(dir)])
+      [...roots].map(([name, dir]) => [name, posix(directoryPath(dir))])
     ),
     strict: values.strict,
     worldAccess
   } as const;
 };
 
-const catalogueAt = (path: string) => {
-  const text = readText(path);
+// An unused root need not exist. Let the reader diagnose missing includes.
+const directoryPath = (dir: string) => {
   try {
-    return parseProjectCatalogue(text);
+    return realpathSync(dir);
   } catch (error) {
-    throw new Error(`${path}: ${describe(error)}`);
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return dir;
+    }
+    throw error;
   }
 };
 
@@ -159,7 +163,7 @@ const readInput = <T>(load: () => T) => {
 
 export const runCli = (args: string[]): number => {
   try {
-    const options = settings(args);
+    const options = resolveSettings(args);
     if (!options) {
       process.stdout.write(HELP);
       return 0;
@@ -181,32 +185,41 @@ export const runCli = (args: string[]): number => {
         roots
       })
     );
-    const components = catalogue ? readInput(() => catalogueAt(catalogue)) : [];
+    const components = catalogue
+      ? readInput(() => loadCatalogueFile(catalogue))
+      : [];
     const declarations = messages
       ? readInput(() =>
           readList(readText(messages), messages, 'messages', MESSAGES_VERSION)
         )
       : [];
-    if (!composition || !components || !declarations) {
-      return 2;
-    }
-    const result = generateManifests(composition, {
+    // Empty inputs let the adapter validate the other inputs independently.
+    // A failed catalogue cannot establish whether a definition is missing.
+    const result = generateManifests(composition ?? composeEDL(''), {
       components,
       messages: declarations,
       strict,
       worldAccess
     });
-    if (result.diagnostics.length) {
-      for (const d of result.diagnostics) {
-        report(
-          diagnostic(
-            d,
-            d.kind === 'invalid_message'
-              ? (messages ?? path)
-              : (catalogue ?? path)
-          )
-        );
+    for (const d of result.diagnostics) {
+      if (!components && d.kind === 'missing_definition') {
+        continue;
       }
+      report(
+        diagnostic(
+          d,
+          d.kind === 'invalid_message'
+            ? (messages ?? path)
+            : (catalogue ?? path)
+        )
+      );
+    }
+    if (
+      !composition ||
+      !components ||
+      !declarations ||
+      result.diagnostics.length
+    ) {
       return 2;
     }
     const changes = syncManifests(out, result.manifests, check);

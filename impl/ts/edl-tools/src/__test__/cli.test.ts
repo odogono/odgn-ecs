@@ -195,6 +195,18 @@ describe('edl CLI', () => {
     expect(captureCli(['check'], root).code).toBe(2);
   });
 
+  test('rejects invalid UTF-8 in a catalogue', () => {
+    const root = makeTemp();
+    writeFileSync(join(root, 'ok.edl'), 'entity a {}');
+    writeFileSync(join(root, 'bad.json'), Buffer.from([0xff]));
+    const result = captureCli(
+      ['check', '--no-config', '--catalogue', 'bad.json', 'ok.edl'],
+      root
+    );
+    expect(result.code).toBe(2);
+    expect(result.stderr).toMatch(/bad.json.*utf-?8/i);
+  });
+
   test('accepts a directory containing edl.json', () => {
     const root = makeTemp();
     const project = join(root, 'proj');

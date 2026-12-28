@@ -283,3 +283,63 @@ test('one explicit entry and output are required', () => {
   }
   expect(existsSync(local('out'))).toBe(false);
 });
+
+test('directory aliases give the same entry-relative Script paths', () => {
+  mkdirSync(local('common'));
+  symlinkSync(dir, local('alias'));
+  symlinkSync(local('common'), local('root-link'));
+  write('common/base.edl', gate);
+  world('include "shared:base.edl"');
+  expect(
+    run(
+      'manifest',
+      local('alias/world.edl'),
+      '--out',
+      'out',
+      '--root',
+      'shared=common'
+    ).code
+  ).toBe(0);
+  expect(JSON.parse(read(output('index.json'))).bindings[0].src).toBe(
+    'common/shared.talk'
+  );
+  expect(generate('--root', 'shared=root-link', '--check').code).toBe(0);
+});
+
+test('input failures preserve independent semantic diagnostics without writing', () => {
+  write('world.edl', 'entity broken {');
+  write(
+    'messages.json',
+    '{"version":1,"messages":[{"name":"go","receivers":["bad"]},{"name":"go"}]}'
+  );
+  const invalid = generate('--messages', 'messages.json');
+  expect(invalid.code).toBe(2);
+  expect(invalid.err).toContain('world.edl');
+  expect(invalid.err).toContain('Invalid receiver');
+  expect(invalid.err).toContain('Duplicate selector');
+  world('entity bad {missing {}}');
+  write('messages.json', '{"version":2,"messages":[]}');
+  const unsupported = generate('--messages', 'messages.json');
+  expect(unsupported.code).toBe(2);
+  expect(unsupported.err).toContain('unsupported version 2');
+  expect(unsupported.err).toContain('missing_definition');
+  writeFileSync(local('bad.json'), Buffer.from([0xff]));
+  const unreadable = generate('--catalogue', 'bad.json');
+  expect(unreadable.code).toBe(2);
+  expect(unreadable.err).toMatch(/utf-?8/i);
+  expect(unreadable.err).not.toContain('missing_definition');
+  expect(existsSync(local('out'))).toBe(false);
+});
+
+test('matching bytes never authorize adoption of an unindexed manifest', () => {
+  expect(generate().code).toBe(0);
+  const original = read(output(filename));
+  write('out/index.json', '{"version":1,"bindings":[]}');
+  const before = snapshot();
+  expect(generate('--check').code).toBe(2);
+  expect(generate().code).toBe(2);
+  expect(snapshot()).toEqual(before);
+  world('');
+  expect(generate().code).toBe(0);
+  expect(read(output(filename))).toBe(original);
+});
