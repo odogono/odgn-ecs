@@ -103,8 +103,8 @@ Deliver each stage in its own pull request.
 | Stage                                 | Status    | PR                                                   | Spec                                             |
 | ------------------------------------- | --------- | ---------------------------------------------------- | ------------------------------------------------ |
 | 1. Shared mapping and adapters        | Complete  | [#157](https://github.com/odogono/odgn-ecs/pull/157) | [Mapping](../../spec/manifests.md)               |
-| 2. Authoring CLI                      | In review | [#158](https://github.com/odogono/odgn-ecs/pull/158) | [CLI](../../spec/manifests.md#authoring-command) |
-| 3. NorthTalk integration and examples | Planned   | —                                                    | —                                                |
+| 2. Authoring CLI                      | Complete  | [#158](https://github.com/odogono/odgn-ecs/pull/158) | [CLI](../../spec/manifests.md#authoring-command) |
+| 3. NorthTalk integration and examples | In review | —                                                    | [Example](../../examples/manifests)                                                |
 
 1. **Shared mapping and adapters.** Specify the mapping, add common corpus fixtures and implement the pure generation APIs in TypeScript and Elixir together. Assert byte-identical output, including two Atom Scripts whose receiving Entities have different Components in strict mode.
 2. **Authoring CLI.** Ship `@odgn/ecs-talk-tools` with project discovery, message input, safe regeneration and read-only CI checks. Test the command on Node.js and Bun.
