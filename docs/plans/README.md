@@ -4,7 +4,7 @@ Use the [spec index](../../spec/README.md) for current behaviour. Each plan reco
 
 | Plan                                                                | Issue                                                            | Status             |
 | ------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------ |
-| [NorthTalk Host Manifests](northtalk-host-manifests.md)             | [#115](https://github.com/odogono/odgn-ecs/issues/115)           | In progress        |
+| [NorthTalk Host Manifests](northtalk-host-manifests.md)             | [#115](https://github.com/odogono/odgn-ecs/issues/115)           | Complete           |
 | [EDL authoring tools](edl-tools.md)                                 | [#116](https://github.com/odogono/odgn-ecs/issues/116)           | Complete           |
 | [EDL validation and portable values](edl-validation.md)             | [#113](https://github.com/odogono/odgn-ecs/issues/113)           | Complete           |
 | [Generated conformance cases](conformance.md)                       | [#114](https://github.com/odogono/odgn-ecs/issues/114)           | Complete           |

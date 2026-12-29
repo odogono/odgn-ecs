@@ -1,0 +1,8 @@
+def position { x: int }
+def colour { name: string }
+def script { src: string not null }
+
+atom located { position { x: 5 } }
+atom gate : located { script { src: "shared.talk" } }
+atom chest { script { src: "shared.talk" } }
+entity north : located { script { src: "inspect.talk" } }

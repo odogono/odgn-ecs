@@ -1,8 +1,11 @@
 #!/usr/bin/env bun
-// Compare npm's gitHead with the commit tagged for the exact Hex release.
+// Compare npm's gitHead with the Hex release tag, then fetch and install
+// that revision to test Host Manifests with its CLI and language server.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+
+import { checkManifests } from './manifests';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const TS_DIRS = ['impl/ts', 'examples'];
@@ -196,6 +199,7 @@ if (import.meta.main) {
     console.error(`northtalk pins: ${error}`);
   }
   if (errors.length === 0) {
+    checkManifests(gitHead);
     console.log(
       `northtalk pins: @northtalk/ts ${version} in ${ts.size} package.json files and north_talk ${hexVersion} in ${mix.size} mix.exs files at ${gitHead}`
     );

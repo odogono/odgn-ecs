@@ -15,6 +15,8 @@ bun impl/ts/ecs-talk-tools/src/cli.ts manifest corpus/manifests/world.edl \
   --catalogue corpus/manifests/components.json --strict --out dist/manifests
 ```
 
+Try the [runnable NorthTalk example](../../../examples/manifests) to lint a shared Script for each owner and change completion in Cursor or VS Code.
+
 ## Project settings
 
 Pass one explicit entry and a dedicated output directory for each World. The nearest `edl.json` above the entry supplies the catalogue and named include roots. The command composes only the explicit entry, even if the project lists other entries.

@@ -1,0 +1,3 @@
+on inspect
+  return the position of me
+end inspect
