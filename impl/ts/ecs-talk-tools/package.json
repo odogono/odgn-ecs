@@ -1,7 +1,7 @@
 {
   "name": "@odgn/ecs-talk-tools",
   "description": "Generate and check NorthTalk Host Manifests for EDL Scripts",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "license": "MIT",
   "type": "module",
   "repository": {

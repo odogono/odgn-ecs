@@ -1,5 +1,118 @@
 # Changelog
 
+## 0.6.0 (2026-12-29)
+
+All eight packages share v0.6.0. The adapters pair `@northtalk/ts` 0.20.0 with Elixir `north_talk` 0.7.0, and World files use storage format 2.
+
+### Breaking
+
+- **edl:** Refuse unrecognised tokens and repeated declarations in EDL `def` blocks in both TypeScript and Elixir. Unrecognised tokens on a `def` column line — including a second column on the same line, misspelt flags, or `default` with no value — now fail parsing with `syntax` at the first unrecognised token instead of being silently ignored. Repeating a `def` name across composed files now fails Composition with `duplicate_definition` (even when identical), pointing to the later block with the earlier block as a related location. `json` columns also now accept flags (`null`, `not null`, `is_unique`) before `default` (including object and array defaults), and TypeScript's SQL default generator (`cdef-to-sql`) now serializes non-`Date` object defaults as JSON and escapes single quotes (`''`) in string and JSON defaults.
+
+  Migration note:
+
+  - **Multiple columns on one line:** put each column on its own line (single-column blocks such as `def p { x: int }` remain valid):
+
+    ```edl
+    # Before (previously dropped `y`)
+    def p { x: int y: int }
+
+    # After
+    def p {
+      x: int
+      y: int
+    }
+    ```
+
+  - **Inline `#` comments on the closing line:** `#` comments run to the end of the line, so a `}` after `#` on the same line is now part of the comment rather than the block terminator; put `}` on the next line:
+
+    ```edl
+    # Before (previously ended the comment at `}`)
+    def p { x: int # c }
+
+    # After
+    def p {
+      x: int # c
+    }
+    ```
+
+  - **Misspelt or empty column flags:** fix flag spellings (`null`, `not null`, `is_unique`, `default <value>`) and ensure `default` is followed by a value:
+
+    ```edl
+    # Before (previously ignored misspelt flags)
+    def p {
+      x: int not nul defualt 3
+    }
+
+    # After
+    def p {
+      x: int not null default 3
+    }
+    ```
+
+  - **Repeated `def` blocks:** declare each Component Definition once across the entry file and its includes, merging columns into a single `def` block (including the same file more than once via `include` remains valid because each file is read once).
+- **edl:** `edl fmt` verifies the syntax tree before writing, preserves LF or CRLF layout and accepts piped input. Replace directory arguments and implicit project selection with explicit file paths, for example `edl fmt world.edl shared/atoms.edl`. Use `edl fmt -` to write formatted stdin to stdout.
+- **edl:** Align EDL Build, EDL Migration, and TypeScript's World API with the Store's rules for unknown and omitted properties. Unknown properties are refused with `unknown_property`, omitted properties take their declared default or `null`, explicit `null` bypasses defaults, and required (`not null`) properties that are omitted with no default, or set to `null`, fail with `missing_value` (reported as `store` in EDL and rolled back). Elixir Migrations now return `{:error, %OdgnEdl.Error{kind: :ecs}}` and roll back on Store refusals instead of raising `MatchError`.
+
+  Migration note:
+
+  - **TypeScript World API & EDL:** callers can no longer pass unknown properties to `world.create`, `addComponent`/`addComponents`, `createComponent`, `applyComponentDefaults`, entity/component proxies (including `delete` and `Object.defineProperty`), or EDL blocks, and can no longer rely on omitted properties being filled with `""`, `0`, `false`, `[]`, a generated UUID, or the current time. Omitted optional properties now store `null` unless a `.default()` / `default` is declared, explicit `null` bypasses declared defaults, and required (`not null`) properties that are omitted with no default, or explicitly set to `null` (even when a default is declared), throw `StoreError('missing_value')` (or fail EDL Build/Migration with `store` and roll back).
+  - **`createComponent` and `applyComponentDefaults`:** `createComponent` now throws `StoreError('unknown_property' | 'missing_value' | 'invalid_value')` instead of a plain `Error`, fills omitted optional properties with `null`, and accepts `""` and `0` in required fields. `applyComponentDefaults` now validates and throws `StoreError('unknown_component' | 'invalid_value' | 'unknown_property' | 'missing_value')` instead of returning data unchanged.
+  - **Time defaults in TypeScript's World API:** declared `current_date`, `current_time`, and `current_timestamp` defaults on `date`, `time`, and `timestamp` columns now resolve to ISO strings (`YYYY-MM-DD`, `HH:mm:ss.sss`, full ISO timestamp) instead of `Date` objects, matching the Store (`datetime` columns with `current_timestamp` stay `Date` objects).
+  - **Existing TypeScript-built Worlds:** a World built before this fix may hold `""` or `0` in both the stored Component and `edl_value` where its EDL left a property out. On the next Migration:
+    - for an **optional property**, the EDL now gives `null`; the Migration rewrites the property to `null` where play left it alone and keeps play's value where play changed it;
+    - for a **`not null` property with no default**, the EDL omission now fails with `store` (`missing_value`) and rolls back; provide the value in the EDL or declare a default before migrating.
+  - **Elixir Migration:** callers that previously rescued `MatchError` on Store-refused values during `OdgnEdl.migrate/3` will now receive `{:error, %OdgnEdl.Error{kind: :ecs}}` with the savepoint rolled back.
+- **store:** Refuse transaction misuse the same way on every backend. `begin` with a transaction or savepoint already open, `commit` or `rollback` with nothing open, and `release` or `rollback_to` with a name that isn't open now fail with `invalid_transaction` and change nothing. Savepoint names are now case-sensitive on SQLite, as they already were on memory and Mnesia. In Elixir on SQLite, releasing or rolling back to an outermost savepoint with others still open inside it no longer leaves the World reporting `busy`.
+
+  Migration note:
+
+  - **Memory and Mnesia Hosts:** `begin` no longer nests, and `commit` with nothing open no longer succeeds. Open a savepoint to nest. This includes running a Step inside a transaction the Host opened, which SQLite already refused.
+  - **Hosts that match on error codes:** misuse now reports `invalid_transaction` in place of `memory`, `sqlite` or `mnesia`. In Elixir, a Step that meets an open transaction raises `OdgnEcs.Error` instead of `MatchError`.
+- **store:** Keep shared integers within the safe range `±9,007,199,254,740,991` (`±(2^53 − 1)`) in both TypeScript and Elixir ([ADR 0014](docs/adr/0014-keep-shared-integers-within-the-safe-range.md)). Both Stores refuse whole numbers outside that range as `invalid_value` (reported as `store` in EDL and rolled back) in `int`, `eid`, `json`, and `array` properties, accept whole-number floats such as `2.0` in `int` and `eid` properties and store integers, and leave `float` properties exempt. Reload Preflight now uses the Store's check directly and accepts large whole numbers in `float` properties.
+
+  Migration note:
+
+  - **Elixir callers:**
+    - Writes with whole numbers outside `±9,007,199,254,740,991` in `int`, `eid`, `json`, or `array` properties (including EDL Builds and Migrations) now return `{:error, %OdgnEcs.Error{kind: :invalid_value}}` (or `{:error, %OdgnEdl.Error{kind: :ecs}}` in EDL) instead of storing 64-bit integers or raising `ArgumentError` from SQLite.
+    - Whole-number floats such as `2.0` are now accepted in `int` and `eid` properties and stored as integers.
+    - Reading an existing SQLite file that holds an exact 64-bit SQLite `INTEGER` beyond `±(2^53 − 1)` continues to succeed (including in `OdgnEcs.snapshot/2`), but restoring or forking such a snapshot via `OdgnEcs.restore/3` or `OdgnEcs.fork/3` returns `{:error, %OdgnEcs.Error{kind: :invalid_value}}` until those values are brought within `±(2^53 − 1)`.
+    - Reading a SQLite `REAL` stored in an `int` or `eid` column now refuses with `invalid_value`: `OdgnEcs.get/3`, `select/3`, and `components/2` raise `%OdgnEcs.Error{kind: :invalid_value}`, `OdgnEcs.snapshot/2` returns `{:error, %OdgnEcs.Error{kind: :invalid_value}}`, and `OdgnEdl.migrate/3` returns `{:error, %OdgnEdl.Error{kind: :ecs}}` and rolls back.
+  - **TypeScript callers:**
+    - Writes with whole numbers outside `±9,007,199,254,740,991` in `int`, `eid`, `json`, or `array` properties (including numbers returned by `toJSON`), non-finite numbers in `float`, `json`, or `array`, or circular references in `json` or `array` now throw `StoreError('invalid_value')` (or `store` in EDL) instead of rounding or storing a `REAL` in SQLite. The Store also stores a plain copy of `json` and `array` objects/arrays rather than keeping the caller's object reference.
+    - Opening an existing SQLite World file that holds out-of-range integers or a `REAL` in an `int` or `eid` column still succeeds, but reading an affected component now throws `StoreError('invalid_value')` instead of returning a rounded number.
+    - `sqlite-wasm` now binds large whole doubles (such as `1e20` in `float` columns) as IEEE doubles instead of overflowing `sqlite3_bind_int64`.
+  - **Reload Preflight (both languages):** Preflight now delegates value checks to the Store and no longer refuses large whole numbers in `float` properties.
+- **engine:** Refuse any World time that isn't an integer from `0` to `8,060,514,454,740` ms (and any timer instant outside `−9,007,199,254,740,991..9,007,199,254,740,000` µs) before anything is written, with `TypeError` in TypeScript and `ArgumentError` in Elixir. This applies to Store writes, engine start time, `step` with `at`, `advance`, and timer scheduling, while keeping TypeScript's separate Frame time in `ecs_meta` fractional.
+
+  Migration note: callers in both languages must pass integer World times in `0..8,060,514,454,740` ms and integer timer instants in `−9,007,199,254,740,991..9,007,199,254,740,000` µs. In TypeScript, fractional, negative, `NaN`, `null`, or out-of-range values now throw `TypeError`. In Elixir, negatives, floats (including whole floats such as `2.0`), `at: nil`, values above `8,060,514,454,740` ms, and timer instants below `−9,007,199,254,740,991` µs or above `9,007,199,254,740,000` µs now raise `ArgumentError` (including on memory and Mnesia backends that previously stored them). Existing SQLite World files that already hold a fractional or invalid `ecs_engine_meta.world_time` get no tolerance and must have `world_time` corrected to a whole integer in range before reading World time or starting the engine.
+
+### Added
+
+- **examples:** Run browser Arcade in private memory by default. The playable bundle no longer needs SQLite WASM assets or cross-origin isolation headers.
+- **store:** Add Component catalogue export and parsing (`exportCatalogue` / `parseCatalogue` in TypeScript and `OdgnEcs.Catalogue` in Elixir) producing byte-identical version 1 JSON across both languages so Hosts can commit a catalogue file for EDL authoring tools and check it against a fresh export in tests.
+- **talk:** Generate NorthTalk Host Manifests with `ecs-talk manifest world.edl --out manifests` from the new `@odgn/ecs-talk-tools` package. Add `--check` to catch stale generated files in CI.
+- **edl:** Check included EDL files in every configured entry that uses them. Use `edl check --project game/edl.json shared.edl` to select a project explicitly, or `--no-config` to check the file alone. Add `--require-catalogue` and `--warnings-as-errors` for CI. Warn when a unique time default could collide at Build time and reject unknown catalogue fields.
+- **edl:** Add `@odgn/edl-tools` with the `edl check` CLI for validating EDL projects on Node.js or Bun against `edl.json` and Component catalogues, together with `examples/edl`.
+- **edl:** Compare EDL entry points with independent project configurations. See changes to Component catalogues and Provenance separately, and opt into counting them in CI with `--include-catalogue` and `--include-provenance`. References follow renames, and changed list and map elements point to their source declarations.
+- **edl:** Add `edl compare` to `@odgn/edl-tools` to compare effective EDL Compositions across two entry points, grouping Entity changes by winning declaration (following References) with `--check` and `--json` output.
+- **edl:** VS Code and Cursor now use unsaved EDL configuration and catalogue edits. The language server reports errors on those files, ranks completion suggestions across projects and supports UTF-8, UTF-16 and UTF-32 positions.
+- **edl:** Add a lossless, error-recovering EDL parser and the `edl fmt` command (with `--check`) to `@odgn/edl-tools` for canonical EDL formatting without changing composed meaning.
+- **edl:** Add the `edl lsp` stdio language server to `@odgn/edl-tools` and a bundled VS Code / Cursor `.vsix` extension (`impl/ts/edl-vscode`) attached to GitHub Releases.
+
+  - **`edl lsp`**: live multi-entry diagnostics using unsaved buffers (with merged diagnostics, entry names when only a subset are affected, and standalone-file hints), Provenance-walking go-to-definition (`override` -> `entity` -> `atom` -> `def` column or Component catalogue), multi-entry Hover, completion, find-references, formatting (`edl fmt`), and document outline, with tolerant-parser fallback on broken files.
+  - **VS Code / Cursor extension**: syntax highlighting and a self-contained bundled server (`dist/server.js`) packaged as a reproducible `.vsix`, verified during release rehearsal and attached to GitHub Releases.
+- **talk:** Generate NorthTalk Host Manifests from composed EDL in TypeScript and Elixir. Check Script properties before opening a World, with an optional strict mode for catching misspelt Component names.
+
+### Fixed
+
+- **store:** Query `where` conditions never match a value of another kind, on every backend: `1`, `true` and `"1"` are unequal and have no order. SQLite no longer matches `true` against `1` or `"1"` against `1`, and memory and Mnesia no longer order values of different kinds. Conditions on `json` and `array` properties compare contents, whatever the key order, and a `case_insensitive` `json` property ignores the case of a string it holds.
+- **edl:** Place Elixir EDL syntax errors at the source file (or `<input>` for unnamed text), the 1-based line and the 1-based Unicode code point column of the first character the parser cannot accept, or at the end of the input when the input ends too early, matching TypeScript.
+- **edl:** Report reserved columns (`id`, `eid`) in `def` blocks as `invalid_definition` during TypeScript Preflight instead of throwing from SQL hashing, matching Elixir.
+- **repo:** The Elixir release rehearsal clears git's environment variables first, so when a git hook runs it, the release tag goes on its throwaway mirror rather than this repository.
+- **store:** Deleting an entity on SQLite no longer fails with `referenced` when the only `restrict` References to it are its own or belong to entities its deletion cascades away.
+- **store:** Check each row's `eid` References in SQLite `put_many` even when the batch repeats an Entity ID, instead of letting a later row in the same statement overwrite an earlier dangling Reference before SQLite validates foreign keys.
+- **store:** Rebuild SQLite Component tables when a redefinition drops a `unique` or `eid` property, and drop old `cascade` delete triggers before rebuilding so changing or dropping a `cascade` Reference property succeeds on both TypeScript and Elixir SQLite backends.
+
 ## 0.5.0 (2026-12-21)
 
 All six libraries share v0.5.0. The adapters pair `@northtalk/ts` 0.20.0 with Elixir `north_talk` 0.7.0, and World files use storage format 2.
