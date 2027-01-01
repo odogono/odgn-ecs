@@ -1,6 +1,7 @@
 import type { Eid, StoreBackend } from './backend';
 import type { Component } from './component';
 import { StoreError } from './error';
+import type { DeletionClosure } from './observer-helpers';
 import type { QuerySubscriberHook } from './subscriptions';
 
 /** A full snapshot only needs restore. Incremental state also absorbs inner changes. */
@@ -200,9 +201,9 @@ export class StoreTransactions {
     };
   }
 
-  prepareDeletion(id: Eid) {
+  prepareDeletion(id: Eid, getClosure: () => DeletionClosure) {
     const r = this.recorders?.prepare(rec => rec.deletion(id));
-    const s = this.subscriptions?.prepare(sub => sub.deletion(id));
+    const s = this.subscriptions?.prepare(sub => sub.deletion(id, getClosure));
     if (!r && !s) {
       return undefined;
     }
@@ -255,7 +256,7 @@ export class StoreTransactions {
     }
   }
 
-  detachRecorders() {
+  detachObservers() {
     this.recorders?.each(r => r.detach());
     this.subscriptions?.each(s => s.close());
   }

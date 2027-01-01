@@ -123,9 +123,11 @@ defmodule OdgnEcs.SubscriptionTest do
 
     :ok = OdgnEcs.close(world)
     assert Subscription.status(s_active) == :disposed
+    assert :ets.info(s_active.table) == :undefined
     assert {:error, :disposed} = Subscription.pull(s_active)
     assert {:error, :disposed} = Subscription.resync(s_active)
     assert Subscription.status(s_overflow) == :disposed
+    assert :ets.info(s_overflow.table) == :undefined
     assert {:error, :disposed} = Subscription.pull(s_overflow)
   end
 
@@ -240,7 +242,16 @@ defmodule OdgnEcs.SubscriptionTest do
       defdelegate entities(state), to: Memory
       defdelegate write(state, comp, rows), to: Memory
       defdelegate remove(state, comp, eid), to: Memory
-      defdelegate select(state, query, selected), to: Memory
+
+      def select(state, query, selected) do
+        if Process.get(:flaky_select_fail, false) do
+          Process.put(:flaky_select_fail, false)
+          raise "transient select error"
+        end
+
+        Memory.select(state, query, selected)
+      end
+
       defdelegate take_changes(state), to: Memory
       defdelegate peek_changes(state), to: Memory
       defdelegate system_runs(state), to: Memory
@@ -326,6 +337,39 @@ defmodule OdgnEcs.SubscriptionTest do
     assert {:error, _} = OdgnEcs.commit(world)
     assert {:resync_required, :unconfirmed_commit} = Subscription.pull(sub)
     assert {:ok, [%{id: ^e1, components: %{"hp" => %{"v" => 30}}}]} = Subscription.resync(sub)
+
+    # Failed resync read must preserve baseline and queued updates
+    :ok = OdgnEcs.put(world, e1, "hp", %{"v" => 40})
+    Process.put(:flaky_select_fail, true)
+    assert_raise RuntimeError, "transient select error", fn -> Subscription.resync(sub) end
+    assert Subscription.status(sub) == :active
+
+    assert {:ok, %{updated: [%{id: ^e1, components: %{"hp" => %{"v" => 40}}}]}} =
+             Subscription.pull(sub)
+
+    # Read failure during cascade deletion capture must not abort OdgnEcs.delete/2
+    {:ok, world} =
+      OdgnEcs.define(world, %Component{
+        name: "owner",
+        columns: [%Column{name: "v", type: :eid, on_delete: :cascade}]
+      })
+
+    {:ok, child} = OdgnEcs.create(world)
+    :ok = OdgnEcs.put(world, child, "owner", %{"v" => e1})
+
+    # Already resync_required handle skips deletion read and stays resync_required
+    {:ok, sub_resync, _} = OdgnEcs.subscribe(world, with: ["hp"], select: ["hp"], max_changes: 1)
+    {:ok, other} = OdgnEcs.create(world)
+    :ok = OdgnEcs.put(world, other, "hp", %{"v" => 1})
+    :ok = OdgnEcs.put(world, e1, "hp", %{"v" => 41})
+    assert Subscription.status(sub_resync) == :resync_required
+
+    Process.put(:flaky_select_fail, true)
+    assert :ok = OdgnEcs.delete(world, e1)
+    refute OdgnEcs.exists?(world, e1)
+    refute OdgnEcs.exists?(world, child)
+    assert Subscription.status(sub) == :failed
+    assert Subscription.status(sub_resync) == :resync_required
   end
 
   for backend_opts <- [[], [backend: Mnesia]] do

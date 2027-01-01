@@ -39,7 +39,6 @@ import {
   hostGet,
   hostPut,
   hostScan,
-  identity,
   nextDue,
   put,
   putMany,
@@ -69,6 +68,7 @@ import {
   type Store,
   type System
 } from '../../store';
+import { identity } from '../../store/identity';
 import { colEqual } from '../../store/query-eval';
 
 export type ComponentSpec = { columns: ColumnInput[]; name: string };

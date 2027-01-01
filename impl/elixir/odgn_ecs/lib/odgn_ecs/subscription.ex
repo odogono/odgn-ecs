@@ -80,10 +80,11 @@ defmodule OdgnEcs.Subscription do
         {:error, :unavailable}
       else
         config = validate_options!(opts)
+        {plan, live_list, ets_rows, items} = read_baseline(world, config)
         table = :ets.new(:odgn_ecs_subscription, [:set, :public])
 
         try do
-          {plan, root_id, next_node_id, items} = rebuild_baseline(world, table, config)
+          {root_id, next_node_id} = write_baseline(table, live_list, ets_rows)
           handle = %__MODULE__{table: table, cache: world.cache, world: world}
 
           state = %{
@@ -175,12 +176,11 @@ defmodule OdgnEcs.Subscription do
           if handle.world.cache == nil or :ets.info(handle.world.cache) == :undefined do
             {:error, :unavailable}
           else
-            # Compile first so an invalid query raises without clearing existing state.
-            plan = compile_plan(handle.world, s.config)
+            # Compile and read every row before mutating ETS so a read failure
+            # leaves the existing baseline and status completely intact.
+            {plan, live_list, ets_rows, items} = read_baseline(handle.world, s.config)
             :ets.delete_all_objects(handle.table)
-
-            {root_id, next_node_id, items} =
-              populate_baseline(handle.world, handle.table, s.config, plan)
+            {root_id, next_node_id} = write_baseline(handle.table, live_list, ets_rows)
 
             save(handle, %{
               s
@@ -269,21 +269,49 @@ defmodule OdgnEcs.Subscription do
   end
 
   @doc false
+  def prepare(world, {:delete, id}) do
+    case attached(world.cache) do
+      [] ->
+        []
+
+      handles ->
+        needing =
+          for handle <- handles,
+              s = read_state(handle),
+              match?(%{status: :active}, s) and not replacing?(s) and not s.plan.impossible,
+              do: {handle, s}
+
+        case needing do
+          [] ->
+            []
+
+          active_handles ->
+            try do
+              delete_info = collect_deletions(world, id)
+
+              for {handle, _s} <- active_handles,
+                  batch =
+                    guard_hook(handle, fn s -> prepare_op(s, {:delete, id}, delete_info) end),
+                  batch != nil,
+                  do: {handle, batch}
+            catch
+              kind, reason ->
+                err_kind = error_kind(kind, reason)
+                for {handle, _s} <- active_handles, do: fail(handle, err_kind)
+                []
+            end
+        end
+    end
+  end
+
   def prepare(world, operation) do
     case attached(world.cache) do
       [] ->
         []
 
       handles ->
-        delete_info =
-          case operation do
-            {:delete, id} -> collect_deletions(world, id)
-            _ -> nil
-          end
-
         for handle <- handles,
-            batch =
-              guard_hook(handle, fn s -> prepare_op(s, operation, delete_info) end),
+            batch = guard_hook(handle, fn s -> prepare_op(s, operation, nil) end),
             batch != nil,
             do: {handle, batch}
     end
@@ -312,9 +340,8 @@ defmodule OdgnEcs.Subscription do
 
   # -- Hook internals ---------------------------------------------------------
 
-  defp handle_boundary(_world, handle, s, :close) do
-    detach_from_cache(handle)
-    save(handle, clear_buffers(handle.table, %{s | status: :disposed, resync_reason: nil}))
+  defp handle_boundary(_world, handle, _s, :close) do
+    dispose(handle)
   end
 
   defp handle_boundary(world, handle, s, :unconfirmed) do
@@ -470,16 +497,41 @@ defmodule OdgnEcs.Subscription do
   # -- Option validation & compilation ----------------------------------------
 
   defp validate_options!(opts) when is_list(opts) do
-    offset = Keyword.get(opts, :offset, 0)
-    limit = Keyword.get(opts, :limit, nil)
-    max_changes = Keyword.get(opts, :max_changes, 1_000)
-    max_bytes = Keyword.get(opts, :max_bytes, 1_048_576)
-    raw_select = Keyword.get(opts, :select, [])
+    offset =
+      case Keyword.fetch(opts, :offset) do
+        {:ok, v} -> v
+        :error -> 0
+      end
+
+    limit =
+      case Keyword.fetch(opts, :limit) do
+        {:ok, v} when is_integer(v) and v >= 0 and v <= @max_safe -> v
+        {:ok, v} -> raise(ArgumentError, "Invalid subscription limit: #{inspect(v)}")
+        :error -> nil
+      end
+
+    max_changes =
+      case Keyword.fetch(opts, :max_changes) do
+        {:ok, v} -> v
+        :error -> 1_000
+      end
+
+    max_bytes =
+      case Keyword.fetch(opts, :max_bytes) do
+        {:ok, v} -> v
+        :error -> 1_048_576
+      end
+
+    raw_select =
+      case Keyword.fetch(opts, :select) do
+        {:ok, v} -> v
+        :error -> []
+      end
 
     unless valid_non_neg?(offset),
       do: raise(ArgumentError, "Invalid subscription offset: #{inspect(offset)}")
 
-    unless is_nil(limit) or (valid_non_neg?(limit) and offset + limit <= @max_safe),
+    unless is_nil(limit) or offset + limit <= @max_safe,
       do: raise(ArgumentError, "Invalid subscription limit: #{inspect(limit)}")
 
     unless valid_non_neg?(max_changes) and max_changes >= 1,
@@ -537,7 +589,6 @@ defmodule OdgnEcs.Subscription do
           with_names: [],
           where: [],
           order_specs: [],
-          eval_names: [],
           fetch_names: [],
           select_defs: select_defs,
           select_names: select_names,
@@ -550,6 +601,12 @@ defmodule OdgnEcs.Subscription do
           Enum.map(q.order_by, fn {name, prop, dir} ->
             comp = Map.fetch!(q.components, name)
             col = Enum.find(comp.columns, &(&1.name == prop))
+
+            if col.type in [:json, :array] do
+              raise ArgumentError,
+                    "Query subscription order_by cannot sort on #{col.type} property '#{name}.#{prop}'."
+            end
+
             {name, prop, dir, col}
           end)
 
@@ -560,8 +617,7 @@ defmodule OdgnEcs.Subscription do
             {name, prop, op, val, col}
           end)
 
-        eval_names = Enum.uniq(q.with ++ Enum.map(order_specs, &elem(&1, 0)))
-        fetch_names = Enum.uniq(eval_names ++ select_names)
+        fetch_names = Enum.uniq(q.with ++ Enum.map(order_specs, &elem(&1, 0)) ++ select_names)
         relevant = MapSet.new(fetch_names)
 
         %{
@@ -570,7 +626,6 @@ defmodule OdgnEcs.Subscription do
           with_names: q.with,
           where: where_specs,
           order_specs: order_specs,
-          eval_names: eval_names,
           fetch_names: fetch_names,
           select_defs: select_defs,
           select_names: select_names,
@@ -583,49 +638,52 @@ defmodule OdgnEcs.Subscription do
   defp eids_filter(nil), do: nil
   defp eids_filter(list), do: MapSet.new(list)
 
-  defp rebuild_baseline(world, table, config) do
+  defp read_baseline(world, config) do
     plan = compile_plan(world, config)
-    {root_id, next_node_id, items} = populate_baseline(world, table, config, plan)
-    {plan, root_id, next_node_id, items}
+
+    if plan.impossible do
+      {plan, [], [], []}
+    else
+      fetch_names = Enum.uniq(Enum.map(plan.order_specs, &elem(&1, 0)) ++ plan.select_names)
+      rows = OdgnEcs.select(world, fetch_names, config.query_opts)
+
+      start_idx = config.offset
+      end_idx = if config.limit == nil, do: length(rows), else: start_idx + config.limit
+
+      {live_rev, items_rev, ets_rows, _idx} =
+        Enum.reduce(rows, {[], [], [], 0}, fn {id, data_map}, {l_acc, i_acc, e_acc, idx} ->
+          lt = lifetime!(world, id)
+
+          sort_key =
+            Enum.map(plan.order_specs, fn {name, prop, _, _} ->
+              case Map.get(data_map, name) do
+                nil -> nil
+                comp_data -> Map.get(comp_data, prop)
+              end
+            end)
+
+          live_entry = %{id: id, lifetime: lt, sort_key: sort_key}
+          e_acc = [{{:live, id}, live_entry} | e_acc]
+
+          if idx >= start_idx and idx < end_idx do
+            projected = Map.take(data_map, plan.select_names)
+            base_entry = %{id: id, lifetime: lt, sort_key: sort_key, components: projected}
+            item = %{id: id, lifetime: lt, components: projected}
+            {[live_entry | l_acc], [item | i_acc], [{{:base, id}, base_entry} | e_acc], idx + 1}
+          else
+            {[live_entry | l_acc], i_acc, e_acc, idx + 1}
+          end
+        end)
+
+      {plan, Enum.reverse(live_rev), ets_rows, Enum.reverse(items_rev)}
+    end
   end
 
-  defp populate_baseline(_world, _table, _config, %{impossible: true}), do: {nil, 1, []}
+  defp write_baseline(_table, [], []), do: {nil, 1}
 
-  defp populate_baseline(world, table, config, plan) do
-    fetch_names = Enum.uniq(Enum.map(plan.order_specs, &elem(&1, 0)) ++ plan.select_names)
-    rows = OdgnEcs.select(world, fetch_names, config.query_opts)
-
-    start_idx = config.offset
-    end_idx = if config.limit == nil, do: length(rows), else: start_idx + config.limit
-
-    {live_rev, items_rev, ets_rows, _idx} =
-      Enum.reduce(rows, {[], [], [], 0}, fn {id, data_map}, {l_acc, i_acc, e_acc, idx} ->
-        lt = lifetime!(world, id)
-
-        sort_key =
-          Enum.map(plan.order_specs, fn {name, prop, _, _} ->
-            case Map.get(data_map, name) do
-              nil -> nil
-              comp_data -> Map.get(comp_data, prop)
-            end
-          end)
-
-        live_entry = %{id: id, lifetime: lt, sort_key: sort_key}
-        e_acc = [{{:live, id}, live_entry} | e_acc]
-
-        if idx >= start_idx and idx < end_idx do
-          projected = Map.take(data_map, plan.select_names)
-          base_entry = %{id: id, lifetime: lt, sort_key: sort_key, components: projected}
-          item = %{id: id, lifetime: lt, components: projected}
-          {[live_entry | l_acc], [item | i_acc], [{{:base, id}, base_entry} | e_acc], idx + 1}
-        else
-          {[live_entry | l_acc], i_acc, e_acc, idx + 1}
-        end
-      end)
-
+  defp write_baseline(table, live_list, ets_rows) do
     if ets_rows != [], do: :ets.insert(table, ets_rows)
-    {root_id, next_node_id} = OrderTree.from_sorted(table, Enum.reverse(live_rev), 1)
-    {root_id, next_node_id, Enum.reverse(items_rev)}
+    OrderTree.from_sorted(table, live_list, 1)
   end
 
   # -- Per-entity ETS accessors -----------------------------------------------

@@ -72,12 +72,12 @@ const runScenario = async (
     }
     commit(baseStore);
     const rows = select(baseStore, opts.select ?? [], {
+      ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+      ...(opts.offset !== undefined ? { offset: opts.offset } : {}),
       ...(opts.orderBy ? { orderBy: opts.orderBy } : {}),
       ...(opts.with ? { with: opts.with } : {})
     });
-    const offset = opts.offset ?? 0;
-    const end = opts.limit === undefined ? rows.length : offset + opts.limit;
-    void rows.slice(offset, end);
+    void rows;
   }
   const rerunMs = performance.now() - baseStart;
   closeStore(baseStore);

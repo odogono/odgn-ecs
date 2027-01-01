@@ -25,7 +25,7 @@
           "s",
           {
             "with": ["score"],
-            "order_by": [["score", "v", "asc"]],
+            "order_by": [["score", "v"]],
             "select": ["score", "hp"]
           },
           [
@@ -172,7 +172,7 @@
           "page",
           {
             "with": ["score"],
-            "order_by": [["score", "v", "asc"]],
+            "order_by": [["score", "v"]],
             "offset": 1,
             "limit": 2,
             "select": ["score", "hp"]

@@ -2,7 +2,9 @@
   "components": [
     { "name": "hp", "columns": [{ "name": "v", "type": "int" }] },
     { "name": "note", "columns": [{ "name": "v", "type": "string" }] },
-    { "name": "other", "columns": [{ "name": "v", "type": "int" }] }
+    { "name": "other", "columns": [{ "name": "v", "type": "int" }] },
+    { "name": "meta", "columns": [{ "name": "v", "type": "json" }] },
+    { "name": "items", "columns": [{ "name": "v", "type": "array" }] }
   ],
   "entities": [
     { "id": "a", "components": { "hp": { "v": 10 } } },
@@ -21,7 +23,7 @@
           "s",
           {
             "with": ["hp"],
-            "order_by": [["hp", "v", "asc"]],
+            "order_by": [["hp", "v"]],
             "limit": 2,
             "select": ["hp"],
             "max_changes": 1
@@ -245,6 +247,12 @@
         ["fails", "argument_error", ["subscribe", "bad3", { "offset": -1 }]],
         ["fails", "argument_error", ["subscribe", "bad4", { "offset": 9007199254740991, "limit": 1 }]],
         ["fails", "argument_error", ["subscribe", "bad5", { "where": [["hp", "nope", 1]] }]],
+        ["fails", "argument_error", ["subscribe", "bad_null_limit", { "limit": null }]],
+        ["fails", "argument_error", ["subscribe", "bad_null_offset", { "offset": null }]],
+        ["fails", "argument_error", ["subscribe", "bad_null_changes", { "max_changes": null }]],
+        ["fails", "argument_error", ["subscribe", "bad_null_bytes", { "max_bytes": null }]],
+        ["fails", "argument_error", ["subscribe", "bad_json_order", { "with": ["meta"], "order_by": [["meta", "v"]] }]],
+        ["fails", "argument_error", ["subscribe", "bad_array_order", { "with": ["items"], "order_by": [["items", "v"]] }]],
         ["begin"],
         ["fails", "busy", ["subscribe", "bad_busy", { "max_changes": 0 }]],
         ["rollback"]

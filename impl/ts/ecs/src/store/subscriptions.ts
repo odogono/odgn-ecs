@@ -9,7 +9,6 @@ import type { Column, Component } from './component';
 import { identity, type EntityIdentity } from './identity';
 import {
   normaliseQuery,
-  query,
   select,
   type Condition,
   type Order,
@@ -17,6 +16,11 @@ import {
   type Store
 } from './index';
 import { checkJsonValue } from './json';
+import {
+  collectDeletionClosure,
+  safeErrorKind,
+  type DeletionClosure
+} from './observer-helpers';
 import { OrderTree } from './order-tree';
 import { colEqual, compareOrderValues, matchesCondition } from './query-eval';
 
@@ -104,7 +108,10 @@ export type QuerySubscriberHook = {
   close(): void;
   created(eid: Eid): void;
   defined(name: string): void;
-  deletion(id: Eid): (() => void) | undefined;
+  deletion(
+    id: Eid,
+    getClosure: () => DeletionClosure
+  ): (() => void) | undefined;
   fail(error: unknown): void;
   finish(count: number): void;
   open(replacement: boolean): void;
@@ -119,17 +126,18 @@ export type QuerySubscriberHook = {
 
 type OrderSpec = StoreOrder & { col: Column };
 
-type LiveEntry = {
+type SortableEntry = {
   id: Eid;
-  lifetime: string;
   sortKey: unknown[];
 };
 
-type BaselineEntry = {
-  components: Record<string, Data>;
-  id: Eid;
+type LiveEntry = SortableEntry & {
   lifetime: string;
-  sortKey: unknown[];
+};
+
+type BaselineEntry = SortableEntry & {
+  components: Record<string, Data>;
+  lifetime: string;
 };
 
 type PendingEntry =
@@ -184,6 +192,19 @@ const newFrame = (replacement = false): TxFrame => ({
 const validNonNegInt = (n: unknown): n is number =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 
+/** Safely define an own enumerable property for any legal Component name (e.g. `constructor`, `__proto__`). */
+const setOwn = <T>(target: Record<string, T>, key: string, value: T): void => {
+  Object.defineProperty(target, key, {
+    configurable: true,
+    enumerable: true,
+    value,
+    writable: true
+  });
+};
+
+const getOwn = <T>(record: Record<string, T>, key: string): T | undefined =>
+  Object.hasOwn(record, key) ? record[key] : undefined;
+
 const jsonBytes = (data: Data): number => {
   checkJsonValue(data);
   return encoder.encode(JSON.stringify(data)).length;
@@ -199,19 +220,10 @@ const mapPayloadBytes = (components: Record<string, Data | null>): number => {
   return total;
 };
 
-const errorKind = (error: unknown): string => {
-  if (!Error.isError?.(error)) {
-    return typeof error;
-  }
-  const proto = Object.getPrototypeOf(error);
-  return (
-    [TypeError, RangeError, SyntaxError].find(kind => kind.prototype === proto)
-      ?.name ?? 'Error'
-  );
-};
-
 const componentEqual = (c: Component, a: Data, b: Data): boolean =>
-  c.columns.every(col => colEqual(col, a[col.name], b[col.name]));
+  c.columns.every(col =>
+    colEqual(col, getOwn(a, col.name), getOwn(b, col.name))
+  );
 
 const diffComponents = (
   selectDefs: readonly Component[],
@@ -220,17 +232,17 @@ const diffComponents = (
 ): Record<string, Data | null> => {
   const diff: Record<string, Data | null> = {};
   for (const c of selectDefs) {
-    const prev = base[c.name];
-    const next = curr[c.name];
+    const prev = getOwn(base, c.name);
+    const next = getOwn(curr, c.name);
     if (prev === undefined && next === undefined) {
       continue;
     }
     if (prev !== undefined && next === undefined) {
-      diff[c.name] = null;
+      setOwn(diff, c.name, null);
     } else if (prev === undefined && next !== undefined) {
-      diff[c.name] = next;
+      setOwn(diff, c.name, next);
     } else if (!componentEqual(c, prev!, next!)) {
-      diff[c.name] = next!;
+      setOwn(diff, c.name, next!);
     }
   }
   return diff;
@@ -238,7 +250,6 @@ const diffComponents = (
 
 type CompiledPlan = {
   eidsFilter: Set<Eid> | null;
-  evalNames: string[];
   fetchNames: string[];
   impossible: boolean;
   orderSpecs: OrderSpec[];
@@ -270,7 +281,6 @@ const compileQuery = (
   if (!fullQuery) {
     return {
       eidsFilter: rawQuery.eids ? new Set(rawQuery.eids) : null,
-      evalNames: [],
       fetchNames: [],
       impossible: true,
       orderSpecs: [],
@@ -286,21 +296,22 @@ const compileQuery = (
   const orderSpecs: OrderSpec[] = fullQuery.orderBy.map(o => {
     const comp = store.components.get(o.name)!;
     const col = comp.columns.find(c => c.name === o.prop)!;
+    if (col.type === 'json' || col.type === 'array') {
+      throw new TypeError(
+        `Query subscription orderBy cannot sort on ${col.type} property '${o.name}.${o.prop}'.`
+      );
+    }
     return { ...o, col };
   });
 
-  const evalSet = new Set<string>([
-    ...fullQuery.with,
-    ...orderSpecs.map(o => o.name)
-  ]);
   const relevant = new Set<string>([
-    ...evalSet,
+    ...fullQuery.with,
+    ...orderSpecs.map(o => o.name),
     ...selectDefs.map(c => c.name)
   ]);
 
   return {
     eidsFilter: fullQuery.eids ? new Set(fullQuery.eids) : null,
-    evalNames: [...evalSet],
     fetchNames: [...relevant],
     impossible: false,
     orderSpecs,
@@ -313,33 +324,12 @@ const compileQuery = (
   };
 };
 
-// Collect all cascade-deleted Entities (even those with no Components) and
-// nullified (holder, component) pairs before a backend delete executes.
-const collectDeletions = (
-  store: Store,
-  id: Eid
-): { deleted: Eid[]; nullified: [Eid, string][] } => {
-  const deleted = new Set<Eid>([id]);
-  const nullified: [Eid, string][] = [];
-  for (const target of deleted) {
-    for (const { columns, name } of store.components.values()) {
-      for (const col of columns) {
-        if (col.type !== 'eid' || col.onDelete === 'restrict') {
-          continue;
-        }
-        for (const holder of query(store, {
-          where: [[name, col.name, target]]
-        })) {
-          if (col.onDelete === 'cascade') {
-            deleted.add(holder);
-          } else {
-            nullified.push([holder, name]);
-          }
-        }
-      }
-    }
-  }
-  return { deleted: [...deleted], nullified };
+type BuiltBaseline = {
+  baseline: Map<Eid, BaselineEntry>;
+  items: QuerySubscriptionItem[];
+  liveEntries: Map<Eid, LiveEntry>;
+  liveTree: OrderTree<LiveEntry>;
+  plan: CompiledPlan;
 };
 
 class QuerySubscriptionState {
@@ -359,8 +349,8 @@ class QuerySubscriptionState {
 
   private plan!: CompiledPlan;
   private liveTree!: OrderTree<LiveEntry>;
-  private readonly liveEntries = new Map<Eid, LiveEntry>();
-  private readonly baseline = new Map<Eid, BaselineEntry>();
+  private liveEntries = new Map<Eid, LiveEntry>();
+  private baseline = new Map<Eid, BaselineEntry>();
   private readonly pending = new Map<Eid, PendingEntry>();
   private readonly sortKeyChanged = new Set<Eid>();
   private pendingBytes = 0;
@@ -396,9 +386,10 @@ class QuerySubscriptionState {
 
   /** Validate, capture initial baseline and attach to Store commit hooks. */
   init(): QuerySubscriptionItem[] {
-    const items = this.rebuildBaseline(this.store!);
+    const built = this.buildBaseline(this.store!);
+    this.installBaseline(built);
     this.attach(this.store!);
-    return items;
+    return built.items;
   }
 
   private attach(store: Store) {
@@ -406,7 +397,7 @@ class QuerySubscriptionState {
       close: () => this.disposeInternal(),
       created: eid => this.onCreated(eid),
       defined: name => this.onDefined(name),
-      deletion: id => this.prepareDeletion(id),
+      deletion: (id, getClosure) => this.prepareDeletion(id, getClosure),
       fail: error => this.fail(error),
       finish: count => this.onFinish(count),
       open: replacement => this.onOpen(replacement),
@@ -417,8 +408,11 @@ class QuerySubscriptionState {
     });
   }
 
-  private compareLive = (a: LiveEntry, b: LiveEntry): number => {
-    const specs = this.plan.orderSpecs;
+  private compareBySortKey(
+    specs: readonly OrderSpec[],
+    a: SortableEntry,
+    b: SortableEntry
+  ): number {
     for (let i = 0; i < specs.length; i++) {
       const spec = specs[i]!;
       const c = compareOrderValues(
@@ -432,7 +426,7 @@ class QuerySubscriptionState {
       }
     }
     return a.id - b.id;
-  };
+  }
 
   private sortKeysEqual(a: unknown[], b: unknown[]): boolean {
     const specs = this.plan.orderSpecs;
@@ -445,39 +439,27 @@ class QuerySubscriptionState {
     return true;
   }
 
-  private compareBaseKeys(a: BaselineEntry, b: BaselineEntry): number {
-    const specs = this.plan.orderSpecs;
-    for (let i = 0; i < specs.length; i++) {
-      const spec = specs[i]!;
-      const c = compareOrderValues(
-        spec.col,
-        spec.dir,
-        a.sortKey[i],
-        b.sortKey[i]
-      );
-      if (c !== 0) {
-        return c;
-      }
-    }
-    return a.id - b.id;
-  }
-
-  private rebuildBaseline(store: Store): QuerySubscriptionItem[] {
+  /**
+   * Compile and read the fresh baseline without mutating existing subscription
+   * state, so any read failure leaves the handle intact.
+   */
+  private buildBaseline(store: Store): BuiltBaseline {
     const plan = compileQuery(store, this.rawQuery, this.rawSelect);
-    this.plan = plan;
-    this.liveEntries.clear();
-    this.baseline.clear();
-    this.pending.clear();
-    this.sortKeyChanged.clear();
-    this.pendingBytes = 0;
-    this.frames.length = 0;
+    const compare = (a: LiveEntry, b: LiveEntry) =>
+      this.compareBySortKey(plan.orderSpecs, a, b);
+    const liveEntries = new Map<Eid, LiveEntry>();
+    const baseline = new Map<Eid, BaselineEntry>();
 
     if (plan.impossible || !plan.query) {
-      this.liveTree = new OrderTree(this.compareLive);
-      return [];
+      return {
+        baseline,
+        items: [],
+        liveEntries,
+        liveTree: new OrderTree(compare),
+        plan
+      };
     }
 
-    // Fetch all matching entities in query order with orderBy + select components
     const fetchNames = [
       ...new Set([...plan.orderSpecs.map(o => o.name), ...plan.selectNames])
     ];
@@ -496,21 +478,23 @@ class QuerySubscriptionState {
     for (let i = 0; i < rows.length; i++) {
       const [id, dataMap] = rows[i]!;
       const lifetime = identity(store, id).lifetime;
-      const sortKey = plan.orderSpecs.map(
-        o => dataMap[o.name]?.[o.prop] ?? null
-      );
+      const sortKey = plan.orderSpecs.map(o => {
+        const comp = getOwn(dataMap, o.name);
+        return comp === undefined ? null : (getOwn(comp, o.prop) ?? null);
+      });
       const entry: LiveEntry = { id, lifetime, sortKey };
       liveList.push(entry);
-      this.liveEntries.set(id, entry);
+      liveEntries.set(id, entry);
 
       if (i >= start && i < end) {
         const projected: Record<string, Data> = {};
         for (const name of plan.selectNames) {
-          if (dataMap[name] !== undefined) {
-            projected[name] = dataMap[name]!;
+          const val = getOwn(dataMap, name);
+          if (val !== undefined) {
+            setOwn(projected, name, val);
           }
         }
-        this.baseline.set(id, {
+        baseline.set(id, {
           components: structuredClone(projected),
           id,
           lifetime,
@@ -524,8 +508,24 @@ class QuerySubscriptionState {
       }
     }
 
-    this.liveTree = new OrderTree(this.compareLive, liveList);
-    return items;
+    return {
+      baseline,
+      items,
+      liveEntries,
+      liveTree: new OrderTree(compare, liveList),
+      plan
+    };
+  }
+
+  private installBaseline(built: BuiltBaseline) {
+    this.plan = built.plan;
+    this.liveTree = built.liveTree;
+    this.liveEntries = built.liveEntries;
+    this.baseline = built.baseline;
+    this.pending.clear();
+    this.sortKeyChanged.clear();
+    this.pendingBytes = 0;
+    this.frames.length = 0;
   }
 
   private clearBuffers() {
@@ -565,7 +565,7 @@ class QuerySubscriptionState {
     }
     this._status = 'failed';
     this.resyncReason = undefined;
-    this.errorKind = errorKind(error);
+    this.errorKind = safeErrorKind(error);
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     this.store = undefined;
@@ -717,11 +717,14 @@ class QuerySubscriptionState {
     };
   }
 
-  private prepareDeletion(id: Eid): (() => void) | undefined {
+  private prepareDeletion(
+    _id: Eid,
+    getClosure: () => DeletionClosure
+  ): (() => void) | undefined {
     if (this._status !== 'active' || this.replacing || this.plan.impossible) {
       return undefined;
     }
-    const { deleted, nullified } = collectDeletions(this.store!, id);
+    const { deleted, nullified } = getClosure();
     return () => {
       if (this._status !== 'active' || this.replacing) {
         return;
@@ -753,20 +756,23 @@ class QuerySubscriptionState {
     }
     const plan = this.plan;
     for (const req of plan.withNames) {
-      if (dataMap[req] === undefined) {
+      if (!Object.hasOwn(dataMap, req)) {
         return null;
       }
     }
     for (const cond of plan.where) {
-      const compData = dataMap[cond.name];
+      const compData = getOwn(dataMap, cond.name);
       if (compData === undefined) {
         return null;
       }
-      if (!matchesCondition(cond, compData[cond.prop])) {
+      if (!matchesCondition(cond, getOwn(compData, cond.prop))) {
         return null;
       }
     }
-    const sortKey = plan.orderSpecs.map(o => dataMap[o.name]?.[o.prop] ?? null);
+    const sortKey = plan.orderSpecs.map(o => {
+      const comp = getOwn(dataMap, o.name);
+      return comp === undefined ? null : (getOwn(comp, o.prop) ?? null);
+    });
     return { id, lifetime: identity(store, id).lifetime, sortKey };
   }
 
@@ -778,8 +784,9 @@ class QuerySubscriptionState {
     }
     const out: Record<string, Data> = {};
     for (const name of this.plan.selectNames) {
-      if (dataMap[name] !== undefined) {
-        out[name] = structuredClone(dataMap[name]!);
+      const val = getOwn(dataMap, name);
+      if (val !== undefined) {
+        setOwn(out, name, structuredClone(val));
       }
     }
     return out;
@@ -798,7 +805,7 @@ class QuerySubscriptionState {
       return this.extractProjected(cached);
     }
     const raw = select(store, this.plan.selectNames, { eids: [id] })[0]?.[1];
-    return raw ? structuredClone(raw) : {};
+    return raw ? this.extractProjected(raw) : {};
   }
 
   private rankInWindow(rank: number): boolean {
@@ -1070,12 +1077,13 @@ class QuerySubscriptionState {
 
     kList.sort((a, b) => a.rank - b.rank);
     const inverted = new Set<Eid>();
+    const specs = this.plan.orderSpecs;
 
     // Check 1: inversions among elements of K itself
     let maxBase = kList[0]!.base;
     for (let i = 1; i < kList.length; i++) {
       const item = kList[i]!;
-      if (this.compareBaseKeys(item.base, maxBase) < 0) {
+      if (this.compareBySortKey(specs, item.base, maxBase) < 0) {
         inverted.add(item.id);
       } else {
         maxBase = item.base;
@@ -1084,7 +1092,7 @@ class QuerySubscriptionState {
     let minBase = kList.at(-1)!.base;
     for (let i = kList.length - 2; i >= 0; i--) {
       const item = kList[i]!;
-      if (this.compareBaseKeys(item.base, minBase) > 0) {
+      if (this.compareBySortKey(specs, item.base, minBase) > 0) {
         inverted.add(item.id);
       } else {
         minBase = item.base;
@@ -1110,7 +1118,7 @@ class QuerySubscriptionState {
           break;
         }
       }
-      if (lastLeftU && this.compareBaseKeys(item.base, lastLeftU) < 0) {
+      if (lastLeftU && this.compareBySortKey(specs, item.base, lastLeftU) < 0) {
         inverted.add(item.id);
       }
       prevRank = item.rank;
@@ -1128,7 +1136,10 @@ class QuerySubscriptionState {
           break;
         }
       }
-      if (lastRightU && this.compareBaseKeys(item.base, lastRightU) > 0) {
+      if (
+        lastRightU &&
+        this.compareBySortKey(specs, item.base, lastRightU) > 0
+      ) {
         inverted.add(item.id);
       }
       nextRank = item.rank;
@@ -1282,10 +1293,12 @@ class QuerySubscriptionState {
       return { status: 'busy' };
     }
 
-    const items = this.rebuildBaseline(store);
+    // Build replacement baseline completely before mutating handle state.
+    const built = this.buildBaseline(store);
+    this.installBaseline(built);
     this._status = 'active';
     this.resyncReason = undefined;
-    return { items, status: 'ok' };
+    return { items: built.items, status: 'ok' };
   }
 
   handle(): QuerySubscription {
@@ -1301,29 +1314,54 @@ class QuerySubscriptionState {
   }
 }
 
-const checkStringList = (value: unknown, label: string): readonly string[] => {
+const checkStringList = (value: unknown, label: string): string[] => {
   if (!Array.isArray(value) || value.some(v => typeof v !== 'string')) {
     throw new TypeError(`Invalid subscription ${label}: expected string array`);
   }
-  return value;
+  return [...value];
+};
+
+const snapshotCondition = (c: Condition): Condition => {
+  if (!Array.isArray(c)) {
+    throw new TypeError(`Unknown query condition: ${JSON.stringify(c)}`);
+  }
+  if (c.length === 3) {
+    return [c[0], c[1], structuredClone(c[2])] as Condition;
+  }
+  if (c.length === 4) {
+    return [c[0], c[1], c[2], structuredClone(c[3])] as Condition;
+  }
+  return [...c] as unknown as Condition;
+};
+
+const snapshotOrder = (o: Order): Order => {
+  if (!Array.isArray(o)) {
+    throw new TypeError(`Unknown query order: ${JSON.stringify(o)}`);
+  }
+  return [...o] as unknown as Order;
 };
 
 const validateOptions = (options: QuerySubscriptionOptions) => {
   if (typeof options !== 'object' || options === null) {
     throw new TypeError('Invalid subscription options');
   }
-  const offset = options.offset ?? 0;
-  const limit = options.limit ?? null;
-  const maxChanges = options.maxChanges ?? 1000;
-  const maxBytes = options.maxBytes ?? 1_048_576;
+  const offset = options.offset === undefined ? 0 : options.offset;
+  const maxChanges =
+    options.maxChanges === undefined ? 1000 : options.maxChanges;
+  const maxBytes =
+    options.maxBytes === undefined ? 1_048_576 : options.maxBytes;
 
   if (!validNonNegInt(offset)) {
     throw new TypeError(`Invalid subscription offset: ${String(offset)}`);
   }
-  if (limit !== null) {
-    if (!validNonNegInt(limit) || offset + limit > MAX_SAFE) {
-      throw new TypeError(`Invalid subscription limit: ${String(limit)}`);
+  let limit: number | null = null;
+  if (options.limit !== undefined) {
+    if (!validNonNegInt(options.limit) || offset + options.limit > MAX_SAFE) {
+      throw new TypeError(
+        `Invalid subscription limit: ${String(options.limit)}`
+      );
     }
+    limit = options.limit;
   }
   if (!validNonNegInt(maxChanges) || maxChanges < 1) {
     throw new TypeError(
@@ -1338,13 +1376,37 @@ const validateOptions = (options: QuerySubscriptionOptions) => {
       ? []
       : checkStringList(options.select, 'select');
 
+  if (options.with !== undefined && !Array.isArray(options.with)) {
+    throw new TypeError('Invalid subscription with: expected string array');
+  }
+  if (options.where !== undefined && !Array.isArray(options.where)) {
+    throw new TypeError('Invalid subscription where: expected array');
+  }
+  if (options.orderBy !== undefined && !Array.isArray(options.orderBy)) {
+    throw new TypeError('Invalid subscription orderBy: expected array');
+  }
+  if (options.eids !== undefined && !Array.isArray(options.eids)) {
+    throw new TypeError('Invalid subscription eids: expected array');
+  }
+
+  // Snapshot all caller-owned arrays and nested operands so the query stays fixed.
   const rawQuery: QueryOptions = {
-    ...(options.eids !== undefined ? { eids: options.eids } : {}),
-    ...(options.orderBy !== undefined ? { orderBy: options.orderBy } : {}),
-    ...(options.where !== undefined ? { where: options.where } : {}),
-    ...(options.with !== undefined ? { with: options.with } : {})
+    ...(options.eids !== undefined ? { eids: [...options.eids] } : {}),
+    ...(options.orderBy !== undefined
+      ? { orderBy: options.orderBy.map(snapshotOrder) }
+      : {}),
+    ...(options.where !== undefined
+      ? { where: options.where.map(snapshotCondition) }
+      : {}),
+    ...(options.with !== undefined ? { with: [...options.with] } : {})
   };
   return { limit, maxBytes, maxChanges, offset, rawQuery, rawSelect };
+};
+
+/** @internal Shared lazy deletion closure helper for StoreTransactions */
+export const createDeletionClosure = (store: Store, id: Eid) => {
+  let cached: DeletionClosure | undefined;
+  return () => (cached ??= collectDeletionClosure(store, id));
 };
 
 /**

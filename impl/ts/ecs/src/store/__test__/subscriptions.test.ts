@@ -10,6 +10,7 @@ import {
   type QuerySubscriptionItem
 } from '../../index';
 import type { StoreBackend } from '../backend';
+import { identity } from '../identity';
 import {
   begin,
   closeStore,
@@ -20,7 +21,6 @@ import {
   deleteEntity,
   ensureEntity,
   forkWorld,
-  identity,
   memoryBackend,
   openStore,
   put,
@@ -413,6 +413,193 @@ describe('Query subscriptions (TypeScript specifics)', () => {
         hp: { v: 99 }
       });
     }
+  });
+
+  test('failed resync preserves existing baseline and queued updates', () => {
+    const inner = memoryBackend();
+    let failSelect = false;
+    const backend: StoreBackend = {
+      ...inner,
+      select(q, selected) {
+        if (failSelect) {
+          failSelect = false;
+          throw new Error('transient select error');
+        }
+        return inner.select(q, selected);
+      }
+    };
+
+    const store = openStore(backend);
+    onTestFinished(() => closeStore(store));
+    define(store, component('hp', [{ name: 'v', type: 'int' }]));
+    const e1 = createEntity(store);
+    put(store, e1, 'hp', { v: 10 });
+
+    const subRes = subscribeQuery(store, { select: ['hp'], with: ['hp'] });
+    expect(subRes.status).toBe('ok');
+    if (subRes.status !== 'ok') {
+      return;
+    }
+    const sub = subRes.subscription;
+
+    put(store, e1, 'hp', { v: 20 });
+    failSelect = true;
+    expect(() => sub.resync()).toThrow('transient select error');
+    expect(sub.status).toBe('active');
+
+    // Queued update must still be delivered on pull (not silently lost)
+    const pulled = sub.pull();
+    expect(pulled.status).toBe('ok');
+    if (pulled.status === 'ok') {
+      expect(pulled.delta.updated.length).toBe(1);
+      expect(pulled.delta.updated[0]!.id).toBe(e1);
+      expect(pulled.delta.updated[0]!.components).toEqual({ hp: { v: 20 } });
+    }
+  });
+
+  test('caller mutations to query arrays and nested operands do not alter a fixed subscription', () => {
+    const store = openStore();
+    onTestFinished(() => closeStore(store));
+    define(store, component('hp', [{ name: 'v', type: 'int' }]));
+    define(store, component('other', [{ name: 'v', type: 'int' }]));
+
+    const e1 = createEntity(store);
+    const e2 = createEntity(store);
+    put(store, e1, 'hp', { v: 1 });
+    put(store, e2, 'other', { v: 2 });
+
+    const withArr = ['hp'];
+    const allowed = [1];
+    const whereArr: ['hp', 'v', 'in', number[]][] = [
+      ['hp', 'v', 'in', allowed]
+    ];
+    const eidsArr = [e1];
+    const selectArr = ['hp'];
+
+    const subRes = subscribeQuery(store, {
+      eids: eidsArr,
+      select: selectArr,
+      where: whereArr,
+      with: withArr
+    });
+    expect(subRes.status).toBe('ok');
+    if (subRes.status !== 'ok') {
+      return;
+    }
+    const sub = subRes.subscription;
+
+    // Mutate every caller-owned array after subscribing
+    withArr[0] = 'other';
+    allowed.length = 0;
+    whereArr.length = 0;
+    eidsArr[0] = e2;
+    selectArr[0] = 'other';
+
+    // Rewriting hp = 1 must still match the original `allowed = [1]`
+    put(store, e1, 'hp', { v: 1 });
+    expect(sub.pull()).toEqual({
+      delta: { entered: [], left: [], moved: [], updated: [] },
+      status: 'ok'
+    });
+
+    // resync() must still run the original fixed query
+    const resynced = sub.resync();
+    expect(resynced.status).toBe('ok');
+    if (resynced.status === 'ok') {
+      expect(resynced.items.length).toBe(1);
+      expect(resynced.items[0]!.id).toBe(e1);
+      expect(resynced.items[0]!.components).toEqual({ hp: { v: 1 } });
+    }
+  });
+
+  test('component names colliding with Object.prototype properties such as constructor work safely', () => {
+    const store = openStore();
+    onTestFinished(() => closeStore(store));
+    define(store, component('constructor', [{ name: 'v', type: 'int' }]));
+    define(store, component('hp', [{ name: 'v', type: 'int' }]));
+
+    const subReq = subscribeQuery(store, {
+      select: ['constructor'],
+      with: ['constructor']
+    });
+    const subOpt = subscribeQuery(store, {
+      select: ['constructor'],
+      with: ['hp']
+    });
+    expect(subReq.status).toBe('ok');
+    expect(subOpt.status).toBe('ok');
+    if (subReq.status !== 'ok' || subOpt.status !== 'ok') {
+      return;
+    }
+
+    // Bare entity has no `constructor` component
+    const bare = createEntity(store);
+    expect(subReq.subscription.pull()).toEqual({
+      delta: { entered: [], left: [], moved: [], updated: [] },
+      status: 'ok'
+    });
+
+    // Optional `constructor` absent on entity matching `hp` must not read Object.prototype.constructor
+    put(store, bare, 'hp', { v: 5 });
+    const optPull = subOpt.subscription.pull();
+    expect(optPull.status).toBe('ok');
+    if (optPull.status === 'ok') {
+      expect(optPull.delta.entered.length).toBe(1);
+      expect(optPull.delta.entered[0]!.components).toEqual({});
+    }
+
+    // Adding actual `constructor` component enters subReq and updates subOpt
+    put(store, bare, 'constructor', { v: 7 });
+    const reqPull = subReq.subscription.pull();
+    expect(reqPull.status).toBe('ok');
+    if (reqPull.status === 'ok') {
+      expect(reqPull.delta.entered.length).toBe(1);
+      expect(reqPull.delta.entered[0]!.components).toEqual({
+        constructor: { v: 7 }
+      });
+    }
+  });
+
+  test('subscription read failure during cascade deletion isolates fault and lets deleteEntity succeed', () => {
+    const inner = memoryBackend();
+    let failSelect = false;
+    const backend: StoreBackend = {
+      ...inner,
+      select(q, selected) {
+        if (failSelect) {
+          throw new Error('select failed during deletion capture');
+        }
+        return inner.select(q, selected);
+      }
+    };
+
+    const store = openStore(backend);
+    onTestFinished(() => closeStore(store));
+    define(store, component('hp', [{ name: 'v', type: 'int' }]));
+    define(
+      store,
+      component('owner', [{ name: 'v', onDelete: 'cascade', type: 'eid' }])
+    );
+
+    const parent = createEntity(store);
+    const child = createEntity(store);
+    put(store, parent, 'hp', { v: 10 });
+    put(store, child, 'owner', { v: parent });
+
+    const subRes = subscribeQuery(store, { select: ['hp'], with: ['hp'] });
+    expect(subRes.status).toBe('ok');
+    if (subRes.status !== 'ok') {
+      return;
+    }
+
+    failSelect = true;
+    deleteEntity(store, parent);
+    failSelect = false;
+
+    // Gameplay deletion succeeded despite subscription capture fault
+    expect(inner.exists(parent)).toBe(false);
+    expect(inner.exists(child)).toBe(false);
+    expect(subRes.subscription.status).toBe('failed');
   });
 
   test('randomized stress test matches fresh query across sort ties, pagination and lifetimes', () => {

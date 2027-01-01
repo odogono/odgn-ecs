@@ -257,7 +257,7 @@ A Change Scope groups pending changes so they can be kept or undone together. `@
 
 - Accepts shared query options (`with`, `where`, `eids`, `orderBy`, `limit`), `offset` (default `0`), optional `select` (projected Component names), and bounded retention (`maxChanges` default `1000`, `maxBytes` default `1048576`). Returns `{ status: 'busy' }` during an open transaction/savepoint or active execution, or `{ status: 'ok', subscription, items }` with detached ordered `{ id, lifetime, components }` rows.
 - `subscription.pull()` returns a coalesced detached `QueryDelta` (`left`, `entered`, `moved`, `updated` with 0-based final window indices), `{ status: 'resync_required', reason }` (`overflow`, `world_replaced`, `schema_changed`, or `unconfirmed_commit`), `{ status: 'busy' }`, `{ status: 'disposed' }`, or `{ status: 'failed', error: 'subscription_failed', errorKind }`.
-- `subscription.resync()` re-runs the query, resets the baseline and returns fresh detached `items` (valid on both `resync_required` and `active` handles). `subscription.dispose()` detaches and frees state idempotently.
+- `subscription.resync()` re-runs the query, resets the baseline and returns fresh detached `items` (valid on both `resync_required` and `active` handles). `subscription.dispose()` detaches and frees state idempotently. `subscription.status` reports `'active' | 'resync_required' | 'disposed' | 'failed'`.
 
 ## Systems: `src/store/system.ts`
 

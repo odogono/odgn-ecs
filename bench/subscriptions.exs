@@ -62,12 +62,13 @@ defmodule SubBench do
           end
 
           :ok = OdgnEcs.commit(w1)
-          rows = OdgnEcs.select(w1, select_names, q_opts)
-
-          _sliced =
+          select_opts =
             if limit == nil,
-              do: Enum.drop(rows, offset),
-              else: rows |> Enum.drop(offset) |> Enum.take(limit)
+              do: q_opts,
+              else: Keyword.put(q_opts, :limit, offset + limit)
+
+          rows = OdgnEcs.select(w1, select_names, select_opts)
+          _sliced = Enum.drop(rows, offset)
         end
       end)
 
