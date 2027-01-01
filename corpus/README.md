@@ -7,6 +7,7 @@ This table is the one index of suites and runners; other docs point here rather 
 | Suite                         | What it checks                                                                                   | Core runners (memory, and Elixir Mnesia)                                                               | SQLite runners                                                                                                       |
 | ----------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
 | [`query/`](query)             | queries                                                                                          | `impl/ts/ecs/src/store/__test__/conformance.test.ts`, `impl/elixir/odgn_ecs/test/conformance_test.exs` | `impl/ts/ecs-sqlite/src/__test__/conformance.test.ts`, `impl/elixir/odgn_ecs_sqlite/test/conformance_test.exs`       |
+| [`subscriptions/`](subscriptions) | Query subscriptions, incremental deltas, coalescing, pagination, retention, resync and lifetimes | the same                                                                                               | the same                                                                                                             |
 | [`inspection/`](inspection)   | Entity, Component Definition, Reference and Change set reads, Recordings, pages and busy results | the same                                                                                               | the same                                                                                                             |
 | [`changes/`](changes)         | transactions, savepoints and change sets                                                         | the same                                                                                               | the same                                                                                                             |
 | [`references/`](references)   | Reference actions on delete                                                                      | the same                                                                                               | the same                                                                                                             |
@@ -61,7 +62,7 @@ Each file builds one World and runs cases against it:
   - `limit`: a number.
 - **`select`** (optional): component names to read with each result. `expect` is then a list of `[label, {component: data}]`, holding only the selected components the entity has. Without `select`, `expect` lists labels in order.
 
-## Store-op cases (`inspection/`, `changes/`, `references/`, `definitions/`, `values/`, `host/`)
+## Store-op cases (`subscriptions/`, `inspection/`, `changes/`, `references/`, `definitions/`, `values/`, `host/`)
 
 Each case builds the World from `components` and `entities`, as the query cases do, and takes its change set. It then runs `ops` in order, takes the change set again, and compares it with `expect`.
 
@@ -93,6 +94,10 @@ Each case builds the World from `components` and `entities`, as the query cases 
     - `[sequence, "transaction", execution, outcome, commit]` uses null when there are no committed changes. A retry or rollback after `unknown` can add another row with the same execution and a later sequence.
     - `[sequence, "change", component, commit]` links a change to its commit.
   - `["detach", name]` stops collection and keeps the history readable.
+  - `["subscribe", name, options, expected_items]` creates a named Query subscription (`options`: query options plus optional `offset`, `select`, `max_changes` and `max_bytes`). Checks `expected_items` (`[{"id": label, "lifetime"?: name, "components": {...}}]`) when supplied, checks each live identity, and seeds a reference client verified against a fresh Store `select` (with `offset` and `limit`).
+  - `["pull_subscription", name, expected]` pulls the next coalesced Query delta (or checks `busy`, `resync_required` with `reason`, or `disposed`). On `ok`, checks `left`, `entered`, `moved` and `updated` (with label IDs and optional earlier `inspect_lifetime` names), applies the delta to the reference client and compares the result with a fresh Store `select`.
+  - `["resync_subscription", name, expected]` resynchronises a Query subscription (or checks `busy` or `disposed`), resets the reference client and compares the returned `items` with a fresh Store `select`.
+  - `["dispose_subscription", name]` disposes the named Query subscription (idempotent).
   - `["inspect_busy", label]` expects all inspection reads and recording attachment to return `busy`, including invalid pages and recording limits.
   - `["get", label, component, data]`: the entity's component, or `null` when it hasn't one.
   - `["query", query, expect]`: runs a query (and `select` when `query` includes `"select": [component, ...]`), including inside open transactions and savepoints where inspection returns `busy`. `query` accepts the same options as `query/*.json` (`with`, `where`, `eids`, `order_by`, `limit`, plus optional `select`). Without `select`, `expect` lists labels in order; with `select`, `expect` lists `[label, {component: data}]`.

@@ -10,7 +10,7 @@ defmodule OdgnEcs.ConformanceTest do
   alias OdgnEcs.{ConformanceRunner, Corpus, CorpusBackends}
 
   # The suites whose cases are store ops, checked against a change set
-  @op_suites ~w(changes references definitions values host inspection)
+  @op_suites ~w(subscriptions changes references definitions values host inspection)
 
   # Each suite is read once, then its cases run once per backend
   for {suite, runner} <-
@@ -255,6 +255,45 @@ defmodule OdgnEcs.ConformanceTest do
     assert step == %{"status" => "ok", "value" => want}
   end
 
+  defp assert_entry(["subscribe", _name, _opts | rest], step, trace, _systems) do
+    assert %{"status" => "ok", "value" => %{"items" => items, "matches_fresh" => true}} = step
+
+    case rest do
+      [expected] ->
+        assert_sub_items(items, expected, trace)
+
+      [] ->
+        :ok
+    end
+  end
+
+  defp assert_entry(["pull_subscription", _name, want], step, trace, _systems) do
+    assert %{"status" => "ok", "value" => got} = step
+    assert got["status"] == want["status"]
+
+    case want["status"] do
+      "resync_required" ->
+        assert got["reason"] == want["reason"]
+
+      "ok" ->
+        assert got["matches_fresh"] == true
+        assert_sub_delta(got["delta"], want["delta"], trace)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp assert_entry(["resync_subscription", _name, want], step, trace, _systems) do
+    assert %{"status" => "ok", "value" => got} = step
+    assert got["status"] == want["status"]
+
+    if want["status"] == "ok" do
+      assert got["matches_fresh"] == true
+      assert_sub_items(got["items"], want["items"], trace)
+    end
+  end
+
   defp assert_entry(["inspect_busy", _label], step, _trace, _systems) do
     assert step == %{"status" => "ok", "value" => List.duplicate("busy", 11)}
   end
@@ -328,5 +367,65 @@ defmodule OdgnEcs.ConformanceTest do
 
   defp assert_entry(_op, step, _trace, _systems) do
     assert step["status"] == "ok"
+  end
+
+  defp assert_sub_items(got, want, trace) do
+    ids = trace["ids"]
+    lifetimes = trace["lifetimes"]
+    assert length(got) == length(want)
+
+    for {g, w} <- Enum.zip(got, want) do
+      assert g["id"] == Map.fetch!(ids, w["id"])
+      assert g["components"] == ConformanceRunner.resolve(w["components"], ids)
+
+      if Map.has_key?(w, "lifetime") do
+        assert g["lifetime"] == Map.fetch!(lifetimes, w["lifetime"])
+      end
+    end
+  end
+
+  defp assert_sub_delta(got, want, trace) do
+    ids = trace["ids"]
+    lifetimes = trace["lifetimes"]
+
+    assert length(got["left"]) == length(want["left"])
+
+    for {g, w} <- Enum.zip(got["left"], want["left"]) do
+      assert g["id"] == Map.fetch!(ids, w["id"])
+
+      if Map.has_key?(w, "lifetime"),
+        do: assert(g["lifetime"] == Map.fetch!(lifetimes, w["lifetime"]))
+    end
+
+    assert length(got["entered"]) == length(want["entered"])
+
+    for {g, w} <- Enum.zip(got["entered"], want["entered"]) do
+      assert g["id"] == Map.fetch!(ids, w["id"])
+      assert g["index"] == w["index"]
+      assert g["components"] == ConformanceRunner.resolve(w["components"], ids)
+
+      if Map.has_key?(w, "lifetime"),
+        do: assert(g["lifetime"] == Map.fetch!(lifetimes, w["lifetime"]))
+    end
+
+    assert length(got["moved"]) == length(want["moved"])
+
+    for {g, w} <- Enum.zip(got["moved"], want["moved"]) do
+      assert g["id"] == Map.fetch!(ids, w["id"])
+      assert g["index"] == w["index"]
+
+      if Map.has_key?(w, "lifetime"),
+        do: assert(g["lifetime"] == Map.fetch!(lifetimes, w["lifetime"]))
+    end
+
+    assert length(got["updated"]) == length(want["updated"])
+
+    for {g, w} <- Enum.zip(got["updated"], want["updated"]) do
+      assert g["id"] == Map.fetch!(ids, w["id"])
+      assert g["components"] == ConformanceRunner.resolve(w["components"], ids)
+
+      if Map.has_key?(w, "lifetime"),
+        do: assert(g["lifetime"] == Map.fetch!(lifetimes, w["lifetime"]))
+    end
   end
 end

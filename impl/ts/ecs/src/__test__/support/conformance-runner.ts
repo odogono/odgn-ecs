@@ -39,6 +39,7 @@ import {
   hostGet,
   hostPut,
   hostScan,
+  identity,
   nextDue,
   put,
   putMany,
@@ -50,6 +51,7 @@ import {
   runSystem,
   savepoint,
   select,
+  subscribeQuery,
   takeChanges,
   type ChangeSetEntry,
   type ColumnInput,
@@ -59,10 +61,15 @@ import {
   type HostScanOptions,
   type OnDelete,
   type Order,
+  type QueryDelta,
   type QueryOptions,
+  type QuerySubscription,
+  type QuerySubscriptionItem,
+  type QuerySubscriptionOptions,
   type Store,
   type System
 } from '../../store';
+import { colEqual } from '../../store/query-eval';
 
 export type ComponentSpec = { columns: ColumnInput[]; name: string };
 
@@ -128,11 +135,18 @@ export type StoreTrace = {
   lifetimes: Record<string, string>;
 };
 
+type SubEntry = {
+  client: QuerySubscriptionItem[];
+  opts: QuerySubscriptionOptions;
+  sub: QuerySubscription;
+};
+
 export type RunnerContext = {
   ids: Map<string, number>;
   lifetimes: Map<string, string>;
   recordings: Map<string, Recording<RecordingEntry>>;
   store: Store;
+  subscriptions: Map<string, SubEntry>;
   systems?: Map<string, System<undefined, unknown>>;
 };
 
@@ -196,6 +210,172 @@ const requireRecording = (
   return found;
 };
 
+const requireSubscription = (
+  subscriptions: Map<string, SubEntry>,
+  name: string
+): SubEntry => {
+  const found = subscriptions.get(name);
+  if (!found) {
+    throw new Error(`Unknown subscription ${name}`);
+  }
+  return found;
+};
+
+const subscriptionOptions = (
+  raw: Record<string, unknown>,
+  ids: Map<string, number>
+): QuerySubscriptionOptions => {
+  const resolved = resolveRefs(raw, ids) as Record<string, unknown>;
+  const q = queryOptions(resolved, ids);
+  return {
+    ...q,
+    ...(resolved.select !== undefined
+      ? { select: resolved.select as string[] }
+      : {}),
+    ...(resolved.max_changes !== undefined
+      ? { maxChanges: resolved.max_changes as number }
+      : {}),
+    ...(resolved.max_bytes !== undefined
+      ? { maxBytes: resolved.max_bytes as number }
+      : {})
+  };
+};
+
+const freshQueryItems = (
+  store: Store,
+  opts: QuerySubscriptionOptions
+): QuerySubscriptionItem[] => {
+  const selectNames = opts.select ?? [];
+  const all = select(store, selectNames, {
+    ...(opts.eids !== undefined ? { eids: opts.eids } : {}),
+    ...(opts.orderBy !== undefined ? { orderBy: opts.orderBy } : {}),
+    ...(opts.where !== undefined ? { where: opts.where } : {}),
+    ...(opts.with !== undefined ? { with: opts.with } : {})
+  });
+  const offset = opts.offset ?? 0;
+  const end = opts.limit === undefined ? all.length : offset + opts.limit;
+  return all.slice(offset, end).map(([id, data]) => ({
+    components: structuredClone(data),
+    ...identity(store, id)
+  }));
+};
+
+const applyDeltaToClient = (
+  client: readonly QuerySubscriptionItem[],
+  delta: QueryDelta
+): { items: QuerySubscriptionItem[]; ok: boolean } => {
+  const removeKeys = new Set<string>();
+  for (const l of delta.left) {
+    removeKeys.add(`${l.id}:${l.lifetime}`);
+  }
+  const movedByKey = new Map<string, QuerySubscriptionItem>();
+  for (const m of delta.moved) {
+    removeKeys.add(`${m.id}:${m.lifetime}`);
+  }
+
+  let removedCount = 0;
+  const kept: QuerySubscriptionItem[] = [];
+  for (const item of client) {
+    const key = `${item.id}:${item.lifetime}`;
+    if (removeKeys.has(key)) {
+      removedCount++;
+      if (
+        delta.moved.some(m => m.id === item.id && m.lifetime === item.lifetime)
+      ) {
+        movedByKey.set(key, structuredClone(item));
+      }
+    } else {
+      kept.push(structuredClone(item));
+    }
+  }
+  if (removedCount !== removeKeys.size) {
+    return { items: kept, ok: false };
+  }
+
+  const inserts: { index: number; item: QuerySubscriptionItem }[] = [];
+  for (const e of delta.entered) {
+    inserts.push({
+      index: e.index,
+      item: {
+        components: structuredClone(e.components),
+        id: e.id,
+        lifetime: e.lifetime
+      }
+    });
+  }
+  for (const m of delta.moved) {
+    const prev = movedByKey.get(`${m.id}:${m.lifetime}`);
+    if (!prev) {
+      return { items: kept, ok: false };
+    }
+    inserts.push({ index: m.index, item: prev });
+  }
+  inserts.sort((a, b) => a.index - b.index);
+  for (const { index, item } of inserts) {
+    if (index < 0 || index > kept.length) {
+      return { items: kept, ok: false };
+    }
+    kept.splice(index, 0, item);
+  }
+
+  const byKey = new Map(kept.map(it => [`${it.id}:${it.lifetime}`, it]));
+  for (const u of delta.updated) {
+    const target = byKey.get(`${u.id}:${u.lifetime}`);
+    if (!target) {
+      return { items: kept, ok: false };
+    }
+    for (const [comp, val] of Object.entries(u.components)) {
+      if (val === null) {
+        delete target.components[comp];
+      } else {
+        target.components[comp] = structuredClone(val);
+      }
+    }
+  }
+  return { items: kept, ok: true };
+};
+
+const itemsEqual = (
+  store: Store,
+  a: readonly QuerySubscriptionItem[],
+  b: readonly QuerySubscriptionItem[]
+): boolean => {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x.id !== y.id || x.lifetime !== y.lifetime) {
+      return false;
+    }
+    const keysA = Object.keys(x.components).sort();
+    const keysB = Object.keys(y.components).sort();
+    if (
+      keysA.length !== keysB.length ||
+      keysA.some((k, idx) => k !== keysB[idx])
+    ) {
+      return false;
+    }
+    for (const compName of keysA) {
+      const def = store.components.get(compName);
+      if (!def) {
+        return false;
+      }
+      const dataA = x.components[compName]!;
+      const dataB = y.components[compName]!;
+      if (
+        !def.columns.every(col =>
+          colEqual(col, dataA[col.name], dataB[col.name])
+        )
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+};
+
 // Spec columns use the stored JSON's snake_case option names
 const columnOf = (c: Record<string, unknown>): ColumnInput => ({
   caseInsensitive: c.case_insensitive as boolean | undefined,
@@ -257,7 +437,8 @@ export const buildStore = (
     ids,
     lifetimes: new Map(),
     recordings: new Map(),
-    store
+    store,
+    subscriptions: new Map()
   };
 };
 
@@ -308,7 +489,7 @@ const callStore = (fn: () => unknown): TraceEntry => {
 };
 
 const execOp = (context: RunnerContext, op: unknown[]): TraceEntry => {
-  const { ids, lifetimes, recordings, store, systems } = context;
+  const { ids, lifetimes, recordings, store, subscriptions, systems } = context;
   const [kind, a, b, c] = op as [string, string, string, unknown];
   const eid = () => resolveEid(a, ids);
 
@@ -711,6 +892,77 @@ const execOp = (context: RunnerContext, op: unknown[]): TraceEntry => {
       const rec = requireRecording(recordings, a);
       const opts = op[2] as { after?: number; limit?: number };
       return callStore(() => rec.read(opts));
+    }
+    case 'subscribe': {
+      const name = a;
+      const rawOpts = (op[2] ?? {}) as Record<string, unknown>;
+      const entry = callStore(() => {
+        const opts = subscriptionOptions(rawOpts, ids);
+        return { opts, result: subscribeQuery(store, opts) };
+      });
+      if (entry.status !== 'ok') {
+        return entry;
+      }
+      const { opts, result } = entry.value as {
+        opts: QuerySubscriptionOptions;
+        result: ReturnType<typeof subscribeQuery>;
+      };
+      if (result.status !== 'ok') {
+        return { error: result.status, status: 'error' };
+      }
+      const fresh = freshQueryItems(store, opts);
+      subscriptions.set(name, {
+        client: structuredClone(result.items),
+        opts,
+        sub: result.subscription
+      });
+      return {
+        status: 'ok',
+        value: {
+          items: result.items,
+          matches_fresh: itemsEqual(store, result.items, fresh)
+        }
+      };
+    }
+    case 'pull_subscription': {
+      const entry = requireSubscription(subscriptions, a);
+      return callStore(() => {
+        const result = entry.sub.pull();
+        if (result.status !== 'ok') {
+          return result;
+        }
+        const applied = applyDeltaToClient(entry.client, result.delta);
+        entry.client = applied.items;
+        const fresh = freshQueryItems(store, entry.opts);
+        return {
+          delta: result.delta,
+          matches_fresh: applied.ok && itemsEqual(store, applied.items, fresh),
+          status: 'ok'
+        };
+      });
+    }
+    case 'resync_subscription': {
+      const entry = requireSubscription(subscriptions, a);
+      return callStore(() => {
+        const result = entry.sub.resync();
+        if (result.status !== 'ok') {
+          return result;
+        }
+        entry.client = structuredClone(result.items);
+        const fresh = freshQueryItems(store, entry.opts);
+        return {
+          items: result.items,
+          matches_fresh: itemsEqual(store, result.items, fresh),
+          status: 'ok'
+        };
+      });
+    }
+    case 'dispose_subscription': {
+      const entry = requireSubscription(subscriptions, a);
+      return callStore(() => {
+        entry.sub.dispose();
+        return null;
+      });
     }
     case 'inspect_busy': {
       const target = eid();

@@ -127,6 +127,16 @@ _Avoid_: diff, patch, events
 A temporary, bounded history of **System** executions (including failed attempts) and committed **Component** changes. Each recorder tracks changes independently of the **Store**'s **Change set** and keeps its history readable after the **Host** detaches it.
 _Avoid_: Change set, World file, replay
 
+**Query subscription**
+
+An independent **Store** view over a fixed query and optional projected **Components** that observes committed changes without touching the **Change set**.
+_Avoid_: live query, view, watcher, stream
+
+**Query delta**
+
+The coalesced entries that entered, changed, reordered or left a **Query subscription** between two pulls.
+_Avoid_: Change set, diff, patch
+
 **System**:
 Logic that runs at its own interval over every **Entity** matching its query. The caller supplies the time for the **System schedule**.
 _Avoid_: processor, handler

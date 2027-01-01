@@ -1,0 +1,484 @@
+{
+  "components": [
+    {
+      "name": "pos",
+      "columns": [
+        { "name": "x", "type": "int" },
+        { "name": "y", "type": "int" }
+      ]
+    },
+    { "name": "tag", "columns": [{ "name": "v", "type": "string", "case_insensitive": true }] },
+    { "name": "meta", "columns": [{ "name": "v", "type": "json" }] },
+    { "name": "ai", "columns": [{ "name": "state", "type": "string" }] },
+    {
+      "name": "owner",
+      "columns": [{ "name": "v", "type": "eid", "on_delete": "cascade" }]
+    },
+    {
+      "name": "target",
+      "columns": [{ "name": "v", "type": "eid", "on_delete": "nullify" }]
+    },
+    {
+      "name": "guard",
+      "columns": [{ "name": "v", "type": "eid", "on_delete": "restrict" }]
+    }
+  ],
+  "entities": [
+    { "id": "a", "components": { "pos": { "x": 1, "y": 2 }, "tag": { "v": "Hero" } } },
+    { "id": "b", "components": { "ai": { "state": "idle" } } }
+  ],
+  "cases": [
+    {
+      "name": "entity joins, changes position, ignores unselected components, loses required component and leaves",
+      "ops": [
+        ["inspect_lifetime", "a", "a1"],
+        ["inspect_lifetime", "b", "b1"],
+        [
+          "subscribe",
+          "s",
+          { "with": ["pos"], "select": ["pos", "tag"] },
+          [
+            {
+              "id": "a",
+              "lifetime": "a1",
+              "components": { "pos": { "x": 1, "y": 2 }, "tag": { "v": "Hero" } }
+            }
+          ]
+        ],
+        ["put", "b", "pos", { "x": 10, "y": 20 }],
+        ["put", "a", "ai", { "state": "walk" }],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [
+                {
+                  "id": "b",
+                  "lifetime": "b1",
+                  "index": 1,
+                  "components": { "pos": { "x": 10, "y": 20 } }
+                }
+              ],
+              "moved": [],
+              "updated": []
+            }
+          }
+        ],
+        ["put", "b", "pos", { "x": 11, "y": 20 }],
+        ["put", "b", "tag", { "v": "Scout" }],
+        ["remove", "a", "tag"],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [],
+              "moved": [],
+              "updated": [
+                { "id": "a", "lifetime": "a1", "components": { "tag": null } },
+                {
+                  "id": "b",
+                  "lifetime": "b1",
+                  "components": { "pos": { "x": 11, "y": 20 }, "tag": { "v": "Scout" } }
+                }
+              ]
+            }
+          }
+        ],
+        ["remove", "b", "pos"],
+        ["delete", "a"],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [
+                { "id": "a", "lifetime": "a1" },
+                { "id": "b", "lifetime": "b1" }
+              ],
+              "entered": [],
+              "moved": [],
+              "updated": []
+            }
+          }
+        ],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": { "left": [], "entered": [], "moved": [], "updated": [] }
+          }
+        ]
+      ]
+    },
+    {
+      "name": "replacement under the same numeric id reports old lifetime leaving and new lifetime entering",
+      "ops": [
+        ["inspect_lifetime", "a", "a1"],
+        [
+          "subscribe",
+          "s",
+          { "with": ["pos"], "select": ["pos"] },
+          [
+            {
+              "id": "a",
+              "lifetime": "a1",
+              "components": { "pos": { "x": 1, "y": 2 } }
+            }
+          ]
+        ],
+        ["begin"],
+        ["delete", "a"],
+        ["import", "a_new", 1],
+        ["put", "a_new", "pos", { "x": 1, "y": 2 }],
+        ["commit"],
+        ["inspect_lifetime", "a_new", "a2"],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [{ "id": "a", "lifetime": "a1" }],
+              "entered": [
+                {
+                  "id": "a_new",
+                  "lifetime": "a2",
+                  "index": 0,
+                  "components": { "pos": { "x": 1, "y": 2 } }
+                }
+              ],
+              "moved": [],
+              "updated": []
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "name": "coalesces repeated updates, round-trip values, enter-leave and leave-reenter under same lifetime",
+      "ops": [
+        ["inspect_lifetime", "a", "a1"],
+        [
+          "subscribe",
+          "s",
+          { "with": ["pos"], "select": ["pos", "tag", "meta"] },
+          [
+            {
+              "id": "a",
+              "lifetime": "a1",
+              "components": { "pos": { "x": 1, "y": 2 }, "tag": { "v": "Hero" } }
+            }
+          ]
+        ],
+        ["put", "a", "meta", { "v": { "b": 2, "a": 1 } }],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [],
+              "moved": [],
+              "updated": [
+                {
+                  "id": "a",
+                  "lifetime": "a1",
+                  "components": { "meta": { "v": { "b": 2, "a": 1 } } }
+                }
+              ]
+            }
+          }
+        ],
+        ["put", "b", "pos", { "x": 5, "y": 5 }],
+        ["remove", "b", "pos"],
+        ["put", "a", "pos", { "x": 99, "y": 99 }],
+        ["put", "a", "pos", { "x": 1, "y": 2 }],
+        ["put", "a", "tag", { "v": "hero" }],
+        ["put", "a", "meta", { "v": { "a": 1, "b": 2 } }],
+        ["remove", "a", "pos"],
+        ["put", "a", "pos", { "x": 1, "y": 2 }],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": { "left": [], "entered": [], "moved": [], "updated": [] }
+          }
+        ],
+        ["remove", "a", "pos"],
+        ["put", "a", "pos", { "x": 7, "y": 8 }],
+        ["put", "a", "pos", { "x": 8, "y": 9 }],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [],
+              "moved": [],
+              "updated": [
+                {
+                  "id": "a",
+                  "lifetime": "a1",
+                  "components": { "pos": { "x": 8, "y": 9 } }
+                }
+              ]
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "name": "independent subscribers pull at different rates without disturbing the Host Change set",
+      "ops": [
+        ["inspect_lifetime", "a", "a1"],
+        ["inspect_lifetime", "b", "b1"],
+        ["put", "a", "pos", { "x": 2, "y": 2 }],
+        [
+          "subscribe",
+          "fast",
+          { "with": ["pos"], "select": ["pos"] },
+          [
+            { "id": "a", "lifetime": "a1", "components": { "pos": { "x": 2, "y": 2 } } }
+          ]
+        ],
+        [
+          "subscribe",
+          "slow",
+          { "with": ["pos"], "select": ["pos"] },
+          [
+            { "id": "a", "lifetime": "a1", "components": { "pos": { "x": 2, "y": 2 } } }
+          ]
+        ],
+        ["put", "a", "pos", { "x": 3, "y": 2 }],
+        [
+          "pull_subscription",
+          "fast",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [],
+              "moved": [],
+              "updated": [
+                { "id": "a", "lifetime": "a1", "components": { "pos": { "x": 3, "y": 2 } } }
+              ]
+            }
+          }
+        ],
+        ["put", "b", "pos", { "x": 4, "y": 5 }],
+        ["put", "a", "pos", { "x": 5, "y": 2 }],
+        [
+          "changes",
+          [
+            ["a", "pos", "changed", { "x": 5, "y": 2 }],
+            ["b", "pos", "added", { "x": 4, "y": 5 }]
+          ]
+        ],
+        ["discard_changes"],
+        [
+          "pull_subscription",
+          "fast",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [
+                {
+                  "id": "b",
+                  "lifetime": "b1",
+                  "index": 1,
+                  "components": { "pos": { "x": 4, "y": 5 } }
+                }
+              ],
+              "moved": [],
+              "updated": [
+                { "id": "a", "lifetime": "a1", "components": { "pos": { "x": 5, "y": 2 } } }
+              ]
+            }
+          }
+        ],
+        [
+          "pull_subscription",
+          "slow",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [
+                {
+                  "id": "b",
+                  "lifetime": "b1",
+                  "index": 1,
+                  "components": { "pos": { "x": 4, "y": 5 } }
+                }
+              ],
+              "moved": [],
+              "updated": [
+                { "id": "a", "lifetime": "a1", "components": { "pos": { "x": 5, "y": 2 } } }
+              ]
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "name": "publishes only committed effects across nested savepoints, rollbacks and busy checks",
+      "ops": [
+        ["inspect_lifetime", "a", "a1"],
+        ["inspect_lifetime", "b", "b1"],
+        [
+          "subscribe",
+          "s",
+          { "with": ["pos"], "select": ["pos"] },
+          [
+            { "id": "a", "lifetime": "a1", "components": { "pos": { "x": 1, "y": 2 } } }
+          ]
+        ],
+        ["begin"],
+        ["put", "a", "pos", { "x": 10, "y": 2 }],
+        ["fails", "busy", ["subscribe", "nested", { "with": ["pos"] }]],
+        ["pull_subscription", "s", { "status": "busy" }],
+        ["resync_subscription", "s", { "status": "busy" }],
+        ["savepoint", "sp1"],
+        ["put", "b", "pos", { "x": 20, "y": 20 }],
+        ["rollback_to", "sp1"],
+        ["commit"],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [],
+              "moved": [],
+              "updated": [
+                { "id": "a", "lifetime": "a1", "components": { "pos": { "x": 10, "y": 2 } } }
+              ]
+            }
+          }
+        ],
+        ["begin"],
+        ["savepoint", "sp2"],
+        ["put", "b", "pos", { "x": 30, "y": 30 }],
+        ["release", "sp2"],
+        ["rollback"],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": { "left": [], "entered": [], "moved": [], "updated": [] }
+          }
+        ],
+        ["savepoint", "outer_sp"],
+        ["put", "b", "pos", { "x": 40, "y": 40 }],
+        ["release", "outer_sp"],
+        ["fails", "invalid_transaction", ["commit"]],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [
+                {
+                  "id": "b",
+                  "lifetime": "b1",
+                  "index": 1,
+                  "components": { "pos": { "x": 40, "y": 40 } }
+                }
+              ],
+              "moved": [],
+              "updated": []
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "name": "cascade delete, nullify reference, refused restrict delete and bare entities",
+      "ops": [
+        ["create", "child"],
+        ["create", "watcher"],
+        ["create", "blocker"],
+        ["put", "child", "owner", { "v": { "$ref": "a" } }],
+        ["put", "child", "pos", { "x": 3, "y": 4 }],
+        ["put", "watcher", "target", { "v": { "$ref": "a" } }],
+        ["put", "watcher", "pos", { "x": 5, "y": 6 }],
+        ["put", "blocker", "guard", { "v": { "$ref": "a" } }],
+        ["inspect_lifetime", "a", "a1"],
+        ["inspect_lifetime", "b", "b1"],
+        ["inspect_lifetime", "child", "c1"],
+        ["inspect_lifetime", "watcher", "w1"],
+        ["inspect_lifetime", "blocker", "g1"],
+        [
+          "subscribe",
+          "all",
+          { "select": ["target"] },
+          [
+            { "id": "a", "lifetime": "a1", "components": {} },
+            { "id": "b", "lifetime": "b1", "components": {} },
+            { "id": "child", "lifetime": "c1", "components": {} },
+            {
+              "id": "watcher",
+              "lifetime": "w1",
+              "components": { "target": { "v": { "$ref": "a" } } }
+            },
+            { "id": "blocker", "lifetime": "g1", "components": {} }
+          ]
+        ],
+        ["fails", "referenced", ["delete", "a"]],
+        [
+          "pull_subscription",
+          "all",
+          {
+            "status": "ok",
+            "delta": { "left": [], "entered": [], "moved": [], "updated": [] }
+          }
+        ],
+        ["delete", "blocker"],
+        ["delete", "a"],
+        ["create", "bare"],
+        ["inspect_lifetime", "bare", "bare1"],
+        [
+          "pull_subscription",
+          "all",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [
+                { "id": "a", "lifetime": "a1" },
+                { "id": "child", "lifetime": "c1" },
+                { "id": "blocker", "lifetime": "g1" }
+              ],
+              "entered": [
+                { "id": "bare", "lifetime": "bare1", "index": 2, "components": {} }
+              ],
+              "moved": [],
+              "updated": [
+                {
+                  "id": "watcher",
+                  "lifetime": "w1",
+                  "components": { "target": { "v": null } }
+                }
+              ]
+            }
+          }
+        ]
+      ]
+    }
+  ]
+}

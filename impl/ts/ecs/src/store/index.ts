@@ -195,6 +195,7 @@ export const define = (store: Store, c: Component): Component => {
   }
   store.backend.define(previous, c, steps);
   store.components.set(c.name, c);
+  store.transactions.recordDefinition(c.name);
   return c;
 };
 
@@ -699,6 +700,22 @@ export const hostCount = (store: Store, name: string): number => {
 };
 
 export { elements, type ElementsOptions } from './elements';
+export { identity, type EntityIdentity } from './identity';
+export {
+  subscribeQuery,
+  type QueryDelta,
+  type QueryDeltaEntered,
+  type QueryDeltaMoved,
+  type QueryDeltaUpdated,
+  type QueryPullResult,
+  type QueryResyncReason,
+  type QueryResyncResult,
+  type QuerySubscribeResult,
+  type QuerySubscription,
+  type QuerySubscriptionItem,
+  type QuerySubscriptionOptions,
+  type QuerySubscriptionStatus
+} from './subscriptions';
 export {
   armSystems,
   dueSystems,

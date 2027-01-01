@@ -1,0 +1,254 @@
+{
+  "components": [
+    { "name": "hp", "columns": [{ "name": "v", "type": "int" }] },
+    { "name": "note", "columns": [{ "name": "v", "type": "string" }] },
+    { "name": "other", "columns": [{ "name": "v", "type": "int" }] }
+  ],
+  "entities": [
+    { "id": "a", "components": { "hp": { "v": 10 } } },
+    { "id": "b", "components": { "hp": { "v": 20 } } },
+    { "id": "c", "components": { "hp": { "v": 30 } } }
+  ],
+  "cases": [
+    {
+      "name": "max_changes counts coalesced window entities and overflows into resync_required",
+      "ops": [
+        ["inspect_lifetime", "a", "a1"],
+        ["inspect_lifetime", "b", "b1"],
+        ["inspect_lifetime", "c", "c1"],
+        [
+          "subscribe",
+          "s",
+          {
+            "with": ["hp"],
+            "order_by": [["hp", "v", "asc"]],
+            "limit": 2,
+            "select": ["hp"],
+            "max_changes": 1
+          },
+          [
+            { "id": "a", "lifetime": "a1", "components": { "hp": { "v": 10 } } },
+            { "id": "b", "lifetime": "b1", "components": { "hp": { "v": 20 } } }
+          ]
+        ],
+        ["put", "c", "hp", { "v": 35 }],
+        ["put", "a", "hp", { "v": 11 }],
+        ["put", "a", "hp", { "v": 12 }],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [],
+              "moved": [],
+              "updated": [
+                { "id": "a", "lifetime": "a1", "components": { "hp": { "v": 12 } } }
+              ]
+            }
+          }
+        ],
+        ["put", "a", "hp", { "v": 13 }],
+        ["put", "b", "hp", { "v": 21 }],
+        [
+          "pull_subscription",
+          "s",
+          { "status": "resync_required", "reason": "overflow" }
+        ],
+        [
+          "resync_subscription",
+          "s",
+          {
+            "status": "ok",
+            "items": [
+              { "id": "a", "lifetime": "a1", "components": { "hp": { "v": 13 } } },
+              { "id": "b", "lifetime": "b1", "components": { "hp": { "v": 21 } } }
+            ]
+          }
+        ],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": { "left": [], "entered": [], "moved": [], "updated": [] }
+          }
+        ]
+      ]
+    },
+    {
+      "name": "max_bytes overflows on oversized projected payload rather than omitting fields",
+      "ops": [
+        ["inspect_lifetime", "a", "a1"],
+        [
+          "subscribe",
+          "s",
+          { "with": ["hp"], "select": ["note"], "max_bytes": 12 },
+          [
+            { "id": "a", "lifetime": "a1", "components": {} },
+            { "id": "b", "components": {} },
+            { "id": "c", "components": {} }
+          ]
+        ],
+        ["put", "a", "note", { "v": "hi" }],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [],
+              "moved": [],
+              "updated": [
+                { "id": "a", "lifetime": "a1", "components": { "note": { "v": "hi" } } }
+              ]
+            }
+          }
+        ],
+        ["remove", "a", "note"],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [],
+              "moved": [],
+              "updated": [
+                { "id": "a", "lifetime": "a1", "components": { "note": null } }
+              ]
+            }
+          }
+        ],
+        ["put", "a", "note", { "v": "this exceeds twelve bytes" }],
+        [
+          "pull_subscription",
+          "s",
+          { "status": "resync_required", "reason": "overflow" }
+        ]
+      ]
+    },
+    {
+      "name": "schema_changed triggers on committed definition changes of referenced components only",
+      "ops": [
+        ["inspect_lifetime", "a", "a1"],
+        [
+          "subscribe",
+          "s_undef",
+          { "with": ["future"], "where": [["future", "x", 1]], "select": ["future"] },
+          []
+        ],
+        [
+          "subscribe",
+          "s_hp",
+          { "with": ["hp"], "select": ["hp"] },
+          [
+            { "id": "a", "lifetime": "a1", "components": { "hp": { "v": 10 } } },
+            { "id": "b", "components": { "hp": { "v": 20 } } },
+            { "id": "c", "components": { "hp": { "v": 30 } } }
+          ]
+        ],
+        ["define", { "name": "hp", "columns": [{ "name": "v", "type": "int" }] }],
+        ["define", { "name": "other", "columns": [{ "name": "v", "type": "int" }, { "name": "extra", "type": "int", "optional": true }] }],
+        ["begin"],
+        ["define", { "name": "hp", "columns": [{ "name": "v", "type": "int" }, { "name": "max", "type": "int", "default": 100 }] }],
+        ["rollback"],
+        [
+          "pull_subscription",
+          "s_hp",
+          {
+            "status": "ok",
+            "delta": { "left": [], "entered": [], "moved": [], "updated": [] }
+          }
+        ],
+        ["define", { "name": "hp", "columns": [{ "name": "v", "type": "int" }, { "name": "max", "type": "int", "default": 100 }] }],
+        [
+          "pull_subscription",
+          "s_hp",
+          { "status": "resync_required", "reason": "schema_changed" }
+        ],
+        [
+          "resync_subscription",
+          "s_hp",
+          {
+            "status": "ok",
+            "items": [
+              { "id": "a", "lifetime": "a1", "components": { "hp": { "v": 10, "max": 100 } } },
+              { "id": "b", "components": { "hp": { "v": 20, "max": 100 } } },
+              { "id": "c", "components": { "hp": { "v": 30, "max": 100 } } }
+            ]
+          }
+        ],
+        ["define", { "name": "future", "columns": [{ "name": "wrong", "type": "int" }] }],
+        [
+          "pull_subscription",
+          "s_undef",
+          { "status": "resync_required", "reason": "schema_changed" }
+        ],
+        ["fails", "argument_error", ["resync_subscription", "s_undef"]],
+        [
+          "pull_subscription",
+          "s_undef",
+          { "status": "resync_required", "reason": "schema_changed" }
+        ]
+      ]
+    },
+    {
+      "name": "proactive resync on active handle, idempotent dispose and terminal status precedence",
+      "ops": [
+        ["inspect_lifetime", "a", "a1"],
+        [
+          "subscribe",
+          "s",
+          { "with": ["hp"], "where": [["hp", "v", "<=", 20]], "select": ["hp"] },
+          [
+            { "id": "a", "lifetime": "a1", "components": { "hp": { "v": 10 } } },
+            { "id": "b", "components": { "hp": { "v": 20 } } }
+          ]
+        ],
+        ["put", "a", "hp", { "v": 15 }],
+        [
+          "resync_subscription",
+          "s",
+          {
+            "status": "ok",
+            "items": [
+              { "id": "a", "lifetime": "a1", "components": { "hp": { "v": 15 } } },
+              { "id": "b", "components": { "hp": { "v": 20 } } }
+            ]
+          }
+        ],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": { "left": [], "entered": [], "moved": [], "updated": [] }
+          }
+        ],
+        ["dispose_subscription", "s"],
+        ["dispose_subscription", "s"],
+        ["begin"],
+        ["pull_subscription", "s", { "status": "disposed" }],
+        ["resync_subscription", "s", { "status": "disposed" }],
+        ["rollback"]
+      ]
+    },
+    {
+      "name": "validates options after busy checks",
+      "ops": [
+        ["fails", "argument_error", ["subscribe", "bad1", { "max_changes": 0 }]],
+        ["fails", "argument_error", ["subscribe", "bad2", { "max_bytes": -1 }]],
+        ["fails", "argument_error", ["subscribe", "bad3", { "offset": -1 }]],
+        ["fails", "argument_error", ["subscribe", "bad4", { "offset": 9007199254740991, "limit": 1 }]],
+        ["fails", "argument_error", ["subscribe", "bad5", { "where": [["hp", "nope", 1]] }]],
+        ["begin"],
+        ["fails", "busy", ["subscribe", "bad_busy", { "max_changes": 0 }]],
+        ["rollback"]
+      ]
+    }
+  ]
+}
