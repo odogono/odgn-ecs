@@ -288,6 +288,53 @@ A write compares values as the property does: a `case_insensitive` property rewr
 
 Work that is rolled back is not in the Change set. Taking the Change set inside a transaction or savepoint is undone along with it, so after the rollback the set holds what it held when the transaction or savepoint opened. Removals caused by deleting an entity, or by a `cascade`, are listed, and so are the properties a `nullify` empties.
 
+## Query subscriptions
+
+A [Query subscription](../GLOSSARY.md#the-store) maintains an independent committed view over a fixed query and optional projected Components, allowing a Host to pull coalesced [Query deltas](../GLOSSARY.md#the-store) without rebuilding the full view or touching the Store's [Change set](#change-sets) ([ADR 0018](../docs/adr/0018-maintain-query-subscriptions-in-the-store-with-pull-deltas.md)). Subscriptions live in the shared Store layer above the backend contract ([ADR 0005](../docs/adr/0005-the-store-backend-contract-is-synchronous-and-checks-before-the-backend.md)), stay outside snapshots and saved World files, and work identically across memory, SQLite and Elixir Mnesia.
+
+### Creating a subscription
+
+- **Ready checks:** `subscribe` (`subscribeQuery` in TypeScript, `OdgnEcs.subscribe/2` in Elixir), `pull` and `resync` on a live subscription check for `busy` first (open Store transaction or savepoint, active Step, System callback, TypeScript Frame or adapter Pump), then check Mnesia Writer authority in Elixir, and only then validate options. Detached (`disposed` or `failed`) handles report their terminal status immediately without checking `busy` or accessing the Store. In Elixir, losing the opener's ETS tables makes live operations return `{:error, :unavailable}` rather than guessing an Entity lifetime.
+- **Query and pagination options:** accepts the shared [query options](#queries) (`with`, `where`, `eids`, `order_by`, `limit`) plus `offset` (non-negative safe integer, defaulting to `0`), optional `select` (projected Component names, defaulting to empty), and retention options (`maxChanges` / `max_changes`, positive safe integer defaulting to `1,000`; `maxBytes` / `max_bytes`, non-negative safe integer defaulting to `1,048,576`). `limit` defaults to unbounded when omitted; explicit `null` / `nil` for `limit`, `offset`, `maxChanges` / `max_changes`, `maxBytes` / `max_bytes`, or `select` is refused. When `limit` is supplied, `offset + limit` must be at most `9,007,199,254,740,991`. Subscriptions snapshot all supplied query arrays and nested condition operands at creation so later caller mutations do not alter the subscription. `order_by` properties must have an ordered scalar type (`json` and `array` properties are refused because backends do not share a cross-type JSON sort order). Malformed options or query clauses raise the language's argument error (`TypeError` in TypeScript, `ArgumentError` in Elixir), matching [Queries](#queries) identically.
+- **Initial result:** returns detached `items` in query order (`order_by` with ascending Entity ID tie-breaks, sliced by `offset` and `limit`). Each item is `{id, lifetime, components}`, where `lifetime` is the open Store's opaque [Entity lifetime](#read-only-inspection) identifier and `components` holds only the present `select` Components (or `{}` when none are selected or present). TypeScript accepts a `Store` or `World`, always reading committed Store state only (pending writes and failed flushes never publish).
+
+### Committed publication, coalescing and delta shape
+
+Subscriptions observe only committed effects: standalone atomic Store writes, outer `commit`s and outermost savepoint `release`s. Rolled-back transactions and savepoints, refused writes or deletions, failed TypeScript `flush()` calls and pending TypeScript writes contribute nothing. Taking or discarding the Store's Change set has no effect on any subscription, and multiple subscriptions pull at independent rates.
+
+Each `pull` returns one detached **Query delta** coalesced against that subscription's last-pulled window baseline and advances the baseline to the latest committed state. When nothing changed (or all changes cancelled out), `pull` returns four empty lists.
+
+A delta has four orthogonal lists:
+
+- **`left`** (ascending `id`): `{id, lifetime}` identities that left the result window, including old lifetimes of Entities replaced under the same numeric ID.
+- **`entered`** (ascending final `index`): `{id, lifetime, index, components}` for Entities entering the result window, carrying all of their present `select` Components.
+- **`moved`** (ascending final `index`): `{id, lifetime, index}` for staying Entities (same `id` and `lifetime`) whose sort-key values changed since the last pull and that form an ordering inversion against either a surviving unmoved neighbor in the window or another sort-key-changed Entity. Changing a sort key without crossing any surviving Entity emits no `moved` entry.
+- **`updated`** (ascending `id`): `{id, lifetime, components}` for staying Entities whose projected Components changed since the last pull, carrying only the projected Components that were added, changed or removed (`null` for a removed optional selected Component). Unselected Component changes that do not alter membership or sort order emit nothing.
+
+Coalescing compares current committed window state against the last-pulled baseline by `(id, lifetime)`:
+
+- Entering and leaving before a pull cancels out.
+- Leaving and re-entering under the same Entity lifetime cancels out if position and projected data match, otherwise reports only the net `moved` and/or `updated` delta.
+- A projected Component rewritten with the same value or changing `A → B → A` (under Store value equality, including `case_insensitive` text and JSON key-order equivalence) emits no update.
+- Deleting an Entity and explicitly importing a replacement under the same numeric Entity ID produces a distinct Entity lifetime and is never coalesced into an update or no-op: the previous lifetime appears in `left` and the replacement appears in `entered`, even when position and projected Components are identical.
+
+Applying a delta to a client's ordered list deterministically reproduces a fresh query under Store value equality (including sort ties and `offset`/`limit` windows; a `case_insensitive` string rewritten with different ASCII case or a JSON object rewritten with different key order emits no update, so the client retains its previous spelling):
+
+1. Remove every identity listed in `left` or `moved`.
+2. Insert every entry from `entered` and `moved` in ascending order of its 0-based final `index`.
+3. Apply each `updated` entry's `components` map (setting non-null entries and deleting `null` entries).
+
+### Bounded retention, resynchronisation, replacement and disposal
+
+Subscriptions never silently drop changes or omit projected fields:
+
+- **Retention budget:** `maxChanges` bounds the number of distinct Entity IDs currently represented in the unpulled delta (`left ∪ entered ∪ moved ∪ updated`; coalesced updates to the same Entity reuse its slot, cancelled changes free their slot, and changes outside an `offset`/`limit` window consume zero slots). `maxBytes` bounds the sum of UTF-8 byte lengths of the implementation's compact JSON encoding of each non-null projected Component data map buffered in `entered` and `updated` (`null` removals and metadata cost `0` bytes; see [S3](discrepancies.md#storage-and-values)). Exceeding either limit discards buffered state and transitions the subscription to `resync_required` with reason `overflow`.
+- **World replacement:** a successful `Restore` or `Fork` into the Store transitions active subscriptions to `resync_required` with reason `world_replaced`. A failed replacement leaves them active and untouched.
+- **Schema changes:** committing a `define` that adds a previously undefined Component or compatibly alters a Component referenced by the subscription (`with`, `where`, `order_by` or `select`) transitions it to `resync_required` with reason `schema_changed`. Identical no-op `define` calls, rolled-back definitions and definitions of unreferenced Components have no effect.
+- **Unconfirmed commits:** if a commit or outermost savepoint release fails and the backend ends the transaction without confirmation, active subscriptions transition to `resync_required` with reason `unconfirmed_commit`. If the transaction remains open for retry or rollback, tentative changes remain staged.
+- **Resynchronisation:** once in `resync_required`, a subscription stops tracking commits and preserves its first `reason` (still transitioning to `disposed` if the Store closes). Calling `pull` returns `resync_required` with that `reason` without running a full query. Calling `resync` (valid on both `resync_required` and `active` handles) re-validates the query, re-runs it, resets the baseline and returns fresh detached `items`. If a newly defined Component makes the original query malformed, `resync` raises the language's argument error and leaves the subscription in `resync_required`.
+- **Disposal and fault isolation:** `dispose` is idempotent, detaches immediately and frees retained state (in Elixir, exiting the subscribing process frees its ETS table automatically). Closing the Store transitions all attached subscriptions to `disposed`. An internal subscription fault isolates only that handle into a terminal `failed` state with a short runtime-specific `errorKind` (no exception objects or messages) without affecting gameplay commits or sibling subscriptions.
+
 ## Systems
 
 The Store keeps each System’s latest arming or run time in the caller’s units. Those records take part in transactions like any other state.

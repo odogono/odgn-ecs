@@ -16,7 +16,7 @@ defmodule OdgnEcs do
   strings.
   """
 
-  alias OdgnEcs.{Component, Error, Format, Recording}
+  alias OdgnEcs.{Component, Error, Format, Recording, Subscription}
 
   defstruct backend: nil,
             state: nil,
@@ -153,10 +153,11 @@ defmodule OdgnEcs do
   @spec storage_format(String.t()) :: {:ok, Format.t()} | {:error, Error.t()}
   defdelegate storage_format(path), to: Format, as: :read
 
-  @doc "Detaches recorders and closes the World. Changes not yet committed are lost."
+  @doc "Detaches recorders and subscriptions and closes the World. Changes not yet committed are lost."
   @spec close(t()) :: :ok
   def close(%__MODULE__{} = world) do
     Recording.boundary(world, :close)
+    Subscription.boundary(world, :close)
 
     for table <- [world.cache, world.executors] do
       try do
@@ -437,6 +438,7 @@ defmodule OdgnEcs do
            :ok <- backend.define(state, previous, c, changes) do
         held = if same?, do: previous, else: c
         put_cache(cache, name, held)
+        unless same?, do: Subscription.defined(world, name)
         {:ok, %{world | components: Map.put(definitions(world), name, held)}}
       end
     end
@@ -543,7 +545,7 @@ defmodule OdgnEcs do
   def restore_entity(world, eid), do: insert_entity(world, eid)
 
   defp insert_entity(
-         %__MODULE__{backend: backend, state: state, cache: cache, entity_ids: ids},
+         %__MODULE__{backend: backend, state: state, cache: cache, entity_ids: ids} = world,
          eid
        ) do
     :ok = backend.insert_entity(state, eid)
@@ -551,6 +553,7 @@ defmodule OdgnEcs do
     if eid > last, do: :atomics.put(ids, 1, eid)
     bump_generation(cache, eid, last)
     notify_entities(cache, {:created, eid})
+    Subscription.created(world, eid)
   end
 
   @doc false
@@ -574,6 +577,7 @@ defmodule OdgnEcs do
   @spec delete(t(), eid()) :: :ok | {:error, Error.t()}
   def delete(%__MODULE__{backend: backend, state: state} = world, eid) do
     batches = Recording.prepare(world, {:delete, eid})
+    sub_batches = Subscription.prepare(world, {:delete, eid})
 
     case backend.delete(state, eid) do
       {:error, %Error{kind: :referenced}} ->
@@ -582,6 +586,7 @@ defmodule OdgnEcs do
 
       :ok ->
         Recording.complete(world, batches)
+        Subscription.complete(world, sub_batches)
         notify_entities(world.cache, :deleted)
 
       result ->
@@ -635,7 +640,12 @@ defmodule OdgnEcs do
 
   defp write_rows(world, c, rows) do
     batches = Recording.prepare(world, {:write, c, rows})
-    with :ok <- world.backend.write(world.state, c, rows), do: Recording.complete(world, batches)
+    sub_batches = Subscription.prepare(world, {:write, c, rows})
+
+    with :ok <- world.backend.write(world.state, c, rows) do
+      Recording.complete(world, batches)
+      Subscription.complete(world, sub_batches)
+    end
   end
 
   defp check_rows(c, rows) do
@@ -656,8 +666,11 @@ defmodule OdgnEcs do
   def remove(%__MODULE__{backend: backend, state: state} = world, eid, name) do
     with {:ok, c} <- fetch_component(world, name),
          batches = Recording.prepare(world, {:remove, eid, name}),
-         :ok <- backend.remove(state, c, eid),
-         do: Recording.complete(world, batches)
+         sub_batches = Subscription.prepare(world, {:remove, eid, name}),
+         :ok <- backend.remove(state, c, eid) do
+      Recording.complete(world, batches)
+      Subscription.complete(world, sub_batches)
+    end
   end
 
   @doc "An entity's component, or `nil` if it has none by that name."
@@ -728,10 +741,19 @@ defmodule OdgnEcs do
     end
   end
 
+  @doc """
+  Subscribes to committed results of a query and optional projected Components
+  (`:select`), returning `{:ok, subscription, items}` or `{:error, reason}`.
+  See `OdgnEcs.Subscription`.
+  """
+  @spec subscribe(t(), keyword()) :: Subscription.subscribe_result()
+  defdelegate subscribe(world, opts \\ []), to: Subscription
+
   # The query a backend runs (`t:OdgnEcs.Store.query/0`), or `nil` when a
   # component it requires isn't defined, so nothing can match. Raises
   # `ArgumentError` for a malformed option.
-  defp normalise_query(world, opts) do
+  @doc false
+  def normalise_query(world, opts) do
     where = opts |> Keyword.get(:where, []) |> Enum.map(&condition/1)
     order_by = opts |> Keyword.get(:order_by, []) |> List.wrap() |> Enum.map(&order/1)
     with_names = Keyword.get(opts, :with, [])
@@ -900,6 +922,7 @@ defmodule OdgnEcs do
     with :ok <- check_idle(world), :ok <- backend.begin(state) do
       push_gen_frame(cache, {:tx, @empty_generations})
       Recording.boundary(world, {:open, kind})
+      Subscription.boundary(world, {:open, kind})
       :ok
     end
   end
@@ -939,6 +962,7 @@ defmodule OdgnEcs do
   catch
     kind, reason ->
       Recording.boundary(world, :unconfirmed)
+      Subscription.boundary(world, :unconfirmed)
       :erlang.raise(kind, reason, __STACKTRACE__)
   end
 
@@ -946,6 +970,7 @@ defmodule OdgnEcs do
     case backend.commit(state) do
       :ok ->
         Recording.boundary(world, {:commit, :transaction})
+        Subscription.boundary(world, {:commit, :transaction})
         commit_gen_frame(cache)
         notify_entities(cache, :commit)
         :ok
@@ -953,6 +978,7 @@ defmodule OdgnEcs do
       {:error, _} = err ->
         active = backend.in_transaction?(state)
         Recording.boundary(world, {:unconfirmed, active})
+        Subscription.boundary(world, {:unconfirmed, active})
 
         unless active do
           rollback_gen_frame(cache)
@@ -968,6 +994,7 @@ defmodule OdgnEcs do
   def rollback(%__MODULE__{backend: backend, state: state, cache: cache} = world) do
     with :ok <- check_open(world), :ok <- backend.rollback(state) do
       Recording.boundary(world, {:rollback, :transaction})
+      Subscription.boundary(world, {:rollback, :transaction})
       rollback_gen_frame(cache)
       notify_entities(cache, :rollback)
       refresh_definitions(world)
@@ -982,6 +1009,7 @@ defmodule OdgnEcs do
     with :ok <- backend.savepoint(state, name) do
       push_gen_frame(cache, {:savepoint, name, @empty_generations})
       Recording.boundary(world, {:open, {:savepoint, name}})
+      Subscription.boundary(world, {:open, {:savepoint, name}})
       :ok
     end
   end
@@ -992,6 +1020,7 @@ defmodule OdgnEcs do
   catch
     kind, reason ->
       Recording.boundary(world, {:unconfirmed_release, name})
+      Subscription.boundary(world, {:unconfirmed_release, name})
       :erlang.raise(kind, reason, __STACKTRACE__)
   end
 
@@ -999,6 +1028,7 @@ defmodule OdgnEcs do
     case backend.release(state, name) do
       :ok ->
         Recording.boundary(world, {:commit, {:savepoint, name}})
+        Subscription.boundary(world, {:commit, {:savepoint, name}})
         release_gen_frame(cache, name)
         notify_entities(cache, :commit)
         :ok
@@ -1006,6 +1036,7 @@ defmodule OdgnEcs do
       {:error, _} = err ->
         active = backend.in_transaction?(state)
         Recording.boundary(world, {:unconfirmed_release, name, active})
+        Subscription.boundary(world, {:unconfirmed_release, name, active})
 
         unless active do
           # The backend ended the whole transaction, including outer savepoints.
@@ -1022,6 +1053,7 @@ defmodule OdgnEcs do
   def rollback_to(%__MODULE__{backend: backend, state: state, cache: cache} = world, name) do
     with :ok <- check_savepoint(world, name), :ok <- backend.rollback_to(state, name) do
       Recording.boundary(world, {:rollback, {:savepoint, name}})
+      Subscription.boundary(world, {:rollback, {:savepoint, name}})
       rollback_gen_to(cache, name)
       notify_entities(cache, :rollback)
       refresh_definitions(world)

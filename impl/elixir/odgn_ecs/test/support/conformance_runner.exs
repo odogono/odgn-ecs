@@ -64,7 +64,14 @@ defmodule OdgnEcs.ConformanceRunner do
       :ok = OdgnEcs.put(world, ids[e["id"]], name, resolve(data, ids))
     end
 
-    %{world: world, ids: ids, lifetimes: %{}, recordings: %{}, systems: %{}}
+    %{
+      world: world,
+      ids: ids,
+      lifetimes: %{},
+      recordings: %{},
+      subscriptions: %{},
+      systems: %{}
+    }
   end
 
   defp run_ops(ops, ctx) do
@@ -556,6 +563,100 @@ defmodule OdgnEcs.ConformanceRunner do
     end
   end
 
+  defp do_op(["subscribe", name, raw_opts | _], ctx) do
+    opts = subscription_opts(raw_opts, ctx.ids)
+
+    case OdgnEcs.subscribe(ctx.world, opts) do
+      {:ok, sub, items} ->
+        fresh = fresh_query_items(ctx.world, opts)
+        entry = %{sub: sub, opts: opts, client: items}
+        next_ctx = %{ctx | subscriptions: Map.put(ctx.subscriptions, name, entry)}
+
+        {ok(%{
+           "items" => Enum.map(items, &encode_sub_item/1),
+           "matches_fresh" => items_equal?(ctx.world, items, fresh)
+         }), next_ctx}
+
+      {:error, %Error{kind: kind}} ->
+        {err(kind), ctx}
+
+      {:error, reason} ->
+        {err(reason), ctx}
+    end
+  end
+
+  defp do_op(["pull_subscription", name | _], ctx) do
+    entry = Map.fetch!(ctx.subscriptions, name)
+
+    case OdgnEcs.Subscription.pull(entry.sub) do
+      {:ok, delta} ->
+        {applied_ok, next_client} = apply_delta_to_client(entry.client, delta)
+        fresh = fresh_query_items(ctx.world, entry.opts)
+        next_ctx = put_in(ctx, [:subscriptions, name, :client], next_client)
+
+        {ok(%{
+           "status" => "ok",
+           "delta" => encode_sub_delta(delta),
+           "matches_fresh" => applied_ok and items_equal?(ctx.world, next_client, fresh)
+         }), next_ctx}
+
+      {:resync_required, reason} ->
+        {ok(%{"status" => "resync_required", "reason" => Atom.to_string(reason)}), ctx}
+
+      {:error, :busy} ->
+        {ok(%{"status" => "busy"}), ctx}
+
+      {:error, :disposed} ->
+        {ok(%{"status" => "disposed"}), ctx}
+
+      {:error, {:failed, kind}} ->
+        {ok(%{"status" => "failed", "error" => "subscription_failed", "errorKind" => kind}), ctx}
+
+      {:error, %Error{kind: kind}} ->
+        {err(kind), ctx}
+
+      {:error, reason} ->
+        {err(reason), ctx}
+    end
+  end
+
+  defp do_op(["resync_subscription", name | _], ctx) do
+    entry = Map.fetch!(ctx.subscriptions, name)
+
+    case OdgnEcs.Subscription.resync(entry.sub) do
+      {:ok, items} ->
+        fresh = fresh_query_items(ctx.world, entry.opts)
+        next_ctx = put_in(ctx, [:subscriptions, name, :client], items)
+
+        {ok(%{
+           "status" => "ok",
+           "items" => Enum.map(items, &encode_sub_item/1),
+           "matches_fresh" => items_equal?(ctx.world, items, fresh)
+         }), next_ctx}
+
+      {:error, :busy} ->
+        {ok(%{"status" => "busy"}), ctx}
+
+      {:error, :disposed} ->
+        {ok(%{"status" => "disposed"}), ctx}
+
+      {:error, {:failed, kind}} ->
+        {ok(%{"status" => "failed", "error" => "subscription_failed", "errorKind" => kind}), ctx}
+
+      {:error, %Error{kind: kind}} ->
+        {err(kind), ctx}
+
+      {:error, reason} ->
+        {err(reason), ctx}
+    end
+  end
+
+  defp do_op(["dispose_subscription", name], ctx) do
+    entry = Map.fetch!(ctx.subscriptions, name)
+    :ok = OdgnEcs.Subscription.dispose(entry.sub)
+    {ok(nil), ctx}
+  end
+
   defp do_op(["arm", names, now], ctx) do
     named = Enum.map(names, &Map.fetch!(ctx.systems, &1))
     :ok = System.arm(ctx.world, named, now)
@@ -700,6 +801,176 @@ defmodule OdgnEcs.ConformanceRunner do
 
   defp recording_opts(opts),
     do: Enum.map(opts, fn {key, value} -> {String.to_existing_atom(key), value} end)
+
+  defp subscription_opts(raw, ids) do
+    resolved = resolve(raw, ids)
+
+    base =
+      options(Map.take(resolved, ["with", "where", "eids", "order_by", "limit", "offset"]), ids)
+
+    extras =
+      Enum.flat_map(resolved, fn
+        {"select", v} -> [select: v]
+        {"max_changes", v} -> [max_changes: v]
+        {"max_bytes", v} -> [max_bytes: v]
+        _ -> []
+      end)
+
+    base ++ extras
+  end
+
+  defp fresh_query_items(world, opts) do
+    select_names = Keyword.get(opts, :select, [])
+    offset = Keyword.get(opts, :offset, 0)
+    limit = Keyword.get(opts, :limit, nil)
+    query_opts = Keyword.take(opts, [:with, :where, :eids, :order_by])
+    all = OdgnEcs.select(world, select_names, query_opts)
+
+    sliced =
+      if limit == nil,
+        do: Enum.drop(all, offset),
+        else: all |> Enum.drop(offset) |> Enum.take(limit)
+
+    Enum.map(sliced, fn {id, data} ->
+      {:ok, gen} = OdgnEcs.entity_generation(world, id)
+      ident = OdgnEcs.Inspect.identity(world, id, gen)
+      %{id: ident.id, lifetime: ident.lifetime, components: data}
+    end)
+  end
+
+  defp apply_delta_to_client(client, delta) do
+    remove_keys =
+      MapSet.new(
+        Enum.map(delta.left, &{&1.id, &1.lifetime}) ++
+          Enum.map(delta.moved, &{&1.id, &1.lifetime})
+      )
+
+    moved_keys = MapSet.new(delta.moved, &{&1.id, &1.lifetime})
+
+    {kept_rev, moved_map, removed_count} =
+      Enum.reduce(client, {[], %{}, 0}, fn item, {k_acc, m_acc, cnt} ->
+        key = {item.id, item.lifetime}
+
+        if MapSet.member?(remove_keys, key) do
+          m_acc = if MapSet.member?(moved_keys, key), do: Map.put(m_acc, key, item), else: m_acc
+          {k_acc, m_acc, cnt + 1}
+        else
+          {[item | k_acc], m_acc, cnt}
+        end
+      end)
+
+    kept = Enum.reverse(kept_rev)
+
+    if removed_count != MapSet.size(remove_keys) do
+      {false, kept}
+    else
+      inserts =
+        Enum.map(delta.entered, fn e ->
+          {e.index, %{id: e.id, lifetime: e.lifetime, components: e.components}}
+        end) ++
+          Enum.map(delta.moved, fn m ->
+            {m.index, Map.get(moved_map, {m.id, m.lifetime})}
+          end)
+
+      if Enum.any?(inserts, fn {_, item} -> is_nil(item) end) do
+        {false, kept}
+      else
+        {ins_ok, after_inserts} =
+          inserts
+          |> Enum.sort_by(&elem(&1, 0))
+          |> Enum.reduce_while({true, kept}, fn {idx, item}, {true, list} ->
+            if idx < 0 or idx > length(list) do
+              {:halt, {false, list}}
+            else
+              {:cont, {true, List.insert_at(list, idx, item)}}
+            end
+          end)
+
+        if not ins_ok do
+          {false, after_inserts}
+        else
+          updates_by_key = Map.new(delta.updated, &{{&1.id, &1.lifetime}, &1.components})
+
+          {final_rev, applied_keys} =
+            Enum.reduce(after_inserts, {[], MapSet.new()}, fn item, {acc, seen} ->
+              key = {item.id, item.lifetime}
+
+              case Map.fetch(updates_by_key, key) do
+                :error ->
+                  {[item | acc], seen}
+
+                {:ok, patch} ->
+                  comps =
+                    Enum.reduce(patch, item.components, fn
+                      {comp, nil}, m -> Map.delete(m, comp)
+                      {comp, val}, m -> Map.put(m, comp, val)
+                    end)
+
+                  {[%{item | components: comps} | acc], MapSet.put(seen, key)}
+              end
+            end)
+
+          {MapSet.size(applied_keys) == map_size(updates_by_key), Enum.reverse(final_rev)}
+        end
+      end
+    end
+  end
+
+  defp items_equal?(world, a, b) when length(a) == length(b) do
+    Enum.zip(a, b)
+    |> Enum.all?(fn {x, y} ->
+      x.id == y.id and x.lifetime == y.lifetime and
+        map_size(x.components) == map_size(y.components) and
+        Enum.all?(x.components, fn {comp_name, data_a} ->
+          case {OdgnEcs.component(world, comp_name), Map.fetch(y.components, comp_name)} do
+            {nil, _} ->
+              false
+
+            {_, :error} ->
+              false
+
+            {comp, {:ok, data_b}} ->
+              Enum.all?(comp.columns, fn col ->
+                OdgnEcs.Condition.matches?(
+                  col,
+                  :==,
+                  Map.get(data_a, col.name),
+                  Map.get(data_b, col.name)
+                )
+              end)
+          end
+        end)
+    end)
+  end
+
+  defp items_equal?(_world, _a, _b), do: false
+
+  defp encode_sub_item(%{id: id, lifetime: lt, components: comps}) do
+    %{"id" => id, "lifetime" => lt, "components" => comps}
+  end
+
+  defp encode_sub_delta(%{left: left, entered: entered, moved: moved, updated: updated}) do
+    %{
+      "left" => Enum.map(left, &%{"id" => &1.id, "lifetime" => &1.lifetime}),
+      "entered" =>
+        Enum.map(
+          entered,
+          &%{
+            "id" => &1.id,
+            "lifetime" => &1.lifetime,
+            "index" => &1.index,
+            "components" => &1.components
+          }
+        ),
+      "moved" =>
+        Enum.map(moved, &%{"id" => &1.id, "lifetime" => &1.lifetime, "index" => &1.index}),
+      "updated" =>
+        Enum.map(
+          updated,
+          &%{"id" => &1.id, "lifetime" => &1.lifetime, "components" => &1.components}
+        )
+    }
+  end
 
   def options(query, ids) do
     Enum.flat_map(query, fn

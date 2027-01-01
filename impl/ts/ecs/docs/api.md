@@ -251,6 +251,14 @@ A Change Scope groups pending changes so they can be kept or undone together. `@
 - An open scope holds the entities it touched. `flush()` leaves their changes pending, and a write to one from another scope or from outside any scope throws `ChangeConflictError`.
 - `world.clone` and `world.copy` write through the Store straight away, bypassing pending changes, so a scope can't undo them.
 
+## Query subscriptions: `src/store/subscriptions.ts`
+
+`subscribeQuery(source, options?)` subscribes to committed query results on a `Store` or `World` (reading committed Store state only, never pending writes) without touching the Store's Change set (`spec/store.md#query-subscriptions`, ADR 0018).
+
+- Accepts shared query options (`with`, `where`, `eids`, `orderBy`, `limit`), `offset` (default `0`), optional `select` (projected Component names), and bounded retention (`maxChanges` default `1000`, `maxBytes` default `1048576`). Returns `{ status: 'busy' }` during an open transaction/savepoint or active execution, or `{ status: 'ok', subscription, items }` with detached ordered `{ id, lifetime, components }` rows.
+- `subscription.pull()` returns a coalesced detached `QueryDelta` (`left`, `entered`, `moved`, `updated` with 0-based final window indices), `{ status: 'resync_required', reason }` (`overflow`, `world_replaced`, `schema_changed`, or `unconfirmed_commit`), `{ status: 'busy' }`, `{ status: 'disposed' }`, or `{ status: 'failed', error: 'subscription_failed', errorKind }`.
+- `subscription.resync()` re-runs the query, resets the baseline and returns fresh detached `items` (valid on both `resync_required` and `active` handles). `subscription.dispose()` detaches and frees state idempotently. `subscription.status` reports `'active' | 'resync_required' | 'disposed' | 'failed'`.
+
 ## Systems: `src/store/system.ts`
 
 A System is a `name`, an interval (`every`), a store `query`, an optional `select` and a `run(entities, context)` function, as `OdgnEcs.System` (Hero World ADRs 0018 and 0020). The store keeps no clock and runs nothing itself: the caller supplies the time.

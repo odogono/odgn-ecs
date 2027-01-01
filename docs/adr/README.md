@@ -19,3 +19,4 @@ Architecture decisions about the libraries, numbered in order. Decisions made wh
 - [0015](0015-write-edl-authoring-tools-once-in-typescript.md) explains why the EDL tools and Host Manifest command are written once in TypeScript
 - [0016](0016-version-the-component-catalogue-independently.md) explains why the Component catalogue has its own version and preserves column order
 - [0017](0017-preserve-script-ownership-in-host-manifests.md) explains why Host Manifests distinguish an Atom Script’s Owner from the receiving Entity
+- [0018](0018-maintain-query-subscriptions-in-the-store-with-pull-deltas.md) explains why Query subscriptions live in the Store layer with pull-based coalesced deltas and explicit resync

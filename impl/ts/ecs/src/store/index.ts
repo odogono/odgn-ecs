@@ -35,6 +35,7 @@ import { StoreError } from './error';
 import { normaliseWorldId } from './format';
 import { checkJsonValue } from './json';
 import { memoryBackend } from './memory';
+import { createDeletionClosure } from './subscriptions';
 import { StoreTransactions } from './transactions';
 
 export type { ChangeSetEntry } from './changes';
@@ -138,9 +139,9 @@ export const openStore = (
   };
 };
 
-/** Detaches recorders before closing the World's backend */
+/** Detaches recorders and Query subscriptions before closing the World's backend */
 export const closeStore = (store: Store) => {
-  store.transactions.detachRecorders();
+  store.transactions.detachObservers();
   store.transactions.closed = true;
   store.backend.close();
 };
@@ -195,6 +196,7 @@ export const define = (store: Store, c: Component): Component => {
   }
   store.backend.define(previous, c, steps);
   store.components.set(c.name, c);
+  store.transactions.recordDefinition(c.name);
   return c;
 };
 
@@ -275,7 +277,10 @@ export const entities = (store: Store): Eid[] => store.backend.entities();
  * with a `referenced` error and changes nothing.
  */
 export const deleteEntity = (store: Store, eid: Eid) => {
-  const recorded = store.transactions.prepareDeletion(eid);
+  const recorded = store.transactions.prepareDeletion(
+    eid,
+    createDeletionClosure(store, eid)
+  );
   try {
     store.backend.deleteEntity(eid);
   } catch (error) {
@@ -699,6 +704,22 @@ export const hostCount = (store: Store, name: string): number => {
 };
 
 export { elements, type ElementsOptions } from './elements';
+export type { EntityIdentity } from './identity';
+export {
+  subscribeQuery,
+  type QueryDelta,
+  type QueryDeltaEntered,
+  type QueryDeltaMoved,
+  type QueryDeltaUpdated,
+  type QueryPullResult,
+  type QueryResyncReason,
+  type QueryResyncResult,
+  type QuerySubscribeResult,
+  type QuerySubscription,
+  type QuerySubscriptionItem,
+  type QuerySubscriptionOptions,
+  type QuerySubscriptionStatus
+} from './subscriptions';
 export {
   armSystems,
   dueSystems,

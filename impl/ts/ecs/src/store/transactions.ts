@@ -1,6 +1,8 @@
 import type { Eid, StoreBackend } from './backend';
 import type { Component } from './component';
 import { StoreError } from './error';
+import type { DeletionClosure } from './observer-helpers';
+import type { QuerySubscriberHook } from './subscriptions';
 
 /** A full snapshot only needs restore. Incremental state also absorbs inner changes. */
 type Checkpoint = {
@@ -74,6 +76,24 @@ class ChangeRecorders extends Set<ChangeRecorder> {
   }
 }
 
+class QuerySubscribers extends Set<QuerySubscriberHook> {
+  each(run: (sub: QuerySubscriberHook) => void) {
+    for (const sub of this) {
+      try {
+        run(sub);
+      } catch (error) {
+        sub.fail(error);
+      }
+    }
+  }
+
+  prepare(capture: (sub: QuerySubscriberHook) => Complete) {
+    const batches = new Map<QuerySubscriberHook, Complete>();
+    this.each(sub => batches.set(sub, capture(sub)));
+    return () => this.each(sub => batches.get(sub)?.());
+  }
+}
+
 class Transaction {
   readonly checkpoints = new Map<Capture, Checkpoint>();
   readonly generations = new Map<Eid, number>();
@@ -115,6 +135,8 @@ export class StoreTransactions {
   private readonly stack: Transaction[] = [];
   /** Only allocated while a Host has a recorder attached. */
   private recorders?: ChangeRecorders;
+  /** Only allocated while a Host has a Query subscription attached. */
+  private subscriptions?: QuerySubscribers;
   private nextGeneration = 1;
   private executionDepth = 0;
   /** No gameplay may run after an uncertain Reload commit or rollback. */
@@ -139,20 +161,60 @@ export class StoreTransactions {
     };
   }
 
+  /** @internal Register one Query subscription until it disposes or fails. */
+  observeSubscriptions(subscriber: QuerySubscriberHook) {
+    const group = (this.subscriptions ??= new QuerySubscribers());
+    group.add(subscriber);
+    return () => {
+      group.delete(subscriber);
+      if (!group.size) {
+        this.subscriptions = undefined;
+      }
+    };
+  }
+
   /** @internal Run the returned completion only after the backend succeeds. */
   prepareWrite(
     component: Component,
     rows: Parameters<StoreBackend['write']>[1]
   ) {
-    return this.recorders?.prepare(r => r.write(component, rows));
+    const r = this.recorders?.prepare(rec => rec.write(component, rows));
+    const s = this.subscriptions?.prepare(sub => sub.write(component, rows));
+    if (!r && !s) {
+      return undefined;
+    }
+    return () => {
+      r?.();
+      s?.();
+    };
   }
 
   prepareRemoval(id: Eid, name: string) {
-    return this.recorders?.prepare(r => r.removal(id, name));
+    const r = this.recorders?.prepare(rec => rec.removal(id, name));
+    const s = this.subscriptions?.prepare(sub => sub.removal(id, name));
+    if (!r && !s) {
+      return undefined;
+    }
+    return () => {
+      r?.();
+      s?.();
+    };
   }
 
-  prepareDeletion(id: Eid) {
-    return this.recorders?.prepare(r => r.deletion(id));
+  prepareDeletion(id: Eid, getClosure: () => DeletionClosure) {
+    const r = this.recorders?.prepare(rec => rec.deletion(id));
+    const s = this.subscriptions?.prepare(sub => sub.deletion(id, getClosure));
+    if (!r && !s) {
+      return undefined;
+    }
+    return () => {
+      r?.();
+      s?.();
+    };
+  }
+
+  recordDefinition(name: string) {
+    this.subscriptions?.each(sub => sub.defined(name));
   }
 
   recordContext(type: SystemContextType, at: number) {
@@ -194,8 +256,9 @@ export class StoreTransactions {
     }
   }
 
-  detachRecorders() {
+  detachObservers() {
     this.recorders?.each(r => r.detach());
+    this.subscriptions?.each(s => s.close());
   }
 
   // A backend can finish a commit and then lose its acknowledgement.
@@ -207,6 +270,12 @@ export class StoreTransactions {
       // release leaves the enclosing transaction's executions tentative.
       if (!active || release === undefined || this.target(release) === 0) {
         r.unconfirmed(active);
+      }
+    });
+    this.subscriptions?.each(s => {
+      const active = this.backend.inTransaction();
+      if (!active || release === undefined || this.target(release) === 0) {
+        s.unconfirmed(active);
       }
     });
   }
@@ -330,6 +399,7 @@ export class StoreTransactions {
     // Never give a rolled-back creation's token to a later Entity.
     this.generations.set(eid, this.nextGeneration++);
     this.notify(observer => observer.created(eid));
+    this.subscriptions?.each(s => s.created(eid));
   }
 
   private snapshot(name?: string, skip?: Capture) {
@@ -366,6 +436,7 @@ export class StoreTransactions {
     this.backend.begin();
     this.stack.push(tx);
     this.recorders?.each(r => r.open(kind === 'replacement'));
+    this.subscriptions?.each(s => s.open(kind === 'replacement'));
   }
 
   savepoint(name: string, skip?: Capture) {
@@ -373,6 +444,7 @@ export class StoreTransactions {
     this.backend.savepoint(name);
     this.stack.push(tx);
     this.recorders?.each(r => r.open(false));
+    this.subscriptions?.each(s => s.open(false));
   }
 
   /** Without an explicit begin, the outermost savepoint starts the transaction. */
@@ -393,7 +465,9 @@ export class StoreTransactions {
   }
 
   private finish(index: number) {
-    this.recorders?.each(r => r.finish(this.stack.length - index));
+    const count = this.stack.length - index;
+    this.recorders?.each(r => r.finish(count));
+    this.subscriptions?.each(s => s.finish(count));
     this.stack.length = index;
     if (index === 0) {
       this.notify(observer => observer.committed());
@@ -426,7 +500,9 @@ export class StoreTransactions {
       this.backend.rollbackTo(name);
     }
     const index = this.target(name);
-    this.recorders?.each(r => r.rollback(this.stack.length - index));
+    const count = this.stack.length - index;
+    this.recorders?.each(r => r.rollback(count));
+    this.subscriptions?.each(s => s.rollback(count));
     const target = this.stack[index];
     if (target) {
       for (let i = index + 1; i < this.stack.length; i++) {

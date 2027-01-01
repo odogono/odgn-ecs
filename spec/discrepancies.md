@@ -48,6 +48,7 @@ Found by running both implementations side by side for [#5](https://github.com/o
 - **Where it shows:** in `json` and `array` properties, in `edl_value`, and in a definition's `default`.
 - **Effect:** readers take the two as the same number. A definition whose default is such a float is rewritten, unchanged in meaning, whenever the other language defines it.
 - **Recordings:** a float property with value 2 costs 7 bytes as `{"v":2}` in TypeScript and 9 as `{"v":2.0}` in Elixir. At an 8-byte limit Elixir omits the value while TypeScript retains it. The [Recording rule](store.md#recording-committed-component-changes) measures each runtime's compact JSON, so identical byte limits can also evict different records.
+- **Query subscriptions:** the same float encoding difference applies to [`maxBytes` / `max_bytes`](store.md#bounded-retention-resynchronisation-replacement-and-disposal), so a tight byte limit (such as `8` bytes for a float `2`) can transition a subscription to `resync_required` (`overflow`) in Elixir while staying within budget in TypeScript.
 - **Intended:** compare as numbers, as `edl_value` now does. Writing one form is a format question for [ADR 0002](../docs/adr/0002-the-storage-format-is-versioned-apart-from-the-packages.md).
 
 **S4. Key order in `edl_value`.**

@@ -1,0 +1,277 @@
+{
+  "components": [
+    { "name": "score", "columns": [{ "name": "v", "type": "int" }] },
+    { "name": "label", "columns": [{ "name": "v", "type": "string", "case_insensitive": true }] },
+    { "name": "hp", "columns": [{ "name": "v", "type": "int" }] }
+  ],
+  "entities": [
+    { "id": "e1", "components": { "score": { "v": 10 }, "hp": { "v": 100 } } },
+    { "id": "e2", "components": { "score": { "v": 20 }, "hp": { "v": 100 } } },
+    { "id": "e3", "components": { "score": { "v": 20 }, "hp": { "v": 100 } } },
+    { "id": "e4", "components": { "score": { "v": 30 }, "hp": { "v": 100 } } },
+    { "id": "e5", "components": { "score": { "v": 40 }, "hp": { "v": 100 } } }
+  ],
+  "cases": [
+    {
+      "name": "ordered moves emit only inverted sort-key-changed entities, handle sort ties and combine with updates",
+      "ops": [
+        ["inspect_lifetime", "e1", "l1"],
+        ["inspect_lifetime", "e2", "l2"],
+        ["inspect_lifetime", "e3", "l3"],
+        ["inspect_lifetime", "e4", "l4"],
+        ["inspect_lifetime", "e5", "l5"],
+        [
+          "subscribe",
+          "s",
+          {
+            "with": ["score"],
+            "order_by": [["score", "v"]],
+            "select": ["score", "hp"]
+          },
+          [
+            { "id": "e1", "lifetime": "l1", "components": { "score": { "v": 10 }, "hp": { "v": 100 } } },
+            { "id": "e2", "lifetime": "l2", "components": { "score": { "v": 20 }, "hp": { "v": 100 } } },
+            { "id": "e3", "lifetime": "l3", "components": { "score": { "v": 20 }, "hp": { "v": 100 } } },
+            { "id": "e4", "lifetime": "l4", "components": { "score": { "v": 30 }, "hp": { "v": 100 } } },
+            { "id": "e5", "lifetime": "l5", "components": { "score": { "v": 40 }, "hp": { "v": 100 } } }
+          ]
+        ],
+        ["put", "e1", "score", { "v": 15 }],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [],
+              "moved": [],
+              "updated": [
+                { "id": "e1", "lifetime": "l1", "components": { "score": { "v": 15 } } }
+              ]
+            }
+          }
+        ],
+        ["put", "e1", "score", { "v": 35 }],
+        ["put", "e1", "hp", { "v": 50 }],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [],
+              "moved": [{ "id": "e1", "lifetime": "l1", "index": 3 }],
+              "updated": [
+                {
+                  "id": "e1",
+                  "lifetime": "l1",
+                  "components": { "score": { "v": 35 }, "hp": { "v": 50 } }
+                }
+              ]
+            }
+          }
+        ],
+        ["put", "e2", "score", { "v": 25 }],
+        ["put", "e3", "score", { "v": 18 }],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [],
+              "moved": [
+                { "id": "e3", "lifetime": "l3", "index": 0 },
+                { "id": "e2", "lifetime": "l2", "index": 1 }
+              ],
+              "updated": [
+                { "id": "e2", "lifetime": "l2", "components": { "score": { "v": 25 } } },
+                { "id": "e3", "lifetime": "l3", "components": { "score": { "v": 18 } } }
+              ]
+            }
+          }
+        ],
+        ["put", "e5", "score", { "v": 25 }],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [],
+              "moved": [{ "id": "e5", "lifetime": "l5", "index": 2 }],
+              "updated": [
+                { "id": "e5", "lifetime": "l5", "components": { "score": { "v": 25 } } }
+              ]
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "name": "descending order with null or missing sort components sorts nulls last",
+      "ops": [
+        ["create", "e6"],
+        ["put", "e6", "hp", { "v": 10 }],
+        ["put", "e1", "score", { "v": null }],
+        ["inspect_lifetime", "e1", "l1"],
+        ["inspect_lifetime", "e2", "l2"],
+        ["inspect_lifetime", "e3", "l3"],
+        ["inspect_lifetime", "e4", "l4"],
+        ["inspect_lifetime", "e5", "l5"],
+        ["inspect_lifetime", "e6", "l6"],
+        [
+          "subscribe",
+          "s",
+          {
+            "with": ["hp"],
+            "order_by": [["score", "v", "desc"]],
+            "select": ["score"]
+          },
+          [
+            { "id": "e5", "lifetime": "l5", "components": { "score": { "v": 40 } } },
+            { "id": "e4", "lifetime": "l4", "components": { "score": { "v": 30 } } },
+            { "id": "e2", "lifetime": "l2", "components": { "score": { "v": 20 } } },
+            { "id": "e3", "lifetime": "l3", "components": { "score": { "v": 20 } } },
+            { "id": "e1", "lifetime": "l1", "components": { "score": { "v": null } } },
+            { "id": "e6", "lifetime": "l6", "components": {} }
+          ]
+        ],
+        ["put", "e6", "score", { "v": 50 }],
+        [
+          "pull_subscription",
+          "s",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [],
+              "moved": [{ "id": "e6", "lifetime": "l6", "index": 0 }],
+              "updated": [
+                { "id": "e6", "lifetime": "l6", "components": { "score": { "v": 50 } } }
+              ]
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "name": "paginated window shifts accurately on boundary entries, exits and outside-window writes",
+      "ops": [
+        ["inspect_lifetime", "e1", "l1"],
+        ["inspect_lifetime", "e2", "l2"],
+        ["inspect_lifetime", "e3", "l3"],
+        ["inspect_lifetime", "e4", "l4"],
+        ["inspect_lifetime", "e5", "l5"],
+        [
+          "subscribe",
+          "page",
+          {
+            "with": ["score"],
+            "order_by": [["score", "v"]],
+            "offset": 1,
+            "limit": 2,
+            "select": ["score", "hp"]
+          },
+          [
+            { "id": "e2", "lifetime": "l2", "components": { "score": { "v": 20 }, "hp": { "v": 100 } } },
+            { "id": "e3", "lifetime": "l3", "components": { "score": { "v": 20 }, "hp": { "v": 100 } } }
+          ]
+        ],
+        ["put", "e5", "hp", { "v": 999 }],
+        ["put", "e1", "hp", { "v": 888 }],
+        [
+          "pull_subscription",
+          "page",
+          {
+            "status": "ok",
+            "delta": { "left": [], "entered": [], "moved": [], "updated": [] }
+          }
+        ],
+        ["delete", "e1"],
+        [
+          "pull_subscription",
+          "page",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [{ "id": "e2", "lifetime": "l2" }],
+              "entered": [
+                {
+                  "id": "e4",
+                  "lifetime": "l4",
+                  "index": 1,
+                  "components": { "score": { "v": 30 }, "hp": { "v": 100 } }
+                }
+              ],
+              "moved": [],
+              "updated": []
+            }
+          }
+        ],
+        ["put", "e5", "score", { "v": 5 }],
+        [
+          "pull_subscription",
+          "page",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [{ "id": "e4", "lifetime": "l4" }],
+              "entered": [
+                {
+                  "id": "e2",
+                  "lifetime": "l2",
+                  "index": 0,
+                  "components": { "score": { "v": 20 }, "hp": { "v": 100 } }
+                }
+              ],
+              "moved": [],
+              "updated": []
+            }
+          }
+        ],
+        ["put", "e3", "score", { "v": 15 }],
+        [
+          "pull_subscription",
+          "page",
+          {
+            "status": "ok",
+            "delta": {
+              "left": [],
+              "entered": [],
+              "moved": [{ "id": "e3", "lifetime": "l3", "index": 0 }],
+              "updated": [
+                { "id": "e3", "lifetime": "l3", "components": { "score": { "v": 15 } } }
+              ]
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "name": "limit zero always remains empty",
+      "ops": [
+        [
+          "subscribe",
+          "empty",
+          { "with": ["score"], "limit": 0, "select": ["score"] },
+          []
+        ],
+        ["put", "e1", "score", { "v": 999 }],
+        ["delete", "e5"],
+        [
+          "pull_subscription",
+          "empty",
+          {
+            "status": "ok",
+            "delta": { "left": [], "entered": [], "moved": [], "updated": [] }
+          }
+        ]
+      ]
+    }
+  ]
+}

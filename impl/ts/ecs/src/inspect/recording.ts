@@ -1,13 +1,16 @@
 import {
   components,
   get,
-  query,
   type Component,
   type Data,
   type Eid,
   type Store
 } from '../store';
 import { checkJsonValue } from '../store/json';
+import {
+  collectDeletionClosure,
+  safeErrorKind
+} from '../store/observer-helpers';
 import { colEqual, compareCodePoints } from '../store/query-eval';
 import type {
   SystemContextType,
@@ -121,19 +124,6 @@ const size = (data: Data) => {
 };
 const valid = (n: number) => Number.isSafeInteger(n) && n >= 0;
 
-// Do not invoke getters or proxy traps to describe a thrown value. On older
-// runtimes without the native brand check, keep just the value's type.
-const errorKind = (error: unknown): string => {
-  if (!Error.isError?.(error)) {
-    return typeof error;
-  }
-  const proto = Object.getPrototypeOf(error);
-  return (
-    [TypeError, RangeError, SyntaxError].find(kind => kind.prototype === proto)
-      ?.name ?? 'Error'
-  );
-};
-
 // A recorder owns no Store reference after detachment. Its retained records
 // are keyed by sequence so eviction and cursor reads need no array shifts.
 class Recorder {
@@ -246,7 +236,7 @@ class Recorder {
 
   private fail(error: unknown) {
     this.stop('failed');
-    this.errorKind = errorKind(error);
+    this.errorKind = safeErrorKind(error);
   }
 
   handle(): Recording<RecordingEntry> {
@@ -542,28 +532,15 @@ const prepareWrites = (store: Store, c: Component, rows: Rows) => {
 // Before a deletion, follow just the affected Reference edges. The backend
 // decides whether the operation succeeds and supplies the final values.
 const deletions = function* (store: Store, id: Eid): Iterable<OriginalRow> {
-  const deleted = new Set([id]);
+  const { deleted, nullified } = collectDeletionClosure(store, id);
   const affected = new Map<string, PendingChange>();
   for (const target of deleted) {
     for (const name of Object.keys(components(store, target))) {
       affected.set(target + ':' + name, { id: target, name });
     }
-    for (const { columns, name } of store.components.values()) {
-      for (const col of columns) {
-        if (col.type !== 'eid' || col.onDelete === 'restrict') {
-          continue;
-        }
-        for (const holder of query(store, {
-          where: [[name, col.name, target]]
-        })) {
-          if (col.onDelete === 'cascade') {
-            deleted.add(holder);
-          } else {
-            affected.set(holder + ':' + name, { id: holder, name });
-          }
-        }
-      }
-    }
+  }
+  for (const [holder, name] of nullified) {
+    affected.set(holder + ':' + name, { id: holder, name });
   }
   // Give the same previous values priority regardless of cascade traversal.
   for (const key of [...affected.values()].sort(order)) {

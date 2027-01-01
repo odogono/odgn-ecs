@@ -247,6 +247,168 @@ const assertOpEntry = (
       });
       return;
     }
+    case 'subscribe': {
+      expect(step.status).toBe('ok');
+      if (step.status !== 'ok') {
+        return;
+      }
+      const val = step.value as {
+        items: {
+          components: Record<string, unknown>;
+          id: number;
+          lifetime: string;
+        }[];
+        matches_fresh: boolean;
+      };
+      expect(val.matches_fresh).toBe(true);
+      if (op.length >= 4) {
+        const expected = op[3] as {
+          components: Record<string, unknown>;
+          id: string;
+          lifetime?: string;
+        }[];
+        expect(val.items.length).toBe(expected.length);
+        for (let i = 0; i < expected.length; i++) {
+          const got = val.items[i]!;
+          const want = expected[i]!;
+          expect(got.id).toBe(ids.get(want.id)!);
+          expect(got.components).toEqual(
+            resolveRefs(want.components, ids) as Record<string, unknown>
+          );
+          if (want.lifetime !== undefined) {
+            expect(got.lifetime).toBe(lifetimes.get(want.lifetime)!);
+          }
+        }
+      }
+      return;
+    }
+    case 'pull_subscription': {
+      expect(step.status).toBe('ok');
+      if (step.status !== 'ok') {
+        return;
+      }
+      const got = step.value as Record<string, unknown>;
+      const want = op[2] as Record<string, unknown>;
+      expect(got.status).toBe(want.status);
+      if (want.status === 'resync_required') {
+        expect(got.reason).toBe(want.reason);
+      } else if (want.status === 'ok') {
+        expect(got.matches_fresh).toBe(true);
+        const wantDelta = want.delta as {
+          entered: {
+            components: Record<string, unknown>;
+            id: string;
+            index: number;
+            lifetime?: string;
+          }[];
+          left: { id: string; lifetime?: string }[];
+          moved: { id: string; index: number; lifetime?: string }[];
+          updated: {
+            components: Record<string, unknown>;
+            id: string;
+            lifetime?: string;
+          }[];
+        };
+        const gotDelta = got.delta as {
+          entered: {
+            components: Record<string, unknown>;
+            id: number;
+            index: number;
+            lifetime: string;
+          }[];
+          left: { id: number; lifetime: string }[];
+          moved: { id: number; index: number; lifetime: string }[];
+          updated: {
+            components: Record<string, unknown>;
+            id: number;
+            lifetime: string;
+          }[];
+        };
+        expect(gotDelta.left.length).toBe(wantDelta.left.length);
+        for (let i = 0; i < wantDelta.left.length; i++) {
+          expect(gotDelta.left[i]!.id).toBe(ids.get(wantDelta.left[i]!.id)!);
+          if (wantDelta.left[i]!.lifetime !== undefined) {
+            expect(gotDelta.left[i]!.lifetime).toBe(
+              lifetimes.get(wantDelta.left[i]!.lifetime!)!
+            );
+          }
+        }
+        expect(gotDelta.entered.length).toBe(wantDelta.entered.length);
+        for (let i = 0; i < wantDelta.entered.length; i++) {
+          const g = gotDelta.entered[i]!;
+          const w = wantDelta.entered[i]!;
+          expect(g.id).toBe(ids.get(w.id)!);
+          expect(g.index).toBe(w.index);
+          expect(g.components).toEqual(
+            resolveRefs(w.components, ids) as Record<string, unknown>
+          );
+          if (w.lifetime !== undefined) {
+            expect(g.lifetime).toBe(lifetimes.get(w.lifetime)!);
+          }
+        }
+        expect(gotDelta.moved.length).toBe(wantDelta.moved.length);
+        for (let i = 0; i < wantDelta.moved.length; i++) {
+          const g = gotDelta.moved[i]!;
+          const w = wantDelta.moved[i]!;
+          expect(g.id).toBe(ids.get(w.id)!);
+          expect(g.index).toBe(w.index);
+          if (w.lifetime !== undefined) {
+            expect(g.lifetime).toBe(lifetimes.get(w.lifetime)!);
+          }
+        }
+        expect(gotDelta.updated.length).toBe(wantDelta.updated.length);
+        for (let i = 0; i < wantDelta.updated.length; i++) {
+          const g = gotDelta.updated[i]!;
+          const w = wantDelta.updated[i]!;
+          expect(g.id).toBe(ids.get(w.id)!);
+          expect(g.components).toEqual(
+            resolveRefs(w.components, ids) as Record<string, unknown>
+          );
+          if (w.lifetime !== undefined) {
+            expect(g.lifetime).toBe(lifetimes.get(w.lifetime)!);
+          }
+        }
+      }
+      return;
+    }
+    case 'resync_subscription': {
+      expect(step.status).toBe('ok');
+      if (step.status !== 'ok') {
+        return;
+      }
+      const got = step.value as Record<string, unknown>;
+      const want = op[2] as Record<string, unknown>;
+      expect(got.status).toBe(want.status);
+      if (want.status === 'ok') {
+        expect(got.matches_fresh).toBe(true);
+        const gotItems = got.items as {
+          components: Record<string, unknown>;
+          id: number;
+          lifetime: string;
+        }[];
+        const wantItems = want.items as {
+          components: Record<string, unknown>;
+          id: string;
+          lifetime?: string;
+        }[];
+        expect(gotItems.length).toBe(wantItems.length);
+        for (let i = 0; i < wantItems.length; i++) {
+          expect(gotItems[i]!.id).toBe(ids.get(wantItems[i]!.id)!);
+          expect(gotItems[i]!.components).toEqual(
+            resolveRefs(wantItems[i]!.components, ids) as Record<
+              string,
+              unknown
+            >
+          );
+          if (wantItems[i]!.lifetime !== undefined) {
+            expect(gotItems[i]!.lifetime).toBe(
+              lifetimes.get(wantItems[i]!.lifetime!)!
+            );
+          }
+        }
+      }
+      return;
+    }
     case 'inspect_busy':
       expect(step).toEqual({
         status: 'ok',
@@ -324,6 +486,7 @@ const assertOpEntry = (
 
 /** The suites whose cases are store ops, checked against a change set */
 const OP_SUITES = [
+  'subscriptions',
   'changes',
   'references',
   'definitions',
